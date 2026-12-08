@@ -9,13 +9,16 @@
 //! * [`backend`]: comandi USB/IP (usbipd-win, usbip-win2, usbip Linux, finto).
 //! * [`probe`]: sonde di attività sulle postazioni (programmi aperti, webcam
 //!   in uso, coda di stampa).
-//! * [`fairqueue`]: coda equa a turni per i lavori in condivisione vera.
+//! * [`autoshare`]: uso contemporaneo da più postazioni, su misura per tipo
+//!   (coda lavori, scanner, stampa, trasmissione input).
+//! * [`fairqueue`]: coda equa a turni per i lavori in AutoShare.
 //! * [`media`]: valutazione automatica di chi codifica e distribuisce i
 //!   flussi video pesanti (4K) tra server e postazioni.
 //! * [`api`]: tipi scambiati tra server, client e interfaccia grafica.
 
 pub mod api;
 pub mod arbiter;
+pub mod autoshare;
 pub mod backend;
 pub mod classify;
 pub mod fairqueue;

@@ -8,7 +8,7 @@
 //!   traffico, webcam accesa); un dispositivo fermo passa subito a chi aspetta;
 //! * **inattività senza coda**: il dispositivo torna libero per tutti;
 //! * **postazione persa**: PC spento o fuori rete, il dispositivo si libera;
-//! * **condivisione vera**: il prestito USB dedicato mette in pausa la coda
+//! * **AutoShare**: il prestito in USB fisico mette in pausa la coda
 //!   a lavoro finito e la riprende al rilascio.
 //!
 //! L'arbitro è puro e deterministico: non fa I/O e riceve sempre `now`.
@@ -86,9 +86,9 @@ pub enum Action {
     HandoffRequested { session: SessionId, client: ClientId, to: ClientId, deadline: Millis },
     /// Il dispositivo è tolto a `client`: va scollegato.
     Revoked { session: SessionId, client: ClientId, reason: RevokeReason },
-    /// Condivisione vera: metti in pausa la coda (nessun nuovo lavoro).
+    /// AutoShare: metti in pausa la coda (nessun nuovo lavoro).
     PauseShared,
-    /// Condivisione vera: riprendi la coda.
+    /// AutoShare: riprendi la coda.
     ResumeShared,
 }
 
@@ -96,7 +96,7 @@ pub enum Action {
 pub enum ArbiterError {
     #[error("il dispositivo non è condiviso")]
     Disabled,
-    #[error("il dispositivo è in condivisione vera e il prestito USB dedicato non è consentito")]
+    #[error("il dispositivo è in AutoShare e il prestito in USB fisico non è consentito")]
     BorrowNotAllowed,
 }
 
@@ -238,8 +238,8 @@ impl Arbiter {
         }
         self.mode = mode;
         let keep_holder = match mode {
-            Mode::Dedicated => true,
-            Mode::Shared => self.policy.allow_exclusive_borrow,
+            Mode::Physical => true,
+            Mode::AutoShare => self.policy.allow_exclusive_borrow,
             Mode::Disabled => false,
         };
         if !keep_holder {
@@ -248,19 +248,19 @@ impl Arbiter {
         if mode == Mode::Disabled {
             self.queue.clear();
         }
-        if mode != Mode::Shared && self.shared_paused_by_us {
+        if mode != Mode::AutoShare && self.shared_paused_by_us {
             self.shared_paused_by_us = false;
             out.push(Action::ResumeShared);
         }
         out
     }
 
-    /// Una postazione chiede il dispositivo in USB dedicata (o in prestito,
-    /// se il dispositivo è in condivisione vera).
+    /// Una postazione chiede il dispositivo in USB fisico (o in prestito,
+    /// se il dispositivo è in AutoShare).
     pub fn request(&mut self, client: &str, priority: Priority, urgent: bool, now: Millis) -> Result<RequestOutcome, ArbiterError> {
         match self.mode {
             Mode::Disabled => return Err(ArbiterError::Disabled),
-            Mode::Shared if !self.policy.allow_exclusive_borrow => return Err(ArbiterError::BorrowNotAllowed),
+            Mode::AutoShare if !self.policy.allow_exclusive_borrow => return Err(ArbiterError::BorrowNotAllowed),
             _ => {}
         }
         if let Some(h) = &self.holder {
@@ -346,7 +346,7 @@ impl Arbiter {
         out
     }
 
-    /// Condivisione vera: stato della coda/del flusso sul server.
+    /// AutoShare: stato della coda/del flusso sul server.
     pub fn set_shared_busy(&mut self, busy: bool, now: Millis) {
         if busy || self.shared_busy {
             self.shared_last_busy = Some(now);
@@ -423,8 +423,8 @@ impl Arbiter {
         if self.holder.is_none() {
             if let Some(next) = best {
                 match self.mode {
-                    Mode::Dedicated => self.grant(next.id, now, &mut out),
-                    Mode::Shared => {
+                    Mode::Physical => self.grant(next.id, now, &mut out),
+                    Mode::AutoShare => {
                         if !self.shared_paused_by_us {
                             self.shared_paused_by_us = true;
                             out.push(Action::PauseShared);
@@ -556,7 +556,7 @@ mod tests {
     }
 
     fn arb() -> Arbiter {
-        Arbiter::new(Mode::Dedicated, HandoffPolicy::default())
+        Arbiter::new(Mode::Physical, HandoffPolicy::default())
     }
 
     fn queued(o: RequestOutcome) -> RequestId {
@@ -684,7 +684,7 @@ mod tests {
     #[test]
     fn extension_is_capped_by_max_hold() {
         let p = HandoffPolicy { max_hold_after_request: Dur::mins(8), ..HandoffPolicy::default() };
-        let mut a = Arbiter::new(Mode::Dedicated, p);
+        let mut a = Arbiter::new(Mode::Physical, p);
         let ida = queued(a.request("A", Priority::Normal, false, t(0)).unwrap());
         a.tick(t(0));
         let sa = session_of(&mut a, ida, t(0));
@@ -775,7 +775,7 @@ mod tests {
 
     #[test]
     fn shared_mode_borrow_pauses_and_resumes_queue() {
-        let mut a = Arbiter::new(Mode::Shared, HandoffPolicy::default());
+        let mut a = Arbiter::new(Mode::AutoShare, HandoffPolicy::default());
         a.set_shared_busy(true, t(0)); // stampa in corso
         let id = queued(a.request("Manutenzione", Priority::Normal, false, t(0)).unwrap());
         assert_eq!(a.tick(t(0)), vec![Action::PauseShared]);
@@ -796,7 +796,7 @@ mod tests {
     #[test]
     fn shared_mode_without_borrow_rejects_requests() {
         let p = HandoffPolicy { allow_exclusive_borrow: false, ..HandoffPolicy::default() };
-        let mut a = Arbiter::new(Mode::Shared, p);
+        let mut a = Arbiter::new(Mode::AutoShare, p);
         assert_eq!(a.request("A", Priority::Normal, false, t(0)), Err(ArbiterError::BorrowNotAllowed));
     }
 

@@ -36,9 +36,9 @@ pub struct HandoffPolicy {
     /// Ogni livello di priorità vale come aver atteso questo tempo in più.
     /// Chi aspetta da molto supera comunque chi ha priorità più alta.
     pub priority_step: Dur,
-    /// Condivisione vera: permetti il prestito USB dedicato.
+    /// AutoShare: permetti il prestito in USB fisico.
     pub allow_exclusive_borrow: bool,
-    /// Condivisione vera: prima del prestito, la coda deve essere ferma da
+    /// AutoShare: prima del prestito, la coda deve essere ferma da
     /// questo tempo.
     pub shared_quiet_before_borrow: Dur,
 }

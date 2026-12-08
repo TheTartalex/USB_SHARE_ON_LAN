@@ -1,4 +1,4 @@
-//! Flussi video ad alte prestazioni (webcam 4K) in condivisione vera:
+//! Flussi video ad alte prestazioni (webcam 4K) in AutoShare:
 //! chi fa il lavoro pesante?
 //!
 //! Il PC server può essere poco potente. Le strategie, dalla più leggera

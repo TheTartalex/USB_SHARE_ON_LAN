@@ -1,4 +1,4 @@
-//! Coda equa a turni per i lavori in condivisione vera (stampe, scansioni).
+//! Coda equa a turni per i lavori in AutoShare (stampe, scansioni).
 //!
 //! Gestione dinamica del flusso: se una postazione manda 50 stampe e
 //! un'altra 1, quella singola non aspetta le 50. Si alternano le postazioni

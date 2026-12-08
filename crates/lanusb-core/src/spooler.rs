@@ -1,7 +1,7 @@
 //! Code di stampa del sistema: stato e pausa/ripresa.
 //!
-//! Servono alla condivisione vera delle stampanti: lo stato "lavoro in
-//! corso" alimenta l'arbitro, e la pausa permette il prestito USB dedicato
+//! Servono alAutoShare delle stampanti: lo stato "lavoro in
+//! corso" alimenta l'arbitro, e la pausa permette il prestito in USB fisico
 //! (manutenzione DNP / Epson) senza conflitti con le stampe in arrivo.
 //!
 //! * Windows: spooler, via PowerShell.
