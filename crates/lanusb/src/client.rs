@@ -150,6 +150,52 @@ impl ApiClient {
         }
     }
 
+    // ------------------------------------------------- lavori AutoShare
+
+    pub async fn scan(&self, key: &str, client: &str, settings: &lanusb_core::autoshare::scan::ScanSettings) -> anyhow::Result<crate::jobs::JobView> {
+        let body = crate::jobs::ScanRequest { client: client.into(), settings: settings.clone() };
+        Self::decode(self.send(self.http.post(self.url(&format!("/devices/{}/scan", enc(key)))).json(&body)).await?).await
+    }
+
+    pub async fn print(&self, key: &str, client: &str, name: &str, settings: &lanusb_core::autoshare::print::PrintSettings, data: Vec<u8>) -> anyhow::Result<crate::jobs::JobView> {
+        let q = crate::server::PrintQuery { client: client.into(), name: name.into(), settings: Some(serde_json::to_string(settings)?) };
+        let r = self.http.post(self.url(&format!("/devices/{}/print", enc(key)))).query(&q).body(data).timeout(Duration::from_secs(600));
+        Self::decode(self.send(r).await?).await
+    }
+
+    pub async fn jobs(&self, key: &str) -> anyhow::Result<Vec<crate::jobs::JobView>> {
+        Self::decode(self.send(self.http.get(self.url(&format!("/devices/{}/jobs", enc(key))))).await?).await
+    }
+
+    pub async fn job(&self, id: lanusb_core::autoshare::jobs::JobId) -> anyhow::Result<crate::jobs::JobView> {
+        Self::decode(self.send(self.http.get(self.url(&format!("/jobs/{}", id.0)))).await?).await
+    }
+
+    pub async fn confirm_job(&self, id: lanusb_core::autoshare::jobs::JobId, client: &str) -> anyhow::Result<crate::jobs::JobView> {
+        Self::decode(self.send(self.http.post(self.url(&format!("/jobs/{}/confirm", id.0))).query(&[("client", client)])).await?).await
+    }
+
+    pub async fn cancel_job(&self, id: lanusb_core::autoshare::jobs::JobId, client: &str) -> anyhow::Result<crate::jobs::JobView> {
+        Self::decode(self.send(self.http.delete(self.url(&format!("/jobs/{}", id.0))).query(&[("client", client)])).await?).await
+    }
+
+    /// Scansione pronta: contenuto e nome del file.
+    pub async fn job_result(&self, id: lanusb_core::autoshare::jobs::JobId, client: &str) -> anyhow::Result<(Vec<u8>, String)> {
+        let r = self.send(self.http.get(self.url(&format!("/jobs/{}/result", id.0))).query(&[("client", client)]).timeout(Duration::from_secs(600))).await?;
+        if !r.status().is_success() {
+            let msg = r.json::<ApiError>().await.map(|e| e.error).unwrap_or_else(|_| "risultato non disponibile".into());
+            bail!("{msg}");
+        }
+        let name = r
+            .headers()
+            .get(reqwest::header::CONTENT_DISPOSITION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split("filename=\"").nth(1))
+            .map(|v| v.trim_end_matches('"').to_string())
+            .unwrap_or_else(|| format!("{}.bin", id.0));
+        Ok((r.bytes().await?.to_vec(), name))
+    }
+
     // ------------------------------------------- gestione postazioni (sul principale)
 
     pub async fn clients(&self) -> anyhow::Result<Vec<lanusb_core::identity::ClientRecord>> {
@@ -320,6 +366,47 @@ impl ApiClient {
 
     pub async fn print_queues(&self) -> anyhow::Result<Vec<String>> {
         Self::decode(self.send(self.http.get(self.url("/print-queues"))).await?).await
+    }
+}
+
+/// Esegue una scansione dall'invio al file: `confirm` viene chiamata
+/// quando tocca a questa postazione e serve posizionare l'originale
+/// (restituisce false per annullare); `progress` riceve gli stati.
+pub async fn run_scan(
+    api: &ApiClient,
+    key: &str,
+    client: &str,
+    settings: &lanusb_core::autoshare::scan::ScanSettings,
+    mut confirm: impl FnMut(&crate::jobs::JobView) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send>>,
+    mut progress: impl FnMut(&crate::jobs::JobView),
+) -> anyhow::Result<(Vec<u8>, String)> {
+    use lanusb_core::autoshare::jobs::JobState;
+    let mut job = api.scan(key, client, settings).await?;
+    let id = job.id;
+    let mut last = String::new();
+    loop {
+        let label = serde_json::to_string(&(&job.state, job.position)).unwrap_or_default();
+        if label != last {
+            progress(&job);
+            last = label;
+        }
+        match &job.state {
+            JobState::WaitingConfirm => {
+                if !confirm(&job).await {
+                    let _ = api.cancel_job(id, client).await;
+                    bail!("scansione annullata");
+                }
+                // Se nel frattempo la conferma è scaduta il lavoro è tornato in coda.
+                if let Err(e) = api.confirm_job(id, client).await {
+                    tracing::debug!("conferma: {e}");
+                }
+            }
+            JobState::Done => return api.job_result(id, client).await,
+            JobState::Failed { error } => bail!("scansione non riuscita: {error}"),
+            JobState::Cancelled => bail!("scansione annullata"),
+            JobState::Queued | JobState::Running => tokio::time::sleep(Duration::from_millis(400)).await,
+        }
+        job = api.job(id).await?;
     }
 }
 

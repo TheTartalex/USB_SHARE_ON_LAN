@@ -5,8 +5,8 @@
 //! * Debian 13 / macOS: CUPS (`lp` con le opzioni del driver).
 //! * Windows: la via principale è la stampante condivisa con il driver del
 //!   produttore (le impostazioni del driver viaggiano con il lavoro e lo
-//!   spooler le applica); la stampa diretta di file con preset dal
-//!   servizio arriva con la Fase 5.
+//!   spooler le applica); AutoShare stampa direttamente le immagini (foto)
+//!   con copie, formato e riempi/adatta.
 
 use crate::backend::{run, BackendError, Result};
 use serde::{Deserialize, Serialize};
@@ -134,21 +134,110 @@ impl PrintSink for CupsSink {
 
 pub struct WindowsPrintSink;
 
+/// Windows: stampa di immagini (JPEG, PNG, TIFF, BMP, GIF) con il driver
+/// della stampante (System.Drawing.Printing): copie, formato carta per
+/// nome, riempi/adatta, orientamento secondo la foto. Le opzioni private
+/// del driver (finitura, taglio) restano quelle predefinite della
+/// stampante sul principale.
+pub const WINDOWS_PRINT_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+$img = [System.Drawing.Image]::FromFile($env:LANUSB_FILE)
+try {
+  $doc = New-Object System.Drawing.Printing.PrintDocument
+  $doc.PrinterSettings.PrinterName = $env:LANUSB_QUEUE
+  if (-not $doc.PrinterSettings.IsValid) { throw "stampante non trovata: $($env:LANUSB_QUEUE)" }
+  $doc.DocumentName = $env:LANUSB_TITLE
+  $doc.PrinterSettings.Copies = [int]$env:LANUSB_COPIES
+  if ($env:LANUSB_MEDIA) {
+    $m = $env:LANUSB_MEDIA
+    $ps = $doc.PrinterSettings.PaperSizes | Where-Object { $_.PaperName -eq $m } | Select-Object -First 1
+    if (-not $ps) { $ps = $doc.PrinterSettings.PaperSizes | Where-Object { $_.PaperName -like "*$m*" } | Select-Object -First 1 }
+    if (-not $ps) { throw "formato «$m» non disponibile sulla stampante" }
+    $doc.DefaultPageSettings.PaperSize = $ps
+  }
+  $paper = $doc.DefaultPageSettings.PaperSize
+  $doc.DefaultPageSettings.Landscape = (($img.Width -gt $img.Height) -ne ($paper.Width -gt $paper.Height))
+  $fill = $env:LANUSB_FIT -ne 'fit'
+  $doc.add_PrintPage({
+    param($sender, $e)
+    $b = $e.PageSettings.Bounds
+    $ir = $img.Width / $img.Height
+    $pr = $b.Width / $b.Height
+    if (($ir -gt $pr) -eq $fill) { $h = $b.Height; $w = $h * $ir } else { $w = $b.Width; $h = $w / $ir }
+    $x = ($b.Width - $w) / 2 - $e.PageSettings.HardMarginX
+    $y = ($b.Height - $h) / 2 - $e.PageSettings.HardMarginY
+    $e.Graphics.DrawImage($img, [float]$x, [float]$y, [float]$w, [float]$h)
+    $e.HasMorePages = $false
+  })
+  $doc.Print()
+} finally { $img.Dispose() }
+"#;
+
+/// Il lavoro di sistema è ancora in coda? (per nome del documento)
+pub const WINDOWS_JOB_PENDING_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+@(Get-PrintJob -PrinterName $env:LANUSB_QUEUE | Where-Object { $_.DocumentName -eq $env:LANUSB_TITLE }).Count
+"#;
+
+/// Formati che il principale Windows sa stampare da sé.
+pub fn windows_printable(file: &Path) -> bool {
+    let head = std::fs::read(file).map(|b| b.into_iter().take(8).collect::<Vec<u8>>()).unwrap_or_default();
+    head.starts_with(&[0xFF, 0xD8]) // JPEG
+        || head.starts_with(b"\x89PNG")
+        || head.starts_with(b"II*\0")
+        || head.starts_with(b"MM\0*") // TIFF
+        || head.starts_with(b"BM")
+        || head.starts_with(b"GIF8")
+}
+
+fn powershell_env(script: &str, env: &[(&str, String)]) -> Result<String> {
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().map_err(|e| BackendError::Failed { cmd: "powershell".into(), code: None, stderr: e.to_string() })?;
+    if !out.status.success() {
+        return Err(BackendError::Failed { cmd: "powershell".into(), code: out.status.code(), stderr: String::from_utf8_lossy(&out.stderr).trim().to_string() });
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 impl PrintSink for WindowsPrintSink {
     fn name(&self) -> &'static str {
         "spooler di Windows"
     }
 
-    fn submit(&self, _queue: &str, _file: &Path, _title: &str, _s: &PrintSettings) -> Result<String> {
-        Err(BackendError::Failed {
-            cmd: "stampa AutoShare".into(),
-            code: None,
-            stderr: "su un principale Windows stampa dalla stampante condivisa (le impostazioni del driver scelte sulla postazione vengono applicate); l'invio di file con preset arriva con la Fase 5".into(),
-        })
+    fn submit(&self, queue: &str, file: &Path, title: &str, s: &PrintSettings) -> Result<String> {
+        if !windows_printable(file) {
+            return Err(BackendError::Failed {
+                cmd: "stampa AutoShare".into(),
+                code: None,
+                stderr: "su un principale Windows AutoShare stampa immagini (JPEG, PNG, TIFF, BMP); per PDF e documenti si usa la stampante condivisa dal programma".into(),
+            });
+        }
+        if !s.options.is_empty() {
+            tracing::info!("stampa su Windows: opzioni del driver {:?} non applicabili da qui, valgono quelle predefinite della stampante", s.options);
+        }
+        powershell_env(
+            WINDOWS_PRINT_SCRIPT,
+            &[
+                ("LANUSB_FILE", file.to_string_lossy().into_owned()),
+                ("LANUSB_QUEUE", queue.to_string()),
+                ("LANUSB_TITLE", title.to_string()),
+                ("LANUSB_COPIES", s.copies.to_string()),
+                ("LANUSB_MEDIA", s.media.clone().unwrap_or_default()),
+                ("LANUSB_FIT", match s.fit { Some(FitMode::Fit) => "fit".into(), _ => "fill".into() }),
+            ],
+        )?;
+        // Il nome del documento identifica il lavoro nello spooler.
+        Ok(title.to_string())
     }
 
-    fn is_done(&self, _queue: &str, _job_ref: &str) -> Result<bool> {
-        Ok(true)
+    fn is_done(&self, queue: &str, job_ref: &str) -> Result<bool> {
+        let n = powershell_env(WINDOWS_JOB_PENDING_SCRIPT, &[("LANUSB_QUEUE", queue.to_string()), ("LANUSB_TITLE", job_ref.to_string())])?;
+        Ok(n.trim() == "0")
     }
 }
 
@@ -200,5 +289,19 @@ mod tests {
         let a = lp_args("DNP_DS620", Path::new("/tmp/f.jpg"), "Banco-1: f.jpg", &s).join(" ");
         assert_eq!(a, "-d DNP_DS620 -n 2 -t Banco-1: f.jpg -o media=w288h432 -o print-scaling=fill -o Cutter=2x6 -- /tmp/f.jpg");
         assert_eq!(parse_lp_request("request id is DNP_DS620-42 (1 file(s))\n").as_deref(), Some("DNP_DS620-42"));
+    }
+
+    #[test]
+    fn windows_formats() {
+        let d = tempfile::tempdir().unwrap();
+        let f = |name: &str, b: &[u8]| {
+            let p = d.path().join(name);
+            std::fs::write(&p, b).unwrap();
+            windows_printable(&p)
+        };
+        assert!(f("a.jpg", &[0xFF, 0xD8, 0xFF, 0xE0]));
+        assert!(f("a.png", b"\x89PNG\r\n"));
+        assert!(!f("a.pdf", b"%PDF-1.7"));
+        assert!(WINDOWS_PRINT_SCRIPT.contains("PaperSizes") && WINDOWS_PRINT_SCRIPT.contains("$env:LANUSB_COPIES"));
     }
 }

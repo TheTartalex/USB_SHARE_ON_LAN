@@ -187,6 +187,70 @@ enum Cmd {
         #[arg(long)]
         remove_all: bool,
     },
+    /// AutoShare: scansione dallo scanner del principale (in coda con le
+    /// altre postazioni). Il file arriva su questo PC.
+    Scan {
+        device: String,
+        /// Principale (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+        /// File da salvare (predefinito: nella cartella attuale, nome dal principale).
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+        #[arg(long, default_value_t = 300)]
+        dpi: u32,
+        #[arg(long, value_enum, default_value = "color")]
+        color: ColorArg,
+        #[arg(long, value_enum, default_value = "tiff")]
+        format: FormatArg,
+        #[arg(long, value_enum, default_value = "flatbed")]
+        source: SourceArg,
+        /// 16 bit per canale (TIFF/PNG).
+        #[arg(long)]
+        deep: bool,
+        /// Anteprima veloce (75 dpi, passa davanti).
+        #[arg(long)]
+        preview: bool,
+        /// Non chiedere di posizionare l'originale (è già sul vetro).
+        #[arg(long)]
+        ready: bool,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// AutoShare: stampa un file sulla stampante del principale.
+    Print {
+        device: String,
+        file: PathBuf,
+        /// Principale (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+        #[arg(long, default_value_t = 1)]
+        copies: u32,
+        /// Preset del principale (es. "15x20 opaco").
+        #[arg(long)]
+        preset: Option<String>,
+        /// Formato carta (nome del driver).
+        #[arg(long)]
+        media: Option<String>,
+        /// Adatta senza ritagliare (predefinito: riempi).
+        #[arg(long)]
+        fit: bool,
+        /// Opzione del driver CHIAVE=VALORE (ripetibile).
+        #[arg(long = "option", short = 'o')]
+        options: Vec<String>,
+        /// Non aspettare la fine della stampa.
+        #[arg(long)]
+        no_wait: bool,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// AutoShare: lavori in coda e recenti di un dispositivo.
+    Jobs {
+        device: String,
+        /// Principale (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+    },
     /// Cerca i principali LanUSB nella rete.
     Discover,
     /// Abbina questa postazione a un principale: il principale deve
@@ -244,6 +308,28 @@ enum Cmd {
         #[arg(long)]
         name: Option<String>,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ColorArg {
+    Color,
+    Gray,
+    Bw,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum FormatArg {
+    Tiff,
+    Png,
+    Jpg,
+    Pdf,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum SourceArg {
+    Flatbed,
+    Transparency,
+    Feeder,
 }
 
 #[derive(Subcommand)]
@@ -423,6 +509,121 @@ pub async fn main() -> anyhow::Result<()> {
             let c = lanusb::net::Connector::system();
             let id = lanusb_core::identity::Identity::load_or_create(&c.data_dir)?;
             println!("{} · {}", c.client_name, id.id());
+        }
+
+        Cmd::Scan { device, server, out, dpi, color, format, source, deep, preview, ready, name } => {
+            use lanusb_core::autoshare::scan::{ColorMode, ScanFormat, ScanSettings, ScanSource};
+            let name = name.unwrap_or_else(client::default_client_name);
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devs = api.devices().await?;
+            let d = client::find_device(&devs, &device)?.clone();
+            let settings = ScanSettings {
+                source: match source {
+                    SourceArg::Flatbed => ScanSource::Flatbed,
+                    SourceArg::Transparency => ScanSource::Transparency,
+                    SourceArg::Feeder => ScanSource::Feeder,
+                },
+                dpi,
+                color: match color {
+                    ColorArg::Color => ColorMode::Color,
+                    ColorArg::Gray => ColorMode::Gray,
+                    ColorArg::Bw => ColorMode::BlackWhite,
+                },
+                bit_depth: if deep { 16 } else { 8 },
+                area: None,
+                format: match format {
+                    FormatArg::Tiff => ScanFormat::Tiff,
+                    FormatArg::Png => ScanFormat::Png,
+                    FormatArg::Jpg => ScanFormat::Jpeg,
+                    FormatArg::Pdf => ScanFormat::Pdf,
+                },
+                preview,
+            };
+            let (bytes, remote_name) = client::run_scan(
+                &api,
+                &d.key.0,
+                &name,
+                &settings,
+                move |_| {
+                    Box::pin(async move {
+                        if ready {
+                            return true;
+                        }
+                        println!("Tocca a te: metti l'originale sullo scanner e premi Invio (oppure scrivi «no» per annullare).");
+                        tokio::task::spawn_blocking(|| {
+                            let mut line = String::new();
+                            std::io::stdin().read_line(&mut line).is_ok() && !line.trim().eq_ignore_ascii_case("no")
+                        })
+                        .await
+                        .unwrap_or(false)
+                    })
+                },
+                |j| match (&j.state, j.position) {
+                    (lanusb_core::autoshare::jobs::JobState::Queued, Some(p)) => println!("In coda: posizione {p}."),
+                    (lanusb_core::autoshare::jobs::JobState::Running, _) => println!("Scansione in corso..."),
+                    _ => {}
+                },
+            )
+            .await?;
+            let path = out.unwrap_or_else(|| PathBuf::from(format!("scansione-{}", remote_name)));
+            std::fs::write(&path, &bytes).with_context(|| format!("non riesco a salvare {}", path.display()))?;
+            println!("Scansione salvata in {} ({} KB).", path.display(), bytes.len() / 1024);
+        }
+
+        Cmd::Print { device, file, server, copies, preset, media, fit, options, no_wait, name } => {
+            use lanusb_core::autoshare::print::{FitMode, PrintSettings};
+            let name = name.unwrap_or_else(client::default_client_name);
+            let data = std::fs::read(&file).with_context(|| format!("non riesco a leggere {}", file.display()))?;
+            let mut opts = std::collections::BTreeMap::new();
+            for o in options {
+                let (k, v) = o.split_once('=').with_context(|| format!("opzione «{o}»: serve CHIAVE=VALORE"))?;
+                opts.insert(k.trim().to_string(), v.trim().to_string());
+            }
+            let settings = PrintSettings { copies, preset, media, fit: Some(if fit { FitMode::Fit } else { FitMode::Fill }), options: opts };
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devs = api.devices().await?;
+            let d = client::find_device(&devs, &device)?.clone();
+            let fname = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "documento".into());
+            let mut job = api.print(&d.key.0, &name, &fname, &settings, data).await?;
+            println!("Inviato a {}: {}.", d.name, job.title);
+            if !no_wait {
+                use lanusb_core::autoshare::jobs::JobState;
+                let mut last = None;
+                loop {
+                    let label = format!("{:?}{:?}", job.state, job.position);
+                    if last.as_ref() != Some(&label) {
+                        match (&job.state, job.position) {
+                            (JobState::Queued, Some(p)) => println!("In coda: posizione {p}."),
+                            (JobState::Running, _) => println!("In stampa..."),
+                            _ => {}
+                        }
+                        last = Some(label);
+                    }
+                    match &job.state {
+                        JobState::Done => {
+                            println!("Stampato.");
+                            break;
+                        }
+                        JobState::Failed { error } => bail!("stampa non riuscita: {error}"),
+                        JobState::Cancelled => bail!("stampa annullata"),
+                        _ => tokio::time::sleep(Duration::from_millis(700)).await,
+                    }
+                    job = api.job(job.id).await?;
+                }
+            }
+        }
+
+        Cmd::Jobs { device, server } => {
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devs = api.devices().await?;
+            let d = client::find_device(&devs, &device)?.clone();
+            let jobs = api.jobs(&d.key.0).await?;
+            if jobs.is_empty() {
+                println!("Nessun lavoro su {}.", d.name);
+            }
+            for j in jobs {
+                println!("{}  ·  {}  ·  {}", j.client, j.title, format::job_state(&j));
+            }
         }
 
         Cmd::Discover => {
@@ -749,6 +950,8 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
         launch_via_agent: via_agent && backend_is_real,
         trust_loopback: true,
         discovery_port: Some(lanusb::discovery::DISCOVERY_PORT),
+        scanner: if backend_is_real { Arc::from(lanusb_core::autoshare::scan::system_scanner()) } else { Arc::new(lanusb_core::autoshare::scan::MockScanner::default()) },
+        print_sink: if backend_is_real { Arc::from(lanusb_core::autoshare::print::system_print_sink()) } else { Arc::new(lanusb_core::autoshare::print::MockSink::default()) },
     })?;
     let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| format!("porta {bind} non disponibile"))?;
     tracing::info!("in ascolto su {bind}");

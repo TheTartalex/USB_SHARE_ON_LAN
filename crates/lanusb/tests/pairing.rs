@@ -42,6 +42,8 @@ async fn start(name: &str, discovery_port: Option<u16>) -> (Arc<Server>, String,
         // Come una postazione vera: anche da 127.0.0.1 bisogna presentarsi.
         trust_loopback: false,
         discovery_port,
+        scanner: Arc::new(lanusb_core::autoshare::scan::MockScanner::default()),
+        print_sink: Arc::new(lanusb_core::autoshare::print::MockSink::default()),
     })
     .unwrap();
     // Come il servizio vero: in ascolto su tutte le schede di rete.
