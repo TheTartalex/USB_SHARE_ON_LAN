@@ -1,0 +1,33 @@
+//! Nucleo di LanUSB.
+//!
+//! * [`arbiter`]: decide chi usa un dispositivo e quando passarlo (passaggio
+//!   automatico basato su richieste, lavoro in corso, uso reale, inattività).
+//! * [`settings`]: impostazioni per dispositivo (modalità, regole), salvate sul
+//!   PC a cui il dispositivo è collegato.
+//! * [`classify`]: riconoscimento del tipo di dispositivo, anche per modelli
+//!   futuri (classe USB, produttore, descrizione).
+//! * [`backend`]: comandi USB/IP (usbipd-win, usbip-win2, usbip Linux, finto).
+//! * [`probe`]: sonde di attività sulle postazioni (programmi aperti, webcam
+//!   in uso, coda di stampa).
+//! * [`fairqueue`]: coda equa a turni per i lavori in condivisione vera.
+//! * [`media`]: valutazione automatica di chi codifica e distribuisce i
+//!   flussi video pesanti (4K) tra server e postazioni.
+//! * [`api`]: tipi scambiati tra server, client e interfaccia grafica.
+
+pub mod api;
+pub mod arbiter;
+pub mod backend;
+pub mod classify;
+pub mod fairqueue;
+pub mod media;
+pub mod model;
+pub mod policy;
+pub mod probe;
+pub mod settings;
+pub mod spooler;
+pub mod time;
+
+/// Porta TCP del servizio di controllo LanUSB.
+pub const CONTROL_PORT: u16 = 7340;
+/// Porta TCP standard del protocollo USB/IP.
+pub const USBIP_PORT: u16 = 3240;

@@ -1,0 +1,76 @@
+//! Tipi scambiati via HTTP/JSON tra server, postazioni e interfaccia grafica.
+//! Prefisso delle rotte: `/api/v1`.
+
+use crate::arbiter::{ActivityReport, HeartbeatStatus, PollStatus, RequestId, SessionId, Snapshot};
+use crate::model::{DeviceKey, DeviceKind, Mode};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerInfo {
+    pub name: String,
+    pub version: String,
+    pub backend: String,
+    pub os: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceView {
+    pub key: DeviceKey,
+    pub busid: String,
+    pub name: String,
+    pub description: String,
+    pub kind: DeviceKind,
+    /// Perché è stato riconosciuto così (o "scelto dall'utente").
+    pub kind_reason: String,
+    pub mode: Mode,
+    pub online: bool,
+    /// Postazione collegata via USB/IP secondo il sistema.
+    pub attached_client: Option<String>,
+    pub printer_queue: Option<String>,
+    pub state: Snapshot,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UseRequest {
+    pub client: String,
+    #[serde(default)]
+    pub urgent: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum UseResponse {
+    Queued { request_id: RequestId },
+    AlreadyHolding { session: SessionId, busid: String, usbip_port: u16 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PollResponse {
+    #[serde(flatten)]
+    pub status: PollStatus,
+    /// Con `granted`: dove collegarsi.
+    pub busid: Option<String>,
+    pub usbip_port: Option<u16>,
+    pub mode: Option<Mode>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HeartbeatRequest {
+    pub report: ActivityReport,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HeartbeatResponse {
+    #[serde(flatten)]
+    pub status: HeartbeatStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtendResponse {
+    pub extended: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiError {
+    pub error: String,
+}
