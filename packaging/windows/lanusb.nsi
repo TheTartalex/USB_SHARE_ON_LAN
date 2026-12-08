@@ -197,6 +197,10 @@ Section "LanUSB" SecMain
   File "/oname=LICENZE-TERZE-PARTI.txt" "third-party.txt"
   WriteUninstaller "$INSTDIR\${UNINSTALLER}"
 
+  ; Finestra di LanUSB (interfaccia grafica) nel menu Start e sul desktop.
+  CreateShortCut "$SMPROGRAMS\LanUSB.lnk" "$INSTDIR\lanusbw.exe" "gui" "$INSTDIR\lanusb.ico" 0
+  CreateShortCut "$DESKTOP\LanUSB.lnk" "$INSTDIR\lanusbw.exe" "gui" "$INSTDIR\lanusb.ico" 0
+
   ; Voce in "App installate" / "Programmi e funzionalità".
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${APP}"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
@@ -252,6 +256,8 @@ Section "Uninstall"
   nsExec::ExecToLog '"$INSTDIR\lanusb.exe" system revert --purge'
   Pop $0
 
+  Delete "$SMPROGRAMS\LanUSB.lnk"
+  Delete "$DESKTOP\LanUSB.lnk"
   Delete "$INSTDIR\lanusb.exe"
   Delete "$INSTDIR\lanusbw.exe"
   Delete "$INSTDIR\lanusb.ico"

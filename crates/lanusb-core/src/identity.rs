@@ -466,12 +466,38 @@ impl KnownServers {
         if let Some(d) = p.parent() {
             std::fs::create_dir_all(d)?;
         }
+        let data = serde_json::to_vec_pretty(self)?;
+        if p.exists() {
+            // Riscritto sul posto: così restano i permessi dati dal servizio
+            // (gli utenti abbinano i principali anche dall'interfaccia).
+            return std::fs::write(p, data);
+        }
         let tmp = p.with_extension(format!("json.{}", std::process::id()));
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        std::fs::write(&tmp, data)?;
         restrict(&tmp);
         std::fs::rename(&tmp, p).inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
         })
+    }
+
+    /// Il servizio rende l'elenco dei principali modificabile dagli utenti
+    /// del PC (abbinamento dall'interfaccia, senza essere amministratori).
+    pub fn share_with_users(data_dir: &Path) {
+        let p = data_dir.join("servers.json");
+        if !p.exists() {
+            let _ = Self::load(data_dir).save();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o666));
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // S-1-5-32-545 = Utenti (qualunque lingua di Windows).
+            let _ = std::process::Command::new("icacls").arg(&p).args(["/grant", "*S-1-5-32-545:M"]).creation_flags(0x0800_0000).output();
+        }
     }
 
     pub fn get(&self, id: &str) -> Option<&KnownServer> {

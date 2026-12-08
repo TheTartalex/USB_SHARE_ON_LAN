@@ -5,6 +5,7 @@ pub mod config;
 pub mod discovery;
 pub mod net;
 pub mod format;
+pub mod gui;
 pub mod jobs;
 pub mod remote;
 pub mod server;

@@ -119,6 +119,9 @@ enum Cmd {
         /// Non collegare davvero (prove senza driver USB/IP).
         #[arg(long, hide = true)]
         mock_client: bool,
+        /// Rilascia quando si chiude l'ingresso (usato dall'interfaccia).
+        #[arg(long, hide = true)]
+        release_on_stdin_close: bool,
     },
     /// Mostra o modifica le impostazioni di un dispositivo (solo sul PC server).
     Settings {
@@ -320,7 +323,8 @@ enum Cmd {
         #[arg(long, default_value = "localhost", global = true)]
         server: String,
     },
-    /// Apre un'App remota (è il comando delle icone sul desktop).
+    /// Apre un'App remota (è il comando delle icone sul desktop): la
+    /// finestra del programma arriva su questo PC.
     OpenApp {
         /// Identificativo o nome del programma.
         app: String,
@@ -330,6 +334,23 @@ enum Cmd {
         server: Option<String>,
         #[arg(long)]
         name: Option<String>,
+        /// Apri il programma sullo schermo del principale invece di
+        /// trasmetterlo qui.
+        #[arg(long)]
+        on_server: bool,
+    },
+    /// Interfaccia grafica (finestra di LanUSB).
+    Gui {
+        /// Pagina da aprire: dispositivi, programmi, attivita, principali,
+        /// postazioni, aggiornamenti, app/ID.
+        #[arg(long)]
+        page: Option<String>,
+        /// Principale da usare.
+        #[arg(long)]
+        server: Option<String>,
+        /// Non aprire la finestra: stampa l'indirizzo.
+        #[arg(long)]
+        no_window: bool,
     },
 }
 
@@ -510,6 +531,7 @@ pub async fn main() -> anyhow::Result<()> {
             tracing::info!("servizio LanUSB {} · ruolo {role:?}", lanusb_core::update::Version::current());
             let connector = lanusb::net::Connector::system();
             tracing::info!("identificativo di questo PC: {}", lanusb_core::identity::Identity::load_or_create(&connector.data_dir)?.id());
+            lanusb_core::identity::KnownServers::share_with_users(&connector.data_dir);
             if role.server() {
                 // Anche postazione: abbinamenti e indirizzi dei principali.
                 let keep = role.client().then(|| tokio::spawn(async move { connector.maintain(std::future::pending::<()>()).await }));
@@ -851,7 +873,7 @@ pub async fn main() -> anyhow::Result<()> {
             }
         }
 
-        Cmd::Use { device, server, name, urgent, borrow, processes, print_queue, mock_client } => {
+        Cmd::Use { device, server, name, urgent, borrow, processes, print_queue, mock_client, release_on_stdin_close } => {
             let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
             let devs = api.devices().await?;
             let d = client::find_device(&devs, &device)?.clone();
@@ -883,7 +905,22 @@ pub async fn main() -> anyhow::Result<()> {
             let backend: Arc<dyn ClientBackend> = if mock_client { Arc::new(MockClient::default()) } else { Arc::new(UsbipClient::default()) };
             let opts = UseOptions { client_name: name.unwrap_or_else(client::default_client_name), urgent, ..Default::default() };
             println!("Richiedo {} come «{}»…", d.name, opts.client_name);
-            let end = client::run_use(&api, &d, &opts, backend, probes, print_event, ctrl_c()).await?;
+            let stop = async move {
+                if release_on_stdin_close {
+                    let closed = tokio::task::spawn_blocking(|| {
+                        use std::io::Read;
+                        let mut b = [0u8; 64];
+                        while matches!(std::io::stdin().read(&mut b), Ok(n) if n > 0) {}
+                    });
+                    tokio::select! {
+                        _ = ctrl_c() => {}
+                        _ = closed => {}
+                    }
+                } else {
+                    ctrl_c().await
+                }
+            };
+            let end = client::run_use(&api, &d, &opts, backend, probes, print_event, stop).await?;
             match end {
                 UseEnd::Released => println!("{} rilasciato.", d.name),
                 UseEnd::Revoked(r) => println!("{} passato ad altri: {}.", d.name, r.label_it()),
@@ -1000,9 +1037,11 @@ pub async fn main() -> anyhow::Result<()> {
             }
         }
 
-        Cmd::OpenApp { app, server, name } => {
+        Cmd::Gui { page, server, no_window } => lanusb::gui::run(page, server, !no_window).await?,
+
+        Cmd::OpenApp { app, server, name, on_server } => {
             let name = name.unwrap_or_else(client::default_client_name);
-            if let Err(e) = open_app(&app, server.as_deref(), &name).await {
+            if let Err(e) = open_app(&app, server.as_deref(), &name, on_server).await {
                 // Aperto da un'icona: non c'è un terminale, serve una finestra.
                 lanusb::shortcuts_sync::notify_user("LanUSB", &format!("{e:#}"));
                 return Err(e);
@@ -1248,11 +1287,15 @@ fn purge_everything(data: &std::path::Path) {
     let _ = std::fs::remove_dir_all(data);
 }
 
-async fn open_app(app: &str, server: Option<&str>, client_name: &str) -> anyhow::Result<()> {
+async fn open_app(app: &str, server: Option<&str>, client_name: &str, on_server: bool) -> anyhow::Result<()> {
     let label = server.unwrap_or("principale");
     let api = lanusb::net::Connector::system().connect(server).await.with_context(|| format!("il PC {label} non risponde: è acceso e con LanUSB aperto?"))?;
     let offers = api.apps(client_name).await.with_context(|| format!("il PC {label} non risponde: è acceso e con LanUSB aperto?"))?;
     let offer = lanusb_core::shortcuts::find_offer(&offers, app).with_context(|| format!("«{app}» non è più offerto a {client_name} dal PC {label}"))?;
+    if !on_server {
+        // La finestra del programma arriva qui, nell'interfaccia di LanUSB.
+        return lanusb::gui::run(Some(format!("app/{}", offer.id)), Some(api.host_port()), true).await;
+    }
     let outcome = api.open_app(&offer.id, client_name).await?;
     let how = match outcome {
         lanusb_core::apphost::LaunchOutcome::Attached { .. } => "era già aperto",

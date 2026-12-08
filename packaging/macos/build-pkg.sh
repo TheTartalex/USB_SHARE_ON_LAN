@@ -17,6 +17,12 @@ cargo build --release --target x86_64-apple-darwin -p lanusb --bin lanusb
 APP="$WORK/root/Applications/LanUSB.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 lipo -create -output "$APP/Contents/MacOS/lanusb" target/aarch64-apple-darwin/release/lanusb target/x86_64-apple-darwin/release/lanusb
+# Aprendo l'app dal Finder parte la finestra di LanUSB.
+cat > "$APP/Contents/MacOS/LanUSB" <<'SH'
+#!/bin/sh
+exec "$(dirname "$0")/lanusb" gui
+SH
+chmod 755 "$APP/Contents/MacOS/LanUSB"
 cp "$HERE/local.lanusb.service.plist" "$HERE/local.lanusb.agent.plist" "$HERE/uninstall.sh" "$APP/Contents/Resources/"
 cp packaging/windows/license.txt "$APP/Contents/Resources/LICENZA.txt"
 cp packaging/windows/third-party.txt "$APP/Contents/Resources/LICENZE-TERZE-PARTI.txt"
@@ -26,7 +32,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>local.lanusb</string>
 <key>CFBundleName</key><string>LanUSB</string>
-<key>CFBundleExecutable</key><string>lanusb</string>
+<key>CFBundleExecutable</key><string>LanUSB</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundleVersion</key><string>$VERSION</string>
 <key>CFBundlePackageType</key><string>APPL</string>

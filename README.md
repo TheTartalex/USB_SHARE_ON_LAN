@@ -19,13 +19,16 @@ Due modalità per dispositivo, scelte sul PC a cui è collegato:
 **USB fisico** (una postazione alla volta, passaggio automatico) e
 **AutoShare** (più postazioni insieme).
 
-Stato: servizio, riga di comando, installer/disinstallatori e aggiornamenti
-automatici pronti; USB fisico con passaggio automatico funzionante (provato con
-dispositivi simulati); App remota: offerta dei programmi, icone sulle
-postazioni e apertura sul principale; schermo virtuale, AutoShare e
-riconoscimento nel nucleo. Mancano l'interfaccia grafica (mockup approvati),
-la trasmissione video delle finestre e delle webcam e i servizi AutoShare
-collegati al servizio: vedi `docs/PIANO.md`.
+Stato: servizio, riga di comando, **interfaccia grafica** (`lanusb gui`,
+collegamento «LanUSB»), installer/disinstallatori e aggiornamenti automatici
+pronti. Funzionano: USB fisico con passaggio automatico, ricerca dei
+principali e abbinamento con approvazione, AutoShare con coda di scansioni e
+stampe, webcam condivisa (video MJPEG a più postazioni), **App remota dal
+vivo** (finestra del programma sulla postazione, con mouse e tastiera; una
+postazione alla volta comanda). Provato con dispositivi simulati e, per la
+cattura delle finestre, su X11 vero; le parti solo Windows sono compilate e
+controllate ma vanno provate su un PC Windows. Cosa manca: vedi
+`docs/PIANO.md`.
 
 ## Struttura
 
@@ -49,6 +52,7 @@ cargo run -- devices
 cargo run -- use V700 --name Banco-1 --mock-client
 cargo run -- identify V700
 cargo run -- settings DS620 --mode auto-share --printer-queue "DNP DS620"
+cargo run -- gui            # finestra di LanUSB (o --no-window per l'indirizzo)
 cargo test
 ```
 
