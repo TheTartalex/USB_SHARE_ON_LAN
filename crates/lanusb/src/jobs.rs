@@ -151,6 +151,7 @@ impl JobsService {
         Ok(v)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn print(&self, dev: &JobDevice, client: &str, priority: Priority, name: &str, settings: PrintSettings, data: &[u8], now: Millis) -> Result<JobView, JobsError> {
         if dev.printer_queue.is_none() {
             return Err(JobsError::Invalid("su questo principale manca la coda di stampa del dispositivo (impostazioni → coda di stampa)".into()));
