@@ -267,6 +267,8 @@ impl WinInstall {
 }
 
 pub const FIREWALL_RULE: &str = "LanUSB";
+/// Regola per la variante senza finestra (servizio e agente).
+pub const FIREWALL_RULE_SERVICE: &str = "LanUSB servizio";
 pub const TASK_PATH: &str = "\\LanUSB\\";
 /// Sottogruppo e impostazioni di sospensione/ibernazione (alias di powercfg).
 pub const POWER_SUB_SLEEP: &str = "SUB_SLEEP";
@@ -386,29 +388,33 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
         step(journal, &mut log, p.winget_id, r);
     }
 
-    // Firewall: una regola per i programmi LanUSB, solo reti private e di dominio.
-    let exists = sys.run("netsh", &["advfirewall", "firewall", "show", "rule", &format!("name={FIREWALL_RULE}")]).is_ok();
-    let r = if exists {
-        Ok(None)
-    } else {
-        sys.run(
-            "netsh",
-            &[
-                "advfirewall",
-                "firewall",
-                "add",
-                "rule",
-                &format!("name={FIREWALL_RULE}"),
-                "dir=in",
-                "action=allow",
-                &format!("program={}", inst.exe()),
-                "enable=yes",
-                "profile=private,domain",
-            ],
-        )
-        .map(|_| Some(Change::FirewallRule { name: FIREWALL_RULE.into() }))
-    };
-    step(journal, &mut log, "firewall", r);
+    // Firewall: una regola per ciascun programma LanUSB (riga di comando e
+    // servizio senza finestra), solo reti private e di dominio. Coprono
+    // tutte le porte del programma: 7340/tcp, ricerca 7341-7342/udp.
+    for (rule, program) in [(FIREWALL_RULE, inst.exe()), (FIREWALL_RULE_SERVICE, inst.exe_windowless())] {
+        let exists = sys.run("netsh", &["advfirewall", "firewall", "show", "rule", &format!("name={rule}")]).is_ok();
+        let r = if exists {
+            Ok(None)
+        } else {
+            sys.run(
+                "netsh",
+                &[
+                    "advfirewall",
+                    "firewall",
+                    "add",
+                    "rule",
+                    &format!("name={rule}"),
+                    "dir=in",
+                    "action=allow",
+                    &format!("program={program}"),
+                    "enable=yes",
+                    "profile=private,domain",
+                ],
+            )
+            .map(|_| Some(Change::FirewallRule { name: rule.into() }))
+        };
+        step(journal, &mut log, rule, r);
+    }
 
     // Microsoft Defender: eccezione per i soli eseguibili di LanUSB (la
     // cattura delle finestre e l'input da remoto insospettiscono gli
@@ -536,6 +542,11 @@ pub fn linux_setup(sys: &dyn Sys, role: &Role, journal: &mut Journal) -> Vec<Str
     let mut ports = vec![format!("{}/tcp", crate::CONTROL_PORT)];
     if role.server() {
         ports.push(format!("{}/tcp", crate::USBIP_PORT));
+        ports.push(format!("{}/udp", crate::DISCOVERY_PORT));
+    }
+    if role.client() {
+        // Risposte alla ricerca dei principali.
+        ports.push(format!("{}/udp", crate::DISCOVERY_REPLY_PORT));
     }
     for port in ports {
         if ufw_active {
@@ -673,6 +684,7 @@ mod tests {
             j.changes,
             vec![
                 Change::FirewallRule { name: "LanUSB".into() },
+                Change::FirewallRule { name: "LanUSB servizio".into() },
                 Change::DefenderExclusion { process: "C:\\Program Files\\LanUSB\\lanusbw.exe".into() },
                 Change::ScheduledTask { path: TASK_PATH.into(), name: "Servizio".into() },
                 Change::ScheduledTask { path: TASK_PATH.into(), name: "Agente".into() },
@@ -684,6 +696,7 @@ mod tests {
             "{log:#?}"
         );
         assert!(sys.calls.borrow().iter().any(|c| c.contains("profile=private,domain") && c.contains("program=C:\\Program Files\\LanUSB\\lanusb.exe")));
+        assert!(sys.calls.borrow().iter().any(|c| c.contains("name=LanUSB servizio") && c.contains("program=C:\\Program Files\\LanUSB\\lanusbw.exe")));
 
         // Disinstallazione: tutto annullato, in ordine inverso, con i valori di prima.
         sys.calls.borrow_mut().clear();
@@ -741,6 +754,7 @@ mod tests {
             vec![
                 Change::UfwRule { rule: "allow 7340/tcp".into() },
                 Change::UfwRule { rule: "allow 3240/tcp".into() },
+                Change::UfwRule { rule: "allow 7341/udp".into() },
                 Change::SystemdUnit { name: "lanusb-usbipd.service".into() },
                 Change::SystemdUnit { name: "lanusb.service".into() }
             ]

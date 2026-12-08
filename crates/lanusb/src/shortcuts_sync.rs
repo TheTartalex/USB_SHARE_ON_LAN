@@ -4,7 +4,6 @@
 //! crea, aggiorna o toglie le icone nel menu e sul desktop. Un principale
 //! spento non fa sparire le sue icone (si riprova al giro dopo).
 
-use crate::client::ApiClient;
 use lanusb_core::shortcuts::{self, Manifest, Places, Platform, ShortcutSpec, Step};
 use std::path::{Path, PathBuf};
 
@@ -41,7 +40,7 @@ pub async fn sync(servers: &[String], client_name: &str, places: &Places, platfo
     let mut steps: Vec<Step> = Vec::new();
 
     for server in &wanted {
-        let api = match ApiClient::new(server) {
+        let api = match crate::net::Connector::system().connect(Some(server)).await {
             Ok(a) => a,
             Err(e) => {
                 report.unreachable.push((server.clone(), e.to_string()));
@@ -135,32 +134,50 @@ pub fn notify_user(title: &str, text: &str) {
 
 /// Domanda Sì/No all'utente (aggiornamento in modalità "chiedi").
 pub fn ask_user(title: &str, text: &str) -> bool {
+    ask(title, text, "Aggiorna", "Più tardi").unwrap_or(false)
+}
+
+/// Domanda Sì/No all'utente. `None` se la finestra non si può mostrare
+/// (nessuna sessione grafica) o è stata chiusa senza rispondere.
+pub fn ask(title: &str, text: &str, yes: &str, no: &str) -> Option<bool> {
     let q = |s: &str| s.replace('\'', "''");
-    let out = if cfg!(windows) {
-        std::process::Command::new("powershell.exe")
+    if cfg!(windows) {
+        // MessageBox Sì/No: i pulsanti sono quelli di Windows.
+        let o = std::process::Command::new("powershell.exe")
             .args([
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
                 &format!(
-                    "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('{}', '{}', 'YesNo', 'Information')",
+                    "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('{}', '{}', 'YesNo', 'Question')",
                     q(&text.replace("\\n", "`n")),
                     q(title)
                 ),
             ])
             .output()
-    } else if cfg!(target_os = "macos") {
+            .ok()?;
+        return match String::from_utf8_lossy(&o.stdout).trim() {
+            "Yes" => Some(true),
+            "No" => Some(false),
+            _ => None,
+        };
+    }
+    if cfg!(target_os = "macos") {
         let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-        std::process::Command::new("osascript")
-            .args(["-e", &format!("button returned of (display dialog \"{}\" with title \"{}\" buttons {{\"Più tardi\", \"Aggiorna\"}} default button \"Aggiorna\")", esc(text), esc(title))])
+        let o = std::process::Command::new("osascript")
+            .args(["-e", &format!("button returned of (display dialog \"{}\" with title \"{}\" buttons {{\"{}\", \"{}\"}} default button \"{}\")", esc(text), esc(title), esc(no), esc(yes), esc(yes))])
             .output()
-    } else {
-        std::process::Command::new("zenity").args(["--question", "--title", title, "--text", &text.replace("\\n", "\n"), "--ok-label=Aggiorna", "--cancel-label=Più tardi"]).output()
-    };
-    match out {
-        Ok(o) if cfg!(windows) => String::from_utf8_lossy(&o.stdout).trim() == "Yes",
-        Ok(o) if cfg!(target_os = "macos") => String::from_utf8_lossy(&o.stdout).trim() == "Aggiorna",
-        Ok(o) => o.status.success(),
-        Err(_) => false,
+            .ok()?;
+        let b = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        return if b == yes { Some(true) } else if b == no { Some(false) } else { None };
+    }
+    let o = std::process::Command::new("zenity")
+        .args(["--question", "--title", title, "--text", &text.replace("\\n", "\n"), &format!("--ok-label={yes}"), &format!("--cancel-label={no}")])
+        .output()
+        .ok()?;
+    match o.status.code() {
+        Some(0) => Some(true),
+        Some(1) if o.stderr.is_empty() => Some(false),
+        _ => None,
     }
 }

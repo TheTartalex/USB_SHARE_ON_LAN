@@ -17,6 +17,7 @@ axum.workspace = true
 reqwest.workspace = true
 clap.workspace = true
 uuid.workspace = true
+if-addrs = "0.13"
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -12,3 +12,4 @@ Type: string
 Default:
 Description: Nome o indirizzo del PC principale
  Per le postazioni: il PC a cui sono collegati i dispositivi (es. pc-lab).
+ Lasciare vuoto per cercarlo in automatico nella rete.

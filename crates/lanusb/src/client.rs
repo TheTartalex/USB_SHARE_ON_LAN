@@ -12,6 +12,8 @@ use lanusb_core::probe::ProbeSet;
 use lanusb_core::settings::DeviceSettings;
 use lanusb_core::time::Dur;
 use serde::de::DeserializeOwned;
+use crate::discovery::proto::*;
+use lanusb_core::identity::{self, Identity};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,7 +22,39 @@ use std::time::Duration;
 pub struct ApiClient {
     base: String,
     http: reqwest::Client,
+    /// Accesso con l'identità di questa postazione (None = senza: PC
+    /// locale o prove).
+    session: Option<Arc<AuthSession>>,
 }
+
+impl std::fmt::Debug for ApiClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Il token non si mostra.
+        f.debug_struct("ApiClient").field("base", &self.base).field("autenticato", &self.session.is_some()).finish()
+    }
+}
+
+/// Accesso a un principale abbinato: si rinnova da solo se scade o se il
+/// principale è stato riavviato.
+pub struct AuthSession {
+    identity: Identity,
+    server_id: String,
+    server_key: String,
+    token: std::sync::RwLock<Option<String>>,
+}
+
+/// Il principale non risponde, o risponde un PC diverso da quello atteso:
+/// conviene cercarlo di nuovo in rete.
+#[derive(Debug)]
+pub struct Unreachable(pub String);
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unreachable {}
 
 impl ApiClient {
     /// `server`: "host", "host:porta" o URL completo.
@@ -33,7 +67,120 @@ impl ApiClient {
             format!("http://{server}:{}", lanusb_core::CONTROL_PORT)
         };
         let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?;
-        Ok(Self { base, http })
+        Ok(Self { base, http, session: None })
+    }
+
+    /// "host:porta" del principale (per ricordarlo).
+    pub fn host_port(&self) -> String {
+        let rest = self.base.split("://").nth(1).unwrap_or(&self.base);
+        rest.split('/').next().unwrap_or(rest).to_string()
+    }
+
+    /// Il principale si presenta: firma verificata e, se `pinned`, chiave
+    /// uguale a quella fissata all'abbinamento.
+    pub async fn hello(&self, pinned: Option<(&str, &str)>) -> anyhow::Result<Hello> {
+        let nonce = identity::random_nonce();
+        let r = self
+            .http
+            .get(self.url("/hello"))
+            .query(&[("nonce", &nonce)])
+            .timeout(Duration::from_secs(4))
+            .send()
+            .await
+            .map_err(|e| Unreachable(format!("{} non risponde: {e}", self.host_port())))?;
+        let h: Hello = Self::decode(r).await.map_err(|e| Unreachable(format!("{} non è un principale LanUSB: {e}", self.host_port())))?;
+        let pk = identity::public_from_hex(&h.public_key).ok_or_else(|| Unreachable("chiave del principale illeggibile".into()))?;
+        if identity::id_from_public(&pk) != h.id || !identity::verify(&pk, &identity::hello_message(&h.id, &nonce, &h.challenge), &h.signature) {
+            return Err(Unreachable(format!("{} ha risposto con una firma non valida", self.host_port())).into());
+        }
+        if let Some((id, key)) = pinned {
+            if h.id != id || h.public_key != key {
+                return Err(Unreachable(format!("a {} risponde un altro PC ({} «{}»)", self.host_port(), h.id, h.name)).into());
+            }
+        }
+        Ok(h)
+    }
+
+    /// Chiede l'abbinamento (si può ripetere: risponde con lo stato).
+    pub async fn pair_request(&self, me: &Identity, server_id: &str, name: &str) -> anyhow::Result<PairResponse> {
+        let body = PairRequest { client_id: me.id(), public_key: me.public_hex(), name: name.into(), signature: me.sign(&identity::pair_message(server_id, &me.id(), name)) };
+        Self::decode(self.http.post(self.url("/pair")).json(&body).send().await?).await
+    }
+
+    /// Presentazione reciproca: il principale prova chi è firmando la
+    /// sfida della postazione, la postazione firma quella del principale.
+    pub async fn authenticate(&self, me: &Identity, server_id: &str, server_key: &str) -> anyhow::Result<AuthResponse> {
+        let h = self.hello(Some((server_id, server_key))).await?;
+        let body = AuthRequest { client_id: me.id(), signature: me.sign(&identity::auth_message(&h.id, &me.id(), &h.challenge)), challenge: h.challenge };
+        Self::decode(self.http.post(self.url("/auth")).json(&body).send().await?).await
+    }
+
+    /// Accede al principale abbinato e tiene l'accesso per le richieste.
+    pub async fn login(mut self, me: Identity, server_id: &str, server_key: &str) -> anyhow::Result<(Self, AuthResponse)> {
+        let a = self.authenticate(&me, server_id, server_key).await?;
+        self.session = Some(Arc::new(AuthSession {
+            identity: me,
+            server_id: server_id.into(),
+            server_key: server_key.into(),
+            token: std::sync::RwLock::new(Some(a.token.clone())),
+        }));
+        Ok((self, a))
+    }
+
+    async fn send(&self, rb: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+        let Some(sess) = &self.session else { return rb.send().await };
+        let retry = rb.try_clone();
+        let bearer = |rb: reqwest::RequestBuilder, t: Option<String>| match t {
+            Some(t) => rb.bearer_auth(t),
+            None => rb,
+        };
+        let token = sess.token.read().unwrap().clone();
+        let r = bearer(rb, token).send().await?;
+        if r.status() != reqwest::StatusCode::UNAUTHORIZED {
+            return Ok(r);
+        }
+        // Accesso scaduto o principale riavviato: ci si ripresenta.
+        let Some(retry) = retry else { return Ok(r) };
+        match self.authenticate(&sess.identity, &sess.server_id, &sess.server_key).await {
+            Ok(a) => {
+                *sess.token.write().unwrap() = Some(a.token.clone());
+                bearer(retry, Some(a.token)).send().await
+            }
+            Err(_) => Ok(r),
+        }
+    }
+
+    // ------------------------------------------- gestione postazioni (sul principale)
+
+    pub async fn clients(&self) -> anyhow::Result<Vec<lanusb_core::identity::ClientRecord>> {
+        Self::decode(self.send(self.http.get(self.url("/clients"))).await?).await
+    }
+
+    /// Approva; restituisce le postazioni sostituite (stesso nome).
+    pub async fn approve_client(&self, q: &str) -> anyhow::Result<Vec<lanusb_core::identity::ClientRecord>> {
+        Self::decode(self.send(self.http.post(self.url(&format!("/clients/{}/approve", enc(q))))).await?).await
+    }
+
+    pub async fn reject_client(&self, q: &str) -> anyhow::Result<()> {
+        Self::status(self.send(self.http.post(self.url(&format!("/clients/{}/reject", enc(q))))).await?)
+    }
+
+    pub async fn remove_client(&self, q: &str) -> anyhow::Result<()> {
+        Self::status(self.send(self.http.delete(self.url(&format!("/clients/{}", enc(q))))).await?)
+    }
+
+    pub async fn rename_client(&self, q: &str, name: &str) -> anyhow::Result<()> {
+        let body = crate::server::RenameRequest { name: name.into() };
+        Self::status(self.send(self.http.post(self.url(&format!("/clients/{}/rename", enc(q)))).json(&body)).await?)
+    }
+
+    fn status(r: reqwest::Response) -> anyhow::Result<()> {
+        match r.status() {
+            s if s.is_success() => Ok(()),
+            reqwest::StatusCode::NOT_FOUND => bail!("postazione non trovata"),
+            reqwest::StatusCode::FORBIDDEN => bail!("si può fare solo sul PC principale"),
+            s => bail!("{s}"),
+        }
     }
 
     /// Nome host del server (per collegarsi via USB/IP).
@@ -60,13 +207,13 @@ impl ApiClient {
     }
 
     pub async fn apps(&self, client: &str) -> anyhow::Result<Vec<lanusb_core::shortcuts::RemoteAppOffer>> {
-        let r = self.http.get(self.url("/apps")).query(&[("client", client)]).send().await?;
+        let r = self.send(self.http.get(self.url("/apps")).query(&[("client", client)])).await?;
         Self::decode(r).await
     }
 
     /// Icona PNG di un programma offerto (None se il principale non ce l'ha).
     pub async fn app_icon(&self, id: &str) -> anyhow::Result<Option<Vec<u8>>> {
-        let r = self.http.get(self.url(&format!("/apps/{id}/icon"))).send().await?;
+        let r = self.send(self.http.get(self.url(&format!("/apps/{id}/icon")))).await?;
         if r.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -74,36 +221,36 @@ impl ApiClient {
     }
 
     pub async fn open_app(&self, id: &str, client: &str) -> anyhow::Result<lanusb_core::apphost::LaunchOutcome> {
-        let r = self.http.post(self.url(&format!("/apps/{id}/open"))).json(&UseRequest { client: client.into(), urgent: false }).send().await?;
+        let r = self.send(self.http.post(self.url(&format!("/apps/{id}/open"))).json(&UseRequest { client: client.into(), urgent: false })).await?;
         Self::decode(r).await
     }
 
     pub async fn update_status(&self) -> anyhow::Result<lanusb_core::update::UpdateStatus> {
-        Self::decode(self.http.get(self.url("/update/status")).send().await?).await
+        Self::decode(self.send(self.http.get(self.url("/update/status"))).await?).await
     }
 
     pub async fn update_package(&self, target: lanusb_core::update::PackageTarget) -> anyhow::Result<Vec<u8>> {
         let name = serde_json::to_value(target)?.as_str().unwrap_or_default().to_string();
         // Il pacchetto può essere grande: tempo più lungo.
-        let r = self.http.get(self.url(&format!("/update/package/{name}"))).timeout(Duration::from_secs(900)).send().await?;
+        let r = self.send(self.http.get(self.url(&format!("/update/package/{name}"))).timeout(Duration::from_secs(900))).await?;
         Ok(r.error_for_status()?.bytes().await?.to_vec())
     }
 
     pub async fn update_check(&self) -> anyhow::Result<lanusb_core::update::UpdateStatus> {
-        Self::decode(self.http.post(self.url("/update/check")).timeout(Duration::from_secs(900)).send().await?).await
+        Self::decode(self.send(self.http.post(self.url("/update/check")).timeout(Duration::from_secs(900))).await?).await
     }
 
     pub async fn update_install(&self) -> anyhow::Result<lanusb_core::update::UpdateStatus> {
-        Self::decode(self.http.post(self.url("/update/install")).send().await?).await
+        Self::decode(self.send(self.http.post(self.url("/update/install"))).await?).await
     }
 
     pub async fn update_settings(&self, s: &lanusb_core::update::UpdateSettings) -> anyhow::Result<lanusb_core::update::UpdateStatus> {
-        Self::decode(self.http.put(self.url("/update/settings")).json(s).send().await?).await
+        Self::decode(self.send(self.http.put(self.url("/update/settings")).json(s)).await?).await
     }
 
     /// Agente: prossima App remota da aprire (None se nessuna entro 25 s).
     pub async fn agent_next_launch(&self) -> anyhow::Result<Option<(u64, lanusb_core::autoshare::remoteapp::RemoteAppConfig)>> {
-        let r = self.http.get(self.url("/agent/launches")).timeout(Duration::from_secs(40)).send().await?;
+        let r = self.send(self.http.get(self.url("/agent/launches")).timeout(Duration::from_secs(40))).await?;
         if r.status() == reqwest::StatusCode::NO_CONTENT {
             return Ok(None);
         }
@@ -117,63 +264,70 @@ impl ApiClient {
     }
 
     pub async fn agent_launch_result(&self, id: u64, r: &Result<lanusb_core::apphost::LaunchOutcome, String>) -> anyhow::Result<()> {
-        self.http.post(self.url(&format!("/agent/launches/{id}"))).json(r).send().await?.error_for_status()?;
+        self.send(self.http.post(self.url(&format!("/agent/launches/{id}"))).json(r)).await?.error_for_status()?;
         Ok(())
     }
 
     pub async fn info(&self) -> anyhow::Result<ServerInfo> {
-        Self::decode(self.http.get(self.url("/info")).send().await.with_context(|| format!("server {} non raggiungibile", self.base))?).await
+        Self::decode(self.send(self.http.get(self.url("/info"))).await.with_context(|| format!("server {} non raggiungibile", self.base))?).await
     }
 
     pub async fn devices(&self) -> anyhow::Result<Vec<DeviceView>> {
-        Self::decode(self.http.get(self.url("/devices")).send().await.with_context(|| format!("server {} non raggiungibile", self.base))?).await
+        Self::decode(self.send(self.http.get(self.url("/devices"))).await.with_context(|| format!("server {} non raggiungibile", self.base))?).await
     }
 
     /// Profilo di riconoscimento (JSON libero: il formato può crescere).
     pub async fn profile(&self, key: &str) -> anyhow::Result<serde_json::Value> {
-        Self::decode(self.http.get(self.url(&format!("/devices/{key}/profile"))).send().await?).await
+        Self::decode(self.send(self.http.get(self.url(&format!("/devices/{key}/profile")))).await?).await
     }
 
     pub async fn settings(&self, key: &str) -> anyhow::Result<DeviceSettings> {
-        Self::decode(self.http.get(self.url(&format!("/devices/{key}/settings"))).send().await?).await
+        Self::decode(self.send(self.http.get(self.url(&format!("/devices/{key}/settings")))).await?).await
     }
 
     pub async fn put_settings(&self, key: &str, s: &DeviceSettings) -> anyhow::Result<DeviceView> {
-        Self::decode(self.http.put(self.url(&format!("/devices/{key}/settings"))).json(s).send().await?).await
+        Self::decode(self.send(self.http.put(self.url(&format!("/devices/{key}/settings"))).json(s)).await?).await
     }
 
     pub async fn use_device(&self, key: &str, client: &str, urgent: bool) -> anyhow::Result<UseResponse> {
         let body = UseRequest { client: client.into(), urgent };
-        Self::decode(self.http.post(self.url(&format!("/devices/{key}/use"))).json(&body).send().await?).await
+        Self::decode(self.send(self.http.post(self.url(&format!("/devices/{key}/use"))).json(&body)).await?).await
     }
 
     pub async fn poll(&self, id: RequestId) -> anyhow::Result<PollResponse> {
-        Self::decode(self.http.get(self.url(&format!("/requests/{}", id.0))).send().await?).await
+        Self::decode(self.send(self.http.get(self.url(&format!("/requests/{}", id.0)))).await?).await
     }
 
     pub async fn cancel(&self, id: RequestId) -> anyhow::Result<()> {
-        self.http.delete(self.url(&format!("/requests/{}", id.0))).send().await?;
+        self.send(self.http.delete(self.url(&format!("/requests/{}", id.0)))).await?;
         Ok(())
     }
 
     pub async fn heartbeat(&self, s: SessionId, report: lanusb_core::arbiter::ActivityReport) -> anyhow::Result<HeartbeatResponse> {
         let body = HeartbeatRequest { report };
-        Self::decode(self.http.post(self.url(&format!("/sessions/{}/heartbeat", s.0))).json(&body).send().await?).await
+        Self::decode(self.send(self.http.post(self.url(&format!("/sessions/{}/heartbeat", s.0))).json(&body)).await?).await
     }
 
     pub async fn extend(&self, s: SessionId) -> anyhow::Result<bool> {
-        let r: ExtendResponse = Self::decode(self.http.post(self.url(&format!("/sessions/{}/extend", s.0))).send().await?).await?;
+        let r: ExtendResponse = Self::decode(self.send(self.http.post(self.url(&format!("/sessions/{}/extend", s.0)))).await?).await?;
         Ok(r.extended)
     }
 
     pub async fn release(&self, s: SessionId) -> anyhow::Result<()> {
-        self.http.post(self.url(&format!("/sessions/{}/release", s.0))).send().await?;
+        self.send(self.http.post(self.url(&format!("/sessions/{}/release", s.0)))).await?;
         Ok(())
     }
 
     pub async fn print_queues(&self) -> anyhow::Result<Vec<String>> {
-        Self::decode(self.http.get(self.url("/print-queues")).send().await?).await
+        Self::decode(self.send(self.http.get(self.url("/print-queues"))).await?).await
     }
+}
+
+/// Parte di percorso sicura (nomi con spazi o simboli).
+fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
 }
 
 /// Trova un dispositivo per chiave, nome o parte del nome.

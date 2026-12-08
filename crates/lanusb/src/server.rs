@@ -28,6 +28,8 @@ use lanusb_core::autoshare::remoteapp::RemoteAppConfig;
 use lanusb_core::spooler::PrintSpooler;
 use lanusb_core::time::{Clock, Millis};
 use lanusb_core::USBIP_PORT;
+use lanusb_core::identity::{self, ClientRecord, ClientRegistry, ClientStatus, Identity, PairOutcome};
+use crate::discovery::proto::*;
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -52,6 +54,11 @@ pub struct ServerConfig {
     /// Le App remote si aprono tramite l'agente nella sessione dell'utente
     /// (Windows: il servizio gira come SYSTEM, senza schermo).
     pub launch_via_agent: bool,
+    /// Le richieste dallo stesso PC (agente, riga di comando locale) non
+    /// devono presentarsi: chi è davanti al principale è già fidato.
+    pub trust_loopback: bool,
+    /// Porta UDP su cui rispondere alla ricerca in rete (None = spenta).
+    pub discovery_port: Option<u16>,
 }
 
 /// Dati del sistema per il riconoscimento, aggiornati ogni pochi minuti.
@@ -93,7 +100,35 @@ pub struct Server {
     updater: Option<Arc<crate::updater::Updater>>,
     launches: Mutex<Launches>,
     launch_ready: tokio::sync::Notify,
+    identity: Identity,
+    auth: Mutex<AuthState>,
 }
+
+/// Sfide, postazioni conosciute e accessi in corso.
+struct AuthState {
+    registry: ClientRegistry,
+    /// Sfida → quando è stata data (valida 2 minuti, usabile una volta).
+    challenges: HashMap<String, std::time::Instant>,
+    tokens: HashMap<String, TokenInfo>,
+}
+
+struct TokenInfo {
+    client_id: String,
+    /// Il token vale solo dall'indirizzo che l'ha ottenuto.
+    ip: IpAddr,
+    expires: std::time::Instant,
+}
+
+/// Postazione riconosciuta per la richiesta in corso.
+#[derive(Clone, Debug)]
+pub struct AuthClient {
+    pub id: String,
+    pub name: String,
+}
+
+const CHALLENGE_TTL: Duration = Duration::from_secs(120);
+/// Ogni richiesta lo rinnova: scade solo dopo 12 ore senza contatti.
+const TOKEN_TTL: Duration = Duration::from_secs(12 * 3600);
 
 /// Richieste di apertura per l'agente della sessione utente.
 #[derive(Default)]
@@ -122,7 +157,11 @@ fn err<T>(code: StatusCode, msg: impl Into<String>) -> ApiResult<T> {
 impl Server {
     pub fn new(cfg: ServerConfig) -> anyhow::Result<Arc<Self>> {
         let store = SettingsStore::open(&cfg.data_dir)?;
+        let identity = Identity::load_or_create(&cfg.data_dir).map_err(|e| anyhow::anyhow!("identità del PC non leggibile: {e}"))?;
+        let registry = ClientRegistry::load(&cfg.data_dir);
         Ok(Arc::new(Self {
+            identity,
+            auth: Mutex::new(AuthState { registry, challenges: HashMap::new(), tokens: HashMap::new() }),
             clock: Clock::default(),
             inner: Mutex::new(Inner {
                 devices: BTreeMap::new(),
@@ -161,6 +200,15 @@ impl Server {
             .route("/api/v1/update/check", post(update_check))
             .route("/api/v1/update/install", post(update_install))
             .route("/api/v1/update/settings", axum::routing::put(update_settings))
+            .route("/api/v1/hello", get(hello))
+            .route("/api/v1/pair", post(pair))
+            .route("/api/v1/auth", post(auth))
+            .route("/api/v1/clients", get(list_clients))
+            .route("/api/v1/clients/{id}", axum::routing::delete(remove_client))
+            .route("/api/v1/clients/{id}/approve", post(approve_client))
+            .route("/api/v1/clients/{id}/reject", post(reject_client))
+            .route("/api/v1/clients/{id}/rename", post(rename_client))
+            .layer(axum::middleware::from_fn_with_state(self.clone(), require_auth))
             .with_state(self.clone())
     }
 
@@ -563,10 +611,13 @@ async fn put_settings(
 async fn use_device(
     State(s): State<Arc<Server>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    who: Option<axum::Extension<AuthClient>>,
     Path(key): Path<String>,
     Json(req): Json<UseRequest>,
 ) -> ApiResult<UseResponse> {
-    let client = req.client.trim().to_string();
+    // Una postazione riconosciuta usa il nome registrato sul principale,
+    // non quello che dichiara.
+    let client = who.map(|w| w.0.name).unwrap_or(req.client).trim().to_string();
     if client.is_empty() {
         return err(StatusCode::BAD_REQUEST, "nome postazione mancante");
     }
@@ -721,8 +772,8 @@ impl Server {
     }
 }
 
-async fn list_apps(State(s): State<Arc<Server>>, Query(q): Query<ClientQuery>) -> Json<Vec<RemoteAppOffer>> {
-    Json(s.app_offers(&q.client))
+async fn list_apps(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Query(q): Query<ClientQuery>) -> Json<Vec<RemoteAppOffer>> {
+    Json(s.app_offers(&who.map(|w| w.0.name).unwrap_or(q.client)))
 }
 
 async fn app_icon(State(s): State<Arc<Server>>, Path(id): Path<String>) -> axum::response::Response {
@@ -733,7 +784,10 @@ async fn app_icon(State(s): State<Arc<Server>>, Path(id): Path<String>) -> axum:
     }
 }
 
-async fn open_app(State(s): State<Arc<Server>>, Path(id): Path<String>, Json(req): Json<UseRequest>) -> ApiResult<LaunchOutcome> {
+async fn open_app(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<String>, Json(mut req): Json<UseRequest>) -> ApiResult<LaunchOutcome> {
+    if let Some(w) = who {
+        req.client = w.0.name;
+    }
     let Some((_, app, settings)) = s.app_config(&id) else {
         return err(StatusCode::NOT_FOUND, "programma non più offerto da questo PC");
     };
@@ -870,6 +924,242 @@ async fn update_settings(
     }
 }
 
+// ------------------------------------------- identità e approvazione
+
+/// Percorsi aperti a tutti: servono per presentarsi.
+const PUBLIC_PATHS: [&str; 3] = ["/api/v1/hello", "/api/v1/pair", "/api/v1/auth"];
+
+async fn require_auth(
+    State(s): State<Arc<Server>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    mut req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req.uri().path();
+    if PUBLIC_PATHS.contains(&path) || (s.cfg.trust_loopback && addr.ip().is_loopback()) {
+        return next.run(req).await;
+    }
+    let token = req
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::to_string);
+    match token.and_then(|t| s.check_token(&t, addr.ip())) {
+        Some(who) => {
+            s.inner.lock().unwrap().client_ips.insert(who.name.clone(), addr.ip());
+            req.extensions_mut().insert(who);
+            next.run(req).await
+        }
+        None => (StatusCode::UNAUTHORIZED, Json(ApiError { error: "postazione non riconosciuta: serve l'abbinamento approvato dal principale".into() })).into_response(),
+    }
+}
+
+impl Server {
+    pub fn identity(&self) -> &Identity {
+        &self.identity
+    }
+
+    fn check_token(&self, token: &str, ip: IpAddr) -> Option<AuthClient> {
+        let now = std::time::Instant::now();
+        let mut a = self.auth.lock().unwrap();
+        let a = &mut *a;
+        let t = a.tokens.get_mut(token)?;
+        if t.expires < now || t.ip != ip {
+            a.tokens.remove(token);
+            return None;
+        }
+        // Approvazione tolta nel frattempo: l'accesso finisce subito.
+        let Some(rec) = a.registry.get(&t.client_id).filter(|r| r.status == ClientStatus::Approved).cloned() else {
+            a.tokens.remove(token);
+            return None;
+        };
+        t.expires = now + TOKEN_TTL;
+        a.registry.touch(&rec.id, &ip.to_string(), &lanusb_core::time::now_rfc3339());
+        Some(AuthClient { id: rec.id, name: rec.name })
+    }
+
+    fn hello(&self, nonce: &str) -> Hello {
+        let challenge = identity::random_nonce();
+        let now = std::time::Instant::now();
+        {
+            let mut a = self.auth.lock().unwrap();
+            a.challenges.retain(|_, t| now.duration_since(*t) < CHALLENGE_TTL);
+            if a.challenges.len() > 10_000 {
+                a.challenges.clear();
+            }
+            a.challenges.insert(challenge.clone(), now);
+        }
+        let id = self.identity.id();
+        Hello {
+            signature: self.identity.sign(&identity::hello_message(&id, nonce, &challenge)),
+            id,
+            name: self.cfg.name.clone(),
+            public_key: self.identity.public_hex(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            challenge,
+        }
+    }
+
+    /// Risposta alla ricerca in rete.
+    pub fn discovery_reply(&self, nonce: &str, port: u16) -> DiscoveryReply {
+        let id = self.identity.id();
+        DiscoveryReply {
+            signature: self.identity.sign(&identity::discover_message(&id, nonce, &self.cfg.name, port)),
+            id,
+            name: self.cfg.name.clone(),
+            public_key: self.identity.public_hex(),
+            port,
+            version: env!("CARGO_PKG_VERSION").into(),
+        }
+    }
+
+    /// Postazioni conosciute (per l'agente e la riga di comando del principale).
+    pub fn clients(&self) -> Vec<ClientRecord> {
+        self.auth.lock().unwrap().registry.list()
+    }
+
+    /// Approva una postazione (identificativo, inizio o nome); restituisce
+    /// quelle sostituite perché con lo stesso nome.
+    pub fn approve_client(&self, q: &str) -> Option<Vec<ClientRecord>> {
+        let mut a = self.auth.lock().unwrap();
+        let id = a.registry.find(q)?.id.clone();
+        let removed = a.registry.approve(&id).unwrap_or_default();
+        for r in &removed {
+            Self::revoke_tokens(&mut a, &r.id);
+        }
+        if let Some(c) = a.registry.get(&id) {
+            tracing::info!("postazione «{}» ({}) approvata", c.name, c.id);
+        }
+        Some(removed)
+    }
+
+    /// Rifiuta: gli accessi in corso finiscono subito.
+    pub fn reject_client(&self, q: &str) -> bool {
+        let mut a = self.auth.lock().unwrap();
+        let Some(id) = a.registry.find(q).map(|c| c.id.clone()) else { return false };
+        a.registry.reject(&id);
+        Self::revoke_tokens(&mut a, &id);
+        tracing::info!("postazione {id} rifiutata");
+        true
+    }
+
+    fn revoke_tokens(a: &mut AuthState, id: &str) {
+        a.tokens.retain(|_, t| t.client_id != id);
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct HelloQuery {
+    nonce: String,
+}
+
+async fn hello(State(s): State<Arc<Server>>, Query(q): Query<HelloQuery>) -> ApiResult<Hello> {
+    if q.nonce.is_empty() || q.nonce.len() > 128 {
+        return err(StatusCode::BAD_REQUEST, "sfida non valida");
+    }
+    Ok(Json(s.hello(&q.nonce)))
+}
+
+async fn pair(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Json(r): Json<PairRequest>) -> ApiResult<PairResponse> {
+    let now = lanusb_core::time::now_rfc3339();
+    let out = s.auth.lock().unwrap().registry.pair(&s.identity, &r.client_id, &r.public_key, &r.name, &r.signature, &addr.ip().to_string(), &now);
+    match out {
+        Ok(PairOutcome::New(c)) => {
+            tracing::info!("nuova postazione «{}» ({}, {}) chiede di collegarsi · codice {}", c.name, c.id, c.last_ip, c.code);
+            Ok(Json(PairResponse { status: c.status, code: c.code, name: c.name }))
+        }
+        Ok(PairOutcome::Known(c)) => Ok(Json(PairResponse { status: c.status, code: c.code, name: c.name })),
+        Err(e) => err(StatusCode::BAD_REQUEST, e.to_string()),
+    }
+}
+
+async fn auth(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Json(r): Json<AuthRequest>) -> ApiResult<AuthResponse> {
+    let now = std::time::Instant::now();
+    let mut a = s.auth.lock().unwrap();
+    // La sfida vale una volta sola.
+    match a.challenges.remove(&r.challenge) {
+        Some(t) if now.duration_since(t) < CHALLENGE_TTL => {}
+        _ => return err(StatusCode::UNAUTHORIZED, "sfida scaduta: riprovare"),
+    }
+    let Some(rec) = a.registry.get(&r.client_id).cloned() else {
+        return err(StatusCode::UNAUTHORIZED, "postazione sconosciuta: va prima abbinata al principale");
+    };
+    let ok = identity::public_from_hex(&rec.public_key).is_some_and(|pk| identity::verify(&pk, &identity::auth_message(&s.identity.id(), &rec.id, &r.challenge), &r.signature));
+    if !ok {
+        tracing::warn!("firma non valida per la postazione {} da {}", rec.id, addr.ip());
+        return err(StatusCode::UNAUTHORIZED, "firma non valida");
+    }
+    match rec.status {
+        ClientStatus::Approved => {
+            let token = format!("{}{}", identity::random_nonce(), identity::random_nonce());
+            a.tokens.retain(|_, t| t.expires > now);
+            a.tokens.insert(token.clone(), TokenInfo { client_id: rec.id.clone(), ip: addr.ip(), expires: now + TOKEN_TTL });
+            a.registry.touch(&rec.id, &addr.ip().to_string(), &lanusb_core::time::now_rfc3339());
+            Ok(Json(AuthResponse { token, expires_in_secs: TOKEN_TTL.as_secs(), name: rec.name }))
+        }
+        ClientStatus::Pending => err(StatusCode::FORBIDDEN, format!("in attesa di approvazione sul principale (codice {})", rec.code)),
+        ClientStatus::Rejected => err(StatusCode::FORBIDDEN, "questa postazione è stata rifiutata dal principale"),
+    }
+}
+
+async fn list_clients(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> ApiResult<Vec<ClientRecord>> {
+    loopback_only(&addr)?;
+    Ok(Json(s.clients()))
+}
+
+fn find_client(s: &Server, q: &str) -> Result<String, (StatusCode, Json<ApiError>)> {
+    s.auth.lock().unwrap().registry.find(q).map(|c| c.id.clone()).ok_or((StatusCode::NOT_FOUND, Json(ApiError { error: format!("nessuna postazione «{q}»") })))
+}
+
+async fn approve_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(q): Path<String>) -> ApiResult<Vec<ClientRecord>> {
+    loopback_only(&addr)?;
+    match s.approve_client(&q) {
+        Some(removed) => Ok(Json(removed)),
+        None => err(StatusCode::NOT_FOUND, format!("nessuna postazione «{q}»")),
+    }
+}
+
+async fn reject_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(q): Path<String>) -> StatusCode {
+    if loopback_only(&addr).is_err() {
+        return StatusCode::FORBIDDEN;
+    }
+    if s.reject_client(&q) {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    }
+}
+
+async fn remove_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(q): Path<String>) -> StatusCode {
+    if loopback_only(&addr).is_err() {
+        return StatusCode::FORBIDDEN;
+    }
+    let Ok(id) = find_client(&s, &q) else { return StatusCode::NOT_FOUND };
+    let mut a = s.auth.lock().unwrap();
+    a.registry.remove(&id);
+    Server::revoke_tokens(&mut a, &id);
+    tracing::info!("postazione {id} dimenticata");
+    StatusCode::NO_CONTENT
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct RenameRequest {
+    pub name: String,
+}
+
+async fn rename_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(q): Path<String>, Json(r): Json<RenameRequest>) -> StatusCode {
+    if loopback_only(&addr).is_err() {
+        return StatusCode::FORBIDDEN;
+    }
+    if r.name.trim().is_empty() {
+        return StatusCode::BAD_REQUEST;
+    }
+    let Ok(id) = find_client(&s, &q) else { return StatusCode::NOT_FOUND };
+    s.auth.lock().unwrap().registry.rename(&id, &r.name);
+    StatusCode::NO_CONTENT
+}
+
 /// Avvia server HTTP e riconciliatore sull'indirizzo indicato.
 pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutdown: impl std::future::Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -878,10 +1168,26 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
         let s2 = server.clone();
         u.spawn(move || s2.is_idle())
     });
+    let discovery_task = match server.cfg.discovery_port {
+        Some(port) => {
+            let http_port = listener.local_addr()?.port();
+            match crate::discovery::responder(server.clone(), port, http_port).await {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    tracing::warn!("ricerca in rete non attiva (porta UDP {port}): {e}");
+                    None
+                }
+            }
+        }
+        None => None,
+    };
     let app = server.router().into_make_service_with_connect_info::<SocketAddr>();
     let res = axum::serve(listener, app).with_graceful_shutdown(shutdown).await;
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     if let Some(t) = update_task {
+        t.abort();
+    }
+    if let Some(t) = discovery_task {
         t.abort();
     }
     let _ = tokio::task::spawn_blocking(move || worker.join()).await;

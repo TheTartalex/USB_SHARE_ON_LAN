@@ -63,8 +63,9 @@ sudo apt purge --autoremove lanusb                  # rimozione completa
 
 Installa il programma (`/usr/bin/lanusb`), i servizi systemd `lanusb`
 (tutti i ruoli) e `lanusb-usbipd` (principale), l'agente per le sessioni
-grafiche e, se `ufw` o `firewalld` sono attivi, le porte 7340 (e 3240 sul
-principale). Durante la condivisione: niente sospensione
+grafiche e, se `ufw` o `firewalld` sono attivi, le porte 7340/tcp (e
+3240/tcp e 7341/udp sul principale, 7342/udp sulla postazione: vedi
+[RETE.md](RETE.md)). Durante la condivisione: niente sospensione
 (`systemd-inhibit`) e niente sospensione automatica USB sui dispositivi
 condivisi (valore di prima rimesso subito dopo).
 

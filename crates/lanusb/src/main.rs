@@ -9,6 +9,9 @@
 //! lanusb apps --server pc-lab                 # programmi offerti a questa postazione
 //! lanusb shortcuts --server pc-lab            # crea/aggiorna le icone (menu e desktop)
 //! lanusb open-app "Epson Scan" --server pc-lab
+//! lanusb discover                             # principali in rete
+//! lanusb pair pc-stampa                       # abbina questa postazione (va approvata)
+//! lanusb clients accept LAB-1                 # sul principale: approva una postazione
 //! ```
 
 use anyhow::{bail, Context};
@@ -23,6 +26,7 @@ use lanusb_core::model::{DeviceKind, Mode, Priority};
 use lanusb_core::system_changes::Role;
 use lanusb_core::probe::{CameraInUseProbe, PrintQueueProbe, ProbeSet, ProcessProbe};
 use lanusb_core::time::Dur;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -69,15 +73,19 @@ enum Cmd {
     },
     /// Elenca i dispositivi di un server e il loro stato.
     Devices {
-        #[arg(long, default_value = "localhost")]
-        server: String,
+        /// Principale: nome, identificativo o indirizzo (predefinito:
+        /// quello usato per ultimo, o l'unico abbinato).
+        #[arg(long)]
+        server: Option<String>,
     },
     /// Riconoscimento: come comunica il dispositivo, driver, programmi
     /// installati e modalità consigliata.
     Identify {
         device: String,
-        #[arg(long, default_value = "localhost")]
-        server: String,
+        /// Principale: nome, identificativo o indirizzo (predefinito:
+        /// quello usato per ultimo, o l'unico abbinato).
+        #[arg(long)]
+        server: Option<String>,
         /// Stampa il profilo completo in JSON.
         #[arg(long)]
         json: bool,
@@ -87,8 +95,10 @@ enum Cmd {
     Use {
         /// Nome, parte del nome, chiave o busid del dispositivo.
         device: String,
-        #[arg(long, default_value = "localhost")]
-        server: String,
+        /// Principale: nome, identificativo o indirizzo (predefinito:
+        /// quello usato per ultimo, o l'unico abbinato).
+        #[arg(long)]
+        server: Option<String>,
         /// Nome di questa postazione (predefinito: nome del PC).
         #[arg(long)]
         name: Option<String>,
@@ -155,8 +165,10 @@ enum Cmd {
     },
     /// App remote offerte a questa postazione da un principale.
     Apps {
-        #[arg(long, default_value = "localhost")]
-        server: String,
+        /// Principale: nome, identificativo o indirizzo (predefinito:
+        /// quello usato per ultimo, o l'unico abbinato).
+        #[arg(long)]
+        server: Option<String>,
         /// Nome di questa postazione (predefinito: nome del PC).
         #[arg(long)]
         name: Option<String>,
@@ -175,6 +187,32 @@ enum Cmd {
         #[arg(long)]
         remove_all: bool,
     },
+    /// Cerca i principali LanUSB nella rete.
+    Discover,
+    /// Abbina questa postazione a un principale: il principale deve
+    /// approvarla (stesso codice a 6 cifre sui due PC).
+    Pair {
+        /// Nome, identificativo o indirizzo (vuoto = l'unico trovato in rete).
+        server: Option<String>,
+        /// Nome di questa postazione (predefinito: nome del PC).
+        #[arg(long)]
+        name: Option<String>,
+        /// Minuti di attesa dell'approvazione.
+        #[arg(long, default_value_t = 10)]
+        wait: u64,
+    },
+    /// Principali abbinati a questa postazione.
+    Servers,
+    /// Dimentica un principale abbinato.
+    Forget { server: String },
+    /// Postazioni che hanno chiesto di collegarsi (sul principale):
+    /// elenco, approvazione, rifiuto.
+    Clients {
+        #[command(subcommand)]
+        action: Option<ClientsAction>,
+    },
+    /// Identificativo di questo PC.
+    Id,
     /// Servizio di sistema (avviato all'accensione dall'installazione).
     #[command(hide = true)]
     Service,
@@ -199,11 +237,27 @@ enum Cmd {
     OpenApp {
         /// Identificativo o nome del programma.
         app: String,
-        #[arg(long, default_value = "localhost")]
-        server: String,
+        /// Principale: nome, identificativo o indirizzo (predefinito:
+        /// quello usato per ultimo, o l'unico abbinato).
+        #[arg(long)]
+        server: Option<String>,
         #[arg(long)]
         name: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum ClientsAction {
+    /// Elenco (predefinito).
+    List,
+    /// Approva una postazione (identificativo, inizio dell'identificativo o nome).
+    Accept { client: String },
+    /// Rifiuta una postazione: non potrà collegarsi.
+    Reject { client: String },
+    /// Dimentica una postazione (dovrà chiedere di nuovo).
+    Remove { client: String },
+    /// Cambia il nome con cui la postazione compare nelle regole.
+    Rename { client: String, name: String },
 }
 
 #[derive(Subcommand)]
@@ -345,14 +399,116 @@ pub async fn main() -> anyhow::Result<()> {
             let cfg = lanusb::config::InstallConfig::load();
             let role = cfg.role.clone().unwrap_or(Role::Server);
             tracing::info!("servizio LanUSB {} · ruolo {role:?}", lanusb_core::update::Version::current());
+            let connector = lanusb::net::Connector::system();
+            tracing::info!("identificativo di questo PC: {}", lanusb_core::identity::Identity::load_or_create(&connector.data_dir)?.id());
             if role.server() {
+                // Anche postazione: abbinamenti e indirizzi dei principali.
+                let keep = role.client().then(|| tokio::spawn(async move { connector.maintain(std::future::pending::<()>()).await }));
                 run_server("0.0.0.0:7340", None, None, BackendChoice::Auto, cfg!(windows), ctrl_c()).await?;
+                if let Some(k) = keep {
+                    k.abort();
+                }
             } else {
-                lanusb::updater::follow_servers(cfg.servers.clone(), default_data_dir(), ctrl_c()).await;
+                tokio::select! {
+                    _ = connector.maintain(std::future::pending::<()>()) => {}
+                    _ = lanusb::updater::follow_servers(default_data_dir(), std::future::pending::<()>()) => {}
+                    _ = ctrl_c() => {}
+                }
             }
         }
 
         Cmd::Agent => run_agent().await?,
+
+        Cmd::Id => {
+            let c = lanusb::net::Connector::system();
+            let id = lanusb_core::identity::Identity::load_or_create(&c.data_dir)?;
+            println!("{} · {}", c.client_name, id.id());
+        }
+
+        Cmd::Discover => {
+            let c = lanusb::net::Connector::system();
+            let known = c.known();
+            let found = c.search().await;
+            if found.is_empty() {
+                println!("Nessun principale LanUSB trovato in rete.");
+            }
+            for f in &found {
+                let state = match known.get(&f.reply.id) {
+                    Some(k) if k.public_key == f.reply.public_key => "abbinato",
+                    Some(_) => "ATTENZIONE: stesso ID con chiave diversa",
+                    None => "non abbinato",
+                };
+                println!("{}  ·  {}  ·  {}  ·  LanUSB {}  ·  {state}", f.reply.name, f.reply.id, f.address(), f.reply.version);
+            }
+        }
+
+        Cmd::Pair { server, name, wait } => {
+            let mut c = lanusb::net::Connector::system();
+            if let Some(n) = name {
+                c.client_name = n;
+            }
+            let me = lanusb_core::identity::Identity::load_or_create(&c.data_dir)?;
+            let h = c
+                .pair(server.as_deref(), Duration::from_secs(wait * 60), |h, r| {
+                    println!("Principale: {} · {}", h.name, h.id);
+                    println!("Questa postazione: {} · {}", r.name, me.id());
+                    println!("Codice di abbinamento: {}", r.code);
+                    if r.status == lanusb_core::identity::ClientStatus::Pending {
+                        println!("\nIn attesa di approvazione sul principale (deve mostrare lo stesso codice)...");
+                    }
+                })
+                .await?;
+            println!("Abbinata a «{}». Da ora si ricollega da sola anche se cambia indirizzo.", h.name);
+        }
+
+        Cmd::Servers => {
+            let known = lanusb::net::Connector::system().known();
+            if known.servers.is_empty() {
+                println!("Nessun principale abbinato. Cerca con «lanusb discover», abbina con «lanusb pair <nome>».");
+            }
+            for k in &known.servers {
+                let star = if known.last_used.as_deref() == Some(&k.id) { "  (predefinito)" } else { "" };
+                println!("{}  ·  {}  ·  ultimo indirizzo {}{star}", k.name, k.id, k.last_addr);
+            }
+        }
+
+        Cmd::Forget { server } => {
+            let k = lanusb::net::Connector::system().forget(&server)?;
+            println!("Principale «{}» dimenticato.", k.name);
+        }
+
+        Cmd::Clients { action } => {
+            let api = ApiClient::new("127.0.0.1")?;
+            match action.unwrap_or(ClientsAction::List) {
+                ClientsAction::List => {
+                    let list = api.clients().await.context("il servizio LanUSB di questo PC non risponde")?;
+                    if list.is_empty() {
+                        println!("Nessuna postazione ha chiesto di collegarsi.");
+                    }
+                    for c in list {
+                        println!("{}  ·  {}  ·  {}  ·  codice {}  ·  ultimo contatto {} da {}", c.name, c.id, c.status.label_it(), c.code, c.last_seen, c.last_ip);
+                    }
+                }
+                ClientsAction::Accept { client } => {
+                    for r in api.approve_client(&client).await? {
+                        println!("Sostituisce la vecchia postazione con lo stesso nome ({}).", r.id);
+                    }
+                    println!("Postazione approvata.");
+                }
+                ClientsAction::Reject { client } => {
+                    api.reject_client(&client).await?;
+                    println!("Postazione rifiutata.");
+                }
+                ClientsAction::Remove { client } => {
+                    api.remove_client(&client).await?;
+                    println!("Postazione dimenticata.");
+                }
+                ClientsAction::Rename { client, name } => {
+                    api.rename_client(&client, &name).await?;
+                    println!("Nome cambiato in «{name}».");
+                }
+            }
+        }
 
         Cmd::System { action } => system_command(action).await?,
 
@@ -390,7 +546,7 @@ pub async fn main() -> anyhow::Result<()> {
         }
 
         Cmd::Devices { server } => {
-            let api = ApiClient::new(&server)?;
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
             let info = api.info().await?;
             let devs = api.devices().await?;
             println!("Server {} · LanUSB {} · {} · {} dispositivi\n", info.name, info.version, info.backend, devs.len());
@@ -402,7 +558,7 @@ pub async fn main() -> anyhow::Result<()> {
         }
 
         Cmd::Identify { device, server, json } => {
-            let api = ApiClient::new(&server)?;
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
             let devs = api.devices().await?;
             let d = client::find_device(&devs, &device)?.clone();
             let p = api.profile(&d.key.0).await?;
@@ -414,7 +570,7 @@ pub async fn main() -> anyhow::Result<()> {
         }
 
         Cmd::Use { device, server, name, urgent, borrow, processes, print_queue, mock_client } => {
-            let api = ApiClient::new(&server)?;
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
             let devs = api.devices().await?;
             let d = client::find_device(&devs, &device)?.clone();
             if let Some(hint) = client::shared_usage_hint(&d, &api.host()) {
@@ -526,7 +682,7 @@ pub async fn main() -> anyhow::Result<()> {
 
         Cmd::Apps { server, name } => {
             let name = name.unwrap_or_else(client::default_client_name);
-            let offers = ApiClient::new(&server)?.apps(&name).await?;
+            let offers = lanusb::net::Connector::system().connect(server.as_deref()).await?.apps(&name).await?;
             if offers.is_empty() {
                 println!("Nessun programma offerto a {name}.");
             }
@@ -564,7 +720,7 @@ pub async fn main() -> anyhow::Result<()> {
 
         Cmd::OpenApp { app, server, name } => {
             let name = name.unwrap_or_else(client::default_client_name);
-            if let Err(e) = open_app(&app, &server, &name).await {
+            if let Err(e) = open_app(&app, server.as_deref(), &name).await {
                 // Aperto da un'icona: non c'è un terminale, serve una finestra.
                 lanusb::shortcuts_sync::notify_user("LanUSB", &format!("{e:#}"));
                 return Err(e);
@@ -591,6 +747,8 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
         gather_facts: backend_is_real,
         updates: backend_is_real,
         launch_via_agent: via_agent && backend_is_real,
+        trust_loopback: true,
+        discovery_port: Some(lanusb::discovery::DISCOVERY_PORT),
     })?;
     let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| format!("porta {bind} non disponibile"))?;
     tracing::info!("in ascolto su {bind}");
@@ -628,17 +786,56 @@ async fn run_agent() -> anyhow::Result<()> {
         });
     }
 
+    // Principale: chiede all'utente se accettare le postazioni nuove.
+    if role.server() {
+        tokio::spawn(async move {
+            // Postazione → ultima domanda (si richiede dopo un minuto se la
+            // finestra non si è potuta mostrare).
+            let mut asked: HashMap<String, std::time::Instant> = HashMap::new();
+            loop {
+                if let Ok(api) = ApiClient::new("127.0.0.1") {
+                    if let Ok(list) = api.clients().await {
+                        for c in list.into_iter().filter(|c| c.status == lanusb_core::identity::ClientStatus::Pending) {
+                            if asked.get(&c.id).is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+                                continue;
+                            }
+                            asked.insert(c.id.clone(), std::time::Instant::now());
+                            let text = format!(
+                                "La postazione «{}» chiede di collegarsi a questo PC.\n\nIdentificativo: {}\nIndirizzo: {}\nCodice di abbinamento: {}\n\nAccettarla? Il codice deve essere lo stesso mostrato sulla postazione.\n(No = rifiutata: non potrà usare i dispositivi)",
+                                c.name, c.id, c.last_ip, c.code
+                            );
+                            let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask("LanUSB · nuova postazione", &text, "Accetta", "Rifiuta")).await.ok().flatten();
+                            let r = match answer {
+                                Some(true) => api.approve_client(&c.id).await.map(|_| ()),
+                                Some(false) => api.reject_client(&c.id).await,
+                                // Nessuna risposta: resta in attesa.
+                                None => Ok(()),
+                            };
+                            if let Err(e) = r {
+                                tracing::warn!("postazione {}: {e:#}", c.id);
+                            }
+                        }
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+    }
+
     let mut asked_for: Option<lanusb_core::update::Version> = None;
     loop {
         if stamp(&exe) != started {
             tracing::info!("LanUSB aggiornato: riavvio dell'agente");
             return Ok(());
         }
-        if role.client() && !cfg.servers.is_empty() {
+        // Icone dai principali abbinati (per identificativo: restano giuste
+        // anche se il principale cambia indirizzo).
+        let paired: Vec<String> = lanusb::net::Connector::system().known().servers.into_iter().map(|k| k.id).collect();
+        if role.client() && !paired.is_empty() {
             if let Some(pl) = &places {
                 let launcher = exe.with_file_name(if cfg!(windows) { "lanusbw.exe" } else { "lanusb" });
                 let launcher = if launcher.exists() { launcher } else { exe.clone() };
-                let _ = lanusb::shortcuts_sync::sync(&cfg.servers, &name, pl, platform, &launcher).await;
+                let _ = lanusb::shortcuts_sync::sync(&paired, &name, pl, platform, &launcher).await;
             }
         }
         // Principale in modalità "chiedi": una domanda per versione.
@@ -744,16 +941,17 @@ fn purge_everything(data: &std::path::Path) {
     let _ = std::fs::remove_dir_all(data);
 }
 
-async fn open_app(app: &str, server: &str, client_name: &str) -> anyhow::Result<()> {
-    let api = ApiClient::new(server)?;
-    let offers = api.apps(client_name).await.with_context(|| format!("il PC {server} non risponde: è acceso e con LanUSB aperto?"))?;
-    let offer = lanusb_core::shortcuts::find_offer(&offers, app).with_context(|| format!("«{app}» non è più offerto a {client_name} dal PC {server}"))?;
+async fn open_app(app: &str, server: Option<&str>, client_name: &str) -> anyhow::Result<()> {
+    let label = server.unwrap_or("principale");
+    let api = lanusb::net::Connector::system().connect(server).await.with_context(|| format!("il PC {label} non risponde: è acceso e con LanUSB aperto?"))?;
+    let offers = api.apps(client_name).await.with_context(|| format!("il PC {label} non risponde: è acceso e con LanUSB aperto?"))?;
+    let offer = lanusb_core::shortcuts::find_offer(&offers, app).with_context(|| format!("«{app}» non è più offerto a {client_name} dal PC {label}"))?;
     let outcome = api.open_app(&offer.id, client_name).await?;
     let how = match outcome {
         lanusb_core::apphost::LaunchOutcome::Attached { .. } => "era già aperto",
         lanusb_core::apphost::LaunchOutcome::Started { .. } => "aperto ora",
     };
-    println!("{} · {} sul PC {server}: {how}.", offer.name, offer.device_name);
+    println!("{} · {} sul principale: {how}.", offer.name, offer.device_name);
     Ok(())
 }
 
