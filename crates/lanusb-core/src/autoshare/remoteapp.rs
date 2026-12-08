@@ -24,8 +24,9 @@ pub enum RemoteAppMode {
     /// ne vedono una copia dal vivo e una alla volta lo comanda.
     #[default]
     Mirror,
-    /// In background: il programma non compare sullo schermo del
-    /// principale (sessione separata o monitor virtuale).
+    /// Nascosto: il programma non compare sullo schermo del principale.
+    /// Solo con principale Debian (sessioni senza schermo); su Windows e
+    /// macOS si ripiega su Specchio.
     Hidden,
 }
 
@@ -227,6 +228,166 @@ pub fn xpra_start_args(display: u32, port: u16, exe: &str, args: &[String]) -> V
     ]
 }
 
+// ------------------------------------------------- dove gira il programma
+
+/// Dove e come il programma gira sul principale.
+///
+/// Su Windows 10/11 Pro c'è una sola sessione utente: il programma gira sul
+/// desktop del principale (Specchio). Niente macchine virtuali di servizio
+/// (scelta del progetto: spazio e prestazioni), niente trucchi per forzare
+/// più sessioni (vietati dalla licenza, bloccati dagli antivirus).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "via", rename_all = "snake_case")]
+pub enum HostStrategy {
+    /// Sul desktop del principale, visibile: le postazioni ne vedono una copia.
+    MirrorDesktop,
+    /// Debian: sessione grafica senza schermo (una per postazione).
+    HeadlessSession,
+}
+
+impl HostStrategy {
+    pub fn label_it(&self) -> &'static str {
+        match self {
+            HostStrategy::MirrorDesktop => "Specchio sul desktop del principale",
+            HostStrategy::HeadlessSession => "Nascosto in una sessione senza schermo",
+        }
+    }
+
+    /// Chi è al principale può continuare a lavorare mentre una postazione
+    /// usa il programma?
+    pub fn independent_of_local_user(&self) -> bool {
+        matches!(self, HostStrategy::HeadlessSession)
+    }
+}
+
+/// Sistema per cui è fatto il programma.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppPlatform {
+    Windows,
+    Linux,
+    MacOs,
+}
+
+/// Cosa offre il principale.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HostCaps {
+    pub os: Option<AppPlatform>,
+    /// Il programma è installato sul principale.
+    pub installed_on_host: bool,
+}
+
+/// Sceglie dove far girare il programma. Restituisce la scelta e il motivo
+/// (mostrato nelle impostazioni), oppure perché non si può.
+pub fn choose_strategy(app: AppPlatform, want: RemoteAppMode, caps: &HostCaps) -> Result<(HostStrategy, String), String> {
+    let host = caps.os.ok_or("sistema del principale sconosciuto")?;
+    if host != app {
+        return Err(format!("un programma {app:?} gira solo su un principale {app:?} (questo è {host:?}); dalle postazioni si apre da qualunque sistema"));
+    }
+    if !caps.installed_on_host {
+        return Err("il programma non è installato sul principale".into());
+    }
+    match (host, want) {
+        (AppPlatform::Linux, RemoteAppMode::Hidden) => Ok((HostStrategy::HeadlessSession, "sessione senza schermo: più postazioni anche insieme, ognuna con la sua".into())),
+        (_, RemoteAppMode::Mirror) => Ok((HostStrategy::MirrorDesktop, "il programma resta visibile sul principale; le postazioni ne vedono una copia e una alla volta lo comanda".into())),
+        (AppPlatform::Windows, RemoteAppMode::Hidden) => Ok((
+            HostStrategy::MirrorDesktop,
+            "Windows 10/11 Pro ha una sola sessione: si usa Specchio (il programma resta visibile sul principale)".into(),
+        )),
+        (AppPlatform::MacOs, RemoteAppMode::Hidden) => Ok((HostStrategy::MirrorDesktop, "su Mac solo Specchio: macOS non permette sessioni grafiche nascoste".into())),
+    }
+}
+
+// ------------------------------------------------------- scala e DPI
+
+/// Scale di visualizzazione proposte da Windows (100 %, 125 %...).
+pub const WINDOWS_SCALES: &[u32] = &[100, 125, 150, 175, 200, 225, 250, 300, 350];
+
+/// Schermo e scala della postazione che guarda o comanda.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ViewerDisplay {
+    /// Scala del sistema: 1.0 = 96 DPI su Windows, 2.0 = Retina.
+    pub scale: f64,
+    /// Area di lavoro in pixel fisici.
+    pub work_w: u32,
+    pub work_h: u32,
+}
+
+/// Scala da usare dove gira il programma (sessione senza schermo su
+/// Debian; in Specchio vale la scala del principale) perché i testi siano nitidi per chi comanda: la scala Windows
+/// più vicina a quella della postazione. Chi guarda con una scala diversa
+/// riceve l'immagine scalata sulla sua postazione.
+pub fn render_scale_for(controller: &ViewerDisplay) -> u32 {
+    let want = (controller.scale * 100.0).round() as i64;
+    *WINDOWS_SCALES.iter().min_by_key(|s| (**s as i64 - want).abs()).unwrap()
+}
+
+/// Fattore con cui la postazione disegna i pixel ricevuti: 1.0 = un pixel
+/// per pixel (il caso migliore). Mai oltre quanto serve a stare sullo schermo.
+pub fn viewer_pixel_factor(render_scale: u32, viewer: &ViewerDisplay) -> f64 {
+    viewer.scale / (render_scale as f64 / 100.0)
+}
+
+/// Richiesta di ridimensionamento dalla postazione, in punti logici.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ResizeRequest {
+    pub window: u64,
+    pub width_pt: f64,
+    pub height_pt: f64,
+}
+
+/// Limiti della finestra dichiarati dal programma (pixel fisici sul principale).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub struct SizeLimits {
+    pub min_w: u32,
+    pub min_h: u32,
+    pub max_w: Option<u32>,
+    pub max_h: Option<u32>,
+    /// Finestra a dimensione fissa (molti dialoghi).
+    pub fixed: bool,
+}
+
+/// Dimensione da applicare sul principale per una richiesta di
+/// ridimensionamento: da punti logici della postazione a pixel del
+/// principale, rispettando i limiti del programma.
+pub fn host_size(req: &ResizeRequest, render_scale: u32, limits: &SizeLimits, current: (u32, u32)) -> (u32, u32) {
+    if limits.fixed {
+        return current;
+    }
+    let f = render_scale as f64 / 100.0;
+    let w = (req.width_pt * f).round().max(1.0) as u32;
+    let h = (req.height_pt * f).round().max(1.0) as u32;
+    let w = w.max(limits.min_w).min(limits.max_w.unwrap_or(u32::MAX));
+    let h = h.max(limits.min_h).min(limits.max_h.unwrap_or(u32::MAX));
+    (w, h)
+}
+
+// ------------------------------------------------------- protocollo
+
+/// Messaggi tra principale e postazione per l'App remota (canale di
+/// controllo; il video viaggia in flussi separati, uno per finestra).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum AppMsg {
+    // principale → postazione
+    WindowOpened { window: RemoteWindow, limits: SizeLimits, render_scale: u32 },
+    WindowChanged { window: RemoteWindow },
+    WindowClosed { id: u64 },
+    Cursor { shape: String },
+    /// Chi ha la regia (nome della postazione, "principale" o nessuno).
+    Control { holder: Option<String> },
+    // postazione → principale
+    Resize(ResizeRequest),
+    Move { window: u64, x: i32, y: i32 },
+    Focus { window: u64 },
+    Close { window: u64 },
+    RequestControl { urgent: bool },
+    ReleaseControl,
+    /// Cambio di schermo o di scala della postazione (spostata su un altro
+    /// monitor, cambio DPI): il principale adatta la scala se comanda lei.
+    Display(ViewerDisplay),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,5 +437,45 @@ mod tests {
         assert!(x.starts_with("start :100 --bind-tcp=0.0.0.0:14500 --start-child=vuescan"));
         let c = RemoteAppConfig { allowed_clients: vec!["Banco-1".into()], ..Default::default() };
         assert!(c.allowed("banco-1") && !c.allowed("Banco-2"));
+    }
+
+    #[test]
+    fn strategy_choice() {
+        let win = HostCaps { os: Some(AppPlatform::Windows), installed_on_host: true };
+        let (s, why) = choose_strategy(AppPlatform::Windows, RemoteAppMode::Hidden, &win).unwrap();
+        assert_eq!(s, HostStrategy::MirrorDesktop);
+        assert!(why.contains("una sola sessione") && !s.independent_of_local_user());
+        assert_eq!(choose_strategy(AppPlatform::Windows, RemoteAppMode::Mirror, &win).unwrap().0, HostStrategy::MirrorDesktop);
+        assert!(choose_strategy(AppPlatform::Windows, RemoteAppMode::Mirror, &HostCaps { installed_on_host: false, ..win.clone() }).is_err());
+        let deb = HostCaps { os: Some(AppPlatform::Linux), installed_on_host: true };
+        let (s, _) = choose_strategy(AppPlatform::Linux, RemoteAppMode::Hidden, &deb).unwrap();
+        assert!(s == HostStrategy::HeadlessSession && s.independent_of_local_user());
+        assert!(choose_strategy(AppPlatform::Windows, RemoteAppMode::Hidden, &deb).is_err());
+        let mac = HostCaps { os: Some(AppPlatform::MacOs), installed_on_host: true };
+        assert_eq!(choose_strategy(AppPlatform::MacOs, RemoteAppMode::Hidden, &mac).unwrap().0, HostStrategy::MirrorDesktop);
+    }
+
+    #[test]
+    fn dpi_and_resize() {
+        let retina = ViewerDisplay { scale: 2.0, work_w: 3024, work_h: 1890 };
+        let office = ViewerDisplay { scale: 1.25, work_w: 1920, work_h: 1040 };
+        let uw = ViewerDisplay { scale: 1.1, work_w: 3440, work_h: 1400 };
+        assert_eq!(render_scale_for(&retina), 200);
+        assert_eq!(render_scale_for(&office), 125);
+        assert_eq!(render_scale_for(&uw), 100);
+        // Chi comanda (Retina) vede pixel 1:1; chi guarda a 125 % li vede ridotti.
+        assert_eq!(viewer_pixel_factor(200, &retina), 1.0);
+        assert_eq!(viewer_pixel_factor(200, &office), 0.625);
+        // Ridimensionamento: 800×600 punti a 200 % = 1600×1200 pixel, nei limiti.
+        let req = ResizeRequest { window: 1, width_pt: 800.0, height_pt: 600.0 };
+        let lim = SizeLimits { min_w: 640, min_h: 480, max_w: Some(1500), max_h: None, fixed: false };
+        assert_eq!(host_size(&req, 200, &lim, (1000, 800)), (1500, 1200));
+        assert_eq!(host_size(&ResizeRequest { width_pt: 100.0, height_pt: 100.0, ..req }, 100, &lim, (1000, 800)), (640, 480));
+        assert_eq!(host_size(&req, 100, &SizeLimits { fixed: true, ..lim }, (500, 300)), (500, 300));
+        // Il protocollo è JSON leggibile.
+        let m = AppMsg::Resize(req);
+        let j = serde_json::to_string(&m).unwrap();
+        assert!(j.starts_with(r#"{"t":"resize""#));
+        assert_eq!(serde_json::from_str::<AppMsg>(&j).unwrap(), m);
     }
 }

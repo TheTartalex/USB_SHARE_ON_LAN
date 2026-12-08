@@ -11,7 +11,7 @@ dispositivo (coda scanner, coda di stampa, video, input):
 
 | | USB fisico | AutoShare (servizio) | AutoShare · App remota |
 |---|---|---|---|
-| Dove gira il programma | sulla postazione | sul principale (LanUSB) | sul principale (quello del produttore) |
+| Dove gira il programma | sulla postazione | sul principale (LanUSB) | sul principale |
 | Programma installato | su ogni postazione | nessuno | solo sul principale |
 | Più postazioni | una alla volta | insieme, in coda | tutte vedono, una comanda |
 | Licenze del programma | una per postazione | – | una sola (quella del principale) |
@@ -34,31 +34,80 @@ collegate allo stesso Epson Scan aperto sul principale.
 * Tutti vedono cosa fa chi comanda (cursore e nome della postazione
   evidenziati), così non ci sono sorprese.
 
-### 2. In background (il programma non si vede sul principale)
+### 2. Nascosto (il programma non si vede sul principale)
 
-Il programma si apre solo quando una postazione lo chiede e non compare
-sullo schermo del principale.
+Il programma gira **senza comparire sullo schermo del principale**: chi ci
+lavora continua a usare il PC normalmente mentre dalle postazioni si usa il
+programma in modo separato. **Possibile solo con principale Debian.**
 
-* **Principale Windows Server** (con Servizi Desktop remoto): è la via
-  ufficiale Microsoft (RemoteApp). Ogni postazione ha la sua sessione
-  nascosta; LanUSB crea i collegamenti e porta automaticamente le cartelle
-  della postazione nel principale. Richiede Windows Server e le licenze
-  RDS: da valutare se il principale è un PC dedicato.
-* **Principale Windows 10/11 Pro** (la configurazione del laboratorio):
-  Windows permette una sola sessione
-  utente attiva, quindi non esistono sessioni nascoste ufficiali. LanUSB
-  apre il programma su uno **schermo virtuale** (driver video virtuale
-  firmato, senza driver nostri) che non è collegato a nessun monitor: il
-  programma non si vede, ma mouse e tastiera del PC sono condivisi. Va bene
-  quando al principale non lavora nessuno nello stesso momento; se qualcuno
-  lo sta usando, LanUSB usa la variante Specchio e lo avvisa.
-* **Principale Debian 13**: Xpra, fatto apposta per questo (sessioni
-  nascoste, più utenti, finestre singole sulle postazioni, trasferimento
-  file). Solo per programmi Linux (VueScan, XSane, Simple Scan...): i
-  programmi Windows del produttore richiedono un principale Windows.
+#### Principale Windows 10/11 Pro: solo Specchio
 
-Niente tecniche da "desktop nascosto": sono quelle dei programmi di
-controllo remoto malevoli e gli antivirus le bloccano (vedi `PIANO.md` §4).
+Windows 10/11 Pro ha **una sola sessione utente alla volta**: due persone
+non possono usare lo stesso Windows insieme con mouse e tastiera separati
+(lo fa Windows Server con i Servizi Desktop remoto, a pagamento). Le
+alternative sono state valutate e **scartate**:
+
+* desktop virtuali di Windows (Visualizzazione attività): le finestre sugli
+  altri desktop sono nascoste dal sistema e non si possono catturare;
+* trucchi per forzare più sessioni su Windows Pro: vietati dalla licenza e
+  segnalati dagli antivirus;
+* tecniche da "desktop nascosto": sono quelle dei programmi di controllo
+  remoto malevoli, gli antivirus le bloccano (vedi `PIANO.md` §4);
+* macchina virtuale "PC di servizio" con Hyper-V: funzionerebbe, ma
+  scartata per spazio (+60 GB, +4–8 GB di RAM) e prestazioni del
+  principale.
+
+Su un principale Windows quindi l'App remota usa **Specchio**: il programma
+è visibile sul principale e le postazioni lo comandano a turno. Per il
+lavoro in parallelo da più postazioni ci sono i servizi AutoShare (coda
+scanner, coda di stampa, video), che non richiedono il programma del
+produttore.
+
+#### Principale Debian 13
+
+Sessioni grafiche senza schermo, una per postazione, anche **più
+postazioni insieme**: per i programmi Linux (VueScan, XSane, Simple
+Scan...). Non servono macchine virtuali: è una funzione normale di Linux.
+
+#### Principale macOS
+
+Solo Specchio: macOS non permette sessioni grafiche nascoste.
+
+## Da un sistema all'altro
+
+Il visore delle App remote fa parte della app LanUSB su **Windows, macOS
+e Debian**, con lo stesso protocollo: qualunque postazione apre i
+programmi di qualunque principale.
+
+| Programma \ Postazione | Windows | Mac | Debian |
+|---|---|---|---|
+| **Windows** (principale Windows, Specchio) | ✅ | ✅ | ✅ |
+| **Linux** (principale Debian) | ✅ | ✅ | ✅ |
+| **macOS** (principale Mac, solo Specchio) | ✅ | ✅ | ✅ |
+
+Sulla postazione ogni finestra è una finestra nativa di quel sistema
+(barra del titolo, Dock/barra delle applicazioni, Alt+Tab/Cmd+Tab). Le
+scorciatoie vengono tradotte (Cmd+C sul Mac → Ctrl+C per un programma
+Windows), il layout di tastiera della postazione viene rispettato.
+
+## Ridimensionamento e DPI
+
+* **Ridimensionare**: trascinando il bordo della finestra sulla
+  postazione, il programma viene ridimensionato davvero sul principale
+  (non è uno zoom), nei limiti che il programma accetta: i dialoghi a
+  dimensione fissa restano fissi, le finestre con dimensione minima non
+  scendono sotto.
+* **Spostare, ingrandire, ridurre a icona** come una finestra normale.
+* **DPI diversi**: nelle sessioni nascoste di Debian LanUSB
+  imposta la scala di visualizzazione uguale a quella della postazione che
+  comanda (100 %, 125 %, 150 %, 200 % Retina...): i testi sono nitidi,
+  pixel per pixel. Chi guarda da uno schermo con scala diversa riceve
+  l'immagine adattata con un filtro di qualità. Se la postazione sposta la
+  finestra su un altro monitor con scala diversa, la scala si adatta.
+* In Specchio la scala è quella del principale: la postazione adatta
+  l'immagine (ridotta se il principale è un 4K e la postazione un portatile).
+* Schermi grandi (4K, ultrawide): più finestre affiancate, nessun limite
+  di dimensione oltre a quelli del programma.
 
 ## Finestre, popup e finestre di dialogo
 
@@ -124,7 +173,7 @@ la sezione **App remote**:
    VueScan; per la DNP DS620 Hot Folder Print; per la Futudent il
    Futudent Recording Software.
 2. Si spuntano quelli da offrire; per ognuno: nome del collegamento,
-   Specchio o In background, cartelle della postazione sì/no, postazioni
+   Specchio o Nascosto (solo Debian), cartelle della postazione sì/no, postazioni
    ammesse. Si può aggiungere qualsiasi altro programma con "Sfoglia…".
 3. Sulle postazioni compaiono i collegamenti nel menu Start / Launchpad /
    menu applicazioni: **"Epson Scan · V700 (PC-Lab)"**. Nessuna
@@ -136,14 +185,13 @@ la sezione **App remote**:
   accesso di Windows non si possono comandare da remoto (protezione di
   Windows): i programmi vanno configurati per partire senza richiedere
   diritti di amministratore.
-* Con Windows 10/11 Pro **due postazioni non possono comandare nello
-  stesso istante** (una sola sessione, un solo mouse): ed è anche il
-  limite del dispositivo, che fa una cosa per volta.
+* Su Windows Pro **una postazione alla volta comanda** il programma
+  (Specchio, una sola sessione) e chi è al principale lo vede: per il
+  lavoro in parallelo ci sono i servizi AutoShare.
 * Licenze: alcuni programmi vietano l'uso da remoto o lo legano a un
   utente; va verificato programma per programma. Anche l'uso di Windows
-  client come "server di applicazioni" ha regole di licenza: la variante
-  Specchio (una persona comanda, altri guardano) è come l'assistenza
-  remota; per sessioni nascoste multiple la via corretta è Windows Server.
+  client ha regole di licenza: la variante Specchio (una persona comanda,
+  altri guardano) è come l'assistenza remota.
 * Gli antivirus guardano con sospetto cattura dello schermo e input
   simulato: eseguibili firmati, consenso esplicito sul principale,
   indicatore sempre visibile, registro delle sessioni.
@@ -154,8 +202,7 @@ Fase **7b** di `PIANO.md`, in tre passi:
 
 1. **Specchio** su principale Windows (cattura per finestra, regia,
    cartelle della postazione, salvataggio sulla postazione).
-2. **In background**: schermo virtuale su Windows 11 Pro; RemoteApp su
-   Windows Server; Xpra su Debian.
+2. **Nascosto** su principale Debian (sessioni senza schermo).
 3. **Trascinamento** e "Invia alla postazione".
 
 Test (in aggiunta alla matrice di `PIANO.md`):
