@@ -40,21 +40,107 @@ pub struct X11Surface {
     ffmpeg: PathBuf,
     win: Option<Win>,
     capture: Option<Capture>,
+    /// Nascosto: schermo senza monitor (Xvfb) e programma aperto lì.
+    hidden: Option<Hidden>,
+}
+
+struct Hidden {
+    xvfb: Child,
+    app: Child,
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        // Il programma vive solo per le postazioni: si chiude con la trasmissione.
+        let _ = self.app.kill();
+        let _ = self.app.wait();
+        let _ = self.xvfb.kill();
+        let _ = self.xvfb.wait();
+    }
+}
+
+/// Dimensione dello schermo nascosto (ci stanno le finestre dei programmi
+/// del laboratorio; la postazione la vede rimpicciolita se serve).
+const HIDDEN_SCREEN: &str = "1920x1200x24";
+
+fn in_path(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
 }
 
 impl X11Surface {
     pub fn new(app: &RemoteAppConfig, pid: Option<u32>, fps: u32) -> Result<Self, String> {
         let display = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty()).ok_or("nessuno schermo sul principale: serve una sessione grafica (DISPLAY)")?;
+        Self::with_display(app, pid, fps, &display)
+    }
+
+    /// **Nascosto**: il programma si apre su uno schermo senza monitor
+    /// (Xvfb), che chi è al principale non vede; ogni apertura ha il suo.
+    pub fn hidden(app: &RemoteAppConfig, fps: u32) -> Result<Self, String> {
+        if !in_path("Xvfb") {
+            return Err("manca Xvfb sul principale (apt install xvfb)".into());
+        }
+        let n = (90..400)
+            .find(|n| !std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists() && !std::path::Path::new(&format!("/tmp/.X{n}-lock")).exists())
+            .ok_or("nessuno schermo nascosto libero")?;
+        let display = format!(":{n}");
+        let mut xvfb = Command::new("Xvfb")
+            .args([display.as_str(), "-screen", "0", HIDDEN_SCREEN, "-nolisten", "tcp"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Xvfb non parte: {e}"))?;
+        let sock = std::path::PathBuf::from(format!("/tmp/.X11-unix/X{n}"));
+        let t = std::time::Instant::now();
+        while !sock.exists() {
+            if t.elapsed() > std::time::Duration::from_secs(10) || xvfb.try_wait().ok().flatten().is_some() {
+                let _ = xvfb.kill();
+                let _ = xvfb.wait();
+                return Err("lo schermo nascosto non parte".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let mut cmd = Command::new(&app.exe);
+        cmd.args(&app.args).env("DISPLAY", &display).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        if let Some(dir) = std::path::Path::new(&app.exe).parent().filter(|d| d.is_dir()) {
+            cmd.current_dir(dir);
+        }
+        let child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = xvfb.kill();
+                let _ = xvfb.wait();
+                return Err(format!("il programma non si apre sul principale: {e}"));
+            }
+        };
+        let pid = child.id();
+        // Come Specchio, ma sullo schermo nascosto.
+        let mut s = match Self::with_display(app, Some(pid), fps, &display) {
+            Ok(s) => s,
+            Err(e) => {
+                let mut child = child;
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = xvfb.kill();
+                let _ = xvfb.wait();
+                return Err(e);
+            }
+        };
+        s.hidden = Some(Hidden { xvfb, app: child });
+        Ok(s)
+    }
+
+    fn with_display(app: &RemoteAppConfig, pid: Option<u32>, fps: u32, display: &str) -> Result<Self, String> {
         let xdotool = PathBuf::from("xdotool");
         if Command::new(&xdotool).arg("version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
             return Err("manca xdotool sul principale (apt install xdotool)".into());
         }
         let ffmpeg = crate::video::find_ffmpeg().ok_or("manca ffmpeg sul principale (apt install ffmpeg)")?;
-        Ok(Self { exe: app.exe.clone(), pid, fps, display, xdotool, ffmpeg, win: None, capture: None })
+        Ok(Self { exe: app.exe.clone(), pid, fps, display: display.to_string(), xdotool, ffmpeg, win: None, capture: None, hidden: None })
     }
 
     fn xdo(&self, args: &[String]) -> Result<String, String> {
-        let out = Command::new(&self.xdotool).args(args).stdin(Stdio::null()).output().map_err(|e| format!("xdotool: {e}"))?;
+        let out = Command::new(&self.xdotool).args(args).env("DISPLAY", &self.display).stdin(Stdio::null()).output().map_err(|e| format!("xdotool: {e}"))?;
         if !out.status.success() {
             return Err(format!("xdotool {}: {}", args.first().map(String::as_str).unwrap_or(""), String::from_utf8_lossy(&out.stderr).trim()));
         }

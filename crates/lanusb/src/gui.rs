@@ -210,6 +210,8 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/pair", post(pair))
         .route("/api/forget", post(forget))
         .route("/api/uses", get(list_uses))
+        .route("/api/settings", get(settings))
+        .route("/api/settings/autostart", post(set_autostart))
         .route("/api/use/{key}", post(start_use).delete(stop_use))
         .route("/api/p/{target}/{*rest}", any(proxy))
         .route("/ws/{target}/{*rest}", get(ws_proxy))
@@ -264,7 +266,8 @@ async fn index(State(g): State<Arc<Gui>>, headers: HeaderMap, axum::extract::Que
     if !allowed(&g, &headers) {
         return (StatusCode::FORBIDDEN, axum::response::Html("<meta charset=utf-8><p style='font-family:sans-serif'>Apri LanUSB dal suo collegamento.</p>")).into_response();
     }
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], INDEX).into_response()
+    let html = INDEX.replace("<html lang=\"it\">", &format!("<html lang=\"{}\">", lanusb_core::i18n::lang().code()));
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], html).into_response()
 }
 
 async fn ping(State(g): State<Arc<Gui>>) -> StatusCode {
@@ -290,7 +293,85 @@ async fn state(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
         "last_used": known.last_used,
         "hint": g.hint,
         "os": std::env::consts::OS,
+        "lang": lanusb_core::i18n::lang().code(),
     }))
+}
+
+async fn settings() -> Json<serde_json::Value> {
+    let cfg = crate::config::InstallConfig::load();
+    Json(serde_json::json!({
+        "installed": cfg.role.is_some(),
+        "role": cfg.role,
+        "autostart": { "client": cfg.starts_client(), "server": cfg.starts_server() },
+    }))
+}
+
+#[derive(Deserialize)]
+struct AutostartReq {
+    client: bool,
+    server: bool,
+}
+
+async fn set_autostart(State(g): State<Arc<Gui>>, Json(r): Json<AutostartReq>) -> Response {
+    let mode = crate::config::AutoStart::from_flags(r.client, r.server);
+    let arg = serde_json::to_value(mode).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    let exe = g.exe.clone();
+    match tokio::task::spawn_blocking(move || run_as_admin(&exe, &["system", "autostart", &arg])).await {
+        Ok(Ok(())) => settings().await.into_response(),
+        Ok(Err(e)) => fail(StatusCode::FORBIDDEN, e),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// Esegue LanUSB come amministratore (Windows: richiesta di Controllo
+/// account utente; Debian: pkexec; macOS: richiesta della password).
+fn run_as_admin(exe: &std::path::Path, args: &[&str]) -> Result<(), String> {
+    use std::process::Command;
+    let denied = || lanusb_core::tr!("servono i permessi di amministratore: richiesta annullata o rifiutata", "administrator rights are needed: the request was cancelled or refused").to_string();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let q = |s: &str| format!("'{}'", s.replace('\'', "''"));
+        let list = args.iter().map(|a| q(a)).collect::<Vec<_>>().join(",");
+        let script = format!(
+            "try {{ $p = Start-Process -FilePath {} -ArgumentList {} -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode }} catch {{ exit 1223 }}",
+            q(&exe.to_string_lossy()),
+            list
+        );
+        let st = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).creation_flags(0x0800_0000).status().map_err(|e| e.to_string())?;
+        return match st.code() {
+            Some(0) => Ok(()),
+            Some(1223) => Err(denied()),
+            c => Err(format!("{} ({c:?})", lanusb_core::tr!("impostazione non salvata", "setting not saved"))),
+        };
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let sh = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+        let line = std::iter::once(sh(&exe.to_string_lossy())).chain(args.iter().map(|a| sh(a))).collect::<Vec<_>>().join(" ");
+        let script = format!("do shell script \"{}\" with administrator privileges", line.replace('\\', "\\\\").replace('"', "\\\""));
+        let o = Command::new("osascript").args(["-e", &script]).output().map_err(|e| e.to_string())?;
+        return if o.status.success() { Ok(()) } else { Err(denied()) };
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let root = Command::new("id").arg("-u").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "0");
+        let o = if root { Command::new(exe).args(args).output() } else { Command::new("pkexec").arg(exe).args(args).output() }.map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                lanusb_core::tr!("manca pkexec (apt install pkexec)", "pkexec is missing (apt install pkexec)").to_string()
+            } else {
+                e.to_string()
+            }
+        })?;
+        // pkexec: 126 = rifiutato, 127 = annullato.
+        return match o.status.code() {
+            Some(0) => Ok(()),
+            Some(126 | 127) => Err(denied()),
+            _ => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        };
+    }
+    #[allow(unreachable_code)]
+    Err(denied())
 }
 
 #[derive(Deserialize)]

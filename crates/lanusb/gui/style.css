@@ -130,3 +130,11 @@ dialog h3 { margin: 0; font-size: 20px; font-weight: 600; }
   body { font-size: 15px; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
 }
+.choices { display: grid; gap: 8px; margin: 12px 0; }
+.choice { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line, #d0d4da); border-radius: 6px; cursor: pointer; }
+.choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.choice.off { opacity: .45; cursor: default; }
+.choice > span { display: flex; flex-direction: column; gap: 2px; }
+.choice input { margin-top: 3px; }
+.notice { margin: 8px 0; padding: 8px 12px; border-radius: 6px; background: #FFF4CE; color: #3b2f00; }
+@media (prefers-color-scheme: dark) { .notice { background: #433519; color: #FCE100; } }

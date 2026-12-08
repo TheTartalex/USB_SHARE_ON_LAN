@@ -415,6 +415,12 @@ enum SystemAction {
     },
     /// Elenca le modifiche fatte al sistema.
     Changes,
+    /// Avvio automatico: postazione (all'accesso), principale (all'accensione),
+    /// entrambi o nessuno. Senza valore mostra la scelta attuale.
+    Autostart {
+        #[arg(value_enum)]
+        mode: Option<AutoStartArg>,
+    },
     /// Installa il driver dello schermo virtuale (Windows, modalità Nascosto).
     VirtualDisplay {
         /// File .inf del pacchetto firmato.
@@ -424,6 +430,14 @@ enum SystemAction {
         #[arg(long)]
         nefcon: PathBuf,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum AutoStartArg {
+    None,
+    Client,
+    Server,
+    Both,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -535,6 +549,20 @@ pub async fn main() -> anyhow::Result<()> {
             if role.server() {
                 // Anche postazione: abbinamenti e indirizzi dei principali.
                 let keep = role.client().then(|| tokio::spawn(async move { connector.maintain(std::future::pending::<()>()).await }));
+                if cfg.role.is_some() && !cfg.starts_server() {
+                    // Avvio automatico del principale spento: parte quando
+                    // lo si riaccende dalle impostazioni.
+                    tracing::info!("avvio automatico del principale spento: in attesa");
+                    let wait = async {
+                        while !lanusb::config::InstallConfig::load().starts_server() {
+                            tokio::time::sleep(Duration::from_secs(5)).await;
+                        }
+                    };
+                    tokio::select! {
+                        _ = wait => {}
+                        _ = ctrl_c() => return Ok(()),
+                    }
+                }
                 run_server("0.0.0.0:7340", None, None, BackendChoice::Auto, cfg!(windows), ctrl_c()).await?;
                 if let Some(k) = keep {
                     k.abort();
@@ -1087,13 +1115,15 @@ async fn run_agent() -> anyhow::Result<()> {
     let stamp = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let started = stamp(&exe);
     let cfg = lanusb::config::InstallConfig::load();
-    let role = cfg.role.clone().unwrap_or(Role::Client);
+    // Installato: si fa solo quello che parte da solo (impostazioni); dalla
+    // riga di comando senza installazione: postazione.
+    let (serve, work) = if cfg.role.is_some() { (cfg.starts_server(), cfg.starts_client()) } else { (false, true) };
     let name = client::default_client_name();
     let platform = Platform::current();
     let places = default_places(platform);
 
     // Principale: apre i programmi chiesti dalle postazioni in questa sessione.
-    if role.server() {
+    if serve {
         tokio::spawn(async move {
             let Ok(api) = ApiClient::new("127.0.0.1") else { return };
             loop {
@@ -1111,7 +1141,7 @@ async fn run_agent() -> anyhow::Result<()> {
 
     // Principale: trasmette alle postazioni le finestre dei programmi
     // (cattura e input si fanno qui, nella sessione dell'utente).
-    if role.server() {
+    if serve {
         tokio::spawn(async move {
             let Ok(api) = ApiClient::new("127.0.0.1") else { return };
             loop {
@@ -1133,7 +1163,7 @@ async fn run_agent() -> anyhow::Result<()> {
     }
 
     // Principale: chiede all'utente se accettare le postazioni nuove.
-    if role.server() {
+    if serve {
         tokio::spawn(async move {
             // Postazione → ultima domanda (si richiede dopo un minuto se la
             // finestra non si è potuta mostrare).
@@ -1174,10 +1204,16 @@ async fn run_agent() -> anyhow::Result<()> {
             tracing::info!("LanUSB aggiornato: riavvio dell'agente");
             return Ok(());
         }
+        if lanusb::config::InstallConfig::load() != cfg {
+            // Impostazioni cambiate: si riparte con quelle nuove (il sistema
+            // rilancia l'agente).
+            tracing::info!("impostazioni cambiate: riavvio dell'agente");
+            return Ok(());
+        }
         // Icone dai principali abbinati (per identificativo: restano giuste
         // anche se il principale cambia indirizzo).
         let paired: Vec<String> = lanusb::net::Connector::system().known().servers.into_iter().map(|k| k.id).collect();
-        if role.client() && !paired.is_empty() {
+        if work && !paired.is_empty() {
             if let Some(pl) = &places {
                 let launcher = exe.with_file_name(if cfg!(windows) { "lanusbw.exe" } else { "lanusb" });
                 let launcher = if launcher.exists() { launcher } else { exe.clone() };
@@ -1185,7 +1221,7 @@ async fn run_agent() -> anyhow::Result<()> {
             }
         }
         // Principale in modalità "chiedi": una domanda per versione.
-        if role.server() {
+        if serve {
             if let Ok(api) = ApiClient::new("127.0.0.1") {
                 if let Ok(st) = api.update_status().await {
                     if let Some(v) = st.latest.filter(|v| st.waiting_for_user && asked_for != Some(*v)) {
@@ -1218,7 +1254,8 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
                 RoleArg::Client => Role::Client,
                 RoleArg::Both => Role::Both,
             };
-            let cfg = lanusb::config::InstallConfig { role: Some(role.clone()), servers, keep_awake };
+            let previous = lanusb::config::InstallConfig::load().autostart;
+            let cfg = lanusb::config::InstallConfig { role: Some(role.clone()), servers, keep_awake, autostart: previous };
             cfg.save().context("configurazione non salvata (serve l'amministratore)")?;
             let mut journal = Journal::load(&data);
             let log = if cfg!(windows) {
@@ -1246,6 +1283,22 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
             for c in Journal::load(&data).changes {
                 println!("{}", c.describe_it());
             }
+        }
+        SystemAction::Autostart { mode } => {
+            use lanusb::config::AutoStart;
+            let mut cfg = lanusb::config::InstallConfig::load();
+            if let Some(m) = mode {
+                cfg.autostart = Some(match m {
+                    AutoStartArg::None => AutoStart::None,
+                    AutoStartArg::Client => AutoStart::Client,
+                    AutoStartArg::Server => AutoStart::Server,
+                    AutoStartArg::Both => AutoStart::Both,
+                });
+                cfg.save().context(lanusb_core::tr!("impostazione non salvata (serve l'amministratore)", "setting not saved (administrator rights needed)"))?;
+            }
+            let on = |b: bool| if b { lanusb_core::tr!("sì", "yes") } else { lanusb_core::tr!("no", "no") };
+            println!("{}: {}", lanusb_core::tr!("Postazione all'accesso", "Workstation at sign-in"), on(cfg.starts_client()));
+            println!("{}: {}", lanusb_core::tr!("Principale all'accensione", "Main PC at start-up"), on(cfg.starts_server()));
         }
         SystemAction::VirtualDisplay { inf, nefcon } => {
             let mut journal = Journal::load(&data);

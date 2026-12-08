@@ -65,6 +65,9 @@ impl ViewerMsg {
 pub enum HostMsg {
     Window { title: String, w: u32, h: u32 },
     Error { msg: String },
+    /// Avviso che non ferma la trasmissione (es. "schermo virtuale non
+    /// installato: il programma resta visibile sul principale").
+    Notice { msg: String },
 }
 
 /// Stato della cattura sul principale.
@@ -90,6 +93,8 @@ pub enum ServerMsg {
         w: u32,
         h: u32,
         host: HostStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notice: Option<String>,
     },
 }
 
@@ -107,6 +112,21 @@ pub const CONTROL_IDLE: Duration = Duration::from_secs(3);
 /// Dopo l'ultima postazione la cattura resta pronta ancora un po'
 /// (chi chiude e riapre la finestra non aspetta).
 pub const HUB_LINGER: Duration = Duration::from_secs(10);
+/// In Nascosto il programma vive solo per le postazioni: chiudendo la
+/// trasmissione si chiude anche lui, quindi si aspetta di più (una
+/// postazione che si scollega un momento ritrova il lavoro).
+pub const HIDDEN_LINGER: Duration = Duration::from_secs(300);
+
+impl RemoteHub {
+    /// Quanto aspettare, senza postazioni, prima di fermare la cattura.
+    pub fn linger(&self) -> Duration {
+        if self.app.mode == lanusb_core::autoshare::remoteapp::RemoteAppMode::Hidden {
+            HIDDEN_LINGER
+        } else {
+            HUB_LINGER
+        }
+    }
+}
 
 static NEXT_VIEWER: AtomicU64 = AtomicU64::new(1);
 
@@ -118,6 +138,7 @@ struct HubState {
     w: u32,
     h: u32,
     host: HostStatus,
+    notice: Option<String>,
     input: Option<mpsc::UnboundedSender<ViewerMsg>>,
     /// Aumenta a ogni avvio della cattura: una cattura vecchia non tocca
     /// quella nuova.
@@ -160,6 +181,7 @@ impl RemoteHub {
                 w: 0,
                 h: 0,
                 host: HostStatus::Starting,
+                notice: None,
                 input: None,
                 host_gen: 0,
             }),
@@ -264,6 +286,7 @@ impl RemoteHub {
             w: st.w,
             h: st.h,
             host: st.host.clone(),
+            notice: st.notice.clone(),
         }
     }
 
@@ -363,6 +386,10 @@ impl RemoteHub {
                     st.host = HostStatus::Failed { msg: msg.clone() };
                     changed = true;
                 }
+                HostOut::Msg(HostMsg::Notice { msg }) => {
+                    st.notice = Some(msg.clone());
+                    changed = true;
+                }
             }
         }
         if let HostOut::Frame(f) = out {
@@ -435,6 +462,10 @@ pub trait Surface: Send {
     /// Nuova immagine JPEG (None = nulla di nuovo).
     fn grab(&mut self) -> Result<Option<Bytes>, String>;
     fn inject(&mut self, m: &ViewerMsg) -> Result<(), String>;
+    /// Avviso da mostrare alle postazioni (una volta).
+    fn notice(&mut self) -> Option<String> {
+        None
+    }
 }
 
 /// Finestra finta per le prove e il principale finto.
@@ -482,6 +513,56 @@ pub fn surface_for(app: &RemoteAppConfig, pid: Option<u32>, fps: u32) -> Result<
     }
 }
 
+/// Apre il programma come chiede la sua configurazione (Specchio:
+/// sullo schermo del principale, o quello già aperto; Nascosto: dove chi è
+/// al principale non lo vede) e ne prepara la cattura.
+pub fn open_surface(app: &RemoteAppConfig, fps: u32) -> Result<Box<dyn Surface>, String> {
+    use lanusb_core::autoshare::remoteapp::RemoteAppMode;
+    #[cfg(target_os = "linux")]
+    if app.mode == RemoteAppMode::Hidden {
+        match x11::X11Surface::hidden(app, fps) {
+            Ok(s) => return Ok(Box::new(s)),
+            Err(e) if e.contains("apt install xvfb") => {
+                // Si ripiega su Specchio, dicendolo.
+                let inner = launch_mirror(app, fps)?;
+                return Ok(Box::new(WithNotice { inner, notice: Some(format!("{e}: il programma è aperto sullo schermo del principale")) }));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = RemoteAppMode::Hidden;
+    launch_mirror(app, fps)
+}
+
+fn launch_mirror(app: &RemoteAppConfig, fps: u32) -> Result<Box<dyn Surface>, String> {
+    let o = lanusb_core::apphost::launch(app).map_err(|e| format!("il programma non si apre sul principale: {e}"))?;
+    surface_for(app, Some(o.pid()), fps)
+}
+
+/// Cattura con un avviso per le postazioni.
+#[cfg(target_os = "linux")]
+struct WithNotice {
+    inner: Box<dyn Surface>,
+    notice: Option<String>,
+}
+
+#[cfg(target_os = "linux")]
+impl Surface for WithNotice {
+    fn locate(&mut self) -> Result<Option<WindowInfo>, String> {
+        self.inner.locate()
+    }
+    fn grab(&mut self) -> Result<Option<Bytes>, String> {
+        self.inner.grab()
+    }
+    fn inject(&mut self, m: &ViewerMsg) -> Result<(), String> {
+        self.inner.inject(m)
+    }
+    fn notice(&mut self) -> Option<String> {
+        self.notice.take().or_else(|| self.inner.notice())
+    }
+}
+
 /// Immagini al secondo della trasmissione.
 pub const DEFAULT_FPS: u32 = 10;
 /// Tempo per l'apertura del programma.
@@ -500,6 +581,11 @@ pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<Viewer
     let mut win: Option<WindowInfo> = None;
     let mut missing_since: Option<Instant> = None;
     let mut last_inject_error = String::new();
+    if let Some(msg) = s.notice() {
+        if !out(HostOut::Msg(HostMsg::Notice { msg })) {
+            return;
+        }
+    }
     loop {
         let now = Instant::now();
         if now >= next_locate {
@@ -587,9 +673,7 @@ pub fn start_in_process(hub: Arc<RemoteHub>, mock: bool) {
         let surface: Result<Box<dyn Surface>, String> = if mock {
             Ok(Box::new(MockSurface::new(&hub.app.name, hub.mock_log.clone())))
         } else {
-            lanusb_core::apphost::launch(&hub.app)
-                .map_err(|e| format!("il programma non si apre sul principale: {e}"))
-                .and_then(|o| surface_for(&hub.app, Some(o.pid()), DEFAULT_FPS))
+            open_surface(&hub.app, DEFAULT_FPS)
         };
         match surface {
             Ok(s) => {
@@ -610,12 +694,7 @@ pub async fn serve_host<S>(ws: tokio_tungstenite::WebSocketStream<S>, app: Remot
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    serve_host_with(ws, move || {
-        lanusb_core::apphost::launch(&app)
-            .map_err(|e| format!("il programma non si apre sul principale: {e}"))
-            .and_then(|o| surface_for(&app, Some(o.pid()), DEFAULT_FPS))
-    })
-    .await
+    serve_host_with(ws, move || open_surface(&app, DEFAULT_FPS)).await
 }
 
 /// Come [`serve_host`], con la cattura data (prove: [`MockSurface`]).

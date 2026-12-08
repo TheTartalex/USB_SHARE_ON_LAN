@@ -14,6 +14,38 @@ pub struct InstallConfig {
     pub servers: Vec<String>,
     /// Principale: niente sospensione quando è collegato alla corrente.
     pub keep_awake: bool,
+    /// Cosa parte da solo all'accensione e all'accesso (None = quello che
+    /// il ruolo prevede).
+    pub autostart: Option<AutoStart>,
+}
+
+/// Avvio automatico: della postazione (all'accesso dell'utente: icone,
+/// avvisi), del principale (all'accensione: condivisione dei dispositivi),
+/// di entrambi o di nessuno.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoStart {
+    None,
+    Client,
+    Server,
+    Both,
+}
+
+impl AutoStart {
+    pub fn client(self) -> bool {
+        matches!(self, AutoStart::Client | AutoStart::Both)
+    }
+    pub fn server(self) -> bool {
+        matches!(self, AutoStart::Server | AutoStart::Both)
+    }
+    pub fn from_flags(client: bool, server: bool) -> Self {
+        match (client, server) {
+            (true, true) => AutoStart::Both,
+            (true, false) => AutoStart::Client,
+            (false, true) => AutoStart::Server,
+            (false, false) => AutoStart::None,
+        }
+    }
 }
 
 /// Cartella dei dati di sistema (impostazioni dei dispositivi, registro
@@ -44,6 +76,24 @@ pub fn config_path() -> PathBuf {
 }
 
 impl InstallConfig {
+    /// Avvio automatico scelto (o quello del ruolo).
+    pub fn autostart(&self) -> AutoStart {
+        self.autostart.unwrap_or_else(|| {
+            let r = self.role.clone();
+            AutoStart::from_flags(r.as_ref().is_some_and(Role::client), r.as_ref().is_some_and(Role::server))
+        })
+    }
+
+    /// Il principale parte da solo.
+    pub fn starts_server(&self) -> bool {
+        self.role.as_ref().is_some_and(Role::server) && self.autostart().server()
+    }
+
+    /// La postazione parte da sola all'accesso.
+    pub fn starts_client(&self) -> bool {
+        self.role.as_ref().is_some_and(Role::client) && self.autostart().client()
+    }
+
     pub fn load() -> Self {
         std::fs::read(config_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
@@ -54,5 +104,26 @@ impl InstallConfig {
             std::fs::create_dir_all(d)?;
         }
         std::fs::write(p, serde_json::to_vec_pretty(self)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn autostart_follows_role_unless_chosen() {
+        let mut c = InstallConfig { role: Some(Role::Both), ..Default::default() };
+        assert!(c.starts_server() && c.starts_client());
+        c.autostart = Some(AutoStart::Client);
+        assert!(!c.starts_server() && c.starts_client());
+        c.role = Some(Role::Server);
+        assert!(!c.starts_client(), "senza ruolo postazione non c'è niente da avviare");
+        c.autostart = Some(AutoStart::None);
+        assert!(!c.starts_server());
+        let old: InstallConfig = serde_json::from_str(r#"{"role":"client","servers":[],"keep_awake":false}"#).unwrap();
+        assert_eq!(old.autostart(), AutoStart::Client);
+        let s = serde_json::to_string(&InstallConfig { autostart: Some(AutoStart::Both), ..Default::default() }).unwrap();
+        assert!(s.contains(r#""autostart":"both""#), "{s}");
     }
 }
