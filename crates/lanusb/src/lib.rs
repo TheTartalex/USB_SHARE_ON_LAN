@@ -9,3 +9,4 @@ pub mod jobs;
 pub mod server;
 pub mod shortcuts_sync;
 pub mod updater;
+pub mod video;

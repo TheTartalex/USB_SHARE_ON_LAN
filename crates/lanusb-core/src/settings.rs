@@ -34,6 +34,10 @@ pub struct DeviceSettings {
     /// Scanner: identificativo esplicito (nome SANE o ID WIA), se il
     /// riconoscimento automatico non basta.
     pub scanner_id: Option<String>,
+    /// Webcam: nome della videocamera (Windows: nome DirectShow; Debian:
+    /// /dev/videoN), se il riconoscimento automatico non basta.
+    #[serde(default)]
+    pub camera_id: Option<String>,
     /// Stampa AutoShare: preset del produttore offerti alle postazioni.
     pub print_presets: BTreeMap<String, PrintSettings>,
     /// Programmi del produttore offerti come App remota (quanti se ne vuole).
@@ -64,6 +68,7 @@ impl DeviceSettings {
             client_priorities: BTreeMap::new(),
             allowed_clients: Vec::new(),
             scanner_id: None,
+            camera_id: None,
             print_presets: BTreeMap::new(),
             remote_apps: Vec::new(),
         }

@@ -106,6 +106,7 @@ pub struct Server {
     identity: Identity,
     auth: Mutex<AuthState>,
     jobs: crate::jobs::JobsService,
+    video: Arc<crate::video::VideoHubs>,
 }
 
 /// Sfide, postazioni conosciute e accessi in corso.
@@ -166,6 +167,7 @@ impl Server {
         let jobs = crate::jobs::JobsService::new(&cfg.data_dir, cfg.scanner.clone(), cfg.print_sink.clone())?;
         Ok(Arc::new(Self {
             jobs,
+            video: Arc::new(crate::video::VideoHubs::default()),
             identity,
             auth: Mutex::new(AuthState { registry, challenges: HashMap::new(), tokens: HashMap::new() }),
             clock: Clock::default(),
@@ -209,6 +211,8 @@ impl Server {
             .route("/api/v1/devices/{key}/scan", post(submit_scan))
             .route("/api/v1/devices/{key}/print", post(submit_print).layer(axum::extract::DefaultBodyLimit::max(crate::jobs::MAX_PRINT_BYTES)))
             .route("/api/v1/devices/{key}/jobs", get(list_jobs))
+            .route("/api/v1/devices/{key}/video", get(video_stream))
+            .route("/api/v1/devices/{key}/snapshot", get(video_snapshot))
             .route("/api/v1/jobs/{id}", get(get_job).delete(cancel_job))
             .route("/api/v1/jobs/{id}/confirm", post(confirm_job))
             .route("/api/v1/jobs/{id}/result", get(job_result))
@@ -1131,6 +1135,96 @@ async fn job_result(State(s): State<Arc<Server>>, who: Option<axum::Extension<Au
                 .into_response()
         }
         Err(e) => (StatusCode::GONE, Json(ApiError { error: format!("file non più disponibile: {e}") })).into_response(),
+    }
+}
+
+// ------------------------------------------------------------ webcam
+
+#[derive(serde::Deserialize, Default)]
+struct VideoQuery {
+    #[serde(default)]
+    client: Option<String>,
+    /// Immagini al secondo massime per questa postazione (rete lenta).
+    #[serde(default)]
+    fps: Option<u32>,
+}
+
+impl Server {
+    /// Si aggancia al flusso della webcam `key` (AutoShare, postazione ammessa).
+    fn watch_camera(&self, key: &str, client: Option<&str>) -> Result<crate::video::Viewer, (StatusCode, Json<ApiError>)> {
+        let fail = |c: StatusCode, m: String| (c, Json(ApiError { error: m }));
+        let (desc, busid, camera_id) = {
+            let g = self.inner.lock().unwrap();
+            let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| fail(StatusCode::NOT_FOUND, "dispositivo sconosciuto".into()))?;
+            if e.kind != DeviceKind::Webcam {
+                return Err(fail(StatusCode::BAD_REQUEST, format!("{} non è una webcam", e.info.description)));
+            }
+            if e.settings.mode != Mode::AutoShare {
+                return Err(fail(StatusCode::CONFLICT, "la webcam non è in AutoShare: usala in USB fisico".into()));
+            }
+            if !e.online {
+                return Err(fail(StatusCode::CONFLICT, "la webcam non è collegata al principale".into()));
+            }
+            if let Some(c) = client {
+                if !e.settings.is_allowed(c) {
+                    return Err(fail(StatusCode::FORBIDDEN, format!("la postazione {c} non è ammessa per questa webcam")));
+                }
+            }
+            (e.info.description.clone(), e.info.busid.clone(), e.settings.camera_id.clone())
+        };
+        let mock = !self.cfg.gather_facts;
+        self.video
+            .watch(&format!("cam:{key}"), || crate::video::camera_source(&desc, &busid, camera_id.as_deref(), mock))
+            .map_err(|e| fail(StatusCode::SERVICE_UNAVAILABLE, e))
+    }
+
+    /// Flussi video attivi e quante postazioni guardano.
+    pub fn video_viewers(&self) -> Vec<(String, usize)> {
+        self.video.viewers()
+    }
+}
+
+async fn video_stream(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    let viewer = match s.watch_camera(&key, client.as_deref()) {
+        Ok(v) => v,
+        Err(e) => return e.into_response(),
+    };
+    let min_gap = q.fps.filter(|f| *f > 0).map(|f| Duration::from_millis(1000 / f.min(120) as u64));
+    let stream = futures_util::stream::unfold((viewer, None::<std::time::Instant>), move |(mut v, mut last)| async move {
+        loop {
+            let frame = v.next().await?;
+            if let (Some(gap), Some(t)) = (min_gap, last) {
+                if t.elapsed() < gap {
+                    continue;
+                }
+            }
+            last = Some(std::time::Instant::now());
+            return Some((Ok::<_, std::convert::Infallible>(crate::video::multipart_part(&frame)), (v, last)));
+        }
+    });
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, format!("multipart/x-mixed-replace; boundary={}", crate::video::BOUNDARY)),
+            (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response()
+}
+
+async fn video_snapshot(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    let mut viewer = match s.watch_camera(&key, client.as_deref()) {
+        Ok(v) => v,
+        Err(e) => return e.into_response(),
+    };
+    match tokio::time::timeout(Duration::from_secs(10), viewer.next()).await {
+        Ok(Some(f)) => ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], f).into_response(),
+        _ => {
+            let msg = viewer.error().unwrap_or_else(|| "nessuna immagine dalla webcam".into());
+            (StatusCode::SERVICE_UNAVAILABLE, Json(ApiError { error: msg })).into_response()
+        }
     }
 }
 
