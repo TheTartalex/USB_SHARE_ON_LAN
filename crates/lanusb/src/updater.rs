@@ -1,0 +1,347 @@
+//! Aggiornamenti: il principale da GitHub, le postazioni dal principale.
+//! Regole in `lanusb_core::update`; qui scaricamento, verifica e avvio
+//! dell'installazione.
+
+use crate::client::ApiClient;
+use lanusb_core::update::{self, PackageTarget, ServerDecision, UpdateMode, UpdateSettings, UpdateStatus, Version};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const SETTINGS_FILE: &str = "update.json";
+
+type Packages = std::collections::BTreeMap<PackageTarget, (String, String)>;
+
+pub struct Updater {
+    dir: PathBuf,
+    settings: Mutex<UpdateSettings>,
+    status: Mutex<UpdateStatus>,
+    /// Pacchetti della versione nuova scaricata, non ancora installata qui.
+    next: Mutex<Option<(Version, Packages)>>,
+    http: reqwest::Client,
+    /// API di GitHub (sostituibile nei test).
+    api_base: String,
+    check_now: tokio::sync::Notify,
+}
+
+impl Updater {
+    pub fn new(data_dir: &Path, api_base: Option<String>) -> anyhow::Result<Arc<Self>> {
+        let dir = data_dir.to_path_buf();
+        let settings: UpdateSettings = std::fs::read(dir.join(SETTINGS_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let status = UpdateStatus { current: Some(Version::current()), ..Default::default() };
+        // `packages` si riempie sotto, dai file già scaricati.
+        Ok(Arc::new(Self {
+            dir,
+            settings: Mutex::new(settings),
+            status: Mutex::new(status),
+            next: Mutex::new(None),
+            http: reqwest::Client::builder().user_agent("LanUSB-updater").timeout(Duration::from_secs(600)).build()?,
+            api_base: api_base.unwrap_or_else(|| "https://api.github.com".into()),
+            check_now: tokio::sync::Notify::new(),
+        }))
+        .inspect(|me: &Arc<Self>| {
+            let own = me.packages_on_disk(Version::current());
+            me.status.lock().unwrap().packages = own;
+        })
+    }
+
+    pub fn status(&self) -> UpdateStatus {
+        let mut s = self.status.lock().unwrap().clone();
+        let (red, has) = self.settings.lock().unwrap().redacted();
+        s.settings = Some(red);
+        s.token_set = has;
+        s
+    }
+
+    /// Nuove impostazioni. Il token: None = lascia quello che c'è, "" = togli.
+    pub fn set_settings(&self, mut new: UpdateSettings) -> anyhow::Result<()> {
+        let mut cur = self.settings.lock().unwrap();
+        match new.token.as_deref() {
+            None => new.token = cur.token.clone(),
+            Some("") => new.token = None,
+            Some(_) => {}
+        }
+        new.check_every_hours = new.check_every_hours.max(1);
+        save_secret(&self.dir.join(SETTINGS_FILE), &serde_json::to_vec_pretty(&new)?)?;
+        *cur = new;
+        drop(cur);
+        self.check_now.notify_one();
+        Ok(())
+    }
+
+    pub fn request_check(&self) {
+        self.check_now.notify_one();
+    }
+
+    /// Pacchetto della versione di questo principale, per le postazioni.
+    pub fn package(&self, target: PackageTarget) -> Option<(PathBuf, String)> {
+        let st = self.status.lock().unwrap();
+        let (name, sha) = st.packages.get(&target)?;
+        Some((self.version_dir(Version::current()).join(name), sha.clone()))
+    }
+
+    fn version_dir(&self, v: Version) -> PathBuf {
+        self.dir.join("updates").join(v.to_string())
+    }
+
+    /// Pacchetti già presenti su disco per una versione (impronte ricalcolate).
+    fn packages_on_disk(&self, v: Version) -> std::collections::BTreeMap<PackageTarget, (String, String)> {
+        let dir = self.version_dir(v);
+        PackageTarget::ALL
+            .into_iter()
+            .filter_map(|t| {
+                let name = t.asset_name(v);
+                let bytes = std::fs::read(dir.join(&name)).ok()?;
+                Some((t, (name, update::sha256_hex(&bytes))))
+            })
+            .collect()
+    }
+
+    fn github(&self, url: &str, accept: &str) -> reqwest::RequestBuilder {
+        let mut r = self.http.get(url).header("Accept", accept).header("X-GitHub-Api-Version", "2022-11-28");
+        if let Some(t) = self.settings.lock().unwrap().token.clone().filter(|t| !t.is_empty()) {
+            r = r.bearer_auth(t);
+        }
+        r
+    }
+
+    /// Controlla GitHub e scarica i pacchetti della nuova versione.
+    pub async fn check(&self) -> anyhow::Result<ServerDecision> {
+        let settings = self.settings.lock().unwrap().clone();
+        let current = Version::current();
+        let url = format!("{}/repos/{}/releases?per_page=20", self.api_base, settings.repo);
+        let resp = self.github(&url, "application/vnd.github+json").send().await?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND || resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+            anyhow::bail!("GitHub non mostra il repository {}: il token di sola lettura manca o è scaduto", settings.repo);
+        }
+        let body = resp.error_for_status()?.text().await?;
+        let latest = update::latest_release(&body, settings.prereleases);
+        // Pacchetti della versione attuale per le postazioni (ad esempio dopo
+        // la prima installazione), se mancano per qualche sistema.
+        let all = update::all_releases(&body, true);
+        let have = self.status.lock().unwrap().packages.len();
+        if have < PackageTarget::ALL.len() {
+            if let Some(own) = all.iter().find(|r| r.version == current) {
+                if let Ok(p) = self.download(own).await {
+                    self.status.lock().unwrap().packages = p;
+                }
+            }
+        }
+        let decision = update::server_decision(&settings, current, latest);
+        if let ServerDecision::Download(rel) = &decision {
+            let already = self.next.lock().unwrap().as_ref().is_some_and(|(v, _)| *v == rel.version);
+            if !already {
+                let p = self.download(rel).await?;
+                *self.next.lock().unwrap() = Some((rel.version, p));
+            }
+            let mut st = self.status.lock().unwrap();
+            st.latest = Some(rel.version);
+            st.notes = rel.notes.clone();
+        }
+        Ok(decision)
+    }
+
+    async fn download(&self, rel: &update::ReleaseInfo) -> anyhow::Result<std::collections::BTreeMap<PackageTarget, (String, String)>> {
+        let sums_asset = rel.assets.iter().find(|a| a.name == "SHA256SUMS.txt").ok_or_else(|| anyhow::anyhow!("la versione {} non ha SHA256SUMS.txt", rel.version))?;
+        let sums = update::parse_sha256sums(&self.github(&sums_asset.api_url, "application/octet-stream").send().await?.error_for_status()?.text().await?);
+        let dir = self.version_dir(rel.version);
+        std::fs::create_dir_all(&dir)?;
+        let mut packages = std::collections::BTreeMap::new();
+        for target in PackageTarget::ALL {
+            let name = target.asset_name(rel.version);
+            let Some(asset) = rel.assets.iter().find(|a| a.name == name) else { continue };
+            let Some(want) = sums.get(&name) else { anyhow::bail!("{name} senza impronta in SHA256SUMS.txt") };
+            let path = dir.join(&name);
+            let ok = std::fs::read(&path).map(|b| &update::sha256_hex(&b) == want).unwrap_or(false);
+            if !ok {
+                let bytes = self.github(&asset.api_url, "application/octet-stream").send().await?.error_for_status()?.bytes().await?;
+                let got = update::sha256_hex(&bytes);
+                if &got != want {
+                    anyhow::bail!("{name}: impronta diversa da quella pubblicata (scaricamento rovinato o manomesso), non lo uso");
+                }
+                std::fs::write(&path, &bytes)?;
+            }
+            packages.insert(target, (name, want.clone()));
+        }
+        // Su disco restano solo la versione attuale e quella nuova.
+        let keep = [self.version_dir(Version::current()), dir.clone()];
+        if let Ok(rd) = std::fs::read_dir(self.dir.join("updates")) {
+            for e in rd.flatten() {
+                if !keep.contains(&e.path()) {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            }
+        }
+        Ok(packages)
+    }
+
+    /// Installa sul principale la versione scaricata.
+    pub fn install_now(&self) -> anyhow::Result<()> {
+        let target = PackageTarget::current().ok_or_else(|| anyhow::anyhow!("sistema non supportato"))?;
+        let (v, name, sha) = {
+            let next = self.next.lock().unwrap();
+            let (v, p) = next.as_ref().ok_or_else(|| anyhow::anyhow!("nessun aggiornamento scaricato"))?;
+            let (name, sha) = p.get(&target).cloned().ok_or_else(|| anyhow::anyhow!("nessun aggiornamento pronto per questo sistema"))?;
+            (*v, name, sha)
+        };
+        let path = self.version_dir(v).join(name);
+        if update::sha256_hex(&std::fs::read(&path)?) != sha {
+            anyhow::bail!("il pacchetto scaricato è stato modificato: non lo installo");
+        }
+        tracing::info!("aggiornamento: installo {}", path.display());
+        spawn_installer(target, &path)?;
+        let mut st = self.status.lock().unwrap();
+        st.installing = true;
+        st.waiting_for_user = false;
+        Ok(())
+    }
+
+    /// Controllo periodico. `idle()` dice se i dispositivi sono liberi.
+    pub fn spawn(self: &Arc<Self>, idle: impl Fn() -> bool + Send + Sync + 'static) -> tokio::task::JoinHandle<()> {
+        let me = self.clone();
+        tokio::spawn(async move {
+            // Primo controllo dopo un minuto (il PC si è appena acceso).
+            let mut wait = Duration::from_secs(60);
+            loop {
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = me.check_now.notified() => {}
+                }
+                let settings = me.settings.lock().unwrap().clone();
+                wait = Duration::from_secs(settings.check_every_hours.max(1) as u64 * 3600);
+                if settings.enabled {
+                    let r = me.check().await;
+                    let mut st = me.status.lock().unwrap();
+                    st.last_check = Some(lanusb_core::time::now_rfc3339());
+                    match r {
+                        Ok(ServerDecision::Download(rel)) => {
+                            st.last_error = None;
+                            st.waiting_for_user = settings.mode == UpdateMode::Ask;
+                            tracing::info!("aggiornamento disponibile: {}", rel.version);
+                        }
+                        Ok(_) => st.last_error = None,
+                        Err(e) => {
+                            tracing::warn!("controllo aggiornamenti: {e:#}");
+                            st.last_error = Some(format!("{e:#}"));
+                            wait = Duration::from_secs(3600).min(wait);
+                        }
+                    }
+                }
+                // Modalità automatica: installa appena i dispositivi sono liberi.
+                let ready = {
+                    let st = me.status.lock().unwrap();
+                    settings.enabled && settings.mode == UpdateMode::Automatic && !st.installing && me.next.lock().unwrap().as_ref().is_some_and(|(v, _)| *v > Version::current())
+                };
+                if ready {
+                    if !settings.only_when_idle || idle() {
+                        if let Err(e) = me.install_now() {
+                            me.status.lock().unwrap().last_error = Some(format!("{e:#}"));
+                        }
+                    } else {
+                        // Riprova tra 5 minuti.
+                        wait = Duration::from_secs(300);
+                    }
+                }
+            }
+        })
+    }
+}
+
+/// Avvia l'installazione fuori da questo processo (che verrà fermato).
+pub fn spawn_installer(target: PackageTarget, package: &Path) -> anyhow::Result<()> {
+    let (program, args) = target.install_command(&package.to_string_lossy());
+    let mut cmd = std::process::Command::new(&program);
+    cmd.args(&args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB);
+        if cmd.spawn().is_ok() {
+            return Ok(());
+        }
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    cmd.spawn()?;
+    Ok(())
+}
+
+/// File con dati riservati (token): solo amministratori e sistema.
+fn save_secret(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::write(path, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(windows)]
+    {
+        let p = path.to_string_lossy().into_owned();
+        let _ = std::process::Command::new("icacls").args([p.as_str(), "/inheritance:r", "/grant:r", "*S-1-5-18:F", "*S-1-5-32-544:F"]).output();
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------ postazioni
+
+/// Postazione: segue la versione del principale. Ogni minuto confronta la
+/// propria versione con quella del principale e, se diversa, scarica il
+/// pacchetto dal principale e lo installa.
+pub async fn follow_servers(servers: Vec<String>, data_dir: PathBuf, stop: impl std::future::Future<Output = ()>) {
+    let mut failed: Option<(Version, std::time::Instant)> = None;
+    let mut attempted: Option<(Version, std::time::Instant)> = None;
+    tokio::pin!(stop);
+    loop {
+        if let Some(srv) = servers.first() {
+            match follow_once(srv, &data_dir, &mut attempted, &mut failed).await {
+                Ok(Some(v)) => tracing::info!("allineamento al principale {srv}: installo la versione {v}"),
+                Ok(None) => {}
+                Err(e) => tracing::debug!("allineamento al principale {srv}: {e:#}"),
+            }
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+            _ = &mut stop => return,
+        }
+    }
+}
+
+async fn follow_once(server: &str, data_dir: &Path, attempted: &mut Option<(Version, std::time::Instant)>, failed: &mut Option<(Version, std::time::Instant)>) -> anyhow::Result<Option<Version>> {
+    let api = ApiClient::new(server)?;
+    let info = api.info().await?;
+    let server_v = Version::parse(&info.version).ok_or_else(|| anyhow::anyhow!("versione del principale illeggibile"))?;
+    let own = Version::current();
+    // Tentativo fatto da più di 15 minuti e versione ancora diversa: fallito.
+    if let Some((v, t)) = *attempted {
+        if t.elapsed() > Duration::from_secs(900) && own != v {
+            *failed = Some((v, std::time::Instant::now()));
+            *attempted = None;
+        } else if own != v {
+            return Ok(None);
+        }
+    }
+    // Dopo un fallimento si riprova la stessa versione solo dopo 6 ore.
+    let failed_recently = failed.filter(|(_, t)| t.elapsed() < Duration::from_secs(6 * 3600)).map(|(v, _)| v);
+    if !update::client_should_follow(own, server_v, failed_recently) {
+        return Ok(None);
+    }
+    let target = PackageTarget::current().ok_or_else(|| anyhow::anyhow!("sistema non supportato"))?;
+    let status = api.update_status().await?;
+    let (_, sha) = status.packages.get(&target).cloned().ok_or_else(|| anyhow::anyhow!("il principale non ha il pacchetto per questo sistema"))?;
+    let bytes = api.update_package(target).await?;
+    if update::sha256_hex(&bytes) != sha {
+        anyhow::bail!("pacchetto ricevuto dal principale con impronta diversa: scartato");
+    }
+    let dir = data_dir.join("updates");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(target.asset_name(server_v));
+    std::fs::write(&path, &bytes)?;
+    spawn_installer(target, &path)?;
+    *attempted = Some((server_v, std::time::Instant::now()));
+    Ok(Some(server_v))
+}

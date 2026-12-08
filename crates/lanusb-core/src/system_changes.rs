@@ -1,0 +1,691 @@
+//! **Modifiche al sistema** fatte dall'installazione, con lo stato di
+//! prima, per rimettere tutto com'era alla disinstallazione.
+//!
+//! Ogni modifica (regola del firewall, eccezione dell'antivirus, attività
+//! pianificata, valore del registro, impostazione di risparmio energetico,
+//! programma o driver installato) viene **annotata prima di farla** nel
+//! registro delle modifiche (`install-journal.json` nella cartella dati), con
+//! il valore che c'era prima. Alla disinstallazione si annullano in ordine
+//! inverso: il sistema torna allo stato precedente, non "di fabbrica" (se
+//! una regola o un valore c'era già prima di LanUSB, resta com'era).
+//!
+//! Cose che LanUSB **non tocca mai**: SmartScreen, il Controllo account
+//! utente, gli aggiornamenti di Windows, le impostazioni generali del
+//! firewall e dell'antivirus (solo regole ed eccezioni con il suo nome).
+
+use crate::backend::Result;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// Esecutore di comandi di sistema (finto nei test).
+pub trait Sys {
+    fn run(&self, program: &str, args: &[&str]) -> Result<String>;
+
+    fn powershell(&self, script: &str) -> Result<String> {
+        self.run("powershell.exe", &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+    }
+}
+
+pub struct RealSys;
+
+impl Sys for RealSys {
+    fn run(&self, program: &str, args: &[&str]) -> Result<String> {
+        crate::backend::run(program, args)
+    }
+}
+
+/// Stringa PowerShell tra apici singoli.
+pub fn ps_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Server,
+    Client,
+    Both,
+}
+
+impl Role {
+    pub fn server(&self) -> bool {
+        matches!(self, Role::Server | Role::Both)
+    }
+    pub fn client(&self) -> bool {
+        matches!(self, Role::Client | Role::Both)
+    }
+}
+
+/// Valore del registro di Windows (come lo scrive `reg add`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegData {
+    /// REG_SZ, REG_DWORD, REG_EXPAND_SZ, REG_MULTI_SZ, REG_QWORD, REG_BINARY.
+    pub kind: String,
+    pub data: String,
+}
+
+/// Una modifica fatta al sistema, con ciò che serve per annullarla.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case")]
+pub enum Change {
+    /// Windows: regola del firewall creata da LanUSB.
+    FirewallRule { name: String },
+    /// Windows Defender: eccezione aggiunta (non c'era prima).
+    DefenderExclusion { process: String },
+    /// Windows: attività pianificata creata (`\LanUSB\...`).
+    ScheduledTask { path: String, name: String },
+    /// Windows: valore del registro scritto; `previous` = None se non c'era.
+    RegistryValue { key: String, name: String, previous: Option<RegData> },
+    /// Windows: impostazione di risparmio energetico (schema attivo), valori
+    /// di prima in corrente alternata e a batteria.
+    PowerSetting { subgroup: String, setting: String, previous_ac: u32, previous_dc: u32 },
+    /// Programma installato da LanUSB (non c'era prima): winget.
+    WingetPackage { id: String },
+    /// Pacchetto driver aggiunto (`oemNN.inf`).
+    DriverPackage { published_name: String },
+    /// Dispositivo software creato (es. schermo virtuale `Root\MttVDD`).
+    DeviceNode { hardware_id: String },
+    /// Debian: regola di ufw aggiunta.
+    UfwRule { rule: String },
+    /// Debian: porta aperta in firewalld.
+    FirewalldPort { port: String },
+    /// Debian / macOS: servizio abilitato.
+    SystemdUnit { name: String },
+    LaunchdJob { plist: PathBuf },
+}
+
+impl Change {
+    pub fn describe_it(&self) -> String {
+        match self {
+            Change::FirewallRule { name } => format!("regola del firewall «{name}»"),
+            Change::DefenderExclusion { process } => format!("eccezione di Microsoft Defender per {process}"),
+            Change::ScheduledTask { path, name } => format!("attività pianificata {path}{name}"),
+            Change::RegistryValue { key, name, previous } => match previous {
+                Some(p) => format!("registro {key}\\{name} (prima: {})", p.data),
+                None => format!("registro {key}\\{name} (nuovo)"),
+            },
+            Change::PowerSetting { setting, previous_ac, .. } => format!("risparmio energetico {setting} (prima: {previous_ac} s)"),
+            Change::WingetPackage { id } => format!("programma {id}"),
+            Change::DriverPackage { published_name } => format!("driver {published_name}"),
+            Change::DeviceNode { hardware_id } => format!("dispositivo {hardware_id}"),
+            Change::UfwRule { rule } => format!("regola ufw «{rule}»"),
+            Change::FirewalldPort { port } => format!("porta firewalld {port}"),
+            Change::SystemdUnit { name } => format!("servizio {name}"),
+            Change::LaunchdJob { plist } => format!("servizio {}", plist.display()),
+        }
+    }
+
+    /// Annulla la modifica.
+    pub fn revert(&self, sys: &dyn Sys) -> Result<()> {
+        match self {
+            Change::FirewallRule { name } => sys.run("netsh", &["advfirewall", "firewall", "delete", "rule", &format!("name={name}")]).map(drop),
+            Change::DefenderExclusion { process } => sys.powershell(&format!("Remove-MpPreference -ExclusionProcess {}", ps_quote(process))).map(drop),
+            Change::ScheduledTask { path, name } => sys
+                .powershell(&format!(
+                    "Unregister-ScheduledTask -TaskPath {} -TaskName {} -Confirm:$false -ErrorAction SilentlyContinue; $s = New-Object -ComObject Schedule.Service; $s.Connect(); try {{ $s.GetFolder('\\').DeleteFolder({}, 0) }} catch {{}}",
+                    ps_quote(path),
+                    ps_quote(name),
+                    ps_quote(path.trim_matches('\\'))
+                ))
+                .map(drop),
+            Change::RegistryValue { key, name, previous } => match previous {
+                Some(p) => sys.run("reg", &["add", key, "/v", name, "/t", &p.kind, "/d", &p.data, "/f"]).map(drop),
+                None => sys.run("reg", &["delete", key, "/v", name, "/f"]).map(drop),
+            },
+            Change::PowerSetting { subgroup, setting, previous_ac, previous_dc } => {
+                sys.run("powercfg", &["/setacvalueindex", "SCHEME_CURRENT", subgroup, setting, &previous_ac.to_string()])?;
+                sys.run("powercfg", &["/setdcvalueindex", "SCHEME_CURRENT", subgroup, setting, &previous_dc.to_string()])?;
+                sys.run("powercfg", &["/setactive", "SCHEME_CURRENT"]).map(drop)
+            }
+            Change::WingetPackage { id } => sys
+                .run("winget", &["uninstall", "--id", id, "--exact", "--silent", "--accept-source-agreements", "--disable-interactivity"])
+                .map(drop),
+            Change::DriverPackage { published_name } => sys.run("pnputil", &["/delete-driver", published_name, "/uninstall", "/force"]).map(drop),
+            Change::DeviceNode { hardware_id } => sys
+                .powershell(&format!(
+                    "Get-PnpDevice | Where-Object {{ $_.HardwareID -contains {} }} | ForEach-Object {{ pnputil /remove-device $_.InstanceId | Out-Null }}",
+                    ps_quote(hardware_id)
+                ))
+                .map(drop),
+            Change::UfwRule { rule } => {
+                let mut args = vec!["--force", "delete"];
+                args.extend(rule.split_whitespace());
+                sys.run("ufw", &args).map(drop)
+            }
+            Change::FirewalldPort { port } => {
+                sys.run("firewall-cmd", &["--permanent", &format!("--remove-port={port}")])?;
+                sys.run("firewall-cmd", &["--reload"]).map(drop)
+            }
+            Change::SystemdUnit { name } => sys.run("systemctl", &["disable", "--now", name]).map(drop),
+            Change::LaunchdJob { plist } => {
+                let p = plist.to_string_lossy();
+                let _ = sys.run("launchctl", &["bootout", "system", &p]);
+                std::fs::remove_file(plist).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(Into::into)
+            }
+        }
+    }
+}
+
+/// Registro delle modifiche, salvato ad ogni voce (se l'installazione si
+/// interrompe, quello che è stato fatto si può comunque annullare).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Journal {
+    pub changes: Vec<Change>,
+    #[serde(skip)]
+    path: Option<PathBuf>,
+}
+
+impl Journal {
+    pub fn path_in(data_dir: &Path) -> PathBuf {
+        data_dir.join("install-journal.json")
+    }
+
+    pub fn load(data_dir: &Path) -> Self {
+        let path = Self::path_in(data_dir);
+        let mut j: Journal = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        j.path = Some(path);
+        j
+    }
+
+    pub fn in_memory() -> Self {
+        Self::default()
+    }
+
+    pub fn record(&mut self, c: Change) {
+        if !self.changes.contains(&c) {
+            self.changes.push(c);
+        }
+        self.save();
+    }
+
+    fn save(&self) {
+        if let Some(p) = &self.path {
+            if let Some(d) = p.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            let _ = std::fs::write(p, serde_json::to_vec_pretty(self).unwrap_or_default());
+        }
+    }
+
+    /// Annulla tutto in ordine inverso. Le voci che non si riescono ad
+    /// annullare restano nel registro (si riprova alla prossima occasione)
+    /// e vengono restituite con l'errore.
+    pub fn revert_all(&mut self, sys: &dyn Sys) -> Vec<(Change, String)> {
+        let mut failed = Vec::new();
+        while let Some(c) = self.changes.pop() {
+            if let Err(e) = c.revert(sys) {
+                failed.push((c, e.to_string()));
+            }
+        }
+        failed.reverse();
+        self.changes = failed.iter().map(|(c, _)| c.clone()).collect();
+        self.save();
+        failed
+    }
+}
+
+// ------------------------------------------------------------ Windows
+
+/// Percorsi dell'installazione su Windows.
+#[derive(Debug, Clone)]
+pub struct WinInstall {
+    /// `C:\Program Files\LanUSB`.
+    pub dir: PathBuf,
+    pub role: Role,
+    /// Principale: niente sospensione né ibernazione con l'alimentazione.
+    pub keep_awake: bool,
+}
+
+impl WinInstall {
+    pub fn exe(&self) -> String {
+        self.file("lanusb.exe")
+    }
+    /// Variante senza finestra del terminale (attività e icone).
+    pub fn exe_windowless(&self) -> String {
+        self.file("lanusbw.exe")
+    }
+
+    /// Percorso Windows (separatore `\` anche quando il codice gira altrove).
+    fn file(&self, name: &str) -> String {
+        format!("{}\\{name}", self.dir.to_string_lossy().trim_end_matches(['\\', '/']))
+    }
+}
+
+pub const FIREWALL_RULE: &str = "LanUSB";
+pub const TASK_PATH: &str = "\\LanUSB\\";
+/// Sottogruppo e impostazioni di sospensione/ibernazione (alias di powercfg).
+pub const POWER_SUB_SLEEP: &str = "SUB_SLEEP";
+pub const POWER_STANDBY: &str = "STANDBYIDLE";
+pub const POWER_HIBERNATE: &str = "HIBERNATEIDLE";
+
+/// Prerequisiti di terze parti.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Prereq {
+    pub winget_id: &'static str,
+    /// Parte del nome in "Programmi e funzionalità" per capire se c'è già.
+    pub installed_name: &'static str,
+}
+
+/// Server USB/IP (principale).
+pub const USBIPD_WIN: Prereq = Prereq { winget_id: "dorssel.usbipd-win", installed_name: "usbipd-win" };
+/// Client USB/IP (postazioni).
+pub const USBIP_WIN2: Prereq = Prereq { winget_id: "vadimgrn.usbip-win2", installed_name: "usbip-win2" };
+
+/// Valore "Indice impostazione corrente" di `powercfg /query`: gli ultimi
+/// due esadecimali sono corrente alternata e batteria (vale in ogni lingua).
+pub fn parse_powercfg_query(out: &str) -> Option<(u32, u32)> {
+    let vals: Vec<u32> = out
+        .lines()
+        .filter_map(|l| {
+            let (_, v) = l.rsplit_once(':')?;
+            let v = v.trim().strip_prefix("0x")?;
+            u32::from_str_radix(v, 16).ok()
+        })
+        .collect();
+    let n = vals.len();
+    (n >= 2).then(|| (vals[n - 2], vals[n - 1]))
+}
+
+/// Valore da `reg query KEY /v NAME`.
+pub fn parse_reg_query(out: &str, name: &str) -> Option<RegData> {
+    for line in out.lines() {
+        let t = line.trim();
+        let Some(rest) = t.strip_prefix(name) else { continue };
+        let mut parts = rest.split_whitespace();
+        let kind = parts.next()?;
+        if !kind.starts_with("REG_") {
+            continue;
+        }
+        let after_kind = rest.trim_start().strip_prefix(kind)?.trim();
+        return Some(RegData { kind: kind.into(), data: after_kind.into() });
+    }
+    None
+}
+
+/// Nome pubblicato del driver dall'output di `pnputil /add-driver` (in
+/// qualunque lingua: si cerca `oemNN.inf`).
+pub fn parse_published_name(out: &str) -> Option<String> {
+    out.split(|c: char| c.is_whitespace() || c == ':')
+        .find(|w| {
+            let w = w.to_ascii_lowercase();
+            w.starts_with("oem") && w.ends_with(".inf") && w[3..w.len() - 4].chars().all(|c| c.is_ascii_digit()) && w.len() > 7
+        })
+        .map(str::to_string)
+}
+
+/// Esegue un'operazione e la annota solo se riuscita.
+fn step(journal: &mut Journal, log: &mut Vec<String>, what: &str, r: Result<Option<Change>>) {
+    match r {
+        Ok(Some(c)) => {
+            log.push(format!("✓ {}", c.describe_it()));
+            journal.record(c);
+        }
+        Ok(None) => log.push(format!("· {what}: già a posto")),
+        Err(e) => log.push(format!("✗ {what}: {e}")),
+    }
+}
+
+/// Configura Windows dopo la copia dei file (lo lancia l'installer).
+/// Restituisce il resoconto, riga per riga.
+pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) -> Vec<String> {
+    let mut log = Vec::new();
+
+    // Prerequisiti USB/IP: si installano solo se mancano, e solo quelli
+    // installati da noi si tolgono alla disinstallazione.
+    let installed = sys
+        .powershell("Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*, HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName }")
+        .unwrap_or_default()
+        .to_lowercase();
+    let mut prereqs = Vec::new();
+    if inst.role.server() {
+        prereqs.push(USBIPD_WIN);
+    }
+    if inst.role.client() {
+        prereqs.push(USBIP_WIN2);
+    }
+    for p in prereqs {
+        let r = if installed.contains(p.installed_name) {
+            Ok(None)
+        } else {
+            sys.run("winget", &["install", "--id", p.winget_id, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"])
+                .map(|_| Some(Change::WingetPackage { id: p.winget_id.into() }))
+        };
+        step(journal, &mut log, p.winget_id, r);
+    }
+
+    // Firewall: una regola per i programmi LanUSB, solo reti private e di dominio.
+    let exists = sys.run("netsh", &["advfirewall", "firewall", "show", "rule", &format!("name={FIREWALL_RULE}")]).is_ok();
+    let r = if exists {
+        Ok(None)
+    } else {
+        sys.run(
+            "netsh",
+            &[
+                "advfirewall",
+                "firewall",
+                "add",
+                "rule",
+                &format!("name={FIREWALL_RULE}"),
+                "dir=in",
+                "action=allow",
+                &format!("program={}", inst.exe()),
+                "enable=yes",
+                "profile=private,domain",
+            ],
+        )
+        .map(|_| Some(Change::FirewallRule { name: FIREWALL_RULE.into() }))
+    };
+    step(journal, &mut log, "firewall", r);
+
+    // Microsoft Defender: eccezione per i soli eseguibili di LanUSB (la
+    // cattura delle finestre e l'input da remoto insospettiscono gli
+    // antivirus). Mai cartelle intere, mai disattivazioni.
+    let current = sys.powershell("(Get-MpPreference).ExclusionProcess -join \"`n\"").ok();
+    for exe in [inst.exe(), inst.exe_windowless()] {
+        let r = match &current {
+            None => Err(crate::backend::BackendError::Parse { cmd: "Get-MpPreference".into(), detail: "Microsoft Defender non disponibile (altro antivirus?)".into() }),
+            Some(c) if c.lines().any(|l| l.trim().eq_ignore_ascii_case(&exe)) => Ok(None),
+            Some(_) => sys.powershell(&format!("Add-MpPreference -ExclusionProcess {}", ps_quote(&exe))).map(|_| Some(Change::DefenderExclusion { process: exe.clone() })),
+        };
+        step(journal, &mut log, "eccezione antivirus", r);
+    }
+
+    // Attività pianificate: il servizio parte all'avvio del PC (principale:
+    // dispositivi e aggiornamenti; postazione: allineamento della versione
+    // al principale); l'agente (icone, apertura dei programmi, avvisi)
+    // all'accesso dell'utente e si rilancia da solo se si chiude.
+    let mut tasks: Vec<(&str, String)> = Vec::new();
+    {
+        tasks.push((
+            "Servizio",
+            format!(
+                "$a = New-ScheduledTaskAction -Execute {} -Argument 'service'; $t = New-ScheduledTaskTrigger -AtStartup; $p = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable; Register-ScheduledTask -TaskPath {} -TaskName 'Servizio' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null; Start-ScheduledTask -TaskPath {} -TaskName 'Servizio'",
+                ps_quote(&inst.exe_windowless()),
+                ps_quote(TASK_PATH),
+                ps_quote(TASK_PATH)
+            ),
+        ));
+    }
+    tasks.push((
+        "Agente",
+        format!(
+            "$a = New-ScheduledTaskAction -Execute {} -Argument 'agent'; $t = New-ScheduledTaskTrigger -AtLogOn; $t.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)).Repetition; $p = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew; Register-ScheduledTask -TaskPath {} -TaskName 'Agente' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null",
+            ps_quote(&inst.exe_windowless()),
+            ps_quote(TASK_PATH)
+        ),
+    ));
+    for (name, script) in tasks {
+        let r = sys.powershell(&script).map(|_| Some(Change::ScheduledTask { path: TASK_PATH.into(), name: name.into() }));
+        step(journal, &mut log, &format!("attività {name}"), r);
+    }
+
+    // Principale: niente sospensione e ibernazione quando è collegato alla
+    // corrente (altrimenti le postazioni lo perdono). Valori di prima annotati.
+    if inst.role.server() && inst.keep_awake {
+        for setting in [POWER_STANDBY, POWER_HIBERNATE] {
+            let r = sys.run("powercfg", &["/query", "SCHEME_CURRENT", POWER_SUB_SLEEP, setting]).and_then(|out| {
+                let (ac, dc) = parse_powercfg_query(&out).ok_or_else(|| crate::backend::BackendError::Parse { cmd: "powercfg".into(), detail: out.lines().last().unwrap_or("").into() })?;
+                if ac == 0 {
+                    return Ok(None);
+                }
+                sys.run("powercfg", &["/setacvalueindex", "SCHEME_CURRENT", POWER_SUB_SLEEP, setting, "0"])?;
+                sys.run("powercfg", &["/setactive", "SCHEME_CURRENT"])?;
+                Ok(Some(Change::PowerSetting { subgroup: POWER_SUB_SLEEP.into(), setting: setting.into(), previous_ac: ac, previous_dc: dc }))
+            });
+            step(journal, &mut log, setting, r);
+        }
+    }
+    log
+}
+
+/// Scrive un valore del registro annotando quello di prima.
+pub fn set_registry_value(sys: &dyn Sys, journal: &mut Journal, key: &str, name: &str, new: &RegData) -> Result<()> {
+    let previous = sys.run("reg", &["query", key, "/v", name]).ok().and_then(|o| parse_reg_query(&o, name));
+    if previous.as_ref() == Some(new) {
+        return Ok(());
+    }
+    sys.run("reg", &["add", key, "/v", name, "/t", &new.kind, "/d", &new.data, "/f"])?;
+    journal.record(Change::RegistryValue { key: key.into(), name: name.into(), previous });
+    Ok(())
+}
+
+/// Driver dello schermo virtuale (Virtual Display Driver, firmato, MIT):
+/// aggiunge il pacchetto e crea il dispositivo, annotando entrambi.
+/// `nefcon` è lo strumento (firmato) per creare il dispositivo software.
+pub fn install_virtual_display(sys: &dyn Sys, journal: &mut Journal, inf: &Path, nefcon: &Path) -> Result<()> {
+    const HWID: &str = "Root\\MttVDD";
+    let out = sys.run("pnputil", &["/add-driver", &inf.to_string_lossy(), "/install"])?;
+    if let Some(name) = parse_published_name(&out) {
+        journal.record(Change::DriverPackage { published_name: name });
+    }
+    let present = sys.powershell(&format!("@(Get-PnpDevice | Where-Object {{ $_.HardwareID -contains {} }}).Count", ps_quote(HWID)))?;
+    if present.trim() == "0" {
+        sys.run(&nefcon.to_string_lossy(), &["--create-device-node", "--hardware-id", HWID, "--class-name", "Display", "--class-guid", "4d36e968-e325-11ce-bfc1-08002be10318"])?;
+        journal.record(Change::DeviceNode { hardware_id: HWID.into() });
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------ Debian
+
+/// Configura Debian dopo l'installazione del pacchetto (`postinst`).
+pub fn linux_setup(sys: &dyn Sys, role: &Role, journal: &mut Journal) -> Vec<String> {
+    let mut log = Vec::new();
+    // Firewall: solo se ufw o firewalld sono attivi (Debian di base non ne ha).
+    let ufw_active = sys.run("ufw", &["status"]).map(|o| o.to_lowercase().contains("active") && !o.to_lowercase().contains("inactive")).unwrap_or(false);
+    let firewalld_active = sys.run("firewall-cmd", &["--state"]).map(|o| o.trim() == "running").unwrap_or(false);
+    let mut ports = vec![format!("{}/tcp", crate::CONTROL_PORT)];
+    if role.server() {
+        ports.push(format!("{}/tcp", crate::USBIP_PORT));
+    }
+    for port in ports {
+        if ufw_active {
+            let rule = format!("allow {port}");
+            let r = sys.run("ufw", &["allow", &port, "comment", "LanUSB"]).map(|_| Some(Change::UfwRule { rule }));
+            step(journal, &mut log, &port, r);
+        } else if firewalld_active {
+            let r = sys
+                .run("firewall-cmd", &["--permanent", &format!("--add-port={port}")])
+                .and_then(|_| sys.run("firewall-cmd", &["--reload"]))
+                .map(|_| Some(Change::FirewalldPort { port: port.clone() }));
+            step(journal, &mut log, &port, r);
+        }
+    }
+    let mut units = Vec::new();
+    if role.server() {
+        units.push("lanusb.service");
+    }
+    for u in units {
+        let r = sys.run("systemctl", &["enable", "--now", u]).map(|_| Some(Change::SystemdUnit { name: u.into() }));
+        step(journal, &mut log, u, r);
+    }
+    log
+}
+
+// ------------------------------------------------------------ pulizia
+
+/// Cartelle di dati per utente lasciate da LanUSB (icone, manifesto,
+/// impostazioni della app), per tutti gli utenti del PC.
+pub fn per_user_data_dirs(users_root: &Path, platform: crate::shortcuts::Platform) -> Vec<PathBuf> {
+    use crate::shortcuts::Platform::*;
+    let rel: &[&str] = match platform {
+        Windows => &["AppData\\Local\\LanUSB", "AppData\\Roaming\\LanUSB", "AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\LanUSB"],
+        Linux => &[".local/share/lanusb", ".config/lanusb", ".cache/lanusb"],
+        MacOs => &["Library/Application Support/LanUSB", "Library/Caches/LanUSB", "Library/Logs/LanUSB", "Library/Preferences/local.lanusb.plist", "Applications/LanUSB"],
+    };
+    let Ok(rd) = std::fs::read_dir(users_root) else { return vec![] };
+    let mut out = Vec::new();
+    for home in rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+        for r in rel {
+            let p = home.join(r);
+            if p.exists() {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// Icone create da LanUSB fuori dalle sue cartelle (desktop), lette dai
+/// manifesti di tutti gli utenti.
+pub fn shortcut_files_from_manifests(manifests: &[PathBuf]) -> Vec<PathBuf> {
+    manifests
+        .iter()
+        .flat_map(|m| crate::shortcuts::Manifest::load(m).entries.into_values().flat_map(|e| e.files))
+        .filter(|p| p.exists())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// Sistema finto: registra i comandi e risponde da un copione.
+    #[derive(Default)]
+    struct Fake {
+        calls: RefCell<Vec<String>>,
+        answers: Vec<(&'static str, std::result::Result<&'static str, &'static str>)>,
+    }
+    impl Sys for Fake {
+        fn run(&self, program: &str, args: &[&str]) -> Result<String> {
+            let line = format!("{program} {}", args.join(" "));
+            self.calls.borrow_mut().push(line.clone());
+            for (needle, ans) in &self.answers {
+                if line.contains(needle) {
+                    return ans.map(str::to_string).map_err(|e| crate::backend::BackendError::Failed { cmd: line.clone(), code: Some(1), stderr: e.into() });
+                }
+            }
+            Ok(String::new())
+        }
+    }
+
+    const POWERCFG_IT: &str = "GUID schema risparmio energia: 381b4222-f694-41f0-9685-ff5bb260df2e  (Bilanciato)
+  GUID sottogruppo: 238c9fa8-0aad-41ed-83f4-97be242c8f20  (Sospensione)
+    GUID impostazione alimentazione: 29f6c1db-86da-48c5-9fdb-f2b67b1f44da  (Sospensione dopo)
+      Valore minimo possibile: 0x00000000
+      Valore massimo possibile: 0xffffffff
+      Incremento impostazioni possibile: 0x00000001
+      Unità impostazioni possibili: Secondi
+    Indice impostazione corrente alimentazione CA: 0x00000708
+    Indice impostazione corrente alimentazione CC: 0x00000384
+";
+
+    #[test]
+    fn parsers() {
+        assert_eq!(parse_powercfg_query(POWERCFG_IT), Some((1800, 900)));
+        let reg = "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\X\r\n    Valore Uno    REG_SZ    C:\\Program Files\\A b\r\n    N    REG_DWORD    0x1\r\n";
+        assert_eq!(parse_reg_query(reg, "Valore Uno"), Some(RegData { kind: "REG_SZ".into(), data: "C:\\Program Files\\A b".into() }));
+        assert_eq!(parse_reg_query(reg, "N"), Some(RegData { kind: "REG_DWORD".into(), data: "0x1".into() }));
+        assert_eq!(parse_reg_query(reg, "Altro"), None);
+        assert_eq!(parse_published_name("Pacchetto driver aggiunto.\nNome pubblicato:   oem42.inf\n").as_deref(), Some("oem42.inf"));
+        assert_eq!(parse_published_name("Published Name: oem7.inf"), Some("oem7.inf".into()));
+        assert_eq!(parse_published_name("MttVDD.inf"), None);
+    }
+
+    #[test]
+    fn windows_setup_records_only_what_it_changed_and_reverts_it() {
+        let sys = Fake {
+            answers: vec![
+                // usbipd-win c'è già (installato dall'utente): non va toccato.
+                ("Uninstall\\*", Ok("usbipd-win 4.4.0\nusbip-win2 0.9.7\nGoogle Chrome")),
+                ("show rule", Err("nessuna regola")),
+                // Un'eccezione per lanusb.exe c'era già prima.
+                ("ExclusionProcess -join", Ok("C:\\Program Files\\LanUSB\\lanusb.exe")),
+                ("/query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE", Ok(POWERCFG_IT)),
+                ("/query SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE", Ok("CA: 0x00000000\nCC: 0x00000000")),
+            ],
+            ..Default::default()
+        };
+        let inst = WinInstall { dir: PathBuf::from("C:\\Program Files\\LanUSB"), role: Role::Both, keep_awake: true };
+        let mut j = Journal::in_memory();
+        let log = windows_setup(&sys, &inst, &mut j);
+        assert!(!sys.calls.borrow().iter().any(|c| c.starts_with("winget install")), "prerequisiti già presenti");
+        assert_eq!(
+            j.changes,
+            vec![
+                Change::FirewallRule { name: "LanUSB".into() },
+                Change::DefenderExclusion { process: "C:\\Program Files\\LanUSB\\lanusbw.exe".into() },
+                Change::ScheduledTask { path: TASK_PATH.into(), name: "Servizio".into() },
+                Change::ScheduledTask { path: TASK_PATH.into(), name: "Agente".into() },
+                Change::PowerSetting { subgroup: "SUB_SLEEP".into(), setting: "STANDBYIDLE".into(), previous_ac: 1800, previous_dc: 900 },
+            ],
+            "{log:#?}"
+        );
+        assert!(sys.calls.borrow().iter().any(|c| c.contains("profile=private,domain") && c.contains("program=C:\\Program Files\\LanUSB\\lanusb.exe")));
+
+        // Disinstallazione: tutto annullato, in ordine inverso, con i valori di prima.
+        sys.calls.borrow_mut().clear();
+        let failed = j.revert_all(&sys);
+        assert!(failed.is_empty());
+        assert!(j.changes.is_empty());
+        let calls = sys.calls.borrow();
+        assert_eq!(calls[0], "powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP STANDBYIDLE 1800");
+        assert!(calls.iter().any(|c| c.contains("Unregister-ScheduledTask -TaskPath '\\LanUSB\\' -TaskName 'Agente'")));
+        assert!(calls.iter().any(|c| c.contains("Remove-MpPreference -ExclusionProcess 'C:\\Program Files\\LanUSB\\lanusbw.exe'")));
+        assert!(!calls.iter().any(|c| c.contains("Remove-MpPreference -ExclusionProcess 'C:\\Program Files\\LanUSB\\lanusb.exe'")), "quella di prima resta");
+        assert_eq!(calls.last().unwrap(), "netsh advfirewall firewall delete rule name=LanUSB");
+        assert!(!calls.iter().any(|c| c.to_lowercase().contains("smartscreen")));
+    }
+
+    #[test]
+    fn prerequisites_and_registry() {
+        let sys = Fake { answers: vec![("Uninstall\\*", Ok("Google Chrome")), ("reg query", Ok("    Modalita    REG_DWORD    0x0\r\n"))], ..Default::default() };
+        let inst = WinInstall { dir: PathBuf::from("C:\\LanUSB"), role: Role::Client, keep_awake: true };
+        let mut j = Journal::in_memory();
+        windows_setup(&sys, &inst, &mut j);
+        assert!(j.changes.contains(&Change::WingetPackage { id: "vadimgrn.usbip-win2".into() }));
+        assert!(!j.changes.contains(&Change::WingetPackage { id: "dorssel.usbipd-win".into() }), "postazione: niente server USB/IP");
+        assert!(!j.changes.iter().any(|c| matches!(c, Change::PowerSetting { .. })), "solo il principale resta acceso");
+        assert!(j.changes.iter().any(|c| matches!(c, Change::ScheduledTask { name, .. } if name == "Servizio")), "anche la postazione: segue gli aggiornamenti");
+
+        let mut j = Journal::in_memory();
+        set_registry_value(&sys, &mut j, "HKLM\\SOFTWARE\\X", "Modalita", &RegData { kind: "REG_DWORD".into(), data: "0x1".into() }).unwrap();
+        assert_eq!(j.changes[0], Change::RegistryValue { key: "HKLM\\SOFTWARE\\X".into(), name: "Modalita".into(), previous: Some(RegData { kind: "REG_DWORD".into(), data: "0x0".into() }) });
+        sys.calls.borrow_mut().clear();
+        j.revert_all(&sys);
+        assert_eq!(sys.calls.borrow()[0], "reg add HKLM\\SOFTWARE\\X /v Modalita /t REG_DWORD /d 0x0 /f");
+    }
+
+    #[test]
+    fn failed_reverts_stay_in_the_journal_and_journal_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut j = Journal::load(dir.path());
+        j.record(Change::FirewallRule { name: "LanUSB".into() });
+        j.record(Change::SystemdUnit { name: "lanusb.service".into() });
+        assert_eq!(Journal::load(dir.path()).changes.len(), 2);
+        let sys = Fake { answers: vec![("systemctl", Err("systemd non attivo"))], ..Default::default() };
+        let failed = j.revert_all(&sys);
+        assert_eq!(failed.len(), 1);
+        assert_eq!(Journal::load(dir.path()).changes, vec![Change::SystemdUnit { name: "lanusb.service".into() }]);
+    }
+
+    #[test]
+    fn linux_setup_with_ufw() {
+        let sys = Fake { answers: vec![("ufw status", Ok("Status: active")), ("firewall-cmd", Err("no"))], ..Default::default() };
+        let mut j = Journal::in_memory();
+        linux_setup(&sys, &Role::Server, &mut j);
+        assert_eq!(
+            j.changes,
+            vec![
+                Change::UfwRule { rule: "allow 7340/tcp".into() },
+                Change::UfwRule { rule: "allow 3240/tcp".into() },
+                Change::SystemdUnit { name: "lanusb.service".into() }
+            ]
+        );
+        sys.calls.borrow_mut().clear();
+        j.revert_all(&sys);
+        assert!(sys.calls.borrow().contains(&"ufw --force delete allow 7340/tcp".to_string()));
+    }
+
+    #[test]
+    fn per_user_cleanup() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("lab");
+        std::fs::create_dir_all(home.join(".local/share/lanusb")).unwrap();
+        std::fs::create_dir_all(home.join(".config/altro")).unwrap();
+        let found = per_user_data_dirs(root.path(), crate::shortcuts::Platform::Linux);
+        assert_eq!(found, vec![home.join(".local/share/lanusb")]);
+    }
+}

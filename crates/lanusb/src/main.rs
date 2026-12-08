@@ -20,6 +20,7 @@ use lanusb_core::backend::client::{ClientBackend, UsbipClient};
 use lanusb_core::backend::mock::{MockBackend, MockClient};
 use lanusb_core::backend::HostBackend;
 use lanusb_core::model::{DeviceKind, Mode, Priority};
+use lanusb_core::system_changes::Role;
 use lanusb_core::probe::{CameraInUseProbe, PrintQueueProbe, ProbeSet, ProcessProbe};
 use lanusb_core::time::Dur;
 use std::path::PathBuf;
@@ -174,6 +175,26 @@ enum Cmd {
         #[arg(long)]
         remove_all: bool,
     },
+    /// Servizio di sistema (avviato all'accensione dall'installazione).
+    #[command(hide = true)]
+    Service,
+    /// Agente nella sessione dell'utente: icone delle App remote, apertura
+    /// dei programmi sul principale, avvisi di aggiornamento.
+    #[command(hide = true)]
+    Agent,
+    /// Installazione e disinstallazione: modifiche al sistema (le usa
+    /// l'installer).
+    System {
+        #[command(subcommand)]
+        action: SystemAction,
+    },
+    /// Aggiornamenti (sul PC principale).
+    Update {
+        #[command(subcommand)]
+        action: UpdateAction,
+        #[arg(long, default_value = "localhost", global = true)]
+        server: String,
+    },
     /// Apre un'App remota (è il comando delle icone sul desktop).
     OpenApp {
         /// Identificativo o nome del programma.
@@ -182,6 +203,79 @@ enum Cmd {
         server: String,
         #[arg(long)]
         name: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SystemAction {
+    /// Configura il sistema dopo la copia dei file, annotando ogni modifica.
+    Setup {
+        #[arg(long, value_enum)]
+        role: RoleArg,
+        /// Principale a cui collegare questa postazione (ripetibile).
+        #[arg(long = "server")]
+        servers: Vec<String>,
+        /// Principale: niente sospensione con l'alimentazione collegata.
+        #[arg(long)]
+        keep_awake: bool,
+        /// Cartella dell'installazione (predefinita: quella di questo programma).
+        #[arg(long)]
+        install_dir: Option<PathBuf>,
+    },
+    /// Rimette il sistema com'era prima dell'installazione.
+    Revert {
+        /// Toglie anche dati, impostazioni, icone e registri di tutti gli
+        /// utenti (disinstallazione completa).
+        #[arg(long)]
+        purge: bool,
+    },
+    /// Elenca le modifiche fatte al sistema.
+    Changes,
+    /// Installa il driver dello schermo virtuale (Windows, modalità Nascosto).
+    VirtualDisplay {
+        /// File .inf del pacchetto firmato.
+        #[arg(long)]
+        inf: PathBuf,
+        /// Strumento per creare il dispositivo (nefconc.exe).
+        #[arg(long)]
+        nefcon: PathBuf,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum RoleArg {
+    Server,
+    Client,
+    Both,
+}
+
+#[derive(Subcommand)]
+enum UpdateAction {
+    /// Versione attuale, ultima disponibile, pacchetti pronti.
+    Status,
+    /// Controlla adesso.
+    Check,
+    /// Installa adesso la versione scaricata.
+    Install,
+    /// Cambia le impostazioni.
+    Settings {
+        #[arg(long)]
+        enabled: Option<bool>,
+        /// Chiedi prima di installare (altrimenti automatico).
+        #[arg(long)]
+        ask: Option<bool>,
+        #[arg(long)]
+        every_hours: Option<u32>,
+        #[arg(long)]
+        repo: Option<String>,
+        /// Token GitHub in sola lettura ("" per toglierlo; serve solo con repository privato).
+        #[arg(long)]
+        token: Option<String>,
+        #[arg(long)]
+        prereleases: Option<bool>,
+        /// Installa anche mentre i dispositivi sono in uso.
+        #[arg(long)]
+        anytime: Option<bool>,
     },
 }
 
@@ -202,15 +296,7 @@ fn parse_priority(s: &str) -> Result<(String, Priority), String> {
 }
 
 fn default_data_dir() -> PathBuf {
-    if cfg!(windows) {
-        let base = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
-        return base.join("LanUSB");
-    }
-    let system = PathBuf::from("/var/lib/lanusb");
-    if std::fs::create_dir_all(&system).is_ok() {
-        return system;
-    }
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share/lanusb")).unwrap_or_else(|| PathBuf::from("lanusb-data"))
+    lanusb::config::data_dir()
 }
 
 fn host_backend(choice: BackendChoice) -> anyhow::Result<(Arc<dyn HostBackend>, bool)> {
@@ -242,7 +328,7 @@ async fn ctrl_c() {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+pub async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "lanusb=info,lanusb_core=info".into()))
         .with_target(false)
@@ -250,24 +336,57 @@ async fn main() -> anyhow::Result<()> {
 
     match Cli::parse().cmd {
         Cmd::Server { bind, name, data_dir, backend } => {
-            let (backend, keeps_local) = host_backend(backend)?;
-            let backend_is_real = backend.name() != "mock";
-            let data_dir = data_dir.unwrap_or_else(default_data_dir);
-            let name = name.unwrap_or_else(client::default_client_name);
-            tracing::info!("LanUSB server «{name}» · backend {} · dati in {}", backend.name(), data_dir.display());
-            let srv = Server::new(ServerConfig {
-                name,
-                data_dir,
-                backend,
-                spooler: Arc::from(lanusb_core::spooler::system_spooler()),
-                share_keeps_local_access: keeps_local,
-                tick: Duration::from_millis(500),
-                refresh: Duration::from_secs(2),
-                gather_facts: backend_is_real,
-            })?;
-            let listener = tokio::net::TcpListener::bind(&bind).await.with_context(|| format!("porta {bind} non disponibile"))?;
-            tracing::info!("in ascolto su {bind}");
-            server::serve(srv, listener, ctrl_c()).await?;
+            run_server(&bind, name, data_dir, backend, false, ctrl_c()).await?;
+        }
+
+        Cmd::Service => {
+            // Avviato all'accensione dal sistema (attività pianificata come
+            // SYSTEM su Windows, systemd su Debian, launchd su macOS).
+            let cfg = lanusb::config::InstallConfig::load();
+            let role = cfg.role.clone().unwrap_or(Role::Server);
+            tracing::info!("servizio LanUSB {} · ruolo {role:?}", lanusb_core::update::Version::current());
+            if role.server() {
+                run_server("0.0.0.0:7340", None, None, BackendChoice::Auto, cfg!(windows), ctrl_c()).await?;
+            } else {
+                lanusb::updater::follow_servers(cfg.servers.clone(), default_data_dir(), ctrl_c()).await;
+            }
+        }
+
+        Cmd::Agent => run_agent().await?,
+
+        Cmd::System { action } => system_command(action).await?,
+
+        Cmd::Update { action, server } => {
+            let api = ApiClient::new(&server)?;
+            let st = match action {
+                UpdateAction::Status => api.update_status().await?,
+                UpdateAction::Check => api.update_check().await?,
+                UpdateAction::Install => api.update_install().await?,
+                UpdateAction::Settings { enabled, ask, every_hours, repo, token, prereleases, anytime } => {
+                    let mut cur = api.update_status().await?.settings.unwrap_or_default();
+                    if let Some(v) = enabled {
+                        cur.enabled = v;
+                    }
+                    if let Some(a) = ask {
+                        cur.mode = if a { lanusb_core::update::UpdateMode::Ask } else { lanusb_core::update::UpdateMode::Automatic };
+                    }
+                    if let Some(h) = every_hours {
+                        cur.check_every_hours = h;
+                    }
+                    if let Some(r) = repo {
+                        cur.repo = r;
+                    }
+                    if let Some(p) = prereleases {
+                        cur.prereleases = p;
+                    }
+                    if let Some(a) = anytime {
+                        cur.only_when_idle = !a;
+                    }
+                    cur.token = token;
+                    api.update_settings(&cur).await?
+                }
+            };
+            println!("{}", format::update_status(&st));
         }
 
         Cmd::Devices { server } => {
@@ -453,6 +572,176 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>, backend: BackendChoice, via_agent: bool, stop: impl std::future::Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
+    let (backend, keeps_local) = host_backend(backend)?;
+    let backend_is_real = backend.name() != "mock";
+    let data_dir = data_dir.unwrap_or_else(default_data_dir);
+    let name = name.unwrap_or_else(client::default_client_name);
+    tracing::info!("LanUSB server «{name}» · backend {} · dati in {}", backend.name(), data_dir.display());
+    let srv = Server::new(ServerConfig {
+        name,
+        data_dir,
+        backend,
+        spooler: Arc::from(lanusb_core::spooler::system_spooler()),
+        share_keeps_local_access: keeps_local,
+        tick: Duration::from_millis(500),
+        refresh: Duration::from_secs(2),
+        gather_facts: backend_is_real,
+        updates: backend_is_real,
+        launch_via_agent: via_agent && backend_is_real,
+    })?;
+    let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| format!("porta {bind} non disponibile"))?;
+    tracing::info!("in ascolto su {bind}");
+    server::serve(srv, listener, stop).await
+}
+
+/// Agente nella sessione dell'utente. Si chiude da solo quando il
+/// programma viene aggiornato (l'attività pianificata lo rilancia entro un
+/// minuto con la versione nuova).
+async fn run_agent() -> anyhow::Result<()> {
+    use lanusb_core::shortcuts::{default_places, Platform};
+    let exe = std::env::current_exe()?;
+    let stamp = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let started = stamp(&exe);
+    let cfg = lanusb::config::InstallConfig::load();
+    let role = cfg.role.clone().unwrap_or(Role::Client);
+    let name = client::default_client_name();
+    let platform = Platform::current();
+    let places = default_places(platform);
+
+    // Principale: apre i programmi chiesti dalle postazioni in questa sessione.
+    if role.server() {
+        tokio::spawn(async move {
+            let Ok(api) = ApiClient::new("127.0.0.1") else { return };
+            loop {
+                match api.agent_next_launch().await {
+                    Ok(Some((id, app))) => {
+                        let r = tokio::task::spawn_blocking(move || lanusb_core::apphost::launch(&app).map_err(|e| e.to_string())).await.unwrap_or_else(|e| Err(e.to_string()));
+                        let _ = api.agent_launch_result(id, &r).await;
+                    }
+                    Ok(None) => {}
+                    Err(_) => tokio::time::sleep(Duration::from_secs(5)).await,
+                }
+            }
+        });
+    }
+
+    let mut asked_for: Option<lanusb_core::update::Version> = None;
+    loop {
+        if stamp(&exe) != started {
+            tracing::info!("LanUSB aggiornato: riavvio dell'agente");
+            return Ok(());
+        }
+        if role.client() && !cfg.servers.is_empty() {
+            if let Some(pl) = &places {
+                let launcher = exe.with_file_name(if cfg!(windows) { "lanusbw.exe" } else { "lanusb" });
+                let launcher = if launcher.exists() { launcher } else { exe.clone() };
+                let _ = lanusb::shortcuts_sync::sync(&cfg.servers, &name, pl, platform, &launcher).await;
+            }
+        }
+        // Principale in modalità "chiedi": una domanda per versione.
+        if role.server() {
+            if let Ok(api) = ApiClient::new("127.0.0.1") {
+                if let Ok(st) = api.update_status().await {
+                    if let Some(v) = st.latest.filter(|v| st.waiting_for_user && asked_for != Some(*v)) {
+                        asked_for = Some(v);
+                        let yes = lanusb::shortcuts_sync::ask_user(
+                            "LanUSB · aggiornamento disponibile",
+                            &format!("È disponibile LanUSB {v} (questo PC ha la {}).\n\nAggiornare adesso? Le postazioni si aggiorneranno subito dopo.", lanusb_core::update::Version::current()),
+                        );
+                        if yes {
+                            let _ = api.update_install().await;
+                        }
+                    }
+                }
+            }
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+            _ = ctrl_c() => return Ok(()),
+        }
+    }
+}
+
+async fn system_command(action: SystemAction) -> anyhow::Result<()> {
+    use lanusb_core::system_changes::{self as sc, Journal, RealSys};
+    let data = default_data_dir();
+    match action {
+        SystemAction::Setup { role, servers, keep_awake, install_dir } => {
+            let role = match role {
+                RoleArg::Server => Role::Server,
+                RoleArg::Client => Role::Client,
+                RoleArg::Both => Role::Both,
+            };
+            let cfg = lanusb::config::InstallConfig { role: Some(role.clone()), servers, keep_awake };
+            cfg.save().context("configurazione non salvata (serve l'amministratore)")?;
+            let mut journal = Journal::load(&data);
+            let log = if cfg!(windows) {
+                let dir = install_dir.or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))).context("cartella dell'installazione")?;
+                sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake }, &mut journal)
+            } else if cfg!(target_os = "linux") {
+                sc::linux_setup(&RealSys, &role, &mut journal)
+            } else {
+                vec!["macOS: servizi installati dal pacchetto".into()]
+            };
+            log.iter().for_each(|l| println!("{l}"));
+        }
+        SystemAction::Revert { purge } => {
+            let mut journal = Journal::load(&data);
+            let failed = journal.revert_all(&RealSys);
+            for (c, e) in &failed {
+                eprintln!("✗ {}: {e}", c.describe_it());
+            }
+            if purge {
+                purge_everything(&data);
+            }
+            println!("Sistema riportato allo stato precedente{}.", if failed.is_empty() { "" } else { " (con le eccezioni elencate)" });
+        }
+        SystemAction::Changes => {
+            for c in Journal::load(&data).changes {
+                println!("{}", c.describe_it());
+            }
+        }
+        SystemAction::VirtualDisplay { inf, nefcon } => {
+            let mut journal = Journal::load(&data);
+            sc::install_virtual_display(&RealSys, &mut journal, &inf, &nefcon)?;
+            println!("Schermo virtuale installato.");
+        }
+    }
+    Ok(())
+}
+
+/// Disinstallazione completa: icone, dati di tutti gli utenti, dati di
+/// sistema, configurazione, registri.
+fn purge_everything(data: &std::path::Path) {
+    use lanusb_core::shortcuts::Platform;
+    use lanusb_core::system_changes as sc;
+    let platform = Platform::current();
+    let users_root = match platform {
+        Platform::Windows => std::env::var_os("PUBLIC").and_then(|p| PathBuf::from(p).parent().map(PathBuf::from)).unwrap_or_else(|| PathBuf::from(r"C:\Users")),
+        Platform::Linux => PathBuf::from("/home"),
+        Platform::MacOs => PathBuf::from("/Users"),
+    };
+    let mut user_dirs = sc::per_user_data_dirs(&users_root, platform);
+    if platform == Platform::Linux {
+        user_dirs.extend(sc::per_user_data_dirs(std::path::Path::new("/"), platform).into_iter().filter(|p| p.starts_with("/root")));
+    }
+    let manifests: Vec<PathBuf> = user_dirs.iter().map(|d| d.join("shortcuts.json")).filter(|m| m.exists()).collect();
+    for f in sc::shortcut_files_from_manifests(&manifests) {
+        let _ = if f.is_dir() { std::fs::remove_dir_all(&f) } else { std::fs::remove_file(&f) };
+    }
+    for d in user_dirs {
+        let _ = if d.is_dir() { std::fs::remove_dir_all(&d) } else { std::fs::remove_file(&d) };
+    }
+    let cfg = lanusb::config::config_path();
+    let _ = std::fs::remove_file(&cfg);
+    if let Some(dir) = cfg.parent().filter(|d| d.ends_with("lanusb")) {
+        let _ = std::fs::remove_dir(dir);
+    }
+    // Dati di sistema (impostazioni dispositivi, aggiornamenti, registro modifiche).
+    let _ = std::fs::remove_dir_all(data);
 }
 
 async fn open_app(app: &str, server: &str, client_name: &str) -> anyhow::Result<()> {

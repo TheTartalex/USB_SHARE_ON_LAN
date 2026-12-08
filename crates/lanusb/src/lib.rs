@@ -1,6 +1,8 @@
 //! LanUSB: servizio server/client e riga di comando.
 
 pub mod client;
+pub mod config;
 pub mod format;
 pub mod server;
 pub mod shortcuts_sync;
+pub mod updater;

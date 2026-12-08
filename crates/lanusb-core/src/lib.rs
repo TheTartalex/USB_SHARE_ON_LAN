@@ -33,7 +33,9 @@ pub mod settings;
 pub mod shortcuts;
 pub mod software;
 pub mod spooler;
+pub mod system_changes;
 pub mod time;
+pub mod update;
 
 /// Porta TCP del servizio di controllo LanUSB.
 pub const CONTROL_PORT: u16 = 7340;

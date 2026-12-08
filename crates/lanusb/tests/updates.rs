@@ -1,0 +1,63 @@
+//! Aggiornamenti: il principale legge le versioni da un GitHub finto,
+//! scarica i pacchetti verificando le impronte e li tiene per le postazioni.
+
+use axum::routing::get;
+use axum::Router;
+use lanusb::updater::Updater;
+use lanusb_core::update::{sha256_hex, PackageTarget, ServerDecision, UpdateSettings, Version};
+
+async fn fake_github(win: Vec<u8>, deb: Vec<u8>, tamper: bool) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let next = Version(Version::current().0, Version::current().1 + 1, 0);
+    let sums = format!("{}  {}\n{}  {}\n", sha256_hex(&win), PackageTarget::WindowsX64.asset_name(next), sha256_hex(if tamper { b"altro" } else { &deb }), PackageTarget::DebianAmd64.asset_name(next));
+    let releases = serde_json::json!([{
+        "tag_name": format!("v{next}"), "draft": false, "prerelease": false, "body": "Novità",
+        "assets": [
+            {"name": PackageTarget::WindowsX64.asset_name(next), "url": format!("{base}/a/1"), "size": win.len()},
+            {"name": PackageTarget::DebianAmd64.asset_name(next), "url": format!("{base}/a/2"), "size": deb.len()},
+            {"name": "SHA256SUMS.txt", "url": format!("{base}/a/3"), "size": sums.len()}
+        ]
+    }])
+    .to_string();
+    let app = Router::new()
+        .route("/repos/o/r/releases", get(move || async move { releases }))
+        .route("/a/1", get(move || async move { win }))
+        .route("/a/2", get(move || async move { deb }))
+        .route("/a/3", get(move || async move { sums }));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    base
+}
+
+#[tokio::test]
+async fn server_downloads_and_verifies_new_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = fake_github(b"setup windows".to_vec(), b"pacchetto debian".to_vec(), false).await;
+    let up = Updater::new(dir.path(), Some(base)).unwrap();
+    up.set_settings(UpdateSettings { repo: "o/r".into(), token: Some("github_pat_prova".into()), ..Default::default() }).unwrap();
+    let d = up.check().await.unwrap();
+    let ServerDecision::Download(rel) = d else { panic!("{d:?}") };
+    assert!(rel.version > Version::current());
+    let st = up.status();
+    assert_eq!(st.latest, Some(rel.version));
+    assert!(st.token_set);
+    assert!(st.settings.unwrap().token.is_none(), "il token non esce dalle API");
+    let file = dir.path().join("updates").join(rel.version.to_string()).join(PackageTarget::DebianAmd64.asset_name(rel.version));
+    assert_eq!(std::fs::read(file).unwrap(), b"pacchetto debian");
+    // Il token è salvato in un file riservato.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(dir.path().join("update.json")).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}
+
+#[tokio::test]
+async fn tampered_package_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = fake_github(b"setup".to_vec(), b"deb".to_vec(), true).await;
+    let up = Updater::new(dir.path(), Some(base)).unwrap();
+    up.set_settings(UpdateSettings { repo: "o/r".into(), ..Default::default() }).unwrap();
+    let e = up.check().await.unwrap_err().to_string();
+    assert!(e.contains("impronta diversa"), "{e}");
+}

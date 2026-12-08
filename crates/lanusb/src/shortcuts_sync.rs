@@ -132,3 +132,35 @@ pub fn notify_user(title: &str, text: &str) {
         std::process::Command::new("notify-send").args([title, text]).status()
     };
 }
+
+/// Domanda Sì/No all'utente (aggiornamento in modalità "chiedi").
+pub fn ask_user(title: &str, text: &str) -> bool {
+    let q = |s: &str| s.replace('\'', "''");
+    let out = if cfg!(windows) {
+        std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!(
+                    "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('{}', '{}', 'YesNo', 'Information')",
+                    q(&text.replace("\\n", "`n")),
+                    q(title)
+                ),
+            ])
+            .output()
+    } else if cfg!(target_os = "macos") {
+        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        std::process::Command::new("osascript")
+            .args(["-e", &format!("button returned of (display dialog \"{}\" with title \"{}\" buttons {{\"Più tardi\", \"Aggiorna\"}} default button \"Aggiorna\")", esc(text), esc(title))])
+            .output()
+    } else {
+        std::process::Command::new("zenity").args(["--question", "--title", title, "--text", &text.replace("\\n", "\n"), "--ok-label=Aggiorna", "--cancel-label=Più tardi"]).output()
+    };
+    match out {
+        Ok(o) if cfg!(windows) => String::from_utf8_lossy(&o.stdout).trim() == "Yes",
+        Ok(o) if cfg!(target_os = "macos") => String::from_utf8_lossy(&o.stdout).trim() == "Aggiorna",
+        Ok(o) => o.status.success(),
+        Err(_) => false,
+    }
+}
