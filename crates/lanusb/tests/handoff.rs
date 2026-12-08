@@ -39,6 +39,7 @@ async fn start_server() -> (ApiClient, tokio::sync::oneshot::Sender<()>, tempfil
         share_keeps_local_access: true,
         tick: Duration::from_millis(50),
         refresh: Duration::from_millis(100),
+        gather_facts: false,
     })
     .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

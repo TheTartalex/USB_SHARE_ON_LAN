@@ -4,7 +4,8 @@
 //! lanusb server                       # sul PC a cui sono collegati i dispositivi
 //! lanusb devices --server pc-stampa   # elenco e stato
 //! lanusb use "V700" --server pc-stampa
-//! lanusb settings "V700" --mode shared --process EpsonScan2.exe
+//! lanusb settings "V700" --mode auto-share --process EpsonScan2.exe
+//! lanusb identify "V700" --server pc-stampa   # come comunica e cosa consiglia
 //! ```
 
 use anyhow::{bail, Context};
@@ -66,6 +67,16 @@ enum Cmd {
     Devices {
         #[arg(long, default_value = "localhost")]
         server: String,
+    },
+    /// Riconoscimento: come comunica il dispositivo, driver, programmi
+    /// installati e modalità consigliata.
+    Identify {
+        device: String,
+        #[arg(long, default_value = "localhost")]
+        server: String,
+        /// Stampa il profilo completo in JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Usa un dispositivo da questa postazione (attende il turno, collega,
     /// segnala il lavoro in corso, cede quando serve). CTRL+C per rilasciarlo.
@@ -206,6 +217,7 @@ async fn main() -> anyhow::Result<()> {
     match Cli::parse().cmd {
         Cmd::Server { bind, name, data_dir, backend } => {
             let (backend, keeps_local) = host_backend(backend)?;
+            let backend_is_real = backend.name() != "mock";
             let data_dir = data_dir.unwrap_or_else(default_data_dir);
             let name = name.unwrap_or_else(client::default_client_name);
             tracing::info!("LanUSB server «{name}» · backend {} · dati in {}", backend.name(), data_dir.display());
@@ -217,6 +229,7 @@ async fn main() -> anyhow::Result<()> {
                 share_keeps_local_access: keeps_local,
                 tick: Duration::from_millis(500),
                 refresh: Duration::from_secs(2),
+                gather_facts: backend_is_real,
             })?;
             let listener = tokio::net::TcpListener::bind(&bind).await.with_context(|| format!("porta {bind} non disponibile"))?;
             tracing::info!("in ascolto su {bind}");
@@ -235,6 +248,18 @@ async fn main() -> anyhow::Result<()> {
             }
         }
 
+        Cmd::Identify { device, server, json } => {
+            let api = ApiClient::new(&server)?;
+            let devs = api.devices().await?;
+            let d = client::find_device(&devs, &device)?.clone();
+            let p = api.profile(&d.key.0).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&p)?);
+            } else {
+                print!("{}", format::profile(&p));
+            }
+        }
+
         Cmd::Use { device, server, name, urgent, borrow, processes, print_queue, mock_client } => {
             let api = ApiClient::new(&server)?;
             let devs = api.devices().await?;
@@ -250,6 +275,10 @@ async fn main() -> anyhow::Result<()> {
             let mut names = processes;
             if let Some(s) = &settings {
                 names.extend(s.busy_processes.iter().cloned());
+            }
+            // Programmi del produttore noti per questo dispositivo (catalogo).
+            if let Ok(p) = api.profile(&d.key.0).await {
+                names.extend(format::busy_patterns(&p));
             }
             if !names.is_empty() {
                 probes.push(ProcessProbe::new(names));

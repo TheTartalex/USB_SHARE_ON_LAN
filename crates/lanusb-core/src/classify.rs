@@ -27,7 +27,9 @@ pub fn classify(dev: &UsbDeviceInfo) -> (DeviceKind, &'static str) {
     if let Some(k) = dev.os_class.as_deref().and_then(from_os_class) {
         return (k, "classe di periferica di sistema");
     }
-    if let Some(k) = from_interface_classes(&dev.interface_classes) {
+    let from_ifaces: Vec<u8> = dev.interfaces.iter().map(|i| i.class).collect();
+    let classes = if dev.interface_classes.is_empty() { &from_ifaces } else { &dev.interface_classes };
+    if let Some(k) = from_interface_classes(classes) {
         return (k, "classe USB delle interfacce");
     }
     if let Some(k) = dev.device_class.and_then(|c| from_interface_classes(&[c])) {
@@ -111,6 +113,7 @@ mod tests {
             os_class: None,
             shared: false,
             attached_client: None,
+            ..Default::default()
         }
     }
 

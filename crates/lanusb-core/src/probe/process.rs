@@ -22,7 +22,7 @@ impl ProcessProbe {
             .processes()
             .values()
             .map(|p| normalize(&p.name().to_string_lossy()))
-            .filter(|n| self.names.contains(n))
+            .filter(|n| self.names.iter().any(|pat| crate::catalog::glob_match(pat, n)))
             .collect();
         found.sort();
         found.dedup();
@@ -61,8 +61,10 @@ mod tests {
         let name = me.file_name().unwrap().to_string_lossy().into_owned();
         // Il nome del processo può essere troncato (15 caratteri su Linux).
         let short: String = name.chars().take(15).collect();
-        let mut p = ProcessProbe::new([short]);
+        let mut p = ProcessProbe::new([short.clone()]);
         assert!(p.sample().active);
+        let mut glob = ProcessProbe::new([format!("{}*", &short[..short.len().min(6)])]);
+        assert!(glob.sample().active);
         let mut none = ProcessProbe::new(["programma-che-non-esiste"]);
         assert!(!none.sample().active);
     }

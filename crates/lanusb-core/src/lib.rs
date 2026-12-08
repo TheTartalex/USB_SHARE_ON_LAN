@@ -20,13 +20,16 @@ pub mod api;
 pub mod arbiter;
 pub mod autoshare;
 pub mod backend;
+pub mod catalog;
 pub mod classify;
 pub mod fairqueue;
 pub mod media;
 pub mod model;
 pub mod policy;
 pub mod probe;
+pub mod recognize;
 pub mod settings;
+pub mod software;
 pub mod spooler;
 pub mod time;
 

@@ -18,6 +18,8 @@ use lanusb_core::arbiter::{Action, Arbiter, PollStatus, RequestId, RequestOutcom
 use lanusb_core::backend::HostBackend;
 use lanusb_core::classify::classify;
 use lanusb_core::model::{DeviceKey, DeviceKind, Mode, UsbDeviceInfo};
+use lanusb_core::recognize::{self, DeviceProfile, HostFacts};
+use lanusb_core::software::{self, CatalogMatch};
 use lanusb_core::settings::{DeviceSettings, SettingsStore};
 use lanusb_core::spooler::PrintSpooler;
 use lanusb_core::time::{Clock, Millis};
@@ -38,7 +40,23 @@ pub struct ServerConfig {
     pub share_keeps_local_access: bool,
     pub tick: Duration,
     pub refresh: Duration,
+    /// Legge dal sistema driver, code di stampa, scanner e programmi
+    /// installati per il riconoscimento (falso nei test e con il mock).
+    pub gather_facts: bool,
 }
+
+/// Dati del sistema per il riconoscimento, aggiornati ogni pochi minuti.
+#[derive(Default)]
+struct Facts {
+    host: HostFacts,
+    installed: Vec<CatalogMatch>,
+    at: Option<std::time::Instant>,
+    /// Ultimo profilo visto con il dispositivo in mano al PC (quando è
+    /// condiviso i driver locali non si vedono).
+    last_local: HashMap<DeviceKey, DeviceProfile>,
+}
+
+const FACTS_REFRESH: Duration = Duration::from_secs(300);
 
 struct DeviceEntry {
     info: UsbDeviceInfo,
@@ -62,6 +80,7 @@ pub struct Server {
     cfg: ServerConfig,
     clock: Clock,
     inner: Mutex<Inner>,
+    facts: Mutex<Facts>,
 }
 
 /// Comando di sistema da eseguire fuori dal lucchetto.
@@ -93,6 +112,7 @@ impl Server {
                 sessions: HashMap::new(),
                 client_ips: HashMap::new(),
             }),
+            facts: Mutex::new(Facts::default()),
         }))
     }
 
@@ -102,6 +122,7 @@ impl Server {
             .route("/api/v1/devices", get(devices))
             .route("/api/v1/devices/{key}/settings", get(get_settings).put(put_settings))
             .route("/api/v1/devices/{key}/use", post(use_device))
+            .route("/api/v1/devices/{key}/profile", get(device_profile))
             .route("/api/v1/requests/{id}", get(poll).delete(cancel))
             .route("/api/v1/sessions/{id}/heartbeat", post(heartbeat))
             .route("/api/v1/sessions/{id}/extend", post(extend))
@@ -121,6 +142,7 @@ impl Server {
                     if last_refresh.is_none_or(|t| t.elapsed() >= me.cfg.refresh) {
                         me.refresh_devices();
                         me.refresh_shared_status();
+                        me.refresh_facts(false);
                         last_refresh = Some(std::time::Instant::now());
                     }
                     me.tick();
@@ -264,6 +286,43 @@ impl Server {
         }
     }
 
+    /// Rilegge driver, code, scanner e programmi installati (lento: fuori
+    /// dal lucchetto dello stato).
+    pub fn refresh_facts(&self, force: bool) {
+        if !self.cfg.gather_facts {
+            return;
+        }
+        let due = self.facts.lock().unwrap().at.is_none_or(|t| t.elapsed() >= FACTS_REFRESH);
+        if !(due || force) {
+            return;
+        }
+        let host = recognize::gather::host_facts();
+        let installed = software::installed().map(|i| software::match_catalog(&i)).unwrap_or_default();
+        let mut f = self.facts.lock().unwrap();
+        f.host = host;
+        f.installed = installed;
+        f.at = Some(std::time::Instant::now());
+    }
+
+    /// Profilo di riconoscimento di un dispositivo.
+    pub fn profile(&self, key: &DeviceKey) -> Option<DeviceProfile> {
+        let info = self.inner.lock().unwrap().devices.get(key)?.info.clone();
+        let mut f = self.facts.lock().unwrap();
+        let mut p = recognize::profile(&info, &f.host, &f.installed);
+        let held = p.access.contains(&recognize::Access::HeldBySharing);
+        if held {
+            if let Some(last) = f.last_local.get(key) {
+                p.drivers = last.drivers.clone();
+                let extra: Vec<_> = last.access.iter().filter(|a| !p.access.contains(a)).cloned().collect();
+                p.access.extend(extra);
+                p.recommendation = last.recommendation.clone();
+            }
+        } else {
+            f.last_local.insert(key.clone(), p.clone());
+        }
+        Some(p)
+    }
+
     fn device_view(&self, key: &DeviceKey, e: &DeviceEntry, now: Millis) -> DeviceView {
         DeviceView {
             key: key.clone(),
@@ -383,6 +442,13 @@ async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
     let g = s.inner.lock().unwrap();
     Json(g.devices.iter().map(|(k, e)| s.device_view(k, e, now)).collect())
+}
+
+async fn device_profile(State(s): State<Arc<Server>>, Path(key): Path<String>) -> ApiResult<DeviceProfile> {
+    match s.profile(&DeviceKey(key)) {
+        Some(p) => Ok(Json(p)),
+        None => err(StatusCode::NOT_FOUND, "dispositivo sconosciuto"),
+    }
 }
 
 async fn get_settings(State(s): State<Arc<Server>>, Path(key): Path<String>) -> ApiResult<DeviceSettings> {
