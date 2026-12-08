@@ -142,3 +142,4 @@ dialog h3 { margin: 0; font-size: 20px; font-weight: 600; }
 textarea { width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; background: var(--panel); color: var(--text); font: inherit; resize: vertical; }
 #dlg h4 { margin: 16px 0 6px; font-size: 14px; }
 .ra-row { margin: 8px 0; padding: 12px; }
+.code.small { font-size: 14px; letter-spacing: 0; padding: 8px 12px; text-align: left; word-break: break-all; }

@@ -1,0 +1,129 @@
+//! **Cartelle di scambio**: sul principale una cartella per postazione dove
+//! i programmi remoti aprono e salvano i file. Dalla finestra dell'App remota
+//! la postazione ci carica i suoi file e scarica quelli prodotti dal
+//! programma (scansioni, esportazioni...).
+//!
+//! Dove sta (raggiungibile anche dai programmi aperti nella sessione
+//! dell'utente):
+//! - Windows: `Documenti pubblici\LanUSB\<postazione>` (C:\Users\Public\Documents)
+//! - macOS: `/Users/Shared/LanUSB/<postazione>`
+//! - Debian: `/srv/lanusb/<postazione>`
+
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+/// Dimensione massima di un file caricato.
+pub const MAX_UPLOAD: usize = 1 << 30;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct FileEntry {
+    pub name: String,
+    pub size: u64,
+    /// Secondi dal 1970 (ultima modifica).
+    pub modified: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Listing {
+    /// Cartella sul principale (da scegliere nelle finestre Apri/Salva del programma).
+    pub path: String,
+    pub files: Vec<FileEntry>,
+}
+
+/// Cartella che contiene quelle delle postazioni.
+pub fn root(data_dir: &Path) -> PathBuf {
+    if let Ok(r) = std::env::var("LANUSB_EXCHANGE_DIR") {
+        return PathBuf::from(r);
+    }
+    if cfg!(windows) {
+        let public = std::env::var_os("PUBLIC").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Users\Public"));
+        return public.join("Documents").join("LanUSB");
+    }
+    if cfg!(target_os = "macos") {
+        return PathBuf::from("/Users/Shared/LanUSB");
+    }
+    let srv = PathBuf::from("/srv/lanusb");
+    if std::fs::create_dir_all(&srv).is_ok() {
+        return srv;
+    }
+    data_dir.join("scambio")
+}
+
+/// Nome di cartella sicuro per una postazione.
+pub fn folder_name(client: &str) -> String {
+    let s: String = client.chars().map(|c| if c.is_alphanumeric() || " -_.".contains(c) { c } else { '_' }).collect();
+    let s = s.trim().trim_matches('.').to_string();
+    if s.is_empty() { "postazione".into() } else { s }
+}
+
+/// Nome di file accettato (niente percorsi, niente nascosti).
+pub fn safe_file_name(name: &str) -> Option<&str> {
+    let ok = !name.is_empty()
+        && name.len() <= 200
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', ':', '\0', '*', '?', '"', '<', '>', '|'])
+        && name.trim() == name;
+    ok.then_some(name)
+}
+
+/// Cartella della postazione (creata se manca; scrivibile da tutti gli
+/// utenti del principale, perché il programma può girare come un altro utente).
+pub fn dir_for(root: &Path, client: &str) -> std::io::Result<PathBuf> {
+    let d = root.join(folder_name(client));
+    std::fs::create_dir_all(&d)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o755));
+        let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o777));
+    }
+    Ok(d)
+}
+
+pub fn list(dir: &Path) -> std::io::Result<Vec<FileEntry>> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir)?.flatten() {
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_file() {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let modified = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+        out.push(FileEntry { name, size: m.len(), modified });
+    }
+    // Più recenti in alto (di solito è il file appena salvato dal programma).
+    out.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.name.cmp(&b.name)));
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        assert_eq!(folder_name("Banco-1"), "Banco-1");
+        assert_eq!(folder_name("../../etc"), "_.._etc");
+        assert_eq!(folder_name(""), "postazione");
+        assert!(safe_file_name("scansione 1.tif").is_some());
+        for bad in ["", "../x", "a/b", "a\\b", ".nascosto", "C:x", " spazio"] {
+            assert!(safe_file_name(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn listing_newest_first() {
+        let t = tempfile::tempdir().unwrap();
+        let d = dir_for(t.path(), "Banco 2").unwrap();
+        std::fs::write(d.join("a.jpg"), b"12").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        std::fs::write(d.join("b.jpg"), b"345").unwrap();
+        std::fs::write(d.join(".tmp"), b"").unwrap();
+        let l = list(&d).unwrap();
+        assert_eq!(l.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["b.jpg", "a.jpg"]);
+        assert_eq!(l[0].size, 3);
+    }
+}
