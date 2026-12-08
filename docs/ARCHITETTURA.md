@@ -7,6 +7,30 @@ limite di USB Redirector ("un PC alla volta, collega/scollega a mano").
 
 ---
 
+## 0. Requisiti confermati (8 dicembre 2026)
+
+* **Due modalità per ogni dispositivo**, scelte dalle impostazioni sul PC a
+  cui il dispositivo è collegato e memorizzate lì:
+  * **USB dedicata**: il dispositivo passa intero a una postazione alla volta;
+  * **Condivisione vera**: il server tiene il dispositivo e lo offre a più
+    postazioni insieme (coda di stampa, webcam virtuale, scanner di rete),
+    con "prestito USB" opzionale per manutenzione.
+* **Passaggio automatico intelligente in entrambe le modalità**, non solo a
+  tempo. Segnali considerati: richieste in coda e priorità delle postazioni,
+  lavoro in corso (stampa, scansione, video attivo), traffico/uso reale del
+  dispositivo, programmi aperti (es. Epson Scan 2), inattività, turni equi,
+  postazione spenta o fuori rete.
+* **PC esistenti**: ogni PC può essere server, client o entrambi.
+* **Dispositivi da supportare subito**: DNP DS620 (software originale DNP),
+  Epson SureLab SL-D800 (software minilab), Epson Perfection V700, webcam
+  varie incluse quelle Photodent.
+* **Dispositivi futuri**: riconoscimento generico dalla classe USB
+  (stampante, scanner, video, fotocamera PTP, archiviazione, altro) con
+  impostazioni predefinite per tipo, modificabili; nessuna lista chiusa di
+  modelli.
+* **Linguaggio**: Rust per tutto il progetto.
+* **Mockup e icone**: da approvare prima di scrivere codice.
+
 ## 1. Il vincolo fisico da cui partire
 
 USB è un bus **a un solo host**: un dispositivo ha un solo indirizzo, una sola
