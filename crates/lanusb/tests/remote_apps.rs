@@ -43,6 +43,8 @@ async fn icons_follow_the_main_pc() {
         launch_via_agent: false,
         trust_loopback: true,
         discovery_port: None,
+        scanner: Arc::new(lanusb_core::autoshare::scan::MockScanner::default()),
+        print_sink: Arc::new(lanusb_core::autoshare::print::MockSink::default()),
     })
     .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

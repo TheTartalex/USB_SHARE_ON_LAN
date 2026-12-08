@@ -1,0 +1,335 @@
+//! **Coda lavori AutoShare** sul principale: scansioni e stampe mandate
+//! dalle postazioni, eseguite una alla volta per dispositivo, in ordine
+//! equo (vedi `lanusb_core::autoshare::jobs`).
+//!
+//! * Scansione: la postazione sceglie le impostazioni; quando tocca a lei
+//!   il principale chiede di posizionare l'originale (il dispositivo resta
+//!   riservato a lei), poi scansiona e tiene il file finché non lo scarica.
+//! * Stampa: la postazione manda il file con le impostazioni (o un preset
+//!   del principale); il lavoro resta "in corso" finché la stampante non
+//!   l'ha finito, così la coda è davvero una alla volta.
+
+use lanusb_core::autoshare::jobs::{JobBook, JobId, JobState};
+use lanusb_core::autoshare::print::{PrintSettings, PrintSink};
+use lanusb_core::autoshare::scan::{ScanBackend, ScanSettings, ScanSource, ScanTarget};
+use lanusb_core::model::{DeviceKey, Priority};
+use lanusb_core::time::Millis;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Massimo per un file da stampare.
+pub const MAX_PRINT_BYTES: usize = 256 * 1024 * 1024;
+/// Una stampa che non finisce entro questo tempo viene data per conclusa
+/// (la coda non resta bloccata per sempre da un lavoro di sistema perso).
+const PRINT_WATCH_LIMIT: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobKind {
+    Scan,
+    Print,
+}
+
+#[derive(Debug, Clone)]
+pub enum JobSpec {
+    Scan(ScanSettings),
+    Print { file: PathBuf, name: String, settings: PrintSettings },
+}
+
+/// Un lavoro come lo vedono postazioni e interfaccia.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JobView {
+    pub id: JobId,
+    pub device: String,
+    pub device_name: String,
+    pub kind: JobKind,
+    pub client: String,
+    pub title: String,
+    #[serde(flatten)]
+    pub state: JobState,
+    /// Posizione in coda (1 = prossimo).
+    pub position: Option<usize>,
+    pub needs_confirm: bool,
+    /// Scansione pronta da scaricare.
+    pub has_result: bool,
+    pub result_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanRequest {
+    pub client: String,
+    pub settings: ScanSettings,
+}
+
+/// Dati del dispositivo che servono per eseguire i lavori.
+#[derive(Debug, Clone)]
+pub struct JobDevice {
+    pub key: DeviceKey,
+    pub name: String,
+    pub busid: String,
+    pub scanner_id: Option<String>,
+    pub printer_queue: Option<String>,
+    pub print_presets: BTreeMap<String, PrintSettings>,
+    /// Prestato in USB fisico a una postazione: i lavori aspettano.
+    pub paused: bool,
+}
+
+struct Entry {
+    book: JobBook<JobSpec>,
+    name: String,
+}
+
+pub struct JobsService {
+    dir: PathBuf,
+    scanner: Arc<dyn ScanBackend>,
+    sink: Arc<dyn PrintSink>,
+    books: Mutex<HashMap<DeviceKey, Entry>>,
+    /// Lavoro → (dispositivo, file del risultato).
+    results: Mutex<HashMap<JobId, (DeviceKey, PathBuf)>>,
+    pub changed: tokio::sync::Notify,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum JobsError {
+    #[error("{0}")]
+    Invalid(String),
+    #[error("lavoro sconosciuto")]
+    Unknown,
+    #[error(transparent)]
+    Job(#[from] lanusb_core::autoshare::jobs::JobError),
+    #[error("file non salvato: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+impl JobsService {
+    pub fn new(data_dir: &Path, scanner: Arc<dyn ScanBackend>, sink: Arc<dyn PrintSink>) -> std::io::Result<Self> {
+        let dir = data_dir.join("jobs");
+        // File di lavori di una sessione precedente: non più raggiungibili.
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        Ok(Self { dir, scanner, sink, books: Mutex::new(HashMap::new()), results: Mutex::new(HashMap::new()), changed: tokio::sync::Notify::new() })
+    }
+
+    fn view(&self, key: &DeviceKey, e: &Entry, id: JobId) -> Option<JobView> {
+        let j = e.book.get(id)?;
+        let (kind, title) = match &j.spec {
+            JobSpec::Scan(s) => (JobKind::Scan, if s.preview { "Anteprima".to_string() } else { format!("Scansione {} dpi", s.effective().dpi) }),
+            JobSpec::Print { name, settings, .. } => (JobKind::Print, format!("{name} ×{}", settings.copies)),
+        };
+        let result = self.results.lock().unwrap().get(&id).map(|(_, p)| p.clone());
+        Some(JobView {
+            id,
+            device: key.0.clone(),
+            device_name: e.name.clone(),
+            kind,
+            client: j.client.clone(),
+            title,
+            state: j.state.clone(),
+            position: e.book.position(id),
+            needs_confirm: j.needs_confirm,
+            has_result: result.is_some(),
+            result_name: result.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())),
+        })
+    }
+
+    pub fn scan(&self, dev: &JobDevice, client: &str, priority: Priority, settings: ScanSettings, now: Millis) -> Result<JobView, JobsError> {
+        settings.validate().map_err(JobsError::Invalid)?;
+        // Piano e trasparenti: serve mettere l'originale. Alimentatore:
+        // i fogli si caricano prima di mandare il lavoro.
+        let needs_confirm = settings.source != ScanSource::Feeder;
+        let quick = settings.preview;
+        let mut g = self.books.lock().unwrap();
+        let e = g.entry(dev.key.clone()).or_insert_with(|| Entry { book: JobBook::default(), name: dev.name.clone() });
+        e.name = dev.name.clone();
+        let id = e.book.submit(client, priority, quick, needs_confirm, JobSpec::Scan(settings), now);
+        let v = self.view(&dev.key, e, id).expect("appena creato");
+        drop(g);
+        self.changed.notify_waiters();
+        Ok(v)
+    }
+
+    pub fn print(&self, dev: &JobDevice, client: &str, priority: Priority, name: &str, settings: PrintSettings, data: &[u8], now: Millis) -> Result<JobView, JobsError> {
+        if dev.printer_queue.is_none() {
+            return Err(JobsError::Invalid("su questo principale manca la coda di stampa del dispositivo (impostazioni → coda di stampa)".into()));
+        }
+        let resolved = settings.resolve(&dev.print_presets).map_err(JobsError::Invalid)?;
+        resolved.validate().map_err(JobsError::Invalid)?;
+        if data.is_empty() {
+            return Err(JobsError::Invalid("file vuoto".into()));
+        }
+        let safe = safe_name(name);
+        let file = self.dir.join(format!("{}-{safe}", uuid::Uuid::new_v4()));
+        std::fs::write(&file, data)?;
+        let mut g = self.books.lock().unwrap();
+        let e = g.entry(dev.key.clone()).or_insert_with(|| Entry { book: JobBook::default(), name: dev.name.clone() });
+        let id = e.book.submit(client, priority, false, false, JobSpec::Print { file, name: safe, settings: resolved }, now);
+        let v = self.view(&dev.key, e, id).expect("appena creato");
+        drop(g);
+        self.changed.notify_waiters();
+        Ok(v)
+    }
+
+    pub fn list(&self, key: &DeviceKey) -> Vec<JobView> {
+        let g = self.books.lock().unwrap();
+        let Some(e) = g.get(key) else { return vec![] };
+        e.book.listing().iter().filter_map(|j| self.view(key, e, j.id)).collect()
+    }
+
+    pub fn get(&self, id: JobId) -> Option<JobView> {
+        let g = self.books.lock().unwrap();
+        g.iter().find_map(|(k, e)| e.book.get(id).and_then(|_| self.view(k, e, id)))
+    }
+
+    /// `by = None`: operatore del principale.
+    pub fn confirm(&self, id: JobId, by: Option<&str>) -> Result<(), JobsError> {
+        let mut g = self.books.lock().unwrap();
+        let e = g.values_mut().find(|e| e.book.get(id).is_some()).ok_or(JobsError::Unknown)?;
+        e.book.confirm(id, by)?;
+        drop(g);
+        self.changed.notify_waiters();
+        Ok(())
+    }
+
+    pub fn cancel(&self, id: JobId, by: Option<&str>, now: Millis) -> Result<(), JobsError> {
+        let mut g = self.books.lock().unwrap();
+        let e = g.values_mut().find(|e| e.book.get(id).is_some()).ok_or(JobsError::Unknown)?;
+        e.book.cancel(id, by, now)?;
+        if let Some(JobSpec::Print { file, .. }) = e.book.get(id).map(|j| &j.spec) {
+            let _ = std::fs::remove_file(file);
+        }
+        drop(g);
+        self.changed.notify_waiters();
+        Ok(())
+    }
+
+    /// File del risultato, solo per chi ha mandato il lavoro (o l'operatore).
+    pub fn result(&self, id: JobId, by: Option<&str>) -> Result<(PathBuf, &'static str), JobsError> {
+        let owner = self.get(id).ok_or(JobsError::Unknown)?.client;
+        if by.is_some_and(|c| c != owner) {
+            return Err(JobsError::Job(lanusb_core::autoshare::jobs::JobError::NotOwner));
+        }
+        let path = self.results.lock().unwrap().get(&id).map(|(_, p)| p.clone()).ok_or(JobsError::Unknown)?;
+        let mime = match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+            "png" => "image/png",
+            "jpg" => "image/jpeg",
+            "pdf" => "application/pdf",
+            "tiff" => "image/tiff",
+            _ => "application/octet-stream",
+        };
+        Ok((path, mime))
+    }
+
+    /// Un giro del lavoratore: per ogni dispositivo libero avvia il
+    /// prossimo lavoro. Restituisce i lavori avviati (da eseguire fuori dal
+    /// lucchetto).
+    pub fn start_ready(&self, devices: &[JobDevice], now: Millis) -> Vec<(JobDevice, JobId, JobSpec)> {
+        let mut out = Vec::new();
+        let mut g = self.books.lock().unwrap();
+        for (key, e) in g.iter_mut() {
+            let Some(dev) = devices.iter().find(|d| &d.key == key) else {
+                // Dispositivo scollegato o non più in AutoShare: i lavori aspettano.
+                continue;
+            };
+            if let Some(id) = e.book.next_runnable(now, dev.paused) {
+                e.book.start(id, now);
+                let spec = e.book.get(id).expect("c'è").spec.clone();
+                out.push((dev.clone(), id, spec));
+            }
+        }
+        out
+    }
+
+    /// Esegue un lavoro (bloccante: scanner e stampa sono lenti).
+    pub fn execute(&self, dev: &JobDevice, id: JobId, spec: &JobSpec) -> Result<Option<PathBuf>, String> {
+        match spec {
+            JobSpec::Scan(s) => {
+                let eff = s.effective();
+                let out = self.dir.join(format!("{}.{}", id.0, eff.format.ext()));
+                let target = ScanTarget { description: dev.name.clone(), busid: dev.busid.clone(), scanner_id: dev.scanner_id.clone() };
+                self.scanner.scan(&target, &eff, &out).map_err(|e| e.to_string())?;
+                if !out.exists() {
+                    return Err("lo scanner non ha prodotto il file".into());
+                }
+                Ok(Some(out))
+            }
+            JobSpec::Print { file, name, settings } => {
+                let queue = dev.printer_queue.clone().ok_or("coda di stampa non impostata")?;
+                // Nome del documento unico: serve a seguirlo nella coda di sistema.
+                let title = format!("LanUSB {} {name}", &id.0.simple().to_string()[..8]);
+                let r = self.sink.submit(&queue, file, &title, settings).map_err(|e| e.to_string());
+                let r = r.and_then(|job_ref| {
+                    let start = std::time::Instant::now();
+                    while start.elapsed() < PRINT_WATCH_LIMIT {
+                        match self.sink.is_done(&queue, &job_ref) {
+                            Ok(true) => return Ok(()),
+                            Ok(false) => std::thread::sleep(Duration::from_secs(2)),
+                            Err(e) => return Err(e.to_string()),
+                        }
+                    }
+                    tracing::warn!("stampa {job_ref} ancora in coda dopo 30 minuti: la coda AutoShare prosegue");
+                    Ok(())
+                });
+                let _ = std::fs::remove_file(file);
+                r.map(|_| None)
+            }
+        }
+    }
+
+    pub fn finish(&self, key: &DeviceKey, id: JobId, r: Result<Option<PathBuf>, String>, now: Millis) {
+        let mut g = self.books.lock().unwrap();
+        let Some(e) = g.get_mut(key) else { return };
+        match r {
+            Ok(Some(p)) => {
+                self.results.lock().unwrap().insert(id, (key.clone(), p));
+                e.book.finish(id, Ok(()), now);
+            }
+            Ok(None) => e.book.finish(id, Ok(()), now),
+            Err(err) => {
+                tracing::warn!("lavoro {} su {}: {err}", id.0, e.name);
+                e.book.finish(id, Err(err), now);
+            }
+        }
+        // File dei lavori usciti dalla cronologia.
+        let alive: std::collections::HashSet<JobId> = g.values().flat_map(|e| e.book.ids()).collect();
+        self.results.lock().unwrap().retain(|id, (_, p)| {
+            let keep = alive.contains(id);
+            if !keep {
+                let _ = std::fs::remove_file(p);
+            }
+            keep
+        });
+        drop(g);
+        self.changed.notify_waiters();
+    }
+
+    /// Ci sono lavori in attesa o in corso (il principale non si aggiorna).
+    pub fn busy(&self) -> bool {
+        self.books.lock().unwrap().values().any(|e| e.book.active_count() > 0)
+    }
+}
+
+/// Nome di file innocuo (niente percorsi né caratteri strani).
+pub fn safe_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let s: String = base.chars().map(|c| if c.is_alphanumeric() || " ._-()".contains(c) { c } else { '_' }).take(100).collect();
+    let s = s.trim_matches(['.', ' ']).to_string();
+    if s.is_empty() {
+        "documento".into()
+    } else {
+        s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn safe_names() {
+        assert_eq!(super::safe_name("../../etc/passwd"), "passwd");
+        assert_eq!(super::safe_name(r"C:\Foto\IMG 01.jpg"), "IMG 01.jpg");
+        assert_eq!(super::safe_name("..."), "documento");
+        assert_eq!(super::safe_name("a<b>.png"), "a_b_.png");
+    }
+}

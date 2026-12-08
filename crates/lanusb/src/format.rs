@@ -137,6 +137,22 @@ pub fn update_status(st: &lanusb_core::update::UpdateStatus) -> String {
     out
 }
 
+/// Stato di un lavoro AutoShare, in breve.
+pub fn job_state(j: &crate::jobs::JobView) -> String {
+    use lanusb_core::autoshare::jobs::JobState;
+    match &j.state {
+        JobState::Queued => match j.position {
+            Some(p) => format!("in coda ({p}°)"),
+            None => "in coda".into(),
+        },
+        JobState::WaitingConfirm => "tocca a lui: aspetta l'originale sullo scanner".into(),
+        JobState::Running => "in corso".into(),
+        JobState::Done => if j.has_result { "pronto da scaricare".into() } else { "fatto".into() },
+        JobState::Failed { error } => format!("non riuscito: {error}"),
+        JobState::Cancelled => "annullato".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

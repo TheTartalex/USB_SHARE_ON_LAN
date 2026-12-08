@@ -59,6 +59,9 @@ pub struct ServerConfig {
     pub trust_loopback: bool,
     /// Porta UDP su cui rispondere alla ricerca in rete (None = spenta).
     pub discovery_port: Option<u16>,
+    /// AutoShare: scanner (WIA/SANE) e stampa (spooler/CUPS).
+    pub scanner: Arc<dyn lanusb_core::autoshare::scan::ScanBackend>,
+    pub print_sink: Arc<dyn lanusb_core::autoshare::print::PrintSink>,
 }
 
 /// Dati del sistema per il riconoscimento, aggiornati ogni pochi minuti.
@@ -102,6 +105,7 @@ pub struct Server {
     launch_ready: tokio::sync::Notify,
     identity: Identity,
     auth: Mutex<AuthState>,
+    jobs: crate::jobs::JobsService,
 }
 
 /// Sfide, postazioni conosciute e accessi in corso.
@@ -159,7 +163,9 @@ impl Server {
         let store = SettingsStore::open(&cfg.data_dir)?;
         let identity = Identity::load_or_create(&cfg.data_dir).map_err(|e| anyhow::anyhow!("identità del PC non leggibile: {e}"))?;
         let registry = ClientRegistry::load(&cfg.data_dir);
+        let jobs = crate::jobs::JobsService::new(&cfg.data_dir, cfg.scanner.clone(), cfg.print_sink.clone())?;
         Ok(Arc::new(Self {
+            jobs,
             identity,
             auth: Mutex::new(AuthState { registry, challenges: HashMap::new(), tokens: HashMap::new() }),
             clock: Clock::default(),
@@ -200,6 +206,12 @@ impl Server {
             .route("/api/v1/update/check", post(update_check))
             .route("/api/v1/update/install", post(update_install))
             .route("/api/v1/update/settings", axum::routing::put(update_settings))
+            .route("/api/v1/devices/{key}/scan", post(submit_scan))
+            .route("/api/v1/devices/{key}/print", post(submit_print).layer(axum::extract::DefaultBodyLimit::max(crate::jobs::MAX_PRINT_BYTES)))
+            .route("/api/v1/devices/{key}/jobs", get(list_jobs))
+            .route("/api/v1/jobs/{id}", get(get_job).delete(cancel_job))
+            .route("/api/v1/jobs/{id}/confirm", post(confirm_job))
+            .route("/api/v1/jobs/{id}/result", get(job_result))
             .route("/api/v1/hello", get(hello))
             .route("/api/v1/pair", post(pair))
             .route("/api/v1/auth", post(auth))
@@ -869,7 +881,7 @@ async fn agent_launch_result(
 impl Server {
     /// Nessuna postazione sta usando un dispositivo (per aggiornare).
     pub fn is_idle(&self) -> bool {
-        self.inner.lock().unwrap().devices.values().all(|e| e.arbiter.holder_client().is_none())
+        self.inner.lock().unwrap().devices.values().all(|e| e.arbiter.holder_client().is_none()) && !self.jobs.busy()
     }
 }
 
@@ -921,6 +933,204 @@ async fn update_settings(
     match u.set_settings(new) {
         Ok(()) => Ok(Json(u.status())),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
+// ------------------------------------------------- lavori AutoShare
+
+use crate::jobs::{JobDevice, JobKind, JobView, ScanRequest};
+use lanusb_core::autoshare::jobs::JobId;
+
+impl Server {
+    fn job_device(key: &DeviceKey, e: &DeviceEntry) -> JobDevice {
+        JobDevice {
+            key: key.clone(),
+            name: e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone()),
+            busid: e.info.busid.clone(),
+            scanner_id: e.settings.scanner_id.clone(),
+            printer_queue: e.settings.printer_queue.clone(),
+            print_presets: e.settings.print_presets.clone(),
+            paused: e.arbiter.holder_client().is_some(),
+        }
+    }
+
+    /// Dispositivi che eseguono lavori adesso (collegati, in AutoShare).
+    fn job_devices(&self) -> Vec<JobDevice> {
+        let g = self.inner.lock().unwrap();
+        g.devices
+            .iter()
+            .filter(|(_, e)| e.online && e.settings.mode == Mode::AutoShare && matches!(e.kind, DeviceKind::Scanner | DeviceKind::Printer))
+            .map(|(k, e)| Self::job_device(k, e))
+            .collect()
+    }
+
+    fn job_target(&self, key: &str, client: &str, kind: JobKind) -> Result<(JobDevice, lanusb_core::model::Priority), (StatusCode, Json<ApiError>)> {
+        let g = self.inner.lock().unwrap();
+        let key = DeviceKey(key.to_string());
+        let fail = |c: StatusCode, m: String| (c, Json(ApiError { error: m }));
+        let e = g.devices.get(&key).ok_or_else(|| fail(StatusCode::NOT_FOUND, "dispositivo sconosciuto".into()))?;
+        if e.settings.mode != Mode::AutoShare {
+            return Err(fail(StatusCode::CONFLICT, "il dispositivo non è in AutoShare: usalo in USB fisico".into()));
+        }
+        let ok_kind = match kind {
+            JobKind::Scan => e.kind == DeviceKind::Scanner,
+            JobKind::Print => e.kind == DeviceKind::Printer,
+        };
+        if !ok_kind {
+            return Err(fail(StatusCode::BAD_REQUEST, format!("{} non è {}", e.info.description, if kind == JobKind::Scan { "uno scanner" } else { "una stampante" })));
+        }
+        if client.trim().is_empty() {
+            return Err(fail(StatusCode::BAD_REQUEST, "nome postazione mancante".into()));
+        }
+        if !e.settings.is_allowed(client) {
+            return Err(fail(StatusCode::FORBIDDEN, format!("la postazione {client} non è ammessa per questo dispositivo")));
+        }
+        Ok((Self::job_device(&key, e), e.settings.priority_of(client)))
+    }
+
+    /// Lavoratore: avvia i lavori pronti e li esegue in parallelo tra
+    /// dispositivi diversi (uno alla volta per dispositivo).
+    fn spawn_job_worker(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let s = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let ready = s.jobs.start_ready(&s.job_devices(), s.now());
+                for (dev, id, spec) in ready {
+                    let s2 = s.clone();
+                    tokio::spawn(async move {
+                        tracing::info!("AutoShare: avvio lavoro {} su {}", id.0, dev.name);
+                        let s3 = s2.clone();
+                        let d2 = dev.clone();
+                        let r = tokio::task::spawn_blocking(move || s3.jobs.execute(&d2, id, &spec)).await.unwrap_or_else(|e| Err(e.to_string()));
+                        s2.jobs.finish(&dev.key, id, r, s2.now());
+                    });
+                }
+                let changed = s.jobs.changed.notified();
+                tokio::select! {
+                    _ = changed => {}
+                    _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+                }
+            }
+        })
+    }
+}
+
+/// Chi fa la richiesta: la postazione riconosciuta, oppure (dallo stesso
+/// PC) il nome indicato; `None` come "operatore" se non lo indica.
+fn requester(who: &Option<axum::Extension<AuthClient>>, declared: Option<&str>) -> Option<String> {
+    match who {
+        Some(w) => Some(w.0.name.clone()),
+        None => declared.map(str::to_string).filter(|c| !c.is_empty()),
+    }
+}
+
+fn jobs_err<T>(e: crate::jobs::JobsError) -> ApiResult<T> {
+    use crate::jobs::JobsError as E;
+    use lanusb_core::autoshare::jobs::JobError as J;
+    let code = match &e {
+        E::Invalid(_) => StatusCode::BAD_REQUEST,
+        E::Unknown | E::Job(J::Unknown) => StatusCode::NOT_FOUND,
+        E::Job(J::NotOwner) => StatusCode::FORBIDDEN,
+        E::Job(_) => StatusCode::CONFLICT,
+        E::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    err(code, e.to_string())
+}
+
+async fn submit_scan(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Json(r): Json<ScanRequest>) -> ApiResult<JobView> {
+    let client = requester(&who, Some(&r.client)).unwrap_or_default();
+    let (dev, prio) = s.job_target(&key, &client, JobKind::Scan)?;
+    match s.jobs.scan(&dev, &client, prio, r.settings, s.now()) {
+        Ok(v) => {
+            tracing::info!("AutoShare: {client} chiede {} su {}", v.title, dev.name);
+            Ok(Json(v))
+        }
+        Err(e) => jobs_err(e),
+    }
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Default)]
+pub struct PrintQuery {
+    #[serde(default)]
+    pub client: String,
+    pub name: String,
+    /// Impostazioni di stampa in JSON.
+    #[serde(default)]
+    pub settings: Option<String>,
+}
+
+async fn submit_print(
+    State(s): State<Arc<Server>>,
+    who: Option<axum::Extension<AuthClient>>,
+    Path(key): Path<String>,
+    Query(q): Query<PrintQuery>,
+    body: axum::body::Bytes,
+) -> ApiResult<JobView> {
+    let client = requester(&who, Some(&q.client)).unwrap_or_default();
+    let (dev, prio) = s.job_target(&key, &client, JobKind::Print)?;
+    let settings: lanusb_core::autoshare::print::PrintSettings = match q.settings.as_deref().map(serde_json::from_str).transpose() {
+        Ok(x) => x.unwrap_or_default(),
+        Err(e) => return err(StatusCode::BAD_REQUEST, format!("impostazioni di stampa non valide: {e}")),
+    };
+    let s2 = s.clone();
+    let name = q.name.clone();
+    let now = s.now();
+    match tokio::task::spawn_blocking(move || s2.jobs.print(&dev, &client, prio, &name, settings, &body, now)).await {
+        Ok(Ok(v)) => Ok(Json(v)),
+        Ok(Err(e)) => jobs_err(e),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn list_jobs(State(s): State<Arc<Server>>, Path(key): Path<String>) -> Json<Vec<JobView>> {
+    Json(s.jobs.list(&DeviceKey(key)))
+}
+
+async fn get_job(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> ApiResult<JobView> {
+    match s.jobs.get(JobId(id)) {
+        Some(v) => Ok(Json(v)),
+        None => err(StatusCode::NOT_FOUND, "lavoro sconosciuto"),
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+struct JobClientQuery {
+    #[serde(default)]
+    client: Option<String>,
+}
+
+async fn confirm_job(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<uuid::Uuid>, Query(q): Query<JobClientQuery>) -> ApiResult<JobView> {
+    let by = requester(&who, q.client.as_deref());
+    if let Err(e) = s.jobs.confirm(JobId(id), by.as_deref()) {
+        return jobs_err(e);
+    }
+    get_job(State(s), Path(id)).await
+}
+
+async fn cancel_job(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<uuid::Uuid>, Query(q): Query<JobClientQuery>) -> ApiResult<JobView> {
+    let by = requester(&who, q.client.as_deref());
+    if let Err(e) = s.jobs.cancel(JobId(id), by.as_deref(), s.now()) {
+        return jobs_err(e);
+    }
+    get_job(State(s), Path(id)).await
+}
+
+async fn job_result(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<uuid::Uuid>, Query(q): Query<JobClientQuery>) -> axum::response::Response {
+    let by = requester(&who, q.client.as_deref());
+    let (path, mime) = match s.jobs.result(JobId(id), by.as_deref()) {
+        Ok(x) => x,
+        Err(e) => return jobs_err::<()>(e).unwrap_err().into_response(),
+    };
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            (
+                [(axum::http::header::CONTENT_TYPE, mime.to_string()), (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))],
+                bytes,
+            )
+                .into_response()
+        }
+        Err(e) => (StatusCode::GONE, Json(ApiError { error: format!("file non più disponibile: {e}") })).into_response(),
     }
 }
 
@@ -1168,6 +1378,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
         let s2 = server.clone();
         u.spawn(move || s2.is_idle())
     });
+    let job_worker = server.spawn_job_worker();
     let discovery_task = match server.cfg.discovery_port {
         Some(port) => {
             let http_port = listener.local_addr()?.port();
@@ -1190,6 +1401,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     if let Some(t) = discovery_task {
         t.abort();
     }
+    job_worker.abort();
     let _ = tokio::task::spawn_blocking(move || worker.join()).await;
     res.map_err(Into::into)
 }
