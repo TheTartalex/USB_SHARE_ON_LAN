@@ -35,6 +35,7 @@ jobs:
       - run: choco install nsis -y --no-progress
       - shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
           & "C:\Program Files (x86)\NSIS\makensis.exe" /V2 "/DVERSION=${{ needs.version.outputs.version }}" "/DBINDIR=..\..\target\release" "/DOUTDIR=..\..\dist" packaging\windows\lanusb.nsi
       # Firma (facoltativa): con i segreti per Azure Trusted Signing qui si firma l'installer.
       - uses: actions/upload-artifact@v4

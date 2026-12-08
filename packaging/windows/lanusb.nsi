@@ -132,7 +132,7 @@ Function RolePage
   Pop $RadioServer
   ${NSD_CreateRadioButton} 0 32u 100% 12u "Entrambi"
   Pop $RadioBoth
-  ${NSD_CreateLabel} 0 56u 100% 10u "Nome o indirizzo del PC principale (per le postazioni, es. PC-LAB):"
+  ${NSD_CreateLabel} 0 56u 100% 10u "PC principale (vuoto = cercato in automatico nella rete; es. PC-LAB):"
   Pop $0
   ${NSD_CreateText} 0 68u 60% 12u $Server
   Pop $ServerField

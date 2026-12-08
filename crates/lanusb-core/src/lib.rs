@@ -24,6 +24,7 @@ pub mod backend;
 pub mod catalog;
 pub mod classify;
 pub mod fairqueue;
+pub mod identity;
 pub mod media;
 pub mod model;
 pub mod policy;
@@ -42,3 +43,8 @@ pub mod update;
 pub const CONTROL_PORT: u16 = 7340;
 /// Porta TCP standard del protocollo USB/IP.
 pub const USBIP_PORT: u16 = 3240;
+/// Ricerca dei principali in rete (UDP): i principali ascoltano qui...
+pub const DISCOVERY_PORT: u16 = 7341;
+/// ...e le postazioni ricevono le risposte qui (porta fissa per poterla
+/// aprire nel firewall; se è occupata se ne usa una qualsiasi).
+pub const DISCOVERY_REPLY_PORT: u16 = 7342;

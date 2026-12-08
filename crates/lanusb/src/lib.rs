@@ -2,6 +2,8 @@
 
 pub mod client;
 pub mod config;
+pub mod discovery;
+pub mod net;
 pub mod format;
 pub mod server;
 pub mod shortcuts_sync;

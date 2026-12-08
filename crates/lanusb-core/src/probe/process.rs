@@ -60,7 +60,8 @@ mod tests {
         let me = std::env::current_exe().unwrap();
         let name = me.file_name().unwrap().to_string_lossy().into_owned();
         // Il nome del processo può essere troncato (15 caratteri su Linux).
-        let short: String = name.chars().take(15).collect();
+        let keep = if cfg!(target_os = "linux") { 15 } else { usize::MAX };
+        let short: String = name.chars().take(keep).collect();
         let mut p = ProcessProbe::new([short.clone()]);
         assert!(p.sample().active);
         let mut glob = ProcessProbe::new([format!("{}*", &short[..short.len().min(6)])]);

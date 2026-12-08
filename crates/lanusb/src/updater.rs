@@ -292,17 +292,20 @@ fn save_secret(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// Postazione: segue la versione del principale. Ogni minuto confronta la
 /// propria versione con quella del principale e, se diversa, scarica il
 /// pacchetto dal principale e lo installa.
-pub async fn follow_servers(servers: Vec<String>, data_dir: PathBuf, stop: impl std::future::Future<Output = ()>) {
+pub async fn follow_servers(data_dir: PathBuf, stop: impl std::future::Future<Output = ()>) {
     let mut failed: Option<(Version, std::time::Instant)> = None;
     let mut attempted: Option<(Version, std::time::Instant)> = None;
     tokio::pin!(stop);
     loop {
-        if let Some(srv) = servers.first() {
-            match follow_once(srv, &data_dir, &mut attempted, &mut failed).await {
-                Ok(Some(v)) => tracing::info!("allineamento al principale {srv}: installo la versione {v}"),
+        // Il principale predefinito (abbinato), ritrovato anche se ha
+        // cambiato indirizzo.
+        match crate::net::Connector::system().connect(None).await {
+            Ok(api) => match follow_once(&api, &data_dir, &mut attempted, &mut failed).await {
+                Ok(Some(v)) => tracing::info!("allineamento al principale: installo la versione {v}"),
                 Ok(None) => {}
-                Err(e) => tracing::debug!("allineamento al principale {srv}: {e:#}"),
-            }
+                Err(e) => tracing::debug!("allineamento al principale: {e:#}"),
+            },
+            Err(e) => tracing::debug!("allineamento: nessun principale ({e:#})"),
         }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(60)) => {}
@@ -311,8 +314,7 @@ pub async fn follow_servers(servers: Vec<String>, data_dir: PathBuf, stop: impl 
     }
 }
 
-async fn follow_once(server: &str, data_dir: &Path, attempted: &mut Option<(Version, std::time::Instant)>, failed: &mut Option<(Version, std::time::Instant)>) -> anyhow::Result<Option<Version>> {
-    let api = ApiClient::new(server)?;
+async fn follow_once(api: &ApiClient, data_dir: &Path, attempted: &mut Option<(Version, std::time::Instant)>, failed: &mut Option<(Version, std::time::Instant)>) -> anyhow::Result<Option<Version>> {
     let info = api.info().await?;
     let server_v = Version::parse(&info.version).ok_or_else(|| anyhow::anyhow!("versione del principale illeggibile"))?;
     let own = Version::current();

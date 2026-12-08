@@ -12,6 +12,7 @@ consente.
 - [App remota: programmi del produttore aperti dalle postazioni](docs/APP-REMOTA.md)
 - [Riconoscimento automatico di dispositivi e programmi](docs/RICONOSCIMENTO.md)
 - [Installazione, disinstallazione e aggiornamenti automatici](docs/INSTALLAZIONE.md)
+- [Rete: ricerca dei principali, identità dei PC, abbinamento e approvazione](docs/RETE.md)
 - [Licenze dei componenti e permessi](docs/LICENZE.md)
 
 Due modalità per dispositivo, scelte sul PC a cui è collegato:
