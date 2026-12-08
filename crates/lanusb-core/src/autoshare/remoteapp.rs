@@ -260,9 +260,9 @@ pub enum HostStrategy {
 impl HostStrategy {
     pub fn label_it(&self) -> &'static str {
         match self {
-            HostStrategy::MirrorDesktop => "Specchio sul desktop del principale",
-            HostStrategy::HeadlessSession => "Nascosto in una sessione senza schermo",
-            HostStrategy::VirtualDisplay => "Nascosto su uno schermo virtuale",
+            HostStrategy::MirrorDesktop => crate::tr!("Specchio sul desktop del principale", "Mirror on the main PC's desktop"),
+            HostStrategy::HeadlessSession => crate::tr!("Nascosto in una sessione senza schermo", "Hidden in a session without a screen"),
+            HostStrategy::VirtualDisplay => crate::tr!("Nascosto su uno schermo virtuale", "Hidden on a virtual screen"),
         }
     }
 
@@ -302,25 +302,25 @@ pub struct HostCaps {
 /// Sceglie dove far girare il programma. Restituisce la scelta e il motivo
 /// (mostrato nelle impostazioni), oppure perché non si può.
 pub fn choose_strategy(app: AppPlatform, want: RemoteAppMode, caps: &HostCaps) -> Result<(HostStrategy, String), String> {
-    let host = caps.os.ok_or("sistema del principale sconosciuto")?;
+    let host = caps.os.ok_or(crate::tr!("sistema del principale sconosciuto", "unknown main PC system"))?;
     if host != app {
-        return Err(format!("un programma {app:?} gira solo su un principale {app:?} (questo è {host:?}); dalle postazioni si apre da qualunque sistema"));
+        return Err(crate::tr!(format!("un programma {app:?} gira solo su un principale {app:?} (questo è {host:?}); dalle postazioni si apre da qualunque sistema"), format!("a {app:?} program only runs on a {app:?} main PC (this one is {host:?}); workstations can open it from any system")));
     }
     if !caps.installed_on_host {
-        return Err("il programma non è installato sul principale".into());
+        return Err(crate::tr!("il programma non è installato sul principale", "the program is not installed on the main PC").into());
     }
     match (host, want) {
-        (AppPlatform::Linux, RemoteAppMode::Hidden) => Ok((HostStrategy::HeadlessSession, "sessione senza schermo: più postazioni anche insieme, ognuna con la sua".into())),
-        (_, RemoteAppMode::Mirror) => Ok((HostStrategy::MirrorDesktop, "il programma resta visibile sul principale; le postazioni ne vedono una copia e una alla volta lo comanda".into())),
+        (AppPlatform::Linux, RemoteAppMode::Hidden) => Ok((HostStrategy::HeadlessSession, crate::tr!("sessione senza schermo: più postazioni anche insieme, ognuna con la sua", "session without a screen: several workstations even at once, each with its own").into())),
+        (_, RemoteAppMode::Mirror) => Ok((HostStrategy::MirrorDesktop, crate::tr!("il programma resta visibile sul principale; le postazioni ne vedono una copia e una alla volta lo comanda", "the program stays visible on the main PC; workstations see a copy and one at a time controls it").into())),
         (AppPlatform::Windows, RemoteAppMode::Hidden) if caps.virtual_display => Ok((
             HostStrategy::VirtualDisplay,
-            "il programma vive su uno schermo virtuale: chi è al principale continua a lavorare e non lo vede".into(),
+            crate::tr!("il programma vive su uno schermo virtuale: chi è al principale continua a lavorare e non lo vede", "the program lives on a virtual screen: whoever sits at the main PC keeps working and does not see it").into(),
         )),
         (AppPlatform::Windows, RemoteAppMode::Hidden) => Ok((
             HostStrategy::MirrorDesktop,
-            "manca il driver dello schermo virtuale (si installa con LanUSB): per ora Specchio, il programma resta visibile sul principale".into(),
+            crate::tr!("manca il driver dello schermo virtuale (si installa con LanUSB): per ora Specchio, il programma resta visibile sul principale", "the virtual screen driver is missing (LanUSB installs it): Mirror for now, the program stays visible on the main PC").into(),
         )),
-        (AppPlatform::MacOs, RemoteAppMode::Hidden) => Ok((HostStrategy::MirrorDesktop, "su Mac solo Specchio: macOS non permette sessioni grafiche nascoste".into())),
+        (AppPlatform::MacOs, RemoteAppMode::Hidden) => Ok((HostStrategy::MirrorDesktop, crate::tr!("su Mac solo Specchio: macOS non permette sessioni grafiche nascoste", "Mirror only on Mac: macOS does not allow hidden graphical sessions").into())),
     }
 }
 

@@ -1,0 +1,4 @@
+# Prove e `cargo run` in italiano (i messaggi controllati dalle prove sono
+# quelli italiani). Il programma installato sceglie dalla lingua del sistema.
+[env]
+LANUSB_LANG = "it"

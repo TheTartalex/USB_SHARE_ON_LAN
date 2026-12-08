@@ -30,6 +30,14 @@ cattura delle finestre, su X11 vero; le parti solo Windows sono compilate e
 controllate ma vanno provate su un PC Windows. Cosa manca: vedi
 `docs/PIANO.md`.
 
+Lingua: italiano se il sistema è in italiano, inglese per tutte le altre
+lingue (programma, interfaccia, aiuto della riga di comando, installer).
+`LANUSB_LANG=it` o `LANUSB_LANG=en` la forzano.
+
+Avvio automatico: nelle **Impostazioni** dell'interfaccia (o con
+`lanusb system autostart none|client|server|both`) si sceglie se all'avvio
+partono la postazione, il principale, entrambi o nessuno.
+
 ## Struttura
 
 - `crates/lanusb-core`: arbitro dei passaggi automatici, impostazioni per

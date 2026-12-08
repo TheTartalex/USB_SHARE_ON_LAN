@@ -195,7 +195,7 @@ pub fn camera_source(description: &str, busid: &str, camera_id: Option<&str>, mo
             None => Source::Synthetic { fps: 10 },
         });
     }
-    let exe = ffmpeg.ok_or("ffmpeg non trovato sul principale (si installa con LanUSB; su Debian: apt install ffmpeg)")?;
+    let exe = ffmpeg.ok_or(lanusb_core::tr!("ffmpeg non trovato sul principale (si installa con LanUSB; su Debian: apt install ffmpeg)", "ffmpeg not found on the main PC (installed with LanUSB; on Debian: apt install ffmpeg)"))?;
     let list = |format: &str, input: &str| -> Vec<String> {
         let out = std::process::Command::new(&exe).args(["-hide_banner", "-list_devices", "true", "-f", format, "-i", input]).output();
         out.map(|o| parse_camera_list(&String::from_utf8_lossy(&o.stderr))).unwrap_or_default()
@@ -203,21 +203,21 @@ pub fn camera_source(description: &str, busid: &str, camera_id: Option<&str>, mo
     if cfg!(windows) {
         let name = match camera_id {
             Some(c) => c.to_string(),
-            None => pick_camera(&list("dshow", "dummy"), description).ok_or_else(|| format!("nessuna videocamera DirectShow corrisponde a «{description}»: indicane il nome nelle impostazioni"))?,
+            None => pick_camera(&list("dshow", "dummy"), description).ok_or_else(|| lanusb_core::tr!(format!("nessuna videocamera DirectShow corrisponde a «{description}»: indicane il nome nelle impostazioni"), format!("no DirectShow camera matches «{description}»: give its name in the settings")))?,
         };
         Ok(Source::Ffmpeg { exe, args: ffmpeg_args("dshow", &format!("video={name}"), true) })
     } else if cfg!(target_os = "macos") {
         let cams = list("avfoundation", "");
         let name = match camera_id {
             Some(c) => c.to_string(),
-            None => pick_camera(&cams, description).ok_or_else(|| format!("nessuna videocamera corrisponde a «{description}»"))?,
+            None => pick_camera(&cams, description).ok_or_else(|| lanusb_core::tr!(format!("nessuna videocamera corrisponde a «{description}»"), format!("no camera matches «{description}»")))?,
         };
         let idx = cams.iter().position(|c| *c == name).map(|i| i.to_string()).unwrap_or(name);
         Ok(Source::Ffmpeg { exe, args: ffmpeg_args("avfoundation", &idx, false) })
     } else {
         let node = match camera_id {
             Some(c) => PathBuf::from(c),
-            None => v4l2_node(Path::new("/sys/class/video4linux"), busid).ok_or_else(|| format!("nessun /dev/video per la porta {busid}: la webcam è collegata a questo PC?"))?,
+            None => v4l2_node(Path::new("/sys/class/video4linux"), busid).ok_or_else(|| lanusb_core::tr!(format!("nessun /dev/video per la porta {busid}: la webcam è collegata a questo PC?"), format!("no /dev/video for port {busid}: is the webcam plugged into this PC?")))?,
         };
         Ok(Source::Ffmpeg { exe, args: ffmpeg_args("v4l2", &node.to_string_lossy(), true) })
     }
@@ -405,7 +405,7 @@ async fn run_ffmpeg(hub: &Hub, exe: &Path, args: &[String], idle_since: &mut Opt
         // Niente finestra nera per ffmpeg.
         cmd.creation_flags(0x0800_0000);
     }
-    let mut child = cmd.spawn().map_err(|e| format!("ffmpeg non parte: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| lanusb_core::tr!(format!("ffmpeg non parte: {e}"), format!("ffmpeg does not start: {e}")))?;
     let mut out = child.stdout.take().expect("stdout");
     let mut err = child.stderr.take().expect("stderr");
     let err_task = tokio::spawn(async move {
@@ -430,13 +430,13 @@ async fn run_ffmpeg(hub: &Hub, exe: &Path, args: &[String], idle_since: &mut Opt
                     publish(hub, f);
                 }
             }
-            Ok(Err(e)) => return Err(format!("lettura dal video: {e}")),
+            Ok(Err(e)) => return Err(lanusb_core::tr!(format!("lettura dal video: {e}"), format!("reading from the video: {e}"))),
         }
     }
     let _ = child.wait().await;
     let msg = err_task.await.unwrap_or_default();
     let msg = msg.lines().last().unwrap_or("").trim().to_string();
-    Err(if frames == 0 { format!("la webcam non dà immagini: {msg}") } else { format!("cattura interrotta: {msg}") })
+    Err(if frames == 0 { lanusb_core::tr!(format!("la webcam non dà immagini: {msg}"), format!("the webcam gives no images: {msg}")) } else { lanusb_core::tr!(format!("cattura interrotta: {msg}"), format!("capture interrupted: {msg}")) })
 }
 
 /// Immagini di prova (JPEG minimo valido con un contatore nei commenti): servono a provare il trasporto senza webcam né ffmpeg.

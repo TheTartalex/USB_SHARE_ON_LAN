@@ -50,7 +50,7 @@ pub fn process_name(exe: &str) -> String {
 /// Apre il programma, o si collega a quello già aperto se configurato così.
 pub fn launch(app: &RemoteAppConfig) -> std::io::Result<LaunchOutcome> {
     if app.exe.trim().is_empty() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "programma senza eseguibile"));
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, crate::tr!("programma senza eseguibile", "program without an executable")));
     }
     if app.attach_if_running {
         let name = process_name(&app.exe);

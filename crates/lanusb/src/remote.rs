@@ -330,7 +330,7 @@ impl RemoteHub {
             st.input = None;
             match why {
                 Some(msg) => st.host = HostStatus::Failed { msg },
-                None if !matches!(st.host, HostStatus::Failed { .. }) => st.host = HostStatus::Failed { msg: "la trasmissione dal principale si è fermata".into() },
+                None if !matches!(st.host, HostStatus::Failed { .. }) => st.host = HostStatus::Failed { msg: lanusb_core::tr!("la trasmissione dal principale si è fermata", "the stream from the main PC stopped").into() },
                 None => {}
             }
         }
@@ -509,7 +509,7 @@ pub fn surface_for(app: &RemoteAppConfig, pid: Option<u32>, fps: u32) -> Result<
     #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (app, pid, fps);
-        Err("la trasmissione delle finestre non è ancora disponibile su macOS".into())
+        Err(lanusb_core::tr!("la trasmissione delle finestre non è ancora disponibile su macOS", "window streaming is not available on macOS yet").into())
     }
 }
 
@@ -525,7 +525,7 @@ pub fn open_surface(app: &RemoteAppConfig, fps: u32) -> Result<Box<dyn Surface>,
             Err(e) if e.contains("apt install xvfb") => {
                 // Si ripiega su Specchio, dicendolo.
                 let inner = launch_mirror(app, fps)?;
-                return Ok(Box::new(WithNotice { inner, notice: Some(format!("{e}: il programma è aperto sullo schermo del principale")) }));
+                return Ok(Box::new(WithNotice { inner, notice: Some(lanusb_core::tr!(format!("{e}: il programma è aperto sullo schermo del principale"), format!("{e}: the program is open on the main PC's screen"))) }));
             }
             Err(e) => return Err(e),
         }
@@ -536,7 +536,7 @@ pub fn open_surface(app: &RemoteAppConfig, fps: u32) -> Result<Box<dyn Surface>,
 }
 
 fn launch_mirror(app: &RemoteAppConfig, fps: u32) -> Result<Box<dyn Surface>, String> {
-    let o = lanusb_core::apphost::launch(app).map_err(|e| format!("il programma non si apre sul principale: {e}"))?;
+    let o = lanusb_core::apphost::launch(app).map_err(|e| lanusb_core::tr!(format!("il programma non si apre sul principale: {e}"), format!("the program does not open on the main PC: {e}")))?;
     surface_for(app, Some(o.pid()), fps)
 }
 
@@ -604,7 +604,7 @@ pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<Viewer
                     let since = *missing_since.get_or_insert(now);
                     let gone = if win.is_some() { since.elapsed() >= WINDOW_GONE } else { started.elapsed() >= FIRST_WINDOW_WAIT };
                     if gone {
-                        let msg = if win.is_some() { "il programma è stato chiuso sul principale" } else { "il programma non ha aperto finestre sul principale" };
+                        let msg = if win.is_some() { lanusb_core::tr!("il programma è stato chiuso sul principale", "the program was closed on the main PC") } else { lanusb_core::tr!("il programma non ha aperto finestre sul principale", "the program did not open any window on the main PC") };
                         out(HostOut::Msg(HostMsg::Error { msg: msg.into() }));
                         return;
                     }

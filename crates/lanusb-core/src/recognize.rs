@@ -70,17 +70,17 @@ impl Protocol {
 
     pub fn label_it(self) -> &'static str {
         match self {
-            Protocol::IppUsb => "IPP-over-USB (stampa senza driver)",
-            Protocol::PrinterClass => "stampante USB (lingua del produttore)",
-            Protocol::Uvc => "webcam standard UVC",
-            Protocol::UsbAudio => "audio USB",
-            Protocol::Ptp => "fotocamera PTP/MTP",
-            Protocol::MassStorage => "archiviazione USB",
+            Protocol::IppUsb => crate::tr!("IPP-over-USB (stampa senza driver)", "IPP-over-USB (driverless printing)"),
+            Protocol::PrinterClass => crate::tr!("stampante USB (lingua del produttore)", "USB printer (manufacturer language)"),
+            Protocol::Uvc => crate::tr!("webcam standard UVC", "standard UVC webcam"),
+            Protocol::UsbAudio => crate::tr!("audio USB", "USB audio"),
+            Protocol::Ptp => crate::tr!("fotocamera PTP/MTP", "PTP/MTP camera"),
+            Protocol::MassStorage => crate::tr!("archiviazione USB", "USB storage"),
             Protocol::Keyboard => "tastiera",
             Protocol::Mouse => "mouse",
-            Protocol::Hid => "dispositivo HID",
-            Protocol::Serial => "seriale (CDC)",
-            Protocol::Vendor => "protocollo del produttore",
+            Protocol::Hid => crate::tr!("dispositivo HID", "HID device"),
+            Protocol::Serial => crate::tr!("seriale (CDC)", "serial (CDC)"),
+            Protocol::Vendor => crate::tr!("protocollo del produttore", "manufacturer protocol"),
             Protocol::Other => "altro",
         }
     }
@@ -259,7 +259,7 @@ pub fn profile(dev: &UsbDeviceInfo, facts: &HostFacts, installed: &[CatalogMatch
     let (base_kind, base_reason) = classify(dev);
     let (kind, kind_reason) = match known {
         // Il catalogo vince solo sul "non so" o sulle classi generiche.
-        Some(k) if matches!(base_kind, DeviceKind::Other) || base_reason.starts_with("descrizione") || base_reason.starts_with("produttore") => (k.kind, format!("modello noto: {}", k.name)),
+        Some(k) if matches!(base_kind, DeviceKind::Other) || base_reason.starts_with("descrizione") || base_reason.starts_with("produttore") => (k.kind, crate::tr!(format!("modello noto: {}", k.name), format!("known model: {}", k.name))),
         _ => (base_kind, base_reason.to_string()),
     };
     let vendor = dev.vid.and_then(catalog::vendor_name).map(String::from).or_else(|| dev.manufacturer.clone());
@@ -367,37 +367,40 @@ pub fn profile(dev: &UsbDeviceInfo, facts: &HostFacts, installed: &[CatalogMatch
     let has = |f: &dyn Fn(&Access) -> bool| access.iter().any(f);
     let (mode, mut autoshare, why): (Mode, Vec<ShareMethod>, String) = match kind {
         DeviceKind::Printer if has(&|a| matches!(a, Access::PrintQueue { .. } | Access::IppUsb)) => {
-            (Mode::AutoShare, vec![ShareMethod::PrintQueue], "c'è già una coda di stampa con il driver: le postazioni stampano tutte insieme in coda".into())
+            (Mode::AutoShare, vec![ShareMethod::PrintQueue], crate::tr!("c'è già una coda di stampa con il driver: le postazioni stampano tutte insieme in coda", "there is already a print queue with the driver: workstations all print together in the queue").into())
         }
         DeviceKind::Printer => {
-            warnings.push("Nessuna coda di stampa trovata per questa stampante: installa il driver del produttore sul PC principale per usare AutoShare.".into());
-            (Mode::Physical, vec![], "senza driver sul principale si può usare solo in USB fisico".into())
+            warnings.push(crate::tr!("Nessuna coda di stampa trovata per questa stampante: installa il driver del produttore sul PC principale per usare AutoShare.", "No print queue found for this printer: install the manufacturer's driver on the main PC to use AutoShare.").into());
+            (Mode::Physical, vec![], crate::tr!("senza driver sul principale si può usare solo in USB fisico", "without a driver on the main PC it can only be used as physical USB").into())
         }
         DeviceKind::Scanner if has(&|a| matches!(a, Access::WiaScanner { .. } | Access::SaneScanner { .. })) => (
             Mode::AutoShare,
             vec![ShareMethod::ScanQueue],
-            "il sistema sa già usare lo scanner (WIA/SANE): le scansioni delle postazioni vanno in coda sul principale".into(),
+            crate::tr!("il sistema sa già usare lo scanner (WIA/SANE): le scansioni delle postazioni vanno in coda sul principale", "the system can already use the scanner (WIA/SANE): workstation scans queue up on the main PC").into(),
         ),
         DeviceKind::Scanner => {
             if known.is_some_and(|k| k.note == Some(ModelNote::VendorScanner)) {
-                warnings.push(format!(
+                warnings.push(crate::tr!(format!(
                     "Scanner con protocollo del produttore: installa il driver sul PC principale{}.",
                     known.and_then(|k| k.sane_backend).map(|b| format!(" (su Debian: backend SANE «{b}»)")).unwrap_or_default()
-                ));
+                ), format!(
+                    "Scanner with a manufacturer protocol: install the driver on the main PC{}.",
+                    known.and_then(|k| k.sane_backend).map(|b| format!(" (su Debian: backend SANE «{b}»)")).unwrap_or_default()
+                )));
             }
-            (Mode::Physical, vec![], "nessun driver di scansione sul principale: USB fisico".into())
+            (Mode::Physical, vec![], crate::tr!("nessun driver di scansione sul principale: USB fisico", "no scanning driver on the main PC: physical USB").into())
         }
-        DeviceKind::Webcam => (Mode::Physical, vec![ShareMethod::VideoStream], "webcam: USB fisico oggi; video a più postazioni con AutoShare quando disponibile".into()),
-        DeviceKind::StillCamera => (Mode::Physical, vec![ShareMethod::Tethering], "fotocamera: USB fisico; tethering condiviso con AutoShare".into()),
-        DeviceKind::Storage => (Mode::Physical, vec![ShareMethod::SharedFolder], "archiviazione: USB fisico o cartella di rete".into()),
-        DeviceKind::Input => (Mode::Physical, vec![ShareMethod::InputBroadcast], "mouse/tastiera: USB fisico o trasmissione a tutte le postazioni".into()),
-        DeviceKind::Audio | DeviceKind::Other => (Mode::Physical, vec![], "nessun servizio AutoShare per questo tipo: USB fisico".into()),
+        DeviceKind::Webcam => (Mode::Physical, vec![ShareMethod::VideoStream], crate::tr!("webcam: USB fisico oggi; video a più postazioni con AutoShare quando disponibile", "webcam: physical USB today; video to several workstations with AutoShare when available").into()),
+        DeviceKind::StillCamera => (Mode::Physical, vec![ShareMethod::Tethering], crate::tr!("fotocamera: USB fisico; tethering condiviso con AutoShare", "camera: physical USB; shared tethering with AutoShare").into()),
+        DeviceKind::Storage => (Mode::Physical, vec![ShareMethod::SharedFolder], crate::tr!("archiviazione: USB fisico o cartella di rete", "storage: physical USB or network folder").into()),
+        DeviceKind::Input => (Mode::Physical, vec![ShareMethod::InputBroadcast], crate::tr!("mouse/tastiera: USB fisico o trasmissione a tutte le postazioni", "mouse/keyboard: physical USB or broadcast to all workstations").into()),
+        DeviceKind::Audio | DeviceKind::Other => (Mode::Physical, vec![], crate::tr!("nessun servizio AutoShare per questo tipo: USB fisico", "no AutoShare service for this type: physical USB").into()),
     };
     if !installed_remote.is_empty() && !held {
         autoshare.push(ShareMethod::RemoteApp);
     }
     if protocols.contains(&Protocol::Vendor) && drivers.is_empty() && facts.driver_nodes.is_empty() && dev.interfaces.iter().all(|i| i.driver.is_none()) && !held {
-        warnings.push("Interfaccia del produttore senza driver caricato: il programma del produttore lo userà direttamente (libusb/WinUSB) oppure manca il driver.".into());
+        warnings.push(crate::tr!("Interfaccia del produttore senza driver caricato: il programma del produttore lo userà direttamente (libusb/WinUSB) oppure manca il driver.", "Manufacturer interface without a loaded driver: the manufacturer's program will use it directly (libusb/WinUSB) or the driver is missing.").into());
     }
 
     DeviceProfile {

@@ -102,17 +102,17 @@ impl ScanSettings {
 
     pub fn validate(&self) -> std::result::Result<(), String> {
         if !(50..=12800).contains(&self.dpi) {
-            return Err(format!("risoluzione {} dpi fuori dai limiti (50–12800)", self.dpi));
+            return Err(crate::tr!(format!("risoluzione {} dpi fuori dai limiti (50–12800)", self.dpi), format!("resolution {} dpi out of range (50–12800)", self.dpi)));
         }
         if ![1, 8, 16].contains(&self.bit_depth) {
-            return Err("profondità colore: 8 o 16 bit".into());
+            return Err(crate::tr!("profondità colore: 8 o 16 bit", "colour depth: 8 or 16 bit").into());
         }
         if self.bit_depth == 16 && matches!(self.format, ScanFormat::Jpeg) {
-            return Err("il JPEG non supporta 16 bit: usa TIFF o PNG".into());
+            return Err(crate::tr!("il JPEG non supporta 16 bit: usa TIFF o PNG", "JPEG does not support 16 bit: use TIFF or PNG").into());
         }
         if let Some(a) = self.area {
             if a.w_mm <= 0.0 || a.h_mm <= 0.0 || a.x_mm < 0.0 || a.y_mm < 0.0 {
-                return Err("area di scansione non valida".into());
+                return Err(crate::tr!("area di scansione non valida", "invalid scan area").into());
             }
         }
         Ok(())
@@ -244,7 +244,7 @@ impl ScanBackend for SaneScanner {
 
     fn scan(&self, target: &ScanTarget, settings: &ScanSettings, out: &Path) -> Result<()> {
         let list = parse_sane_list(&run(&self.exe, &["-L"])?);
-        let dev = pick_sane_device(&list, target, self.usb_addr(&target.busid)).ok_or_else(|| BackendError::NotFound(format!("scanner SANE per {}", target.description)))?;
+        let dev = pick_sane_device(&list, target, self.usb_addr(&target.busid)).ok_or_else(|| BackendError::NotFound(crate::tr!(format!("scanner SANE per {}", target.description), format!("SANE scanner for {}", target.description))))?;
         let args = sane_args(&dev, settings, out);
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         run(&self.exe, &refs).map(drop)

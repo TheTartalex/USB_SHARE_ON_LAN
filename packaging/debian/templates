@@ -1,15 +1,22 @@
 Template: lanusb/role
 Type: select
 Choices-C: client, server, both
-Choices: Postazione, PC principale, Entrambi
+Choices: Workstation, Main PC, Both
+Choices-it.UTF-8: Postazione, PC principale, Entrambi
 Default: client
-Description: Ruolo di questo PC
+Description: Role of this PC
+ Workstation: uses the devices plugged into the main PC.
+ Main PC: the USB devices are plugged into this PC.
+Description-it.UTF-8: Ruolo di questo PC
  Postazione: usa i dispositivi collegati al PC principale.
  PC principale: i dispositivi USB sono collegati a questo PC.
 
 Template: lanusb/server
 Type: string
 Default:
-Description: Nome o indirizzo del PC principale
+Description: Name or address of the main PC
+ For workstations: the PC the devices are plugged into (e.g. pc-lab).
+ Leave empty to search for it automatically on the network.
+Description-it.UTF-8: Nome o indirizzo del PC principale
  Per le postazioni: il PC a cui sono collegati i dispositivi (es. pc-lab).
  Lasciare vuoto per cercarlo in automatico nella rete.

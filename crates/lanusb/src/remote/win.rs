@@ -225,7 +225,7 @@ impl WinSurface {
             self.virtual_mon = place_virtual_monitor();
             self.hidden = self.virtual_mon.is_some();
             if !self.hidden {
-                self.notice = Some("schermo virtuale non installato sul principale: il programma resta visibile sul suo schermo (Specchio). Si installa con «lanusb system virtual-display».".into());
+                self.notice = Some(lanusb_core::tr!("schermo virtuale non installato sul principale: il programma resta visibile sul suo schermo (Specchio). Si installa con «lanusb system virtual-display».", "virtual screen not installed on the main PC: the program stays visible on its screen (Mirror). Install it with «lanusb system virtual-display».").into());
             }
         }
         self
@@ -548,7 +548,7 @@ impl Surface for WinSurface {
         if let Some(r) = rect_of(h(self.hwnd)) {
             self.rect = r;
         }
-        let (px, w, hh) = self.capture().ok_or("cattura della finestra non riuscita")?;
+        let (px, w, hh) = self.capture().ok_or(lanusb_core::tr!("cattura della finestra non riuscita", "window capture failed"))?;
         let hash = pixels_hash(&px);
         if hash == self.last_hash && self.last_sent.is_some_and(|t| t.elapsed() < KEEPALIVE) {
             return Ok(None);
@@ -558,14 +558,14 @@ impl Surface for WinSurface {
         let mut out = Vec::with_capacity(px.len() / 10);
         jpeg_encoder::Encoder::new(&mut out, 75)
             .encode(&px, w.min(65535) as u16, hh.min(65535) as u16, jpeg_encoder::ColorType::Bgra)
-            .map_err(|e| format!("codifica JPEG: {e}"))?;
+            .map_err(|e| lanusb_core::tr!(format!("codifica JPEG: {e}"), format!("JPEG encoding: {e}")))?;
         Ok(Some(Bytes::from(out)))
     }
 
     fn inject(&mut self, m: &ViewerMsg) -> Result<(), String> {
         dpi();
         if self.hwnd == 0 || unsafe { IsWindow(h(self.hwnd)) } == 0 {
-            return Err("finestra del programma non trovata".into());
+            return Err(lanusb_core::tr!("finestra del programma non trovata", "program window not found").into());
         }
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -580,7 +580,7 @@ impl Surface for WinSurface {
                 }
                 InputRoute::WaitLocalIdle { wait_ms } => {
                     if Instant::now() >= deadline {
-                        return Err("chi è al principale sta usando mouse e tastiera: comando saltato".into());
+                        return Err(lanusb_core::tr!("chi è al principale sta usando mouse e tastiera: comando saltato", "whoever sits at the main PC is using mouse and keyboard: command skipped").into());
                     }
                     std::thread::sleep(Duration::from_millis(wait_ms.min(500)));
                 }

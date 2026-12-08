@@ -70,8 +70,8 @@ impl ActivityProbe for PrintQueueProbe {
     fn sample(&mut self) -> ProbeSample {
         match self.spooler.job_count(&self.queue) {
             Ok(0) | Err(_) => ProbeSample::default(),
-            Ok(1) => ProbeSample { busy: Some("1 stampa in coda".into()), active: true },
-            Ok(n) => ProbeSample { busy: Some(format!("{n} stampe in coda")), active: true },
+            Ok(1) => ProbeSample { busy: Some(crate::tr!("1 stampa in coda", "1 print queued").into()), active: true },
+            Ok(n) => ProbeSample { busy: Some(crate::tr!(format!("{n} stampe in coda"), format!("{n} prints queued"))), active: true },
         }
     }
 }
@@ -83,7 +83,7 @@ pub struct ManualProbe(pub Arc<AtomicBool>);
 impl ActivityProbe for ManualProbe {
     fn sample(&mut self) -> ProbeSample {
         if self.0.load(Ordering::Relaxed) {
-            ProbeSample { busy: Some("in uso (indicato a mano)".into()), active: true }
+            ProbeSample { busy: Some(crate::tr!("in uso (indicato a mano)", "in use (marked by hand)").into()), active: true }
         } else {
             ProbeSample::default()
         }

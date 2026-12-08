@@ -55,7 +55,7 @@ impl HostBackend for LinuxHostBackend {
                 (Some(m), Some(p)) => format!("{m} {p}"),
                 (None, Some(p)) => p,
                 (Some(m), None) => m,
-                (None, None) => format!("Dispositivo USB {busid}"),
+                (None, None) => crate::tr!(format!("Dispositivo USB {busid}"), format!("USB device {busid}")),
             };
             let driver = fs::read_link(dir.join("driver")).ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
             let shared = driver.as_deref() == Some("usbip-host");

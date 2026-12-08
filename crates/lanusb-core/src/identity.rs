@@ -176,7 +176,7 @@ impl Identity {
         let f: IdentityFile = serde_json::from_slice(&bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         let seed: [u8; 32] = unhex(&f.secret)
             .and_then(|b| b.try_into().ok())
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "chiave non valida"))?;
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, crate::tr!("chiave non valida", "invalid key")))?;
         Ok(Self { key: SigningKey::from_bytes(&seed) })
     }
 
@@ -222,7 +222,7 @@ pub enum ClientStatus {
 impl ClientStatus {
     pub fn label_it(self) -> &'static str {
         match self {
-            Self::Pending => "in attesa di approvazione",
+            Self::Pending => crate::tr!("in attesa di approvazione", "waiting for approval"),
             Self::Approved => "approvata",
             Self::Rejected => "rifiutata",
         }
