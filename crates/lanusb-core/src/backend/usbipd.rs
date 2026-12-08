@@ -81,6 +81,7 @@ pub fn parse_state(json: &str) -> std::result::Result<Vec<UsbDeviceInfo>, String
                 os_class: None,
                 shared: d.persisted_guid.is_some(),
                 attached_client: d.client_ip_address.filter(|s| !s.is_empty()),
+                ..Default::default()
             })
         })
         .collect())

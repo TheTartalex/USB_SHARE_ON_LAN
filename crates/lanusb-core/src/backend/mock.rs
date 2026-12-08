@@ -28,11 +28,12 @@ impl MockBackend {
             os_class: None,
             shared: false,
             attached_client: None,
+            ..Default::default()
         };
         Self::new(vec![
             d("2-1", 0x1452, 0x0001, Some("DEMO-DS620"), "DNP DS620", &[0x07]),
             d("3-2", 0x04b8, 0x0001, Some("DEMO-SLD800"), "EPSON SureLab SL-D800", &[0x07]),
-            d("1-4", 0x04b8, 0x0002, None, "EPSON Perfection V700", &[0xff]),
+            d("1-4", 0x04b8, 0x012c, None, "EPSON Perfection V700", &[0xff]),
             d("1-2", 0x0001, 0x0001, None, "Photodent USB Camera", &[0x0e, 0x01]),
             d("2-3", 0x0002, 0x0002, Some("DEMO-CAM"), "USB HD Webcam", &[0x0e, 0x01]),
         ])

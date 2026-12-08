@@ -97,8 +97,21 @@ impl fmt::Display for DeviceKey {
 /// Identificativo di una postazione (nome scelto all'abbinamento).
 pub type ClientId = String;
 
+/// Interfaccia USB (descrittore) con il driver che la sta usando.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct UsbInterface {
+    pub number: u8,
+    pub class: u8,
+    pub subclass: u8,
+    pub protocol: u8,
+    /// Driver del sistema legato all'interfaccia (es. "usblp", "uvcvideo",
+    /// "usbvideo", "usbprint"), se noto.
+    #[serde(default)]
+    pub driver: Option<String>,
+}
+
 /// Dispositivo USB come lo vede il backend del server.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct UsbDeviceInfo {
     /// Posizione sul bus, es. "1-4" (cambia se si cambia porta).
     pub busid: String,
@@ -110,6 +123,15 @@ pub struct UsbDeviceInfo {
     pub device_class: Option<u8>,
     /// Classi delle interfacce (bInterfaceClass), se note.
     pub interface_classes: Vec<u8>,
+    /// Interfacce complete (classe/sottoclasse/protocollo/driver), se note.
+    #[serde(default)]
+    pub interfaces: Vec<UsbInterface>,
+    /// Produttore dichiarato dal dispositivo (stringa USB), se nota.
+    #[serde(default)]
+    pub manufacturer: Option<String>,
+    /// Prodotto dichiarato dal dispositivo (stringa USB), se noto.
+    #[serde(default)]
+    pub product: Option<String>,
     /// Classe di periferica Windows (es. "Printer", "Image", "Camera"), se nota.
     pub os_class: Option<String>,
     /// Il dispositivo è esportato via USB/IP (pronto per essere collegato).
@@ -155,6 +177,7 @@ mod tests {
             os_class: None,
             shared: false,
             attached_client: None,
+            ..Default::default()
         }
     }
 

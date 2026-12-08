@@ -5,7 +5,7 @@
 //! prepara; `lanusb doctor` li verifica.
 
 use super::{run, BackendError, HostBackend, Result};
-use crate::model::UsbDeviceInfo;
+use crate::model::{UsbDeviceInfo, UsbInterface};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -47,10 +47,11 @@ impl HostBackend for LinuxHostBackend {
             if device_class == Some(0x09) {
                 continue;
             }
-            let interface_classes = interface_classes(&dir, &busid);
+            let interfaces = interfaces(&dir, &busid);
+            let interface_classes = interfaces.iter().map(|i| i.class).collect();
             let manufacturer = read_trim(&dir.join("manufacturer"));
             let product = read_trim(&dir.join("product"));
-            let description = match (manufacturer, product) {
+            let description = match (manufacturer.clone(), product.clone()) {
                 (Some(m), Some(p)) => format!("{m} {p}"),
                 (None, Some(p)) => p,
                 (Some(m), None) => m,
@@ -74,6 +75,9 @@ impl HostBackend for LinuxHostBackend {
                 // Il kernel non espone l'indirizzo della postazione: basta
                 // sapere che è collegato.
                 attached_client: attached.then(|| "remoto".to_string()),
+                interfaces,
+                manufacturer,
+                product,
             });
         }
         out.sort_by(|a, b| a.busid.cmp(&b.busid));
@@ -105,16 +109,29 @@ fn is_device_busid(name: &str) -> bool {
     !bus.is_empty() && bus.chars().all(|c| c.is_ascii_digit()) && !port.is_empty() && port.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 
-fn interface_classes(dir: &Path, busid: &str) -> Vec<u8> {
+/// Interfacce "1-4:1.0", "1-4:1.1"... con classe, sottoclasse, protocollo
+/// e driver del kernel (link `driver`).
+fn interfaces(dir: &Path, busid: &str) -> Vec<UsbInterface> {
     let Ok(rd) = fs::read_dir(dir) else { return vec![] };
     let prefix = format!("{busid}:");
-    let mut v: Vec<(String, u8)> = rd
+    let mut v: Vec<(String, UsbInterface)> = rd
         .filter_map(|e| e.ok())
         .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
-        .filter_map(|e| read_hex_u8(&e.path().join("bInterfaceClass")).map(|c| (e.file_name().to_string_lossy().into_owned(), c)))
+        .filter_map(|e| {
+            let p = e.path();
+            let class = read_hex_u8(&p.join("bInterfaceClass"))?;
+            let iface = UsbInterface {
+                number: read_hex_u8(&p.join("bInterfaceNumber")).unwrap_or(0),
+                class,
+                subclass: read_hex_u8(&p.join("bInterfaceSubClass")).unwrap_or(0),
+                protocol: read_hex_u8(&p.join("bInterfaceProtocol")).unwrap_or(0),
+                driver: fs::read_link(p.join("driver")).ok().and_then(|l| l.file_name().map(|n| n.to_string_lossy().into_owned())),
+            };
+            Some((e.file_name().to_string_lossy().into_owned(), iface))
+        })
         .collect();
-    v.sort();
-    v.into_iter().map(|(_, c)| c).collect()
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v.into_iter().map(|(_, i)| i).collect()
 }
 
 fn read_trim(p: &Path) -> Option<String> {

@@ -67,6 +67,11 @@ impl ApiClient {
         Self::decode(self.http.get(self.url("/devices")).send().await.with_context(|| format!("server {} non raggiungibile", self.base))?).await
     }
 
+    /// Profilo di riconoscimento (JSON libero: il formato può crescere).
+    pub async fn profile(&self, key: &str) -> anyhow::Result<serde_json::Value> {
+        Self::decode(self.http.get(self.url(&format!("/devices/{key}/profile"))).send().await?).await
+    }
+
     pub async fn settings(&self, key: &str) -> anyhow::Result<DeviceSettings> {
         Self::decode(self.http.get(self.url(&format!("/devices/{key}/settings"))).send().await?).await
     }
