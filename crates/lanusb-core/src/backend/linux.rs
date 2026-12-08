@@ -1,0 +1,189 @@
+//! Server Linux (Debian 13 e derivate) con il supporto USB/IP del kernel.
+//!
+//! Requisiti: `apt install usbip`, moduli `usbip-host` (e `vhci-hcd` per il
+//! lato client), demone `usbipd` attivo. L'installer/servizio LanUSB li
+//! prepara; `lanusb doctor` li verifica.
+
+use super::{run, BackendError, HostBackend, Result};
+use crate::model::UsbDeviceInfo;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub struct LinuxHostBackend {
+    sysfs_usb: PathBuf,
+    usbip_exe: String,
+}
+
+impl Default for LinuxHostBackend {
+    fn default() -> Self {
+        Self { sysfs_usb: PathBuf::from("/sys/bus/usb"), usbip_exe: "usbip".into() }
+    }
+}
+
+impl LinuxHostBackend {
+    /// Per i test: radice alternativa al posto di `/sys/bus/usb`.
+    pub fn with_sysfs(root: impl Into<PathBuf>) -> Self {
+        Self { sysfs_usb: root.into(), usbip_exe: "usbip".into() }
+    }
+}
+
+impl HostBackend for LinuxHostBackend {
+    fn name(&self) -> &'static str {
+        "linux-usbip"
+    }
+
+    fn list(&self) -> Result<Vec<UsbDeviceInfo>> {
+        let devices_dir = self.sysfs_usb.join("devices");
+        let mut out = Vec::new();
+        for entry in fs::read_dir(&devices_dir)? {
+            let entry = entry?;
+            let busid = entry.file_name().to_string_lossy().into_owned();
+            if !is_device_busid(&busid) {
+                continue;
+            }
+            let dir = entry.path();
+            // Gli hub non si condividono.
+            let device_class = read_hex_u8(&dir.join("bDeviceClass"));
+            if device_class == Some(0x09) {
+                continue;
+            }
+            let interface_classes = interface_classes(&dir, &busid);
+            let manufacturer = read_trim(&dir.join("manufacturer"));
+            let product = read_trim(&dir.join("product"));
+            let description = match (manufacturer, product) {
+                (Some(m), Some(p)) => format!("{m} {p}"),
+                (None, Some(p)) => p,
+                (Some(m), None) => m,
+                (None, None) => format!("Dispositivo USB {busid}"),
+            };
+            let driver = fs::read_link(dir.join("driver")).ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+            let shared = driver.as_deref() == Some("usbip-host");
+            let status = read_trim(&self.sysfs_usb.join("drivers/usbip-host").join(&busid).join("usbip_status"));
+            // usbip_status: 1 = disponibile, 2 = in uso da remoto.
+            let attached = shared && status.as_deref() == Some("2");
+            out.push(UsbDeviceInfo {
+                busid,
+                vid: read_hex_u16(&dir.join("idVendor")),
+                pid: read_hex_u16(&dir.join("idProduct")),
+                serial: read_trim(&dir.join("serial")),
+                description,
+                device_class,
+                interface_classes,
+                os_class: None,
+                shared,
+                // Il kernel non espone l'indirizzo della postazione: basta
+                // sapere che è collegato.
+                attached_client: attached.then(|| "remoto".to_string()),
+            });
+        }
+        out.sort_by(|a, b| a.busid.cmp(&b.busid));
+        Ok(out)
+    }
+
+    fn share(&self, busid: &str) -> Result<()> {
+        run(&self.usbip_exe, &["bind", "-b", busid]).map(drop)
+    }
+
+    fn unshare(&self, busid: &str) -> Result<()> {
+        run(&self.usbip_exe, &["unbind", "-b", busid]).map(drop)
+    }
+
+    fn disconnect(&self, busid: &str) -> Result<()> {
+        // Ricollegare il driver chiude la connessione remota e lascia il
+        // dispositivo di nuovo condiviso.
+        self.unshare(busid)?;
+        self.share(busid).map_err(|e| match e {
+            BackendError::Failed { stderr, .. } => BackendError::Failed { cmd: format!("usbip bind -b {busid}"), code: None, stderr },
+            other => other,
+        })
+    }
+}
+
+/// "1-4", "2-1.3" sì; "usb1", "1-4:1.0" no.
+fn is_device_busid(name: &str) -> bool {
+    let Some((bus, port)) = name.split_once('-') else { return false };
+    !bus.is_empty() && bus.chars().all(|c| c.is_ascii_digit()) && !port.is_empty() && port.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+fn interface_classes(dir: &Path, busid: &str) -> Vec<u8> {
+    let Ok(rd) = fs::read_dir(dir) else { return vec![] };
+    let prefix = format!("{busid}:");
+    let mut v: Vec<(String, u8)> = rd
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .filter_map(|e| read_hex_u8(&e.path().join("bInterfaceClass")).map(|c| (e.file_name().to_string_lossy().into_owned(), c)))
+        .collect();
+    v.sort();
+    v.into_iter().map(|(_, c)| c).collect()
+}
+
+fn read_trim(p: &Path) -> Option<String> {
+    fs::read_to_string(p).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn read_hex_u16(p: &Path) -> Option<u16> {
+    read_trim(p).and_then(|s| u16::from_str_radix(&s, 16).ok())
+}
+
+fn read_hex_u8(p: &Path) -> Option<u8> {
+    read_trim(p).and_then(|s| u8::from_str_radix(&s, 16).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    fn write(p: &Path, s: &str) {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, s).unwrap();
+    }
+
+    #[test]
+    fn reads_sysfs_tree() {
+        let root = tempfile::tempdir().unwrap();
+        let r = root.path();
+        let d = r.join("devices/1-4");
+        write(&d.join("idVendor"), "04b8\n");
+        write(&d.join("idProduct"), "012c\n");
+        write(&d.join("manufacturer"), "EPSON\n");
+        write(&d.join("product"), "Perfection V700\n");
+        write(&d.join("bDeviceClass"), "ff\n");
+        write(&d.join("1-4:1.0/bInterfaceClass"), "ff\n");
+        let w = r.join("devices/2-1.3");
+        write(&w.join("idVendor"), "046d\n");
+        write(&w.join("idProduct"), "085e\n");
+        write(&w.join("product"), "HD Webcam\n");
+        write(&w.join("serial"), "ABC123\n");
+        write(&w.join("bDeviceClass"), "ef\n");
+        write(&w.join("2-1.3:1.0/bInterfaceClass"), "0e\n");
+        write(&w.join("2-1.3:1.2/bInterfaceClass"), "01\n");
+        let hub = r.join("devices/1-1");
+        write(&hub.join("bDeviceClass"), "09\n");
+        fs::create_dir_all(r.join("devices/usb1")).unwrap();
+        // 2-1.3 è condiviso e in uso da remoto.
+        fs::create_dir_all(r.join("drivers/usbip-host/2-1.3")).unwrap();
+        write(&r.join("drivers/usbip-host/2-1.3/usbip_status"), "2\n");
+        symlink(r.join("drivers/usbip-host"), w.join("driver")).unwrap();
+
+        let devs = LinuxHostBackend::with_sysfs(r).list().unwrap();
+        assert_eq!(devs.len(), 2);
+        assert_eq!(devs[0].busid, "1-4");
+        assert_eq!(devs[0].description, "EPSON Perfection V700");
+        assert_eq!(devs[0].interface_classes, vec![0xff]);
+        assert!(!devs[0].shared);
+        assert_eq!(devs[1].busid, "2-1.3");
+        assert_eq!(devs[1].interface_classes, vec![0x0e, 0x01]);
+        assert!(devs[1].shared);
+        assert!(devs[1].attached_client.is_some());
+        assert_eq!(devs[1].serial.as_deref(), Some("ABC123"));
+    }
+
+    #[test]
+    fn busid_filter() {
+        assert!(is_device_busid("1-4"));
+        assert!(is_device_busid("2-1.3"));
+        assert!(!is_device_busid("usb1"));
+        assert!(!is_device_busid("1-4:1.0"));
+    }
+}

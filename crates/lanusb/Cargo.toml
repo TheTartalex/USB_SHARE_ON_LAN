@@ -1,0 +1,22 @@
+[package]
+name = "lanusb"
+description = "LanUSB: servizio server/client e riga di comando"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lanusb-core = { path = "../lanusb-core" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tokio.workspace = true
+axum.workspace = true
+reqwest.workspace = true
+clap.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

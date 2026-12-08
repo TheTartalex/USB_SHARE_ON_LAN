@@ -1,0 +1,162 @@
+//! Tipi di base: dispositivi, tipi, modalità, priorità.
+
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// Tipo di dispositivo, usato per icone, impostazioni predefinite e
+/// funzioni di condivisione vera disponibili.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceKind {
+    Printer,
+    Scanner,
+    Webcam,
+    /// Fotocamera (PTP/MTP: tethering, scarico foto).
+    StillCamera,
+    Storage,
+    Audio,
+    Input,
+    Other,
+}
+
+impl DeviceKind {
+    pub fn label_it(self) -> &'static str {
+        match self {
+            DeviceKind::Printer => "Stampante",
+            DeviceKind::Scanner => "Scanner",
+            DeviceKind::Webcam => "Webcam",
+            DeviceKind::StillCamera => "Fotocamera",
+            DeviceKind::Storage => "Archiviazione",
+            DeviceKind::Audio => "Audio",
+            DeviceKind::Input => "Dispositivo di input",
+            DeviceKind::Other => "Altro dispositivo USB",
+        }
+    }
+}
+
+/// Modalità di condivisione scelta sul PC server per ciascun dispositivo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// Il dispositivo passa intero (USB/IP) a una postazione alla volta.
+    Dedicated,
+    /// Il server tiene il dispositivo e lo offre a più postazioni insieme
+    /// (coda di stampa, webcam virtuale, scanner di rete). Il prestito USB
+    /// dedicato resta possibile se la policy lo consente.
+    Shared,
+    /// Non condiviso.
+    Disabled,
+}
+
+impl Mode {
+    pub fn label_it(self) -> &'static str {
+        match self {
+            Mode::Dedicated => "USB dedicata",
+            Mode::Shared => "Condivisione vera",
+            Mode::Disabled => "Non condiviso",
+        }
+    }
+}
+
+/// Priorità di una postazione.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
+
+impl Priority {
+    pub fn level(self) -> u64 {
+        match self {
+            Priority::Low => 0,
+            Priority::Normal => 1,
+            Priority::High => 2,
+        }
+    }
+}
+
+/// Chiave stabile di un dispositivo (sopravvive a riavvii e, se il
+/// dispositivo ha un numero di serie, al cambio di porta USB).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DeviceKey(pub String);
+
+impl fmt::Display for DeviceKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Identificativo di una postazione (nome scelto all'abbinamento).
+pub type ClientId = String;
+
+/// Dispositivo USB come lo vede il backend del server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsbDeviceInfo {
+    /// Posizione sul bus, es. "1-4" (cambia se si cambia porta).
+    pub busid: String,
+    pub vid: Option<u16>,
+    pub pid: Option<u16>,
+    pub serial: Option<String>,
+    pub description: String,
+    /// Classe del dispositivo (bDeviceClass), se nota.
+    pub device_class: Option<u8>,
+    /// Classi delle interfacce (bInterfaceClass), se note.
+    pub interface_classes: Vec<u8>,
+    /// Classe di periferica Windows (es. "Printer", "Image", "Camera"), se nota.
+    pub os_class: Option<String>,
+    /// Il dispositivo è esportato via USB/IP (pronto per essere collegato).
+    pub shared: bool,
+    /// Indirizzo della postazione collegata via USB/IP, se c'è.
+    pub attached_client: Option<String>,
+}
+
+impl UsbDeviceInfo {
+    /// Chiave stabile: VID:PID più numero di serie se presente, altrimenti
+    /// la posizione sul bus.
+    pub fn key(&self) -> DeviceKey {
+        let vid = self.vid.map(|v| format!("{v:04x}")).unwrap_or_else(|| "????".into());
+        let pid = self.pid.map(|p| format!("{p:04x}")).unwrap_or_else(|| "????".into());
+        let tail = match &self.serial {
+            Some(s) if !s.trim().is_empty() => format!("sn-{}", sanitize(s)),
+            _ => format!("bus-{}", sanitize(&self.busid)),
+        };
+        DeviceKey(format!("{vid}-{pid}-{tail}"))
+    }
+}
+
+fn sanitize(s: &str) -> String {
+    s.trim()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c.to_ascii_lowercase() } else { '_' })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dev(serial: Option<&str>) -> UsbDeviceInfo {
+        UsbDeviceInfo {
+            busid: "1-4".into(),
+            vid: Some(0x04b8),
+            pid: Some(0x012c),
+            serial: serial.map(String::from),
+            description: "Epson".into(),
+            device_class: None,
+            interface_classes: vec![],
+            os_class: None,
+            shared: false,
+            attached_client: None,
+        }
+    }
+
+    #[test]
+    fn key_uses_serial_when_available() {
+        assert_eq!(dev(Some("AB 12")).key().0, "04b8-012c-sn-ab_12");
+        assert_eq!(dev(None).key().0, "04b8-012c-bus-1-4");
+    }
+}
