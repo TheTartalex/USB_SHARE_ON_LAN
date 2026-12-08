@@ -1,0 +1,153 @@
+# LanUSB — Architettura
+
+Obiettivo: condividere in LAN dispositivi USB (webcam, fotocamere, scanner,
+stampanti fotografiche DNP ed Epson SureLab SL-D800) tra più PC Windows 11,
+in modo **veloce, affidabile e senza scollegamenti manuali**, superando il
+limite di USB Redirector ("un PC alla volta, collega/scollega a mano").
+
+---
+
+## 1. Il vincolo fisico da cui partire
+
+USB è un bus **a un solo host**: un dispositivo ha un solo indirizzo, una sola
+configurazione attiva e protocolli con stato (sessione PTP di una fotocamera,
+job di stampa in corso, sessione di scansione, stream isocrono di una webcam).
+Due PC che parlano *contemporaneamente* allo stesso dispositivo a livello USB
+grezzo lo mandano in uno stato incoerente. Nessun prodotto (USB Redirector,
+VirtualHere, FlexiHub…) lo fa davvero: al massimo fanno passare il dispositivo
+da un PC all'altro più in fretta.
+
+Quindi l'"uso contemporaneo da più postazioni" si ottiene in due modi diversi,
+e LanUSB li offre entrambi:
+
+| Modalità | Come funziona | Contemporaneità | Per cosa |
+|---|---|---|---|
+| **A. Redirezione USB con lease** | Il dispositivo USB "grezzo" viene inoltrato via rete (protocollo USB/IP) a **un** PC alla volta, ma assegnazione, coda, passaggio e rilascio sono automatici | Turni rapidi e automatici (secondi) | Qualsiasi dispositivo; tool di manutenzione stampanti, tethering fotocamere, software che vuole il dispositivo "locale" |
+| **B. Condivisione a livello di classe** | Il server tiene il dispositivo e lo espone in rete con un protocollo *multi-client* (coda di stampa, stream video, scanner di rete) | Vera, N postazioni insieme | Stampa da più postazioni, webcam vista da più PC, scanner condiviso |
+
+---
+
+## 2. Componenti
+
+```
+                    ┌────────────────────────── SERVER (PC con le periferiche USB) ──────────────────────────┐
+ DNP / SL-D800 ──USB─┤ usbipd-win (driver firmato)  ◄── lanusb server (coordinatore: lease, coda, API, UI web) │
+ Webcam      ──USB──┤ Spooler Windows (stampanti condivise)          ▲   [Fase 6] cam-bridge (Media Foundation)│
+ Scanner     ──USB──┤                                                 │   [Fase 7] eSCL bridge (scanner)       │
+                    └─────────────────────────────────────────────────┼───────────────────────────────────────┘
+                                         TCP 3240 (USB/IP)   HTTP 7340 (controllo)
+                    ┌─────────────────────────────────────────────────┼─────── CLIENT (postazione) ───────────┐
+                    │ usbip-win2 (driver VHCI firmato) ◄── lanusb client (agente: acquisisce/rilascia, heartbeat)│
+                    │ [Fase 6] Webcam virtuale MFCreateVirtualCamera (nessun driver kernel)                   │
+                    └──────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 2.1 Data plane USB (riuso, niente driver nostro)
+
+* **Server Windows: [usbipd-win](https://github.com/dorssel/usbipd-win)** —
+  server USB/IP mantenuto attivamente, driver filtro già firmato, nato per WSL
+  ma è un server USB/IP standard: qualunque client USB/IP in rete può
+  collegarsi (porta TCP 3240).
+* **Client Windows: [usbip-win2](https://github.com/vadimgrn/usbip-win2)** —
+  client USB/IP con driver VHCI con firma di attestazione Microsoft. Il lato
+  server (stub) di quel progetto è stato rimosso: ecco perché il server lo fa
+  usbipd-win.
+* **Alternativa server: Linux** (Raspberry Pi 5 / mini-PC N100) con
+  `usbip-host` del kernel: la soluzione più solida per una "stazione stampa"
+  sempre accesa. Il coordinatore `lanusb` gira identico anche lì (Rust
+  multipiattaforma, cambia solo il backend che chiama `usbip`).
+
+Usare USB/IP standard significa interoperabilità (Linux, WSL, Windows) e
+nessun formato proprietario da mantenere.
+
+### 2.2 Control plane (il nostro codice: `lanusb`)
+
+Scritto in Rust: libreria `lanusb-core` usata da servizio (Windows/macOS/Linux), CLI e app grafica Tauri 2 (vedi `PIANO.md`).
+
+* `lanusb server` — gira sul PC con le periferiche:
+  * legge lo stato dei dispositivi (`usbipd state`, JSON);
+  * **lease**: assegna un dispositivo a una postazione con scadenza, rinnovata
+    da heartbeat; se la postazione si spegne o perde la rete, il dispositivo
+    torna libero da solo (niente più "bloccato sul PC spento");
+  * **coda FIFO**: chi chiede un dispositivo occupato viene messo in coda;
+    al rilascio passa automaticamente al primo in coda;
+  * **richiesta di passaggio**: il titolare riceve la richiesta e ha un
+    periodo di grazia per finire (es. stampa in corso), poi il server forza il
+    distacco (`usbipd detach`);
+  * **policy per dispositivo**: tempo massimo di possesso, grazia, rilascio
+    per inattività, postazioni ammesse;
+  * API HTTP/JSON + dashboard web (`http://server:7340`).
+* `lanusb client` — gira su ogni postazione:
+  * `lanusb client use <dispositivo>`: chiede il lease, attende il turno,
+    esegue `usbip attach`, mantiene l'heartbeat, e al termine/CTRL+C fa
+    `usbip detach` e rilascia;
+  * in futuro: icona nella tray, attach automatico all'avvio di un programma
+    (es. software di stampa o tethering), notifiche "X chiede la stampante".
+
+### 2.3 Condivisione a livello di classe (contemporaneità vera)
+
+* **Stampanti DNP e SL-D800** — la strada affidabile è: driver del produttore
+  installato **solo sul server**, stampante condivisa via spooler Windows
+  (o IPP). Tutte le postazioni stampano *insieme*; lo spooler serializza i job.
+  La modalità A (lease) resta per gli strumenti che vogliono la USB diretta:
+  utility di manutenzione SL-D800, firmware/stato DNP, ecc.
+  Il coordinatore può **mettere in pausa la coda di stampa** mentre una
+  postazione ha la stampante in lease, e riattivarla al rilascio, così le due
+  modalità convivono senza conflitti.
+* **Webcam** (Fase 6) — `cam-bridge` sul server cattura con Media Foundation,
+  codifica (H.264 hardware / MJPEG) e trasmette in LAN; ogni client registra
+  una **webcam virtuale** con `MFCreateVirtualCamera` (Windows 11, API ufficiale,
+  **nessun driver kernel**). Risultato: la stessa webcam visibile in Zoom/OBS/
+  software photobooth su più PC contemporaneamente.
+* **Scanner** (Fase 7) — bridge **eSCL (AirScan)**: il server pilota lo
+  scanner via WIA/TWAIN e lo espone come scanner di rete; Windows 11 supporta
+  nativamente gli scanner eSCL, quindi i client non installano nulla.
+  Scansioni contemporanee → coda.
+* **Fotocamere (PTP)** — la sessione PTP è unica per natura. Due opzioni:
+  lease (tethering da una postazione alla volta, passaggio automatico) oppure
+  "ingest" sul server che scarica gli scatti in una cartella condivisa / hot
+  folder visibile a tutti.
+
+---
+
+## 3. Scrivere un nostro driver? Non ora.
+
+Da aprile 2026 Windows 11 (24H2+) applica una nuova policy di fiducia del
+kernel: i driver nuovi devono passare per la certificazione **WHCP** (firma
+tramite Partner Center/HDC, certificato EV, test HLK). Per uso interno esiste
+il meccanismo "custom kernel signers" di App Control, oppure la modalità test
+signing (che va contro Secure Boot): entrambi scomodi da gestire su più PC.
+
+usbipd-win e usbip-win2 hanno già driver firmati: li riusiamo e concentriamo
+il lavoro dove sta il valore (coordinamento, condivisione per classe).
+Un driver nostro avrebbe senso solo se un dispositivo specifico non
+funzionasse con loro (es. problemi di temporizzazione isocrona); in quel caso
+si valuta un fork mirato e la firma WHCP.
+
+---
+
+## 4. Piano a fasi
+
+| Fase | Contenuto | Stato |
+|---|---|---|
+Il piano dettagliato, con verifiche, test e diagnostica per ogni fase, è in
+[`PIANO.md`](PIANO.md).
+
+---
+
+### macOS (M3/M4)
+
+I Mac sono **client per classe**: stampa (IPP), scanner (eSCL), webcam
+(Camera Extension CoreMediaIO) e l'app LanUSB. La redirezione USB grezza non
+è realizzabile in modo supportato su macOS (nessuna API pubblica per un
+controller USB virtuale).
+
+## 5. Sicurezza
+
+USB/IP non ha autenticazione: chiunque in LAN raggiunga la porta 3240 può
+collegarsi a un dispositivo *condiviso*. Mitigazioni:
+* il coordinatore tiene i dispositivi `bind` ma usbipd-win accetta il
+  collegamento solo quando serve; `lanusb` forza il distacco di qualunque
+  client non titolare del lease (rilevato da `ClientIPAddress` in `usbipd state`);
+* firewall: porta 3240 limitata alla subnet delle postazioni;
+* Fase 1: token per le API del coordinatore e TLS.
