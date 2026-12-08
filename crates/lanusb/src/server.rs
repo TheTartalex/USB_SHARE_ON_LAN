@@ -1,0 +1,579 @@
+//! Servizio server: tiene lo stato dei dispositivi, applica le regole di
+//! passaggio, esegue i comandi USB/IP e risponde alle postazioni via HTTP.
+//!
+//! Struttura:
+//! * un thread "riconciliatore" (comandi di sistema bloccanti: usbipd,
+//!   usbip, spooler) che ogni 500 ms valuta le regole e ogni 2 s rilegge i
+//!   dispositivi;
+//! * le API HTTP (axum) che leggono/modificano lo stato in memoria.
+//!
+//! Nessun comando di sistema viene eseguito tenendo il lucchetto dello stato.
+
+use axum::extract::{ConnectInfo, Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use lanusb_core::api::*;
+use lanusb_core::arbiter::{Action, Arbiter, PollStatus, RequestId, RequestOutcome, SessionId};
+use lanusb_core::backend::HostBackend;
+use lanusb_core::classify::classify;
+use lanusb_core::model::{DeviceKey, DeviceKind, Mode, UsbDeviceInfo};
+use lanusb_core::settings::{DeviceSettings, SettingsStore};
+use lanusb_core::spooler::PrintSpooler;
+use lanusb_core::time::{Clock, Millis};
+use lanusb_core::USBIP_PORT;
+use std::collections::{BTreeMap, HashMap};
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub struct ServerConfig {
+    pub name: String,
+    pub data_dir: PathBuf,
+    pub backend: Arc<dyn HostBackend>,
+    pub spooler: Arc<dyn PrintSpooler>,
+    /// Il backend lascia il dispositivo usabile sul server finché nessuno
+    /// si collega (usbipd-win sì, Linux no: il driver usbip-host lo prende).
+    pub share_keeps_local_access: bool,
+    pub tick: Duration,
+    pub refresh: Duration,
+}
+
+struct DeviceEntry {
+    info: UsbDeviceInfo,
+    kind: DeviceKind,
+    kind_reason: String,
+    settings: DeviceSettings,
+    arbiter: Arbiter,
+    online: bool,
+}
+
+struct Inner {
+    devices: BTreeMap<DeviceKey, DeviceEntry>,
+    store: SettingsStore,
+    requests: HashMap<RequestId, DeviceKey>,
+    sessions: HashMap<SessionId, DeviceKey>,
+    /// Ultimo indirizzo visto per ogni postazione.
+    client_ips: HashMap<String, IpAddr>,
+}
+
+pub struct Server {
+    cfg: ServerConfig,
+    clock: Clock,
+    inner: Mutex<Inner>,
+}
+
+/// Comando di sistema da eseguire fuori dal lucchetto.
+#[derive(Debug)]
+enum Effect {
+    Share(String),
+    Unshare(String),
+    Disconnect(String),
+    PauseQueue(String),
+    ResumeQueue(String),
+}
+
+type ApiResult<T> = Result<Json<T>, (StatusCode, Json<ApiError>)>;
+
+fn err<T>(code: StatusCode, msg: impl Into<String>) -> ApiResult<T> {
+    Err((code, Json(ApiError { error: msg.into() })))
+}
+
+impl Server {
+    pub fn new(cfg: ServerConfig) -> anyhow::Result<Arc<Self>> {
+        let store = SettingsStore::open(&cfg.data_dir)?;
+        Ok(Arc::new(Self {
+            cfg,
+            clock: Clock::default(),
+            inner: Mutex::new(Inner {
+                devices: BTreeMap::new(),
+                store,
+                requests: HashMap::new(),
+                sessions: HashMap::new(),
+                client_ips: HashMap::new(),
+            }),
+        }))
+    }
+
+    pub fn router(self: &Arc<Self>) -> Router {
+        Router::new()
+            .route("/api/v1/info", get(info))
+            .route("/api/v1/devices", get(devices))
+            .route("/api/v1/devices/{key}/settings", get(get_settings).put(put_settings))
+            .route("/api/v1/devices/{key}/use", post(use_device))
+            .route("/api/v1/requests/{id}", get(poll).delete(cancel))
+            .route("/api/v1/sessions/{id}/heartbeat", post(heartbeat))
+            .route("/api/v1/sessions/{id}/extend", post(extend))
+            .route("/api/v1/sessions/{id}/release", post(release))
+            .route("/api/v1/print-queues", get(print_queues))
+            .with_state(self.clone())
+    }
+
+    /// Avvia il thread riconciliatore. Si ferma quando `stop` diventa vero.
+    pub fn spawn_reconciler(self: &Arc<Self>, stop: Arc<std::sync::atomic::AtomicBool>) -> std::thread::JoinHandle<()> {
+        let me = self.clone();
+        std::thread::Builder::new()
+            .name("lanusb-reconciler".into())
+            .spawn(move || {
+                let mut last_refresh: Option<std::time::Instant> = None;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    if last_refresh.is_none_or(|t| t.elapsed() >= me.cfg.refresh) {
+                        me.refresh_devices();
+                        me.refresh_shared_status();
+                        last_refresh = Some(std::time::Instant::now());
+                    }
+                    me.tick();
+                    std::thread::sleep(me.cfg.tick);
+                }
+            })
+            .expect("avvio thread riconciliatore")
+    }
+
+    fn now(&self) -> Millis {
+        self.clock.now()
+    }
+
+    /// Rilegge i dispositivi dal backend e allinea lo stato.
+    pub fn refresh_devices(&self) {
+        let list = match self.cfg.backend.list() {
+            Ok(l) => l,
+            Err(e) => {
+                tracing::warn!("lettura dispositivi non riuscita: {e}");
+                return;
+            }
+        };
+        let now = self.now();
+        let mut effects = Vec::new();
+        {
+            let mut g = self.inner.lock().unwrap();
+            let inner = &mut *g;
+            let seen: Vec<DeviceKey> = list.iter().map(UsbDeviceInfo::key).collect();
+            for info in list {
+                let key = info.key();
+                match inner.devices.get_mut(&key) {
+                    Some(e) => {
+                        if !e.online {
+                            tracing::info!("{} di nuovo collegato", e.info.description);
+                        }
+                        e.info = info;
+                        e.online = true;
+                    }
+                    None => {
+                        let (detected, reason) = classify(&info);
+                        let settings = match inner.store.get_or_create(&key, detected) {
+                            Ok(s) => s,
+                            Err(e) => {
+                                tracing::error!("salvataggio impostazioni non riuscito: {e}");
+                                DeviceSettings::for_kind(detected)
+                            }
+                        };
+                        let (kind, kind_reason) = match settings.kind_override {
+                            Some(k) => (k, "scelto dall'utente".to_string()),
+                            None => (detected, reason.to_string()),
+                        };
+                        tracing::info!("nuovo dispositivo {} ({}) {key}: {}, {}", info.description, info.busid, kind.label_it(), settings.mode.label_it());
+                        let arbiter = Arbiter::new(settings.mode, settings.policy.clone());
+                        inner.devices.insert(key.clone(), DeviceEntry { info, kind, kind_reason, settings, arbiter, online: true });
+                    }
+                }
+            }
+            for (key, e) in inner.devices.iter_mut() {
+                if e.online && !seen.contains(key) {
+                    tracing::info!("{} scollegato dal server", e.info.description);
+                    e.online = false;
+                    let acts = e.arbiter.device_removed(now);
+                    collect_effects(e, &acts, self.cfg.share_keeps_local_access, &mut effects);
+                }
+            }
+            for e in inner.devices.values() {
+                if e.online {
+                    desired_share_state(e, self.cfg.share_keeps_local_access, &mut effects);
+                    enforce_attachment(e, &inner.client_ips, &mut effects);
+                }
+            }
+        }
+        self.apply(effects);
+    }
+
+    /// Condivisione vera: stato delle code di stampa → arbitro.
+    fn refresh_shared_status(&self) {
+        let queues: Vec<(DeviceKey, String)> = {
+            let g = self.inner.lock().unwrap();
+            g.devices
+                .iter()
+                .filter(|(_, e)| e.online && e.settings.mode == Mode::Shared)
+                .filter_map(|(k, e)| e.settings.printer_queue.clone().map(|q| (k.clone(), q)))
+                .collect()
+        };
+        for (key, queue) in queues {
+            let busy = match self.cfg.spooler.job_count(&queue) {
+                Ok(n) => n > 0,
+                Err(e) => {
+                    tracing::debug!("coda {queue}: {e}");
+                    continue;
+                }
+            };
+            let now = self.now();
+            if let Some(e) = self.inner.lock().unwrap().devices.get_mut(&key) {
+                e.arbiter.set_shared_busy(busy, now);
+            }
+        }
+    }
+
+    /// Valuta le regole di tutti i dispositivi ed esegue le conseguenze.
+    pub fn tick(&self) {
+        let now = self.now();
+        let mut effects = Vec::new();
+        {
+            let mut g = self.inner.lock().unwrap();
+            let inner = &mut *g;
+            for e in inner.devices.values_mut() {
+                let acts = e.arbiter.tick(now);
+                log_actions(e, &acts);
+                collect_effects(e, &acts, self.cfg.share_keeps_local_access, &mut effects);
+            }
+            // Ricorda quali sessioni appartengono a quale dispositivo.
+            let mut new_sessions = Vec::new();
+            for (k, e) in &inner.devices {
+                if let Some(s) = e.arbiter.holder_session() {
+                    new_sessions.push((s, k.clone()));
+                }
+            }
+            for (s, k) in new_sessions {
+                inner.sessions.insert(s, k);
+            }
+        }
+        self.apply(effects);
+    }
+
+    fn apply(&self, effects: Vec<Effect>) {
+        for eff in effects {
+            let b = &self.cfg.backend;
+            let res = match &eff {
+                Effect::Share(busid) => b.share(busid),
+                Effect::Unshare(busid) => b.unshare(busid),
+                Effect::Disconnect(busid) => b.disconnect(busid),
+                Effect::PauseQueue(q) => self.cfg.spooler.pause(q),
+                Effect::ResumeQueue(q) => self.cfg.spooler.resume(q),
+            };
+            match res {
+                Ok(()) => tracing::debug!("eseguito {eff:?}"),
+                Err(e) => tracing::warn!("{eff:?} non riuscito: {e}"),
+            }
+        }
+    }
+
+    fn device_view(&self, key: &DeviceKey, e: &DeviceEntry, now: Millis) -> DeviceView {
+        DeviceView {
+            key: key.clone(),
+            busid: e.info.busid.clone(),
+            name: e.settings.display_name.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| e.info.description.clone()),
+            description: e.info.description.clone(),
+            kind: e.kind,
+            kind_reason: e.kind_reason.clone(),
+            mode: e.settings.mode,
+            online: e.online,
+            attached_client: e.info.attached_client.clone(),
+            printer_queue: e.settings.printer_queue.clone(),
+            state: e.arbiter.snapshot(now),
+        }
+    }
+}
+
+fn log_actions(e: &DeviceEntry, acts: &[Action]) {
+    for a in acts {
+        match a {
+            Action::Granted { client, .. } => tracing::info!("{} assegnato a {client}", e.info.description),
+            Action::HandoffRequested { client, to, .. } => tracing::info!("{}: chiesto a {client} di cederlo a {to}", e.info.description),
+            Action::Revoked { client, reason, .. } => tracing::info!("{} tolto a {client}: {}", e.info.description, reason.label_it()),
+            Action::PauseShared => tracing::info!("{}: coda in pausa per prestito USB", e.info.description),
+            Action::ResumeShared => tracing::info!("{}: coda ripresa", e.info.description),
+        }
+    }
+}
+
+fn collect_effects(e: &DeviceEntry, acts: &[Action], keeps_local: bool, out: &mut Vec<Effect>) {
+    let busid = e.info.busid.clone();
+    for a in acts {
+        match a {
+            Action::Granted { .. } => {
+                if e.settings.mode == Mode::Shared && !keeps_local && e.online {
+                    out.push(Effect::Share(busid.clone()));
+                }
+            }
+            Action::Revoked { .. } => {
+                if e.online {
+                    out.push(Effect::Disconnect(busid.clone()));
+                    if e.settings.mode == Mode::Shared && !keeps_local {
+                        out.push(Effect::Unshare(busid.clone()));
+                    }
+                }
+            }
+            Action::PauseShared => {
+                if let Some(q) = &e.settings.printer_queue {
+                    out.push(Effect::PauseQueue(q.clone()));
+                }
+            }
+            Action::ResumeShared => {
+                if let Some(q) = &e.settings.printer_queue {
+                    out.push(Effect::ResumeQueue(q.clone()));
+                }
+            }
+            Action::HandoffRequested { .. } => {}
+        }
+    }
+}
+
+/// Esportazione USB/IP coerente con la modalità.
+fn desired_share_state(e: &DeviceEntry, keeps_local: bool, out: &mut Vec<Effect>) {
+    let want = match e.settings.mode {
+        Mode::Disabled => false,
+        Mode::Dedicated => true,
+        // In condivisione vera il server usa il dispositivo: esportato solo
+        // durante un prestito, oppure sempre se il backend lo lascia usabile.
+        Mode::Shared => keeps_local || e.arbiter.holder_client().is_some(),
+    };
+    if want && !e.info.shared {
+        out.push(Effect::Share(e.info.busid.clone()));
+    } else if !want && e.info.shared {
+        out.push(Effect::Unshare(e.info.busid.clone()));
+    }
+}
+
+/// Solo chi ha il dispositivo può esserci collegato: chiunque altro
+/// (collegamento diretto alla porta 3240, o postazione che non ha ancora
+/// scollegato dopo un passaggio) viene scollegato.
+fn enforce_attachment(e: &DeviceEntry, client_ips: &HashMap<String, IpAddr>, out: &mut Vec<Effect>) {
+    let Some(attached) = &e.info.attached_client else { return };
+    let legit = match e.arbiter.holder_client() {
+        None => false,
+        Some(holder) => match (attached.parse::<IpAddr>().ok(), client_ips.get(holder)) {
+            (Some(a), Some(h)) => same_host(a, *h),
+            // Indirizzo non noto (es. Linux non lo espone): ci si fida del titolare.
+            _ => true,
+        },
+    };
+    if !legit {
+        tracing::warn!("{}: collegamento non autorizzato da {attached}, scollego", e.info.description);
+        out.push(Effect::Disconnect(e.info.busid.clone()));
+    }
+}
+
+fn same_host(a: IpAddr, b: IpAddr) -> bool {
+    let canon = |ip: IpAddr| match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(v6)),
+        v4 => v4,
+    };
+    canon(a) == canon(b)
+}
+
+// ---------------------------------------------------------------- API
+
+async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
+    Json(ServerInfo {
+        name: s.cfg.name.clone(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        backend: s.cfg.backend.name().into(),
+        os: std::env::consts::OS.into(),
+    })
+}
+
+async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
+    let now = s.now();
+    let g = s.inner.lock().unwrap();
+    Json(g.devices.iter().map(|(k, e)| s.device_view(k, e, now)).collect())
+}
+
+async fn get_settings(State(s): State<Arc<Server>>, Path(key): Path<String>) -> ApiResult<DeviceSettings> {
+    let g = s.inner.lock().unwrap();
+    match g.devices.get(&DeviceKey(key)) {
+        Some(e) => Ok(Json(e.settings.clone())),
+        None => err(StatusCode::NOT_FOUND, "dispositivo sconosciuto"),
+    }
+}
+
+/// Le impostazioni si cambiano solo dal PC a cui il dispositivo è collegato.
+async fn put_settings(
+    State(s): State<Arc<Server>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Path(key): Path<String>,
+    Json(new): Json<DeviceSettings>,
+) -> ApiResult<DeviceView> {
+    if !addr.ip().is_loopback() {
+        return err(StatusCode::FORBIDDEN, "le impostazioni si modificano solo dal PC a cui il dispositivo è collegato");
+    }
+    let key = DeviceKey(key);
+    let now = s.now();
+    let mut effects = Vec::new();
+    let view = {
+        let mut g = s.inner.lock().unwrap();
+        let inner = &mut *g;
+        let Some(e) = inner.devices.get_mut(&key) else {
+            return err(StatusCode::NOT_FOUND, "dispositivo sconosciuto");
+        };
+        if let Err(io) = inner.store.set(key.clone(), new.clone()) {
+            return err(StatusCode::INTERNAL_SERVER_ERROR, format!("salvataggio non riuscito: {io}"));
+        }
+        // Una coda di stampa vecchia in pausa per noi va ripresa.
+        if e.settings.printer_queue != new.printer_queue && e.arbiter.snapshot(now).shared_paused {
+            if let Some(q) = &e.settings.printer_queue {
+                effects.push(Effect::ResumeQueue(q.clone()));
+            }
+        }
+        match new.kind_override {
+            Some(k) => {
+                e.kind = k;
+                e.kind_reason = "scelto dall'utente".into();
+            }
+            None if e.settings.kind_override.is_some() => {
+                let (k, r) = classify(&e.info);
+                e.kind = k;
+                e.kind_reason = r.into();
+            }
+            None => {}
+        }
+        e.settings = new;
+        e.arbiter.set_policy(e.settings.policy.clone());
+        let acts = e.arbiter.set_mode(e.settings.mode, now);
+        log_actions(e, &acts);
+        collect_effects(e, &acts, s.cfg.share_keeps_local_access, &mut effects);
+        tracing::info!("impostazioni di {} aggiornate: {}", e.info.description, e.settings.mode.label_it());
+        s.device_view(&key, e, now)
+    };
+    let s2 = s.clone();
+    tokio::task::spawn_blocking(move || s2.apply(effects)).await.ok();
+    Ok(Json(view))
+}
+
+async fn use_device(
+    State(s): State<Arc<Server>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Path(key): Path<String>,
+    Json(req): Json<UseRequest>,
+) -> ApiResult<UseResponse> {
+    let client = req.client.trim().to_string();
+    if client.is_empty() {
+        return err(StatusCode::BAD_REQUEST, "nome postazione mancante");
+    }
+    let key = DeviceKey(key);
+    let now = s.now();
+    let mut g = s.inner.lock().unwrap();
+    let inner = &mut *g;
+    inner.client_ips.insert(client.clone(), addr.ip());
+    let Some(e) = inner.devices.get_mut(&key) else {
+        return err(StatusCode::NOT_FOUND, "dispositivo sconosciuto");
+    };
+    if !e.online {
+        return err(StatusCode::CONFLICT, "il dispositivo non è collegato al server");
+    }
+    if !e.settings.is_allowed(&client) {
+        return err(StatusCode::FORBIDDEN, format!("la postazione {client} non è ammessa per questo dispositivo"));
+    }
+    let priority = e.settings.priority_of(&client);
+    match e.arbiter.request(&client, priority, req.urgent, now) {
+        Ok(RequestOutcome::Queued(id)) => {
+            inner.requests.insert(id, key);
+            Ok(Json(UseResponse::Queued { request_id: id }))
+        }
+        Ok(RequestOutcome::AlreadyHolding(session)) => {
+            Ok(Json(UseResponse::AlreadyHolding { session, busid: e.info.busid.clone(), usbip_port: USBIP_PORT }))
+        }
+        Err(x) => err(StatusCode::CONFLICT, x.to_string()),
+    }
+}
+
+async fn poll(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> ApiResult<PollResponse> {
+    let id = RequestId(id);
+    let now = s.now();
+    let mut g = s.inner.lock().unwrap();
+    let inner = &mut *g;
+    let Some(key) = inner.requests.get(&id).cloned() else {
+        return Ok(Json(PollResponse { status: PollStatus::Unknown, busid: None, usbip_port: None, mode: None }));
+    };
+    let Some(e) = inner.devices.get_mut(&key) else {
+        return Ok(Json(PollResponse { status: PollStatus::Unknown, busid: None, usbip_port: None, mode: None }));
+    };
+    let status = e.arbiter.poll(id, now);
+    let granted = matches!(status, PollStatus::Granted { .. });
+    if let PollStatus::Granted { session } = &status {
+        inner.sessions.insert(*session, key.clone());
+    }
+    Ok(Json(PollResponse {
+        status,
+        busid: granted.then(|| e.info.busid.clone()),
+        usbip_port: granted.then_some(USBIP_PORT),
+        mode: Some(e.settings.mode),
+    }))
+}
+
+async fn cancel(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> StatusCode {
+    let id = RequestId(id);
+    let mut g = s.inner.lock().unwrap();
+    let inner = &mut *g;
+    if let Some(key) = inner.requests.remove(&id) {
+        if let Some(e) = inner.devices.get_mut(&key) {
+            e.arbiter.cancel(id);
+        }
+    }
+    StatusCode::NO_CONTENT
+}
+
+fn with_session<T>(s: &Server, id: uuid::Uuid, f: impl FnOnce(&mut DeviceEntry, SessionId, Millis) -> T) -> Option<T> {
+    let session = SessionId(id);
+    let now = s.now();
+    let mut g = s.inner.lock().unwrap();
+    let inner = &mut *g;
+    let key = inner.sessions.get(&session)?.clone();
+    let e = inner.devices.get_mut(&key)?;
+    Some(f(e, session, now))
+}
+
+async fn heartbeat(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>, Json(hb): Json<HeartbeatRequest>) -> Json<HeartbeatResponse> {
+    let status = with_session(&s, id, |e, session, now| e.arbiter.heartbeat(session, &hb.report, now))
+        .unwrap_or(lanusb_core::arbiter::HeartbeatStatus::Unknown);
+    Json(HeartbeatResponse { status })
+}
+
+async fn extend(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> Json<ExtendResponse> {
+    let extended = with_session(&s, id, |e, session, now| e.arbiter.extend(session, now)).unwrap_or(false);
+    Json(ExtendResponse { extended })
+}
+
+async fn release(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> StatusCode {
+    let keeps_local = s.cfg.share_keeps_local_access;
+    let effects = with_session(&s, id, |e, session, now| {
+        let acts = e.arbiter.release(session, now);
+        log_actions(e, &acts);
+        let mut out = Vec::new();
+        collect_effects(e, &acts, keeps_local, &mut out);
+        out
+    })
+    .unwrap_or_default();
+    let s2 = s.clone();
+    tokio::task::spawn_blocking(move || s2.apply(effects)).await.ok();
+    StatusCode::NO_CONTENT
+}
+
+async fn print_queues(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> ApiResult<Vec<String>> {
+    if !addr.ip().is_loopback() {
+        return err(StatusCode::FORBIDDEN, "disponibile solo sul PC server");
+    }
+    let s2 = s.clone();
+    match tokio::task::spawn_blocking(move || s2.cfg.spooler.queues()).await {
+        Ok(Ok(q)) => Ok(Json(q)),
+        Ok(Err(e)) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Avvia server HTTP e riconciliatore sull'indirizzo indicato.
+pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutdown: impl std::future::Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker = server.spawn_reconciler(stop.clone());
+    let app = server.router().into_make_service_with_connect_info::<SocketAddr>();
+    let res = axum::serve(listener, app).with_graceful_shutdown(shutdown).await;
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = tokio::task::spawn_blocking(move || worker.join()).await;
+    res.map_err(Into::into)
+}

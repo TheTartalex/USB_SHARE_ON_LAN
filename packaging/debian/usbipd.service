@@ -1,0 +1,12 @@
+# Demone USB/IP del kernel (porta TCP 3240), usato da LanUSB su Debian 13.
+[Unit]
+Description=USB/IP host daemon
+After=network-online.target
+
+[Service]
+ExecStartPre=/sbin/modprobe usbip-host
+ExecStart=/usr/sbin/usbipd
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

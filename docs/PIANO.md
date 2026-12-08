@@ -16,6 +16,8 @@ Legenda: 🔍 controllo online · ✅ verifica · 🧪 prova/test · 🩺 diagno
 | Linguaggio | **Rust** per tutto: core, servizio, CLI, app grafica | Un solo stack, eseguibili piccoli, sicuro sulla memoria, ottimo su Windows (windows-rs) e macOS |
 | Interfaccia grafica | **Tauri 2** (Rust + UI web) | Nativo su Windows 11 (WebView2) e macOS (WebKit), icona nella tray/barra menu, aggiornamento automatico integrato, ~10 MB |
 | Installer Windows | Installer unico con scelta **Server / Client / Server + Client** | Richiesta esplicita; installa anche i prerequisiti in automatico |
+| Server Linux | **Debian 13** come alternativa a Windows per il PC server: USB/IP del kernel (`apt install usbip`), servizio systemd, CUPS per le code di stampa |
+| Schermi | Interfaccia fluida da sotto il Full HD (1366×768) fino al 4K, da 15" a 32", ultrawide 21:9 e 32:9: niente testi tagliati o grafica deformata |
 | macOS (M3/M4) | **Client** con condivisione per classe (stampa, scanner, webcam) | macOS non permette a terzi di creare un controller USB virtuale (serve un'autorizzazione Apple riservata), quindi niente redirezione USB grezza su Mac |
 
 ---
@@ -82,11 +84,21 @@ fissate.
   personali) da inviare per l'assistenza.
 - 🩺 Pagina "Salute" con storico: disconnessioni, errori, tempi di passaggio.
 
+- **Firewall e antivirus** (vedi §4): regole create dall'installer e
+  verificate da `doctor`; rilevamento degli antivirus/firewall di terze
+  parti installati con guida passo-passo per l'eccezione; prova reale di
+  raggiungibilità delle porte dalla postazione.
+
 **Cancello F2** ✅ ogni guasto simulato (servizio fermo, firewall chiuso,
 driver mancante, server spento, cavo staccato) viene rilevato da `doctor`
 con messaggio chiaro e suggerimento di soluzione (test T-30…T-36).
 
 ### Fase 3 — Interfaccia grafica (Windows 11 e macOS)
+
+Requisito schermi: layout fluido (griglie che si ridistribuiscono, larghezza
+massima del contenuto sugli ultrawide, unità relative), scalabilità DPI di
+Windows 100–300 % e Retina su Mac, testato a 1366×768, 1920×1080,
+2560×1440, 3440×1440, 3840×2160 e 5120×1440.
 
 Stile: Fluent di Windows 11 (angoli arrotondati, materiale Mica, tema
 chiaro/scuro automatico), su Mac stile nativo con barra menu. Italiano e
@@ -161,10 +173,22 @@ notarizzata (richiede Apple Developer Program).
 - 🧪 T-50…T-54: 3 postazioni inviano 20 stampe ciascuna insieme; nessuna
   persa, ordine rispettato, nessun conflitto con un lease aperto.
 
-### Fase 6 — Webcam su più postazioni insieme
+### Fase 6 — Webcam su più postazioni insieme (anche 4K, anche con server poco potente)
 
-- Server: cattura (Media Foundation), codifica H.264 hardware, trasmissione
-  in LAN a bassa latenza.
+- **Valutazione automatica del carico** (già nel nucleo: `media::plan_stream`):
+  ogni PC misura codificatori hardware (NVENC, Quick Sync, AMF, VAAPI), CPU,
+  carico e rete; per ogni flusso si sceglie la strategia più leggera per il
+  server:
+  1. *inoltro diretto*: la webcam produce già MJPEG/H.264, il server lo
+     inoltra senza ricodificare e ogni postazione decodifica;
+  2. *ripetitore su postazione*: se la rete del server non basta, il server
+     manda un solo flusso alla postazione più potente, che lo ricodifica
+     (scheda video) e lo ridistribuisce alle altre;
+  3. *ricodifica sul server*: solo se ha hardware libero;
+  4. *riduzione proposta* (es. 1080p) se nessuna combinazione regge, invece
+     di un video a scatti.
+  Il piano si ricalcola quando cambia il carico o si aggiunge una postazione.
+- Server: cattura (Media Foundation su Windows, V4L2 su Debian).
 - Windows client: **webcam virtuale** con `MFCreateVirtualCamera`
   (API ufficiale Windows 11, senza driver kernel).
 - macOS client: **Camera Extension** (CoreMediaIO, API ufficiale Apple).
@@ -220,14 +244,55 @@ notarizzata (richiede Apple Developer Program).
 | T-24 | Client non abbinato tenta l'attach diretto su 3240 | Distaccato subito dal coordinatore |
 | T-30…T-36 | Guasti simulati (servizio, firewall, driver, rete, server, orologio, porta occupata) | `doctor` li individua con soluzione |
 | T-40…T-46 | Installa / aggiorna / modifica / disinstalla nei 3 profili | Nessun errore, nessun residuo |
+| T-47 | Installazione e uso con Defender, Kaspersky, ESET, Bitdefender attivi | Nessun rilevamento; guida eccezioni corretta se un firewall blocca |
+| T-48 | Server Debian 13: installazione pacchetto, servizio, stampa CUPS, passaggi | Come su Windows |
+| T-49 | Interfaccia a 1366×768, 1080p, 1440p, 3440×1440, 4K, 5120×1440, scala 100–300 % | Nessun testo tagliato o sovrapposto |
 | T-50…T-54 | Stampa contemporanea da 3 postazioni (Win + Mac) | Nessuna stampa persa |
 | T-60…T-63 | Webcam su 3 client insieme | Latenza < 150 ms, stabile 1 h |
+| T-64 | Webcam 4K con server poco potente e 5 postazioni | Il piano sposta la ricodifica sulla postazione più potente; CPU server < 30 % |
 | T-70…T-74 | Scanner eSCL e fotocamere | Funzionano da Win e Mac |
 | T-80…T-84 | Mac M3/M4: app, stampa, scanner, webcam, diagnostica | Tutto ok |
 
 ---
 
-## 4. Cosa serve (costi esterni)
+## 4. Firewall, antivirus e rilevamenti
+
+**Firewall del sistema operativo**
+- *Windows*: l'installer crea regole in ingresso solo per profilo di rete
+  Privato/Dominio e solo per la sottorete locale: TCP 7340 (lanusb.exe) e
+  TCP 3240 (usbipd, la cui regola la crea già il suo installer). Se la rete
+  è impostata come "Pubblica", la diagnostica lo segnala e propone di
+  cambiarla. "Ripara" ricrea le regole.
+- *Debian 13*: se è attivo `ufw` o `firewalld`, il pacchetto apre 7340/3240
+  solo dalla sottorete locale; con `nftables` puro si fornisce la regola.
+- *macOS*: il Mac è solo postazione (connessioni in uscita): app firmata e
+  notarizzata, nessuna richiesta del firewall.
+
+**Firewall e antivirus di terze parti** (Kaspersky, ESET, Bitdefender,
+Norton, Avast…): ignorano le regole di Windows e non offrono un modo
+supportato per aggiungere eccezioni da un altro programma (e un programma che
+lo facesse di nascosto verrebbe giustamente trattato come malevolo). Quindi:
+- la diagnostica rileva i prodotti installati tramite Centro sicurezza di
+  Windows (`root\SecurityCenter2`: AntiVirusProduct, FirewallProduct);
+- fa una **prova reale** di connessione postazione→server su 7340 e 3240:
+  se fallisce con un firewall di terze parti attivo, mostra la guida
+  specifica per quel prodotto (dove cliccare per consentire LanUSB);
+- in azienda: eccezioni distribuite dalla console centrale dell'antivirus.
+
+**Evitare i falsi positivi (rilevamenti come virus)**
+- Eseguibili e installer **firmati** (Authenticode; firma cloud Microsoft o
+  certificato OV/EV): è il fattore che più conta per antivirus e
+  SmartScreen; la reputazione cresce con le installazioni.
+- Nessun compattatore/offuscamento, nessun comportamento sospetto (niente
+  modifiche ad altri programmi, niente script scaricati ed eseguiti).
+- Driver: si usano solo quelli già firmati Microsoft di usbipd-win e
+  usbip-win2.
+- A ogni rilascio: controllo automatico su VirusTotal nella pipeline e, se
+  serve, **invio preventivo** dei file ai produttori come software legittimo
+  (Microsoft Defender, Kaspersky, ESET, Bitdefender, Avast/AVG, Norton).
+- Prova di installazione su VM con i principali antivirus (test T-47).
+
+## 5. Cosa serve (costi esterni)
 
 | Voce | Perché | Costo indicativo |
 |---|---|---|
