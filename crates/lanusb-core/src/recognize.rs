@@ -587,6 +587,13 @@ mod tests {
         let p = profile(&sld, &facts, &[]);
         assert_eq!(p.model, "Epson SureLab SL-D800");
         assert_eq!(p.access, vec![Access::PrintQueue { name: "Minilab".into() }]);
+        // Order Controller aperto tutto il giorno: App remota sì, "in uso" no
+        // (per le stampanti conta la coda di stampa).
+        let oc = installed(&[("Epson SureLab Order Controller", r"C:\Program Files\EPSON\OrderController\OrderController.exe")]);
+        let p = profile(&sld, &facts, &oc);
+        assert!(p.apps.iter().any(|a| a.id == "epson-order-controller" && a.installed));
+        assert!(p.busy_processes().is_empty());
+        assert_eq!(p.recommendation.autoshare, vec![ShareMethod::PrintQueue, ShareMethod::RemoteApp]);
         // Senza coda: avviso e USB fisico.
         let p = profile(&sld, &HostFacts::default(), &[]);
         assert_eq!(p.recommendation.mode, Mode::Physical);

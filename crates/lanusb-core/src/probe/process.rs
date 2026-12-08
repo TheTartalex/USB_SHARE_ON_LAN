@@ -1,6 +1,6 @@
 //! Programmi aperti: se uno dei programmi indicati nelle impostazioni del
 //! dispositivo è aperto (es. Epson Scan 2, Hot Folder DNP, software
-//! minilab), il dispositivo è "in uso".
+//! Futudent), il dispositivo è "in uso".
 
 use super::{ActivityProbe, ProbeSample};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};

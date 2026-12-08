@@ -171,11 +171,13 @@ pub const APPS: &[KnownApp] = &[
     app!("simple-scan", "Scansione documenti (Simple Scan)", "GNOME", &[Scanner], ANY, &["simple-scan"], &["simple-scan"], Main, true, true),
     app!("image-capture", "Acquisizione Immagine", "Apple", &[Scanner, StillCamera], ANY, &["image capture"], &[], Main, false, true),
     // ---- Stampanti foto e minilab
-    app!("dnp-hot-folder", "DNP Hot Folder Print", "DNP", &[Printer], DNP, &["hotfolder*", "*hot folder*"], &["hot folder"], Main, true, false),
+    // Hot Folder e Order Controller restano aperti tutto il giorno: per le
+    // stampanti l'uso lo dice la coda di stampa, non il programma aperto.
+    app!("dnp-hot-folder", "DNP Hot Folder Print", "DNP", &[Printer], DNP, &["hotfolder*", "*hot folder*"], &["hot folder"], Generic, true, false),
     app!("dnp-status-monitor", "DNP Status Monitor", "DNP", &[Printer], DNP, &["*statusmonitor*", "dnp*status*"], &["status monitor"], Resident, false, false),
     app!("dnp-tomo", "DNP Tomo (kiosk)", "DNP", &[Printer], DNP, &["tomo*"], &["tomo"], Main, true, false),
     app!("dnp-nexlab", "DNP NexLab", "DNP", &[Printer], DNP, &["nexlab*"], &["nexlab"], Main, true, false),
-    app!("epson-order-controller", "Epson SureLab Order Controller", "Epson", &[Printer], EPSON, &["*ordercontroller*", "*order controller*"], &["order controller"], Main, true, false),
+    app!("epson-order-controller", "Epson SureLab Order Controller", "Epson", &[Printer], EPSON, &["*ordercontroller*", "*order controller*"], &["order controller"], Generic, true, false),
     app!("epson-surelab-maintenance", "Epson SureLab Maintenance Tool", "Epson", &[Printer], EPSON, &["*maintenancetool*", "*maintenance tool*"], &["maintenance tool"], Maintenance, true, false),
     app!("epson-print-layout", "Epson Print Layout", "Epson", &[Printer], EPSON, &["*printlayout*", "epl*"], &["epson print layout"], Main, true, false),
     app!("epson-photo-plus", "Epson Photo+", "Epson", &[Printer], EPSON, &["*photo+*", "*photoplus*"], &["epson photo+"], Main, true, false),
@@ -187,7 +189,7 @@ pub const APPS: &[KnownApp] = &[
     app!("lightroom", "Adobe Lightroom Classic", "Adobe", &[Printer, StillCamera], ANY, &["lightroom"], &["lightroom"], Generic, true, true),
     app!("photoshop", "Adobe Photoshop", "Adobe", &[Printer, Scanner], ANY, &["photoshop"], &["photoshop"], Generic, true, true),
     // ---- Webcam e telecamere
-    app!("futudent", "Futudent Recording Software", "Futudent", &[Webcam], ANY, &["futudent*"], &["futudent"], Main, true, false),
+    app!("futudent", "Futudent Recording Software", "Futudent", &[Webcam, StillCamera], ANY, &["futudent*"], &["futudent"], Main, true, false),
     app!("obs", "OBS Studio", "OBS Project", &[Webcam, StillCamera, Audio], ANY, &["obs64", "obs32", "obs"], &["obs studio"], Generic, true, true),
     app!("windows-camera", "Fotocamera di Windows", "Microsoft", &[Webcam], ANY, &["windowscamera"], &[], Generic, true, true),
     app!("zoom", "Zoom", "Zoom", &[Webcam, Audio], ANY, &["zoom"], &["zoom"], Generic, false, true),

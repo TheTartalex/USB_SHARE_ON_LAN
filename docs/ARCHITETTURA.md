@@ -29,8 +29,11 @@ limite di USB Redirector ("un PC alla volta, collega/scollega a mano").
   postazione spenta o fuori rete.
 * **PC esistenti**: ogni PC può essere server, client o entrambi.
 * **Dispositivi da supportare subito**: DNP DS620 (software originale DNP),
-  Epson SureLab SL-D800 (software minilab), Epson Perfection V700, webcam
-  varie incluse quelle Photodent.
+  Epson SureLab SL-D800 (Epson SureLab Order Controller), Epson Perfection
+  V700, webcam varie incluse le telecamere Futudent (Futudent Recording
+  Software).
+* **Sistemi**: Windows 10 Pro e Windows 11 Pro sul principale e sulle
+  postazioni (niente Windows Server); Debian 13 e macOS come opzioni.
 * **Dispositivi futuri**: riconoscimento generico dalla classe USB
   (stampante, scanner, video, fotocamera PTP, archiviazione, altro) con
   impostazioni predefinite per tipo, modificabili; nessuna lista chiusa di

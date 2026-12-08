@@ -16,6 +16,7 @@ Legenda: 🔍 controllo online · ✅ verifica · 🧪 prova/test · 🩺 diagno
 | Linguaggio | **Rust** per tutto: core, servizio, CLI, app grafica | Un solo stack, eseguibili piccoli, sicuro sulla memoria, ottimo su Windows (windows-rs) e macOS |
 | Interfaccia grafica | **Tauri 2** (Rust + UI web) | Nativo su Windows 11 (WebView2) e macOS (WebKit), icona nella tray/barra menu, aggiornamento automatico integrato, ~10 MB |
 | Installer Windows | Installer unico con scelta **Server / Client / Server + Client** | Richiesta esplicita; installa anche i prerequisiti in automatico |
+| PC del laboratorio | **Windows 10 Pro e Windows 11 Pro** (principale e postazioni) | Confermato. Windows 10 non riceve più aggiornamenti di sicurezza senza ESU: per il PC principale consigliato Windows 11 Pro o ESU. Su Windows 10 la webcam virtuale usa la via DirectShow (vedi Fase 6). Niente Windows Server: l'App remota in background usa lo schermo virtuale |
 | Server Linux | **Debian 13** come alternativa a Windows per il PC server: USB/IP del kernel (`apt install usbip`), servizio systemd, CUPS per le code di stampa |
 | Schermi | Interfaccia fluida da sotto il Full HD (1366×768) fino al 4K, da 15" a 32", ultrawide 21:9 e 32:9: niente testi tagliati o grafica deformata |
 | macOS (M3/M4) | **Client** con condivisione per classe (stampa, scanner, webcam) | macOS non permette a terzi di creare un controller USB virtuale (serve un'autorizzazione Apple riservata), quindi niente redirezione USB grezza su Mac |
@@ -162,6 +163,11 @@ notarizzata (richiede Apple Developer Program).
 
 ### Fase 5 — Stampanti DNP / SL-D800 da più postazioni contemporaneamente
 
+- **SL-D800 + Epson SureLab Order Controller** sul principale: Order
+  Controller resta il punto di arrivo degli ordini; le postazioni lo usano
+  come App remota (Specchio) oppure mandano le foto nelle sue cartelle di
+  ingresso, se le offre (da verificare in Fase 0). Order Controller aperto
+  tutto il giorno non conta come "in uso": conta la coda di stampa.
 - Driver del produttore **solo sul server**; LanUSB pubblica la stampante in
   rete come **stampante IPP** (compatibile AirPrint): Windows e Mac stampano
   in contemporanea, il server mette in coda.
@@ -190,7 +196,12 @@ notarizzata (richiede Apple Developer Program).
   Il piano si ricalcola quando cambia il carico o si aggiunge una postazione.
 - Server: cattura (Media Foundation su Windows, V4L2 su Debian).
 - Windows client: **webcam virtuale** con `MFCreateVirtualCamera`
-  (API ufficiale Windows 11, senza driver kernel).
+  (API ufficiale Windows 11, senza driver kernel). Su **Windows 10** quella
+  API non esiste: si usa una webcam virtuale DirectShow (componente in
+  modalità utente, come quella di OBS), vista da Futudent, Zoom, Teams, OBS
+  e dai programmi DirectShow; non dai programmi solo Media Foundation (es.
+  Fotocamera di Windows). Da verificare in Fase 0 con il Futudent
+  Recording Software.
 - macOS client: **Camera Extension** (CoreMediaIO, API ufficiale Apple).
 - 🧪 T-60…T-63: 3 client in videochiamata con la stessa webcam, latenza
   < 150 ms, 1080p30 stabile per 1 ora.
