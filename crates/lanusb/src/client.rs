@@ -78,6 +78,49 @@ impl ApiClient {
         Self::decode(r).await
     }
 
+    pub async fn update_status(&self) -> anyhow::Result<lanusb_core::update::UpdateStatus> {
+        Self::decode(self.http.get(self.url("/update/status")).send().await?).await
+    }
+
+    pub async fn update_package(&self, target: lanusb_core::update::PackageTarget) -> anyhow::Result<Vec<u8>> {
+        let name = serde_json::to_value(target)?.as_str().unwrap_or_default().to_string();
+        // Il pacchetto può essere grande: tempo più lungo.
+        let r = self.http.get(self.url(&format!("/update/package/{name}"))).timeout(Duration::from_secs(900)).send().await?;
+        Ok(r.error_for_status()?.bytes().await?.to_vec())
+    }
+
+    pub async fn update_check(&self) -> anyhow::Result<lanusb_core::update::UpdateStatus> {
+        Self::decode(self.http.post(self.url("/update/check")).timeout(Duration::from_secs(900)).send().await?).await
+    }
+
+    pub async fn update_install(&self) -> anyhow::Result<lanusb_core::update::UpdateStatus> {
+        Self::decode(self.http.post(self.url("/update/install")).send().await?).await
+    }
+
+    pub async fn update_settings(&self, s: &lanusb_core::update::UpdateSettings) -> anyhow::Result<lanusb_core::update::UpdateStatus> {
+        Self::decode(self.http.put(self.url("/update/settings")).json(s).send().await?).await
+    }
+
+    /// Agente: prossima App remota da aprire (None se nessuna entro 25 s).
+    pub async fn agent_next_launch(&self) -> anyhow::Result<Option<(u64, lanusb_core::autoshare::remoteapp::RemoteAppConfig)>> {
+        let r = self.http.get(self.url("/agent/launches")).timeout(Duration::from_secs(40)).send().await?;
+        if r.status() == reqwest::StatusCode::NO_CONTENT {
+            return Ok(None);
+        }
+        #[derive(serde::Deserialize)]
+        struct L {
+            id: u64,
+            app: lanusb_core::autoshare::remoteapp::RemoteAppConfig,
+        }
+        let l: L = Self::decode(r).await?;
+        Ok(Some((l.id, l.app)))
+    }
+
+    pub async fn agent_launch_result(&self, id: u64, r: &Result<lanusb_core::apphost::LaunchOutcome, String>) -> anyhow::Result<()> {
+        self.http.post(self.url(&format!("/agent/launches/{id}"))).json(r).send().await?.error_for_status()?;
+        Ok(())
+    }
+
     pub async fn info(&self) -> anyhow::Result<ServerInfo> {
         Self::decode(self.http.get(self.url("/info")).send().await.with_context(|| format!("server {} non raggiungibile", self.base))?).await
     }

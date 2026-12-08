@@ -98,6 +98,45 @@ pub fn busy_patterns(p: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
+/// Stato degli aggiornamenti, in italiano.
+pub fn update_status(st: &lanusb_core::update::UpdateStatus) -> String {
+    let mut out = String::new();
+    let v = |v: Option<lanusb_core::update::Version>| v.map(|v| v.to_string()).unwrap_or_else(|| "-".into());
+    out.push_str(&format!("Versione installata: {}\n", v(st.current)));
+    match (st.latest, st.current) {
+        (Some(l), Some(c)) if l > c => out.push_str(&format!("Disponibile: {l}{}\n", if st.waiting_for_user { " (in attesa di conferma)" } else { "" })),
+        _ => out.push_str("Aggiornato all'ultima versione\n"),
+    }
+    if st.installing {
+        out.push_str("Installazione in corso…\n");
+    }
+    if let Some(s) = &st.settings {
+        out.push_str(&format!(
+            "Controllo automatico: {} · {} · ogni {} ore · {} · repository {}{}\n",
+            if s.enabled { "attivo" } else { "spento" },
+            match s.mode {
+                lanusb_core::update::UpdateMode::Automatic => "installa da solo",
+                lanusb_core::update::UpdateMode::Ask => "chiede prima",
+            },
+            s.check_every_hours,
+            if s.only_when_idle { "solo a dispositivi liberi" } else { "anche durante l'uso" },
+            s.repo,
+            if st.token_set { " (token impostato)" } else { "" }
+        ));
+    }
+    if !st.packages.is_empty() {
+        let names: Vec<_> = st.packages.values().map(|(n, _)| n.as_str()).collect();
+        out.push_str(&format!("Pacchetti per le postazioni: {}\n", names.join(", ")));
+    }
+    if let Some(t) = &st.last_check {
+        out.push_str(&format!("Ultimo controllo: {t}\n"));
+    }
+    if let Some(e) = &st.last_error {
+        out.push_str(&format!("Ultimo errore: {e}\n"));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

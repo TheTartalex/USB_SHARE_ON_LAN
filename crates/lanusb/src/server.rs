@@ -47,6 +47,11 @@ pub struct ServerConfig {
     /// Legge dal sistema driver, code di stampa, scanner e programmi
     /// installati per il riconoscimento (falso nei test e con il mock).
     pub gather_facts: bool,
+    /// Controlla e installa gli aggiornamenti da GitHub (falso nei test).
+    pub updates: bool,
+    /// Le App remote si aprono tramite l'agente nella sessione dell'utente
+    /// (Windows: il servizio gira come SYSTEM, senza schermo).
+    pub launch_via_agent: bool,
 }
 
 /// Dati del sistema per il riconoscimento, aggiornati ogni pochi minuti.
@@ -85,6 +90,17 @@ pub struct Server {
     clock: Clock,
     inner: Mutex<Inner>,
     facts: Mutex<Facts>,
+    updater: Option<Arc<crate::updater::Updater>>,
+    launches: Mutex<Launches>,
+    launch_ready: tokio::sync::Notify,
+}
+
+/// Richieste di apertura per l'agente della sessione utente.
+#[derive(Default)]
+struct Launches {
+    next_id: u64,
+    pending: std::collections::VecDeque<(u64, RemoteAppConfig)>,
+    waiting: HashMap<u64, tokio::sync::oneshot::Sender<Result<LaunchOutcome, String>>>,
 }
 
 /// Comando di sistema da eseguire fuori dal lucchetto.
@@ -107,7 +123,6 @@ impl Server {
     pub fn new(cfg: ServerConfig) -> anyhow::Result<Arc<Self>> {
         let store = SettingsStore::open(&cfg.data_dir)?;
         Ok(Arc::new(Self {
-            cfg,
             clock: Clock::default(),
             inner: Mutex::new(Inner {
                 devices: BTreeMap::new(),
@@ -117,6 +132,10 @@ impl Server {
                 client_ips: HashMap::new(),
             }),
             facts: Mutex::new(Facts::default()),
+            updater: if cfg.updates { Some(crate::updater::Updater::new(&cfg.data_dir, None)?) } else { None },
+            launches: Mutex::new(Launches::default()),
+            launch_ready: tokio::sync::Notify::new(),
+            cfg,
         }))
     }
 
@@ -135,6 +154,13 @@ impl Server {
             .route("/api/v1/apps", get(list_apps))
             .route("/api/v1/apps/{id}/icon", get(app_icon))
             .route("/api/v1/apps/{id}/open", post(open_app))
+            .route("/api/v1/agent/launches", get(agent_next_launch))
+            .route("/api/v1/agent/launches/{id}", post(agent_launch_result))
+            .route("/api/v1/update/status", get(update_status))
+            .route("/api/v1/update/package/{target}", get(update_package))
+            .route("/api/v1/update/check", post(update_check))
+            .route("/api/v1/update/install", post(update_install))
+            .route("/api/v1/update/settings", axum::routing::put(update_settings))
             .with_state(self.clone())
     }
 
@@ -703,6 +729,23 @@ async fn open_app(State(s): State<Arc<Server>>, Path(id): Path<String>, Json(req
         // Prove e dispositivi finti: non si apre nulla davvero.
         return Ok(Json(LaunchOutcome::Attached { pid: 0 }));
     }
+    if s.cfg.launch_via_agent {
+        let rx = {
+            let mut l = s.launches.lock().unwrap();
+            l.next_id += 1;
+            let id = l.next_id;
+            l.pending.push_back((id, app));
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            l.waiting.insert(id, tx);
+            rx
+        };
+        s.launch_ready.notify_waiters();
+        return match tokio::time::timeout(Duration::from_secs(20), rx).await {
+            Ok(Ok(Ok(o))) => Ok(Json(o)),
+            Ok(Ok(Err(e))) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("il programma non si apre sul principale: {e}")),
+            _ => err(StatusCode::SERVICE_UNAVAILABLE, "nessuno ha fatto l'accesso a Windows sul principale: serve un utente collegato per aprire i programmi"),
+        };
+    }
     match tokio::task::spawn_blocking(move || apphost::launch(&app)).await {
         Ok(Ok(o)) => {
             tracing::info!("App remota {id} aperta per {}: {o:?}", req.client);
@@ -713,13 +756,119 @@ async fn open_app(State(s): State<Arc<Server>>, Path(id): Path<String>, Json(req
     }
 }
 
+fn loopback_only(addr: &SocketAddr) -> Result<(), (StatusCode, Json<ApiError>)> {
+    if addr.ip().is_loopback() {
+        Ok(())
+    } else {
+        Err((StatusCode::FORBIDDEN, Json(ApiError { error: "disponibile solo sul PC principale".into() })))
+    }
+}
+
+/// L'agente della sessione utente chiede la prossima apertura (attesa
+/// fino a 25 s; 204 se non c'è nulla).
+async fn agent_next_launch(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> axum::response::Response {
+    if let Err(e) = loopback_only(&addr) {
+        return e.into_response();
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+    loop {
+        let notified = s.launch_ready.notified();
+        if let Some((id, app)) = s.launches.lock().unwrap().pending.pop_front() {
+            return Json(serde_json::json!({ "id": id, "app": app })).into_response();
+        }
+        if tokio::time::timeout_at(deadline, notified).await.is_err() {
+            return StatusCode::NO_CONTENT.into_response();
+        }
+    }
+}
+
+async fn agent_launch_result(
+    State(s): State<Arc<Server>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Path(id): Path<u64>,
+    Json(r): Json<Result<LaunchOutcome, String>>,
+) -> StatusCode {
+    if loopback_only(&addr).is_err() {
+        return StatusCode::FORBIDDEN;
+    }
+    if let Some(tx) = s.launches.lock().unwrap().waiting.remove(&id) {
+        let _ = tx.send(r);
+    }
+    StatusCode::NO_CONTENT
+}
+
+impl Server {
+    /// Nessuna postazione sta usando un dispositivo (per aggiornare).
+    pub fn is_idle(&self) -> bool {
+        self.inner.lock().unwrap().devices.values().all(|e| e.arbiter.holder_client().is_none())
+    }
+}
+
+fn no_updater<T>() -> ApiResult<T> {
+    err(StatusCode::NOT_FOUND, "aggiornamenti non attivi su questo PC")
+}
+
+async fn update_status(State(s): State<Arc<Server>>) -> ApiResult<lanusb_core::update::UpdateStatus> {
+    match &s.updater {
+        Some(u) => Ok(Json(u.status())),
+        None => no_updater(),
+    }
+}
+
+async fn update_package(State(s): State<Arc<Server>>, Path(target): Path<String>) -> axum::response::Response {
+    let t: Option<lanusb_core::update::PackageTarget> = serde_json::from_value(serde_json::Value::String(target)).ok();
+    let found = t.and_then(|t| s.updater.as_ref()?.package(t));
+    match found.and_then(|(p, _)| std::fs::read(p).ok()) {
+        Some(bytes) => ([(axum::http::header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(ApiError { error: "pacchetto non disponibile".into() })).into_response(),
+    }
+}
+
+async fn update_check(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> ApiResult<lanusb_core::update::UpdateStatus> {
+    loopback_only(&addr)?;
+    let Some(u) = s.updater.clone() else { return no_updater() };
+    if let Err(e) = u.check().await {
+        return err(StatusCode::BAD_GATEWAY, format!("{e:#}"));
+    }
+    Ok(Json(u.status()))
+}
+
+async fn update_install(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> ApiResult<lanusb_core::update::UpdateStatus> {
+    loopback_only(&addr)?;
+    let Some(u) = s.updater.clone() else { return no_updater() };
+    match u.install_now() {
+        Ok(()) => Ok(Json(u.status())),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")),
+    }
+}
+
+async fn update_settings(
+    State(s): State<Arc<Server>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Json(new): Json<lanusb_core::update::UpdateSettings>,
+) -> ApiResult<lanusb_core::update::UpdateStatus> {
+    loopback_only(&addr)?;
+    let Some(u) = s.updater.clone() else { return no_updater() };
+    match u.set_settings(new) {
+        Ok(()) => Ok(Json(u.status())),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")),
+    }
+}
+
 /// Avvia server HTTP e riconciliatore sull'indirizzo indicato.
 pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutdown: impl std::future::Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let worker = server.spawn_reconciler(stop.clone());
+    let update_task = server.updater.as_ref().map(|u| {
+        let s2 = server.clone();
+        u.spawn(move || s2.is_idle())
+    });
     let app = server.router().into_make_service_with_connect_info::<SocketAddr>();
     let res = axum::serve(listener, app).with_graceful_shutdown(shutdown).await;
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    if let Some(t) = update_task {
+        t.abort();
+    }
     let _ = tokio::task::spawn_blocking(move || worker.join()).await;
     res.map_err(Into::into)
 }

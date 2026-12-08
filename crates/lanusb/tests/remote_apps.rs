@@ -39,6 +39,8 @@ async fn icons_follow_the_main_pc() {
         tick: Duration::from_millis(50),
         refresh: Duration::from_millis(100),
         gather_facts: false,
+        updates: false,
+        launch_via_agent: false,
     })
     .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
