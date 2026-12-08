@@ -16,9 +16,11 @@ Legenda: 🔍 controllo online · ✅ verifica · 🧪 prova/test · 🩺 diagno
 | Linguaggio | **Rust** per tutto: core, servizio, CLI, app grafica | Un solo stack, eseguibili piccoli, sicuro sulla memoria, ottimo su Windows (windows-rs) e macOS |
 | Interfaccia grafica | **Tauri 2** (Rust + UI web) | Nativo su Windows 11 (WebView2) e macOS (WebKit), icona nella tray/barra menu, aggiornamento automatico integrato, ~10 MB |
 | Installer Windows | Installer unico con scelta **Server / Client / Server + Client** | Richiesta esplicita; installa anche i prerequisiti in automatico |
-| PC del laboratorio | **Windows 10 Pro e Windows 11 Pro** (principale e postazioni) | Confermato. Windows 10 non riceve più aggiornamenti di sicurezza senza ESU: per il PC principale consigliato Windows 11 Pro o ESU. Su Windows 10 la webcam virtuale usa la via DirectShow (vedi Fase 6). Niente Windows Server né macchine virtuali (spazio e prestazioni): su Windows l'App remota è in modalità Specchio |
+| PC del laboratorio | **Windows 10 Pro e Windows 11 Pro** (principale e postazioni) | Confermato. Windows 10 non riceve più aggiornamenti di sicurezza senza ESU: per il PC principale consigliato Windows 11 Pro o ESU. Su Windows 10 la webcam virtuale usa la via DirectShow (vedi Fase 6). Niente Windows Server né macchine virtuali (spazio e prestazioni): su Windows l'App remota è in Specchio oppure Nascosta su uno **schermo virtuale** (driver Indirect Display già firmato, MIT) |
 | Server Linux | **Debian 13** come alternativa a Windows per il PC server: USB/IP del kernel (`apt install usbip`), servizio systemd, CUPS per le code di stampa |
 | Schermi | Interfaccia fluida da sotto il Full HD (1366×768) fino al 4K, da 15" a 32", ultrawide 21:9 e 32:9: niente testi tagliati o grafica deformata |
+| Prova sul campo | **1–2 giorni in laboratorio con l'applicazione completa** (scelta del cliente), al posto delle prove separate con strumenti esistenti: la Fase 0 diventa la lista di controllo di quella prova | Si prova tutto insieme sui PC veri |
+| Licenze | Componenti di terzi scelti con licenze compatibili con un prodotto chiuso; vedi [LICENZE.md](LICENZE.md) | Nessun permesso da chiedere per la prima versione |
 | macOS (M3/M4) | **Client** con condivisione per classe (stampa, scanner, webcam) | macOS non permette a terzi di creare un controller USB virtuale (serve un'autorizzazione Apple riservata), quindi niente redirezione USB grezza su Mac |
 
 ---
@@ -40,6 +42,11 @@ richiedono la condivisione per classe.
   Visualizzatore eventi → `Microsoft-Windows-CodeIntegrity/Operational`
   (eventi di audit della nuova policy), `usbipd state`, `usbip port`.
 - 🧪 Collegamento manuale di ogni dispositivo da un client: test T-01…T-08.
+- 🧪 Schermo virtuale sul principale (Windows 10 Pro e 11 Pro): installazione
+  del driver firmato senza avvisi, posizione in diagonale (il mouse non ci
+  finisce), Epson Scan, Order Controller, Hot Folder DNP e Futudent
+  comandati con i messaggi alle finestre: T-98, T-99.
+- 🧪 Icone delle App remote sulle postazioni: T-100.
 - 🧪 Misure: tempo collega→pronto, tempo di stampa di 10 foto 15×20
   (locale vs rete), fps webcam 1080p, tempo scansione A4 600 dpi.
 
@@ -220,12 +227,14 @@ notarizzata (richiede Apple Developer Program).
 
 - Epson Scan, Hot Folder DNP, Order Controller, Futudent... girano sul
   principale e la loro finestra si apre sulla postazione: Specchio (tutti
-  vedono, uno comanda), poi Nascosto su principale Debian, poi trascinamento. Cartelle
+  vedono, uno comanda), poi Nascosto (schermo virtuale su Windows, sessioni
+  senza schermo su Debian), poi trascinamento. Icone sul desktop e nel menu
+  delle postazioni, aggiornate da sole. Cartelle
   della postazione nelle finestre Apri/Salva e salvataggio sulla
   postazione. Dettagli e limiti in [APP-REMOTA.md](APP-REMOTA.md).
 - Riconoscimento automatico e catalogo programmi
   ([RICONOSCIMENTO.md](RICONOSCIMENTO.md)) propongono le App remote.
-- 🧪 T-90…T-97 (in APP-REMOTA.md).
+- 🧪 T-90…T-100 (in APP-REMOTA.md).
 
 ### Fase 8 — macOS (M3/M4) completo
 
