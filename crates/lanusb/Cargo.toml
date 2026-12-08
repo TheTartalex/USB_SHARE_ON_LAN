@@ -21,6 +21,19 @@ uuid.workspace = true
 if-addrs = "0.13"
 futures-util = "0.3"
 bytes = "1"
+tokio-tungstenite = "0.29"
+
+[target.'cfg(windows)'.dependencies]
+jpeg-encoder = "0.6"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_System_SystemInformation",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 tempfile.workspace = true

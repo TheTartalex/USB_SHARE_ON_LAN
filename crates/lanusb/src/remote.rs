@@ -1,0 +1,875 @@
+//! **App remota dal vivo**: la finestra di un programma del principale
+//! arriva alle postazioni come una sequenza di immagini JPEG, e mouse e
+//! tastiera della postazione tornano al programma.
+//!
+//! ```text
+//! postazione (finestra LanUSB) ──WS──▶ servizio del principale ◀──WS── agente (sessione utente)
+//!        immagini ◀───────────────────── hub ◀───────────────── cattura della finestra
+//!        mouse/tastiera ────────────────▶ hub ─────────────────▶ input al programma
+//! ```
+//!
+//! Su Windows il servizio gira come SYSTEM, senza schermo: cattura e input
+//! li fa l'agente nella sessione dell'utente collegato, che si aggancia al
+//! servizio su 127.0.0.1. Su Debian (e nelle prove) il servizio lo fa da sé.
+//!
+//! Più postazioni possono guardare lo stesso programma; **una alla volta lo
+//! comanda**. Il comando passa a chi lo chiede quando chi lo ha è fermo da
+//! qualche secondo, o quando lo lascia.
+
+use bytes::Bytes;
+use lanusb_core::autoshare::remoteapp::RemoteAppConfig;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::{broadcast, mpsc, watch};
+
+#[cfg(target_os = "linux")]
+mod x11;
+#[cfg(windows)]
+mod win;
+
+// ------------------------------------------------------------ protocollo
+
+/// Dalla postazione. Coordinate normalizzate sulla finestra (0..1), così
+/// non contano risoluzione né scala dello schermo di chi guarda.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ViewerMsg {
+    Move { x: f64, y: f64 },
+    /// `b`: 0 sinistro, 1 centrale, 2 destro (come nel browser).
+    Down { b: u8, x: f64, y: f64 },
+    Up { b: u8, x: f64, y: f64 },
+    /// `dy` > 0: rotella verso di sé (giù), in scatti.
+    Wheel { dy: f64, x: f64, y: f64 },
+    /// Tasto fisico (KeyboardEvent.code: "Enter", "KeyC", "ShiftLeft"...).
+    Key { code: String, down: bool },
+    /// Caratteri scritti (lettere, accenti, simboli già composti).
+    Text { text: String },
+    /// Chiede il comando.
+    Take,
+    /// Lascia il comando.
+    Release,
+}
+
+impl ViewerMsg {
+    fn is_input(&self) -> bool {
+        !matches!(self, ViewerMsg::Take | ViewerMsg::Release)
+    }
+}
+
+/// Dall'agente al servizio (oltre alle immagini, mandate come binario).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum HostMsg {
+    Window { title: String, w: u32, h: u32 },
+    Error { msg: String },
+}
+
+/// Stato della cattura sul principale.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum HostStatus {
+    Starting,
+    Running,
+    Failed { msg: String },
+}
+
+/// Dal servizio alla postazione (oltre alle immagini).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ServerMsg {
+    State {
+        /// Nome della postazione che comanda.
+        controller: Option<String>,
+        /// Comanda chi riceve il messaggio.
+        you: bool,
+        viewers: Vec<String>,
+        title: String,
+        w: u32,
+        h: u32,
+        host: HostStatus,
+    },
+}
+
+/// Uscita della cattura.
+#[derive(Debug, Clone)]
+pub enum HostOut {
+    Frame(Bytes),
+    Msg(HostMsg),
+}
+
+// ------------------------------------------------------------ hub
+
+/// Chi comanda è fermo da almeno tanto: un'altra postazione può prendere.
+pub const CONTROL_IDLE: Duration = Duration::from_secs(3);
+/// Dopo l'ultima postazione la cattura resta pronta ancora un po'
+/// (chi chiude e riapre la finestra non aspetta).
+pub const HUB_LINGER: Duration = Duration::from_secs(10);
+
+static NEXT_VIEWER: AtomicU64 = AtomicU64::new(1);
+
+struct HubState {
+    viewers: Vec<(u64, String)>,
+    controller: Option<u64>,
+    last_input: Instant,
+    title: String,
+    w: u32,
+    h: u32,
+    host: HostStatus,
+    input: Option<mpsc::UnboundedSender<ViewerMsg>>,
+    /// Aumenta a ogni avvio della cattura: una cattura vecchia non tocca
+    /// quella nuova.
+    host_gen: u64,
+}
+
+/// Un programma condiviso dal vivo.
+pub struct RemoteHub {
+    pub id: String,
+    pub app: RemoteAppConfig,
+    frames: broadcast::Sender<Bytes>,
+    last: Mutex<Option<Bytes>>,
+    st: Mutex<HubState>,
+    changed: watch::Sender<u64>,
+    /// Input ricevuto dalla cattura finta (prove).
+    pub mock_log: Arc<Mutex<Vec<ViewerMsg>>>,
+}
+
+/// Iscrizione di chi guarda.
+pub struct Subscription {
+    pub frames: broadcast::Receiver<Bytes>,
+    pub first: Option<Bytes>,
+    pub changed: watch::Receiver<u64>,
+}
+
+impl RemoteHub {
+    fn new(id: &str, app: RemoteAppConfig) -> Self {
+        let (frames, _) = broadcast::channel(2);
+        let (changed, _) = watch::channel(0);
+        Self {
+            id: id.into(),
+            app,
+            frames,
+            last: Mutex::new(None),
+            st: Mutex::new(HubState {
+                viewers: Vec::new(),
+                controller: None,
+                last_input: Instant::now(),
+                title: String::new(),
+                w: 0,
+                h: 0,
+                host: HostStatus::Starting,
+                input: None,
+                host_gen: 0,
+            }),
+            changed,
+            mock_log: Arc::default(),
+        }
+    }
+
+    fn bump(&self) {
+        self.changed.send_modify(|v| *v += 1);
+    }
+
+    /// Una postazione inizia a guardare; la prima prende il comando.
+    pub fn join(&self, name: &str) -> (u64, Subscription) {
+        let id = NEXT_VIEWER.fetch_add(1, Ordering::Relaxed);
+        let sub = Subscription { frames: self.frames.subscribe(), first: self.last.lock().unwrap().clone(), changed: self.changed.subscribe() };
+        {
+            let mut st = self.st.lock().unwrap();
+            st.viewers.push((id, name.to_string()));
+            if st.controller.is_none() {
+                st.controller = Some(id);
+                st.last_input = Instant::now();
+            }
+        }
+        self.bump();
+        (id, sub)
+    }
+
+    /// La postazione chiude; il comando passa a chi guarda da più tempo.
+    /// Restituisce quante postazioni restano.
+    pub fn leave(&self, viewer: u64) -> usize {
+        let n = {
+            let mut st = self.st.lock().unwrap();
+            st.viewers.retain(|(v, _)| *v != viewer);
+            if st.controller == Some(viewer) {
+                st.controller = st.viewers.first().map(|(v, _)| *v);
+                st.last_input = Instant::now();
+            }
+            st.viewers.len()
+        };
+        self.bump();
+        n
+    }
+
+    pub fn viewer_count(&self) -> usize {
+        self.st.lock().unwrap().viewers.len()
+    }
+
+    /// Messaggio di una postazione. Restituisce se l'input è passato al
+    /// programma (chi non comanda è ignorato).
+    pub fn input(&self, viewer: u64, msg: ViewerMsg) -> bool {
+        let mut changed = false;
+        let mut forward = None;
+        {
+            let mut st = self.st.lock().unwrap();
+            match &msg {
+                ViewerMsg::Take => {
+                    if st.controller != Some(viewer) && (st.controller.is_none() || st.last_input.elapsed() >= CONTROL_IDLE) {
+                        st.controller = Some(viewer);
+                        st.last_input = Instant::now();
+                        changed = true;
+                    }
+                }
+                ViewerMsg::Release => {
+                    if st.controller == Some(viewer) {
+                        // Passa a un'altra postazione, se c'è.
+                        st.controller = st.viewers.iter().map(|(v, _)| *v).find(|v| *v != viewer);
+                        st.last_input = Instant::now();
+                        changed = true;
+                    }
+                }
+                _ => {
+                    if st.controller.is_none() {
+                        st.controller = Some(viewer);
+                        changed = true;
+                    }
+                    if st.controller == Some(viewer) {
+                        st.last_input = Instant::now();
+                        forward = st.input.clone();
+                    }
+                }
+            }
+        }
+        if changed {
+            self.bump();
+        }
+        match forward {
+            Some(tx) if msg.is_input() => tx.send(msg).is_ok(),
+            _ => false,
+        }
+    }
+
+    /// Stato visto da una postazione.
+    pub fn state_for(&self, viewer: u64) -> ServerMsg {
+        let st = self.st.lock().unwrap();
+        let name = |id: u64| st.viewers.iter().find(|(v, _)| *v == id).map(|(_, n)| n.clone());
+        ServerMsg::State {
+            controller: st.controller.and_then(name),
+            you: st.controller == Some(viewer),
+            viewers: st.viewers.iter().map(|(_, n)| n.clone()).collect(),
+            title: st.title.clone(),
+            w: st.w,
+            h: st.h,
+            host: st.host.clone(),
+        }
+    }
+
+    /// Serve una cattura? (nessuna collegata né in partenza)
+    pub fn needs_host(&self) -> bool {
+        let st = self.st.lock().unwrap();
+        st.input.is_none() && (st.host_gen == 0 || st.host != HostStatus::Starting)
+    }
+
+    /// Si sta per avviare la cattura: restituisce il suo numero.
+    pub fn host_starting(&self) -> u64 {
+        let gen = {
+            let mut st = self.st.lock().unwrap();
+            st.host_gen += 1;
+            st.host = HostStatus::Starting;
+            st.host_gen
+        };
+        self.bump();
+        gen
+    }
+
+    /// La cattura `gen` è pronta a ricevere l'input.
+    pub fn attach_host(&self, gen: u64) -> Option<mpsc::UnboundedReceiver<ViewerMsg>> {
+        let mut st = self.st.lock().unwrap();
+        if st.host_gen != gen {
+            return None;
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        st.input = Some(tx);
+        Some(rx)
+    }
+
+    /// La cattura `gen` è finita (o non è mai partita). Senza `why` resta
+    /// il motivo già dato dalla cattura, se c'è.
+    pub fn host_ended(&self, gen: u64, why: Option<String>) {
+        {
+            let mut st = self.st.lock().unwrap();
+            if st.host_gen != gen {
+                return;
+            }
+            st.input = None;
+            match why {
+                Some(msg) => st.host = HostStatus::Failed { msg },
+                None if !matches!(st.host, HostStatus::Failed { .. }) => st.host = HostStatus::Failed { msg: "la trasmissione dal principale si è fermata".into() },
+                None => {}
+            }
+        }
+        self.bump();
+    }
+
+    /// Nessuna cattura ha ancora risposto alla richiesta `gen`.
+    pub fn host_unclaimed(&self, gen: u64) -> bool {
+        let st = self.st.lock().unwrap();
+        st.host_gen == gen && st.input.is_none() && st.host == HostStatus::Starting
+    }
+
+    /// La cattura `gen` è ancora quella giusta (e qualcuno la vuole)?
+    pub fn host_current(&self, gen: u64) -> bool {
+        self.st.lock().unwrap().host_gen == gen
+    }
+
+    /// Stato della cattura, per l'attesa dell'agente.
+    pub fn host_status(&self) -> HostStatus {
+        self.st.lock().unwrap().host.clone()
+    }
+
+    /// Ferma la cattura (nessuno guarda più).
+    fn stop_host(&self) {
+        let mut st = self.st.lock().unwrap();
+        st.host_gen += 1;
+        st.input = None;
+    }
+
+    /// Immagini e messaggi dalla cattura `gen`.
+    pub fn host_out(&self, gen: u64, out: HostOut) -> bool {
+        let mut changed = false;
+        {
+            let mut st = self.st.lock().unwrap();
+            if st.host_gen != gen {
+                return false;
+            }
+            match &out {
+                HostOut::Frame(_) => {
+                    if st.host != HostStatus::Running {
+                        st.host = HostStatus::Running;
+                        changed = true;
+                    }
+                }
+                HostOut::Msg(HostMsg::Window { title, w, h }) => {
+                    st.title = title.clone();
+                    st.w = *w;
+                    st.h = *h;
+                    st.host = HostStatus::Running;
+                    changed = true;
+                }
+                HostOut::Msg(HostMsg::Error { msg }) => {
+                    st.host = HostStatus::Failed { msg: msg.clone() };
+                    changed = true;
+                }
+            }
+        }
+        if let HostOut::Frame(f) = out {
+            *self.last.lock().unwrap() = Some(f.clone());
+            let _ = self.frames.send(f);
+        }
+        if changed {
+            self.bump();
+        }
+        true
+    }
+}
+
+/// Programmi condivisi dal vivo, uno per voce offerta.
+#[derive(Default)]
+pub struct RemoteHubs {
+    hubs: Mutex<HashMap<String, Arc<RemoteHub>>>,
+}
+
+impl RemoteHubs {
+    pub fn get_or_create(&self, id: &str, app: RemoteAppConfig) -> Arc<RemoteHub> {
+        self.hubs.lock().unwrap().entry(id.to_string()).or_insert_with(|| Arc::new(RemoteHub::new(id, app))).clone()
+    }
+
+    pub fn get(&self, id: &str) -> Option<Arc<RemoteHub>> {
+        self.hubs.lock().unwrap().get(id).cloned()
+    }
+
+    /// Toglie il programma se nessuno lo guarda più, fermando la cattura.
+    pub fn remove_if_idle(&self, hub: &Arc<RemoteHub>) -> bool {
+        let mut g = self.hubs.lock().unwrap();
+        if hub.viewer_count() > 0 || !g.get(&hub.id).is_some_and(|h| Arc::ptr_eq(h, hub)) {
+            return false;
+        }
+        g.remove(&hub.id);
+        hub.stop_host();
+        hub.bump();
+        true
+    }
+
+    /// (programma, postazioni che guardano, chi comanda).
+    pub fn status(&self) -> Vec<(String, Vec<String>, Option<String>)> {
+        self.hubs
+            .lock()
+            .unwrap()
+            .values()
+            .map(|h| match h.state_for(0) {
+                ServerMsg::State { viewers, controller, .. } => (h.app.name.clone(), viewers, controller),
+            })
+            .collect()
+    }
+}
+
+// ------------------------------------------------------------ cattura
+
+/// Finestra trovata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowInfo {
+    pub title: String,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// Cattura e input di una finestra (una per piattaforma, più quella finta).
+/// Tutte le chiamate arrivano dallo stesso thread.
+pub trait Surface: Send {
+    /// La finestra del programma da mostrare (la più in alto: così si
+    /// vedono anche le finestre di dialogo). None = non c'è ancora.
+    fn locate(&mut self) -> Result<Option<WindowInfo>, String>;
+    /// Nuova immagine JPEG (None = nulla di nuovo).
+    fn grab(&mut self) -> Result<Option<Bytes>, String>;
+    fn inject(&mut self, m: &ViewerMsg) -> Result<(), String>;
+}
+
+/// Finestra finta per le prove e il principale finto.
+pub struct MockSurface {
+    name: String,
+    n: u64,
+    log: Arc<Mutex<Vec<ViewerMsg>>>,
+}
+
+impl MockSurface {
+    pub fn new(name: &str, log: Arc<Mutex<Vec<ViewerMsg>>>) -> Self {
+        Self { name: name.into(), n: 0, log }
+    }
+}
+
+impl Surface for MockSurface {
+    fn locate(&mut self) -> Result<Option<WindowInfo>, String> {
+        Ok(Some(WindowInfo { title: format!("{} (prova)", self.name), w: 640, h: 400 }))
+    }
+    fn grab(&mut self) -> Result<Option<Bytes>, String> {
+        self.n += 1;
+        Ok(Some(crate::video::test_jpeg(self.n)))
+    }
+    fn inject(&mut self, m: &ViewerMsg) -> Result<(), String> {
+        self.log.lock().unwrap().push(m.clone());
+        Ok(())
+    }
+}
+
+/// Cattura vera della piattaforma per il programma `app` (aperto con `pid`).
+pub fn surface_for(app: &RemoteAppConfig, pid: Option<u32>, fps: u32) -> Result<Box<dyn Surface>, String> {
+    #[cfg(windows)]
+    {
+        let _ = fps;
+        Ok(Box::new(win::WinSurface::new(app, pid)))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Ok(Box::new(x11::X11Surface::new(app, pid, fps)?))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = (app, pid, fps);
+        Err("la trasmissione delle finestre non è ancora disponibile su macOS".into())
+    }
+}
+
+/// Immagini al secondo della trasmissione.
+pub const DEFAULT_FPS: u32 = 10;
+/// Tempo per l'apertura del programma.
+const FIRST_WINDOW_WAIT: Duration = Duration::from_secs(30);
+/// Il programma è stato chiuso se la finestra manca da tanto.
+const WINDOW_GONE: Duration = Duration::from_secs(8);
+
+/// Ciclo di cattura: gira su un thread suo finché `input` resta aperto e
+/// `out` accetta (false = nessuno vuole più le immagini).
+pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<ViewerMsg>, out: &dyn Fn(HostOut) -> bool, fps: u32) {
+    use std::sync::mpsc::RecvTimeoutError;
+    let period = Duration::from_millis(1000 / fps.clamp(1, 30) as u64);
+    let started = Instant::now();
+    let mut next_frame = Instant::now();
+    let mut next_locate = Instant::now();
+    let mut win: Option<WindowInfo> = None;
+    let mut missing_since: Option<Instant> = None;
+    let mut last_inject_error = String::new();
+    loop {
+        let now = Instant::now();
+        if now >= next_locate {
+            next_locate = now + Duration::from_secs(1);
+            match s.locate() {
+                Ok(Some(w)) => {
+                    missing_since = None;
+                    if win.as_ref() != Some(&w) {
+                        if !out(HostOut::Msg(HostMsg::Window { title: w.title.clone(), w: w.w, h: w.h })) {
+                            return;
+                        }
+                        win = Some(w);
+                    }
+                }
+                Ok(None) => {
+                    let since = *missing_since.get_or_insert(now);
+                    let gone = if win.is_some() { since.elapsed() >= WINDOW_GONE } else { started.elapsed() >= FIRST_WINDOW_WAIT };
+                    if gone {
+                        let msg = if win.is_some() { "il programma è stato chiuso sul principale" } else { "il programma non ha aperto finestre sul principale" };
+                        out(HostOut::Msg(HostMsg::Error { msg: msg.into() }));
+                        return;
+                    }
+                }
+                Err(e) => {
+                    out(HostOut::Msg(HostMsg::Error { msg: e }));
+                    return;
+                }
+            }
+        }
+        if now >= next_frame {
+            next_frame = now + period;
+            if win.is_some() {
+                match s.grab() {
+                    Ok(Some(f)) => {
+                        if !out(HostOut::Frame(f)) {
+                            return;
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::debug!("cattura: {e}"),
+                }
+            }
+        }
+        let wait = next_frame.min(next_locate).saturating_duration_since(Instant::now());
+        let first = match input.recv_timeout(wait) {
+            Ok(m) => m,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        // Si prende tutto quello che è arrivato e si saltano i movimenti
+        // superati da altri movimenti.
+        let mut batch = vec![first];
+        while let Ok(m) = input.try_recv() {
+            batch.push(m);
+        }
+        let mut i = 0;
+        while i < batch.len() {
+            let skip = matches!(batch[i], ViewerMsg::Move { .. }) && matches!(batch.get(i + 1), Some(ViewerMsg::Move { .. }));
+            if !skip {
+                if let Err(e) = s.inject(&batch[i]) {
+                    if e != last_inject_error {
+                        tracing::warn!("input al programma: {e}");
+                        last_inject_error = e;
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+}
+
+/// Avvia la cattura nello stesso processo del servizio (Debian, prove).
+pub fn start_in_process(hub: Arc<RemoteHub>, mock: bool) {
+    let gen = hub.host_starting();
+    let Some(mut rx) = hub.attach_host(gen) else { return };
+    let (stx, srx) = std::sync::mpsc::channel();
+    tokio::spawn(async move {
+        while let Some(m) = rx.recv().await {
+            if stx.send(m).is_err() {
+                break;
+            }
+        }
+    });
+    tokio::task::spawn_blocking(move || {
+        let surface: Result<Box<dyn Surface>, String> = if mock {
+            Ok(Box::new(MockSurface::new(&hub.app.name, hub.mock_log.clone())))
+        } else {
+            lanusb_core::apphost::launch(&hub.app)
+                .map_err(|e| format!("il programma non si apre sul principale: {e}"))
+                .and_then(|o| surface_for(&hub.app, Some(o.pid()), DEFAULT_FPS))
+        };
+        match surface {
+            Ok(s) => {
+                let h = hub.clone();
+                run_host(s, srx, &|o| h.host_out(gen, o) && h.host_current(gen), DEFAULT_FPS);
+                hub.host_ended(gen, None);
+            }
+            Err(e) => hub.host_ended(gen, Some(e)),
+        }
+    });
+}
+
+// ------------------------------------------------------------ agente
+
+/// Lato agente: apre il programma, si aggancia al servizio con il
+/// WebSocket `ws` e trasmette finché il servizio lo vuole.
+pub async fn serve_host<S>(ws: tokio_tungstenite::WebSocketStream<S>, app: RemoteAppConfig)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    serve_host_with(ws, move || {
+        lanusb_core::apphost::launch(&app)
+            .map_err(|e| format!("il programma non si apre sul principale: {e}"))
+            .and_then(|o| surface_for(&app, Some(o.pid()), DEFAULT_FPS))
+    })
+    .await
+}
+
+/// Come [`serve_host`], con la cattura data (prove: [`MockSurface`]).
+pub async fn serve_host_with<S>(ws: tokio_tungstenite::WebSocketStream<S>, make: impl FnOnce() -> Result<Box<dyn Surface>, String> + Send + 'static)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let (mut sink, mut stream) = ws.split();
+    let (out_tx, mut out_rx) = mpsc::channel::<HostOut>(4);
+    let (stx, srx) = std::sync::mpsc::channel::<ViewerMsg>();
+    let host = tokio::task::spawn_blocking(move || match make() {
+        Ok(s) => run_host(
+            s,
+            srx,
+            &|o| match o {
+                // Rete lenta: si salta l'immagine invece di accumulare.
+                HostOut::Frame(_) => !matches!(out_tx.try_send(o), Err(mpsc::error::TrySendError::Closed(_))),
+                HostOut::Msg(_) => out_tx.blocking_send(o).is_ok(),
+            },
+            DEFAULT_FPS,
+        ),
+        Err(e) => {
+            let _ = out_tx.blocking_send(HostOut::Msg(HostMsg::Error { msg: e }));
+        }
+    });
+    let writer = tokio::spawn(async move {
+        while let Some(o) = out_rx.recv().await {
+            let m = match o {
+                HostOut::Frame(f) => Message::Binary(f),
+                HostOut::Msg(m) => Message::text(serde_json::to_string(&m).unwrap_or_default()),
+            };
+            if sink.send(m).await.is_err() {
+                break;
+            }
+        }
+        let _ = sink.close().await;
+    });
+    while let Some(Ok(m)) = stream.next().await {
+        match m {
+            Message::Text(t) => {
+                if let Ok(v) = serde_json::from_str::<ViewerMsg>(&t) {
+                    if stx.send(v).is_err() {
+                        break;
+                    }
+                }
+            }
+            Message::Close(_) => break,
+            _ => {}
+        }
+    }
+    drop(stx);
+    let _ = host.await;
+    let _ = writer.await;
+}
+
+// ------------------------------------------------------------ tasti
+
+/// Codice tasto Windows (VK) del tasto fisico `code` (posizione USA, come
+/// il browser), e se è un tasto "esteso".
+pub fn windows_vk(code: &str) -> Option<(u16, bool)> {
+    let one = |p: &str| code.strip_prefix(p).filter(|r| r.len() == 1).and_then(|r| r.chars().next());
+    if let Some(c) = one("Key").filter(char::is_ascii_uppercase) {
+        return Some((c as u16, false));
+    }
+    if let Some(c) = one("Digit").filter(char::is_ascii_digit) {
+        return Some((c as u16, false));
+    }
+    if let Some(c) = one("Numpad").filter(char::is_ascii_digit) {
+        return Some((0x60 + (c as u16 - '0' as u16), false));
+    }
+    if let Some(n) = code.strip_prefix('F').and_then(|n| n.parse::<u16>().ok()).filter(|n| (1..=24).contains(n)) {
+        return Some((0x6F + n, false));
+    }
+    Some(match code {
+        "Enter" => (0x0D, false),
+        "NumpadEnter" => (0x0D, true),
+        "Escape" => (0x1B, false),
+        "Backspace" => (0x08, false),
+        "Tab" => (0x09, false),
+        "Space" => (0x20, false),
+        "ArrowLeft" => (0x25, true),
+        "ArrowUp" => (0x26, true),
+        "ArrowRight" => (0x27, true),
+        "ArrowDown" => (0x28, true),
+        "Insert" => (0x2D, true),
+        "Delete" => (0x2E, true),
+        "Home" => (0x24, true),
+        "End" => (0x23, true),
+        "PageUp" => (0x21, true),
+        "PageDown" => (0x22, true),
+        "ShiftLeft" => (0xA0, false),
+        "ShiftRight" => (0xA1, false),
+        "ControlLeft" => (0xA2, false),
+        "ControlRight" => (0xA3, true),
+        "AltLeft" => (0xA4, false),
+        "AltRight" => (0xA5, true),
+        "MetaLeft" => (0x5B, true),
+        "MetaRight" => (0x5C, true),
+        "ContextMenu" => (0x5D, true),
+        "CapsLock" => (0x14, false),
+        "NumLock" => (0x90, true),
+        "ScrollLock" => (0x91, false),
+        "PrintScreen" => (0x2C, true),
+        "Pause" => (0x13, false),
+        "NumpadMultiply" => (0x6A, false),
+        "NumpadAdd" => (0x6B, false),
+        "NumpadSubtract" => (0x6D, false),
+        "NumpadDecimal" => (0x6E, false),
+        "NumpadDivide" => (0x6F, true),
+        "Semicolon" => (0xBA, false),
+        "Equal" => (0xBB, false),
+        "Comma" => (0xBC, false),
+        "Minus" => (0xBD, false),
+        "Period" => (0xBE, false),
+        "Slash" => (0xBF, false),
+        "Backquote" => (0xC0, false),
+        "BracketLeft" => (0xDB, false),
+        "Backslash" => (0xDC, false),
+        "BracketRight" => (0xDD, false),
+        "Quote" => (0xDE, false),
+        "IntlBackslash" => (0xE2, false),
+        _ => return None,
+    })
+}
+
+/// Nome X11 (keysym) del tasto fisico `code`, per xdotool.
+pub fn x11_keysym(code: &str) -> Option<String> {
+    let one = |p: &str| code.strip_prefix(p).filter(|r| r.len() == 1).and_then(|r| r.chars().next());
+    if let Some(c) = one("Key").filter(char::is_ascii_uppercase) {
+        return Some(c.to_ascii_lowercase().to_string());
+    }
+    if let Some(c) = one("Digit").filter(char::is_ascii_digit) {
+        return Some(c.to_string());
+    }
+    if let Some(c) = one("Numpad").filter(char::is_ascii_digit) {
+        return Some(format!("KP_{c}"));
+    }
+    if code.strip_prefix('F').and_then(|n| n.parse::<u16>().ok()).is_some_and(|n| (1..=24).contains(&n)) {
+        return Some(code.to_string());
+    }
+    Some(
+        match code {
+            "Enter" => "Return",
+            "NumpadEnter" => "KP_Enter",
+            "Escape" => "Escape",
+            "Backspace" => "BackSpace",
+            "Tab" => "Tab",
+            "Space" => "space",
+            "ArrowLeft" => "Left",
+            "ArrowUp" => "Up",
+            "ArrowRight" => "Right",
+            "ArrowDown" => "Down",
+            "Insert" => "Insert",
+            "Delete" => "Delete",
+            "Home" => "Home",
+            "End" => "End",
+            "PageUp" => "Page_Up",
+            "PageDown" => "Page_Down",
+            "ShiftLeft" => "Shift_L",
+            "ShiftRight" => "Shift_R",
+            "ControlLeft" => "Control_L",
+            "ControlRight" => "Control_R",
+            "AltLeft" => "Alt_L",
+            "AltRight" => "ISO_Level3_Shift",
+            "MetaLeft" => "Super_L",
+            "MetaRight" => "Super_R",
+            "ContextMenu" => "Menu",
+            "CapsLock" => "Caps_Lock",
+            "NumpadMultiply" => "KP_Multiply",
+            "NumpadAdd" => "KP_Add",
+            "NumpadSubtract" => "KP_Subtract",
+            "NumpadDecimal" => "KP_Decimal",
+            "NumpadDivide" => "KP_Divide",
+            "Semicolon" => "semicolon",
+            "Equal" => "equal",
+            "Comma" => "comma",
+            "Minus" => "minus",
+            "Period" => "period",
+            "Slash" => "slash",
+            "Backquote" => "grave",
+            "BracketLeft" => "bracketleft",
+            "Backslash" => "backslash",
+            "BracketRight" => "bracketright",
+            "Quote" => "apostrophe",
+            "IntlBackslash" => "less",
+            _ => return None,
+        }
+        .to_string(),
+    )
+}
+
+/// Punto in pixel della finestra da coordinate normalizzate.
+pub fn to_pixels(x: f64, y: f64, w: u32, h: u32) -> (i32, i32) {
+    let px = (x.clamp(0.0, 1.0) * w.saturating_sub(1) as f64).round() as i32;
+    let py = (y.clamp(0.0, 1.0) * h.saturating_sub(1) as f64).round() as i32;
+    (px, py)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys() {
+        assert_eq!(windows_vk("KeyC"), Some((0x43, false)));
+        assert_eq!(windows_vk("Digit7"), Some((0x37, false)));
+        assert_eq!(windows_vk("F5"), Some((0x74, false)));
+        assert_eq!(windows_vk("ArrowLeft"), Some((0x25, true)));
+        assert_eq!(windows_vk("Numpad3"), Some((0x63, false)));
+        assert_eq!(windows_vk("Nonsense"), None);
+        assert_eq!(x11_keysym("KeyC").as_deref(), Some("c"));
+        assert_eq!(x11_keysym("Enter").as_deref(), Some("Return"));
+        assert_eq!(x11_keysym("F12").as_deref(), Some("F12"));
+        assert_eq!(x11_keysym("Numpad0").as_deref(), Some("KP_0"));
+        assert_eq!(to_pixels(0.5, 1.0, 101, 50), (50, 49));
+        assert_eq!(to_pixels(-1.0, 2.0, 10, 10), (0, 9));
+    }
+
+    #[test]
+    fn protocol_shape() {
+        let m: ViewerMsg = serde_json::from_str(r#"{"t":"down","b":0,"x":0.5,"y":0.25}"#).unwrap();
+        assert_eq!(m, ViewerMsg::Down { b: 0, x: 0.5, y: 0.25 });
+        let m: ViewerMsg = serde_json::from_str(r#"{"t":"take"}"#).unwrap();
+        assert_eq!(m, ViewerMsg::Take);
+        let s = serde_json::to_value(HostStatus::Failed { msg: "x".into() }).unwrap();
+        assert_eq!(s["state"], "failed");
+    }
+
+    #[test]
+    fn control_passes_between_viewers() {
+        let hub = RemoteHub::new("a", RemoteAppConfig::default());
+        let gen = hub.host_starting();
+        let mut rx = hub.attach_host(gen).unwrap();
+        let (a, _sa) = hub.join("Banco-1");
+        let (b, _sb) = hub.join("Banco-2");
+        // Comanda la prima; la seconda è ignorata e non può prendere subito.
+        assert!(hub.input(a, ViewerMsg::Move { x: 0.1, y: 0.1 }));
+        assert!(!hub.input(b, ViewerMsg::Move { x: 0.2, y: 0.2 }));
+        hub.input(b, ViewerMsg::Take);
+        assert!(matches!(hub.state_for(b), ServerMsg::State { you: false, .. }));
+        // La prima lascia: passa alla seconda.
+        hub.input(a, ViewerMsg::Release);
+        assert!(matches!(hub.state_for(b), ServerMsg::State { you: true, .. }));
+        assert!(hub.input(b, ViewerMsg::Text { text: "ciao".into() }));
+        assert_eq!(rx.try_recv().unwrap(), ViewerMsg::Move { x: 0.1, y: 0.1 });
+        assert_eq!(rx.try_recv().unwrap(), ViewerMsg::Text { text: "ciao".into() });
+        // La seconda chiude: torna alla prima.
+        hub.leave(b);
+        assert!(matches!(hub.state_for(a), ServerMsg::State { you: true, .. }));
+        // Una cattura vecchia non tocca quella nuova.
+        let gen2 = hub.host_starting();
+        assert!(!hub.host_out(gen, HostOut::Frame(Bytes::from_static(b"x"))));
+        assert!(hub.host_out(gen2, HostOut::Msg(HostMsg::Window { title: "t".into(), w: 3, h: 2 })));
+    }
+}

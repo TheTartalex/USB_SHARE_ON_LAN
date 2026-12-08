@@ -6,6 +6,7 @@ pub mod discovery;
 pub mod net;
 pub mod format;
 pub mod jobs;
+pub mod remote;
 pub mod server;
 pub mod shortcuts_sync;
 pub mod updater;

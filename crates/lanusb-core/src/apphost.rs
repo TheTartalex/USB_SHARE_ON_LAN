@@ -18,6 +18,30 @@ pub enum LaunchOutcome {
     Started { pid: u32 },
 }
 
+impl LaunchOutcome {
+    pub fn pid(&self) -> u32 {
+        match self {
+            LaunchOutcome::Attached { pid } | LaunchOutcome::Started { pid } => *pid,
+        }
+    }
+}
+
+/// Processi del programma: quello aperto, i suoi figli e quelli con lo
+/// stesso eseguibile (molti programmi passano a un secondo processo).
+pub fn related_pids(exe: &str, pid: Option<u32>) -> Vec<u32> {
+    let name = process_name(exe);
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    sys.processes()
+        .iter()
+        .filter(|(p, pr)| {
+            let child_of = pid.is_some() && pr.parent().map(|q| q.as_u32()) == pid;
+            Some(p.as_u32()) == pid || child_of || glob_match(&name, &pr.name().to_string_lossy())
+        })
+        .map(|(p, _)| p.as_u32())
+        .collect()
+}
+
 /// Nome del processo di un eseguibile ("escndv.exe" da "C:\...\escndv.exe").
 pub fn process_name(exe: &str) -> String {
     exe.rsplit(['\\', '/']).next().unwrap_or(exe).to_string()
