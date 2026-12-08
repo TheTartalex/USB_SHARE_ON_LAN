@@ -1,0 +1,134 @@
+//! Sincronizzazione delle icone delle App remote su questa postazione.
+//!
+//! Chiede a ogni principale i programmi offerti a questa postazione e
+//! crea, aggiorna o toglie le icone nel menu e sul desktop. Un principale
+//! spento non fa sparire le sue icone (si riprova al giro dopo).
+
+use crate::client::ApiClient;
+use lanusb_core::shortcuts::{self, Manifest, Places, Platform, ShortcutSpec, Step};
+use std::path::{Path, PathBuf};
+
+/// Icona di LanUSB, usata quando il principale non ha quella del programma.
+pub const LANUSB_ICON_PNG: &[u8] = include_bytes!("../../../assets/icon/png/lanusb-256.png");
+
+#[derive(Debug, Default)]
+pub struct SyncReport {
+    pub written: usize,
+    pub removed: usize,
+    pub offered: usize,
+    pub unreachable: Vec<(String, String)>,
+    pub errors: Vec<String>,
+}
+
+fn save_icon(dir: &Path, name: &str, png: &[u8], platform: Platform) -> Option<PathBuf> {
+    let path = dir.join(format!("{name}.{}", platform.icon_ext()));
+    if path.exists() {
+        return Some(path);
+    }
+    let bytes = shortcuts::icon_for_platform(png, platform)?;
+    std::fs::create_dir_all(dir).ok()?;
+    std::fs::write(&path, bytes).ok()?;
+    Some(path)
+}
+
+/// Sincronizza le icone. `servers` vuoto = quelli già noti (dal manifesto).
+pub async fn sync(servers: &[String], client_name: &str, places: &Places, platform: Platform, launcher: &Path) -> SyncReport {
+    let mut report = SyncReport::default();
+    let mut manifest = Manifest::load(&places.manifest);
+    let wanted: Vec<String> = if servers.is_empty() { manifest.servers.clone() } else { servers.to_vec() };
+    let default_icon = save_icon(&places.icon_dir, "lanusb", LANUSB_ICON_PNG, platform);
+    let exists = |p: &Path| p.exists();
+    let mut steps: Vec<Step> = Vec::new();
+
+    for server in &wanted {
+        let api = match ApiClient::new(server) {
+            Ok(a) => a,
+            Err(e) => {
+                report.unreachable.push((server.clone(), e.to_string()));
+                continue;
+            }
+        };
+        let (info, offers) = match tokio::try_join!(api.info(), api.apps(client_name)) {
+            Ok(x) => x,
+            Err(e) => {
+                report.unreachable.push((server.clone(), e.to_string()));
+                continue;
+            }
+        };
+        report.offered += offers.len();
+        let mut specs = Vec::new();
+        for o in &offers {
+            let key_slug = shortcuts::slug(&format!("{server}-{}", o.id));
+            let mut icon = None;
+            if o.has_icon {
+                let cached = places.icon_dir.join(format!("{key_slug}-{}.{}", o.tag, platform.icon_ext()));
+                icon = if cached.exists() {
+                    Some(cached)
+                } else if let Ok(Some(png)) = api.app_icon(&o.id).await {
+                    save_icon(&places.icon_dir, &format!("{key_slug}-{}", o.tag), &png, platform)
+                } else {
+                    None
+                };
+            }
+            specs.push(ShortcutSpec::new(server, &info.name, o, icon.or_else(|| default_icon.clone())));
+        }
+        let (s, m) = shortcuts::plan_for_server(server, &specs, &manifest, platform, launcher, places, &exists);
+        steps.extend(s);
+        manifest = m;
+    }
+
+    // Principali tolti dall'elenco: via le loro icone.
+    if !servers.is_empty() {
+        for old in manifest.servers.clone() {
+            if !wanted.iter().any(|w| shortcuts::slug(w) == shortcuts::slug(&old)) {
+                let (s, m) = shortcuts::plan_for_server(&old, &[], &manifest, platform, launcher, places, &exists);
+                steps.extend(s);
+                manifest = m;
+            }
+        }
+        manifest.servers = wanted.clone();
+    }
+
+    for s in &steps {
+        match s {
+            Step::Write(_) => report.written += 1,
+            Step::Remove(_) => report.removed += 1,
+        }
+    }
+    report.errors = shortcuts::apply(&steps);
+    if let Err(e) = manifest.save(&places.manifest) {
+        report.errors.push(format!("{}: {e}", places.manifest.display()));
+    }
+    report
+}
+
+/// Toglie tutte le icone create da LanUSB (disinstallazione).
+pub fn remove_all(places: &Places) -> Vec<String> {
+    let manifest = Manifest::load(&places.manifest);
+    let steps: Vec<Step> = manifest.entries.values().flat_map(|e| e.files.iter()).filter(|p| p.exists()).map(|p| Step::Remove(p.clone())).collect();
+    let mut errors = shortcuts::apply(&steps);
+    if let Err(e) = Manifest::default().save(&places.manifest) {
+        errors.push(e.to_string());
+    }
+    errors
+}
+
+/// Messaggio a chi ha fatto doppio clic sull'icona (non c'è un terminale).
+pub fn notify_user(title: &str, text: &str) {
+    let q = |s: &str| s.replace('\'', "''");
+    let _ = if cfg!(windows) {
+        std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('{}', '{}') | Out-Null", q(text), q(title)),
+            ])
+            .status()
+    } else if cfg!(target_os = "macos") {
+        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        std::process::Command::new("osascript").args(["-e", &format!("display dialog \"{}\" with title \"{}\" buttons {{\"OK\"}}", esc(text), esc(title))]).status()
+    } else {
+        std::process::Command::new("notify-send").args([title, text]).status()
+    };
+}

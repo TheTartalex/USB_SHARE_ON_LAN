@@ -6,6 +6,9 @@
 //! lanusb use "V700" --server pc-stampa
 //! lanusb settings "V700" --mode auto-share --process EpsonScan2.exe
 //! lanusb identify "V700" --server pc-stampa   # come comunica e cosa consiglia
+//! lanusb apps --server pc-lab                 # programmi offerti a questa postazione
+//! lanusb shortcuts --server pc-lab            # crea/aggiorna le icone (menu e desktop)
+//! lanusb open-app "Epson Scan" --server pc-lab
 //! ```
 
 use anyhow::{bail, Context};
@@ -148,6 +151,37 @@ enum Cmd {
     PrintQueues {
         #[arg(long, default_value = "localhost")]
         server: String,
+    },
+    /// App remote offerte a questa postazione da un principale.
+    Apps {
+        #[arg(long, default_value = "localhost")]
+        server: String,
+        /// Nome di questa postazione (predefinito: nome del PC).
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Crea, aggiorna o toglie le icone delle App remote (menu e desktop).
+    Shortcuts {
+        /// Principali da cui prendere i programmi (ripetibile; vuoto = quelli già usati).
+        #[arg(long = "server")]
+        servers: Vec<String>,
+        #[arg(long)]
+        name: Option<String>,
+        /// Ripeti ogni N secondi (per tenerle aggiornate).
+        #[arg(long)]
+        watch: Option<u64>,
+        /// Togli tutte le icone create da LanUSB.
+        #[arg(long)]
+        remove_all: bool,
+    },
+    /// Apre un'App remota (è il comando delle icone sul desktop).
+    OpenApp {
+        /// Identificativo o nome del programma.
+        app: String,
+        #[arg(long, default_value = "localhost")]
+        server: String,
+        #[arg(long)]
+        name: Option<String>,
     },
 }
 
@@ -370,7 +404,67 @@ async fn main() -> anyhow::Result<()> {
                 println!("{q}");
             }
         }
+
+        Cmd::Apps { server, name } => {
+            let name = name.unwrap_or_else(client::default_client_name);
+            let offers = ApiClient::new(&server)?.apps(&name).await?;
+            if offers.is_empty() {
+                println!("Nessun programma offerto a {name}.");
+            }
+            for o in offers {
+                println!("{} · {}{}  [{}]", o.name, o.device_name, if o.desktop { "  (icona sul desktop)" } else { "" }, o.id);
+            }
+        }
+
+        Cmd::Shortcuts { servers, name, watch, remove_all } => {
+            use lanusb_core::shortcuts::{default_places, Platform};
+            let platform = Platform::current();
+            let places = default_places(platform).context("cartelle dell'utente non trovate")?;
+            if remove_all {
+                let errors = lanusb::shortcuts_sync::remove_all(&places);
+                errors.iter().for_each(|e| eprintln!("{e}"));
+                println!("Icone di LanUSB tolte.");
+                return Ok(());
+            }
+            let name = name.unwrap_or_else(client::default_client_name);
+            let launcher = std::env::current_exe()?;
+            loop {
+                let r = lanusb::shortcuts_sync::sync(&servers, &name, &places, platform, &launcher).await;
+                println!("Programmi offerti: {} · icone scritte: {} · tolte: {}", r.offered, r.written, r.removed);
+                for (s, e) in &r.unreachable {
+                    println!("{s} non raggiungibile ({e}): le sue icone restano come sono");
+                }
+                r.errors.iter().for_each(|e| eprintln!("{e}"));
+                let Some(secs) = watch else { break };
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(secs.max(10))) => {}
+                    _ = ctrl_c() => break,
+                }
+            }
+        }
+
+        Cmd::OpenApp { app, server, name } => {
+            let name = name.unwrap_or_else(client::default_client_name);
+            if let Err(e) = open_app(&app, &server, &name).await {
+                // Aperto da un'icona: non c'è un terminale, serve una finestra.
+                lanusb::shortcuts_sync::notify_user("LanUSB", &format!("{e:#}"));
+                return Err(e);
+            }
+        }
     }
+    Ok(())
+}
+
+async fn open_app(app: &str, server: &str, client_name: &str) -> anyhow::Result<()> {
+    let api = ApiClient::new(server)?;
+    let offers = api.apps(client_name).await.with_context(|| format!("il PC {server} non risponde: è acceso e con LanUSB aperto?"))?;
+    let offer = lanusb_core::shortcuts::find_offer(&offers, app).with_context(|| format!("«{app}» non è più offerto a {client_name} dal PC {server}"))?;
+    let outcome = api.open_app(&offer.id, client_name).await?;
+    let how = match outcome {
+        lanusb_core::apphost::LaunchOutcome::Attached { .. } => "era già aperto",
+        lanusb_core::apphost::LaunchOutcome::Started { .. } => "aperto ora",
+    };
+    println!("{} · {} sul PC {server}: {how}.", offer.name, offer.device_name);
     Ok(())
 }
 

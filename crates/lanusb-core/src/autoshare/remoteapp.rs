@@ -25,8 +25,9 @@ pub enum RemoteAppMode {
     #[default]
     Mirror,
     /// Nascosto: il programma non compare sullo schermo del principale.
-    /// Solo con principale Debian (sessioni senza schermo); su Windows e
-    /// macOS si ripiega su Specchio.
+    /// Debian: sessione senza schermo. Windows: **schermo virtuale** (un
+    /// monitor simulato da un driver firmato, fuori dalla vista di chi è al
+    /// principale). macOS: si ripiega su Specchio.
     Hidden,
 }
 
@@ -48,6 +49,11 @@ pub struct RemoteAppConfig {
     pub client_folders: bool,
     /// Postazioni che possono aprirlo (vuoto = tutte quelle abbinate).
     pub allowed_clients: Vec<String>,
+    /// Come arrivano mouse e tastiera al programma (schermo virtuale).
+    pub input: InputMethod,
+    /// Collegamento sul desktop delle postazioni (oltre al menu Start /
+    /// applicazioni, sempre presente).
+    pub desktop_shortcut: bool,
 }
 
 impl Default for RemoteAppConfig {
@@ -61,6 +67,8 @@ impl Default for RemoteAppConfig {
             attach_if_running: true,
             client_folders: true,
             allowed_clients: Vec::new(),
+            input: InputMethod::Auto,
+            desktop_shortcut: true,
         }
     }
 }
@@ -233,9 +241,10 @@ pub fn xpra_start_args(display: u32, port: u16, exe: &str, args: &[String]) -> V
 /// Dove e come il programma gira sul principale.
 ///
 /// Su Windows 10/11 Pro c'è una sola sessione utente: il programma gira sul
-/// desktop del principale (Specchio). Niente macchine virtuali di servizio
-/// (scelta del progetto: spazio e prestazioni), niente trucchi per forzare
-/// più sessioni (vietati dalla licenza, bloccati dagli antivirus).
+/// desktop del principale, visibile (Specchio) oppure su uno **schermo
+/// virtuale** che chi è al principale non vede. Niente macchine virtuali di
+/// servizio (spazio e prestazioni), niente trucchi per forzare più sessioni
+/// (vietati dalla licenza, bloccati dagli antivirus).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "via", rename_all = "snake_case")]
 pub enum HostStrategy {
@@ -243,6 +252,9 @@ pub enum HostStrategy {
     MirrorDesktop,
     /// Debian: sessione grafica senza schermo (una per postazione).
     HeadlessSession,
+    /// Windows: monitor simulato (driver Indirect Display firmato) dove
+    /// vivono le finestre del programma, fuori dalla vista del principale.
+    VirtualDisplay,
 }
 
 impl HostStrategy {
@@ -250,13 +262,20 @@ impl HostStrategy {
         match self {
             HostStrategy::MirrorDesktop => "Specchio sul desktop del principale",
             HostStrategy::HeadlessSession => "Nascosto in una sessione senza schermo",
+            HostStrategy::VirtualDisplay => "Nascosto su uno schermo virtuale",
         }
     }
 
     /// Chi è al principale può continuare a lavorare mentre una postazione
     /// usa il programma?
     pub fn independent_of_local_user(&self) -> bool {
-        matches!(self, HostStrategy::HeadlessSession)
+        matches!(self, HostStrategy::HeadlessSession | HostStrategy::VirtualDisplay)
+    }
+
+    /// Mouse, tastiera e appunti sono quelli della stessa sessione di chi è
+    /// al principale (serve l'instradamento di [`route_input`]).
+    pub fn shares_session_with_local_user(&self) -> bool {
+        matches!(self, HostStrategy::MirrorDesktop | HostStrategy::VirtualDisplay)
     }
 }
 
@@ -271,10 +290,13 @@ pub enum AppPlatform {
 
 /// Cosa offre il principale.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct HostCaps {
     pub os: Option<AppPlatform>,
     /// Il programma è installato sul principale.
     pub installed_on_host: bool,
+    /// Windows: driver dello schermo virtuale installato e funzionante.
+    pub virtual_display: bool,
 }
 
 /// Sceglie dove far girare il programma. Restituisce la scelta e il motivo
@@ -290,11 +312,123 @@ pub fn choose_strategy(app: AppPlatform, want: RemoteAppMode, caps: &HostCaps) -
     match (host, want) {
         (AppPlatform::Linux, RemoteAppMode::Hidden) => Ok((HostStrategy::HeadlessSession, "sessione senza schermo: più postazioni anche insieme, ognuna con la sua".into())),
         (_, RemoteAppMode::Mirror) => Ok((HostStrategy::MirrorDesktop, "il programma resta visibile sul principale; le postazioni ne vedono una copia e una alla volta lo comanda".into())),
+        (AppPlatform::Windows, RemoteAppMode::Hidden) if caps.virtual_display => Ok((
+            HostStrategy::VirtualDisplay,
+            "il programma vive su uno schermo virtuale: chi è al principale continua a lavorare e non lo vede".into(),
+        )),
         (AppPlatform::Windows, RemoteAppMode::Hidden) => Ok((
             HostStrategy::MirrorDesktop,
-            "Windows 10/11 Pro ha una sola sessione: si usa Specchio (il programma resta visibile sul principale)".into(),
+            "manca il driver dello schermo virtuale (si installa con LanUSB): per ora Specchio, il programma resta visibile sul principale".into(),
         )),
         (AppPlatform::MacOs, RemoteAppMode::Hidden) => Ok((HostStrategy::MirrorDesktop, "su Mac solo Specchio: macOS non permette sessioni grafiche nascoste".into())),
+    }
+}
+
+// ------------------------------------------------- schermo virtuale
+
+/// Rettangolo in coordinate del desktop di Windows (pixel fisici).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl Rect {
+    pub fn right(&self) -> i32 {
+        self.x + self.w as i32
+    }
+    pub fn bottom(&self) -> i32 {
+        self.y + self.h as i32
+    }
+    pub fn center(&self) -> (i32, i32) {
+        (self.x + self.w as i32 / 2, self.y + self.h as i32 / 2)
+    }
+    pub fn contains_point(&self, (px, py): (i32, i32)) -> bool {
+        px >= self.x && px < self.right() && py >= self.y && py < self.bottom()
+    }
+    pub fn intersects(&self, o: &Rect) -> bool {
+        self.x < o.right() && o.x < self.right() && self.y < o.bottom() && o.y < self.bottom()
+    }
+}
+
+/// Posizione dello schermo virtuale: **in diagonale** rispetto ai monitor
+/// veri, che tocca solo con l'angolo in alto a sinistra. Windows vuole i
+/// monitor attaccati tra loro, ma così il mouse di chi lavora al principale
+/// non ci scivola sopra per sbaglio (dovrebbe passare esattamente
+/// dall'angolo). Da confermare nella prova sul campo; in alternativa si
+/// attacca sotto il monitor più in basso, dove il mouse arriva di rado.
+pub fn virtual_monitor_origin(real: &[Rect]) -> (i32, i32) {
+    let right = real.iter().map(Rect::right).max().unwrap_or(0);
+    let bottom = real.iter().map(Rect::bottom).max().unwrap_or(0);
+    (right, bottom)
+}
+
+/// Una finestra del programma (tipicamente un dialogo o un messaggio) è
+/// comparsa fuori dallo schermo virtuale, ad esempio sul monitor di chi è
+/// al principale? Allora va riportata sullo schermo virtuale.
+pub fn needs_move(win: &Rect, virtual_mon: &Rect) -> bool {
+    !virtual_mon.contains_point(win.center())
+}
+
+/// Dove riportare la finestra: centrata sulla proprietaria se c'è,
+/// altrimenti sullo schermo virtuale, sempre tutta dentro.
+pub fn bring_onto(win: &Rect, virtual_mon: &Rect, owner: Option<&Rect>) -> Rect {
+    let (cx, cy) = owner.filter(|o| virtual_mon.contains_point(o.center())).map(Rect::center).unwrap_or(virtual_mon.center());
+    let w = win.w.min(virtual_mon.w);
+    let h = win.h.min(virtual_mon.h);
+    let x = (cx - w as i32 / 2).clamp(virtual_mon.x, virtual_mon.right() - w as i32);
+    let y = (cy - h as i32 / 2).clamp(virtual_mon.y, virtual_mon.bottom() - h as i32);
+    Rect { x, y, w, h }
+}
+
+/// Come arrivano mouse e tastiera della postazione al programma.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum InputMethod {
+    /// LanUSB prova i messaggi alle finestre e passa all'input vero se il
+    /// programma non risponde (deciso alla prima apertura, poi ricordato).
+    #[default]
+    Auto,
+    /// Messaggi diretti alle finestre del programma (clic, tasti, testo con
+    /// UI Automation): non tocca mouse e tastiera di chi è al principale.
+    /// Funziona con i programmi Windows classici (Epson Scan, Order
+    /// Controller...).
+    Messages,
+    /// Input vero di Windows (come un mouse fisico): per programmi che non
+    /// accettano i messaggi. Usato solo quando chi è al principale è fermo.
+    RealInput,
+}
+
+/// Decisione per un comando arrivato dalla postazione.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "route", rename_all = "snake_case")]
+pub enum InputRoute {
+    Messages,
+    /// Input vero adesso: LanUSB salva finestra attiva e posizione del
+    /// mouse di chi è al principale e le rimette subito dopo.
+    RealInputNow,
+    /// Chi è al principale sta usando mouse o tastiera: il comando aspetta
+    /// (la postazione vede "principale in uso, un attimo…").
+    WaitLocalIdle { wait_ms: u64 },
+}
+
+/// Sceglie come consegnare l'input. `accepts_messages` viene dalla prova
+/// fatta alla prima apertura del programma (None = non ancora provato).
+pub fn route_input(method: InputMethod, accepts_messages: Option<bool>, local_idle_ms: u64, idle_threshold_ms: u64) -> InputRoute {
+    let real = match method {
+        InputMethod::Messages => false,
+        InputMethod::RealInput => true,
+        InputMethod::Auto => accepts_messages == Some(false),
+    };
+    if !real {
+        return InputRoute::Messages;
+    }
+    if local_idle_ms >= idle_threshold_ms {
+        InputRoute::RealInputNow
+    } else {
+        InputRoute::WaitLocalIdle { wait_ms: idle_threshold_ms - local_idle_ms }
     }
 }
 
@@ -441,18 +575,51 @@ mod tests {
 
     #[test]
     fn strategy_choice() {
-        let win = HostCaps { os: Some(AppPlatform::Windows), installed_on_host: true };
+        let win = HostCaps { os: Some(AppPlatform::Windows), installed_on_host: true, virtual_display: false };
         let (s, why) = choose_strategy(AppPlatform::Windows, RemoteAppMode::Hidden, &win).unwrap();
         assert_eq!(s, HostStrategy::MirrorDesktop);
-        assert!(why.contains("una sola sessione") && !s.independent_of_local_user());
+        assert!(why.contains("schermo virtuale") && !s.independent_of_local_user());
+        let vd = HostCaps { virtual_display: true, ..win.clone() };
+        let (s, _) = choose_strategy(AppPlatform::Windows, RemoteAppMode::Hidden, &vd).unwrap();
+        assert!(s == HostStrategy::VirtualDisplay && s.independent_of_local_user() && s.shares_session_with_local_user());
+        assert_eq!(choose_strategy(AppPlatform::Windows, RemoteAppMode::Mirror, &vd).unwrap().0, HostStrategy::MirrorDesktop);
         assert_eq!(choose_strategy(AppPlatform::Windows, RemoteAppMode::Mirror, &win).unwrap().0, HostStrategy::MirrorDesktop);
         assert!(choose_strategy(AppPlatform::Windows, RemoteAppMode::Mirror, &HostCaps { installed_on_host: false, ..win.clone() }).is_err());
-        let deb = HostCaps { os: Some(AppPlatform::Linux), installed_on_host: true };
+        let deb = HostCaps { os: Some(AppPlatform::Linux), installed_on_host: true, ..Default::default() };
         let (s, _) = choose_strategy(AppPlatform::Linux, RemoteAppMode::Hidden, &deb).unwrap();
         assert!(s == HostStrategy::HeadlessSession && s.independent_of_local_user());
         assert!(choose_strategy(AppPlatform::Windows, RemoteAppMode::Hidden, &deb).is_err());
-        let mac = HostCaps { os: Some(AppPlatform::MacOs), installed_on_host: true };
+        let mac = HostCaps { os: Some(AppPlatform::MacOs), installed_on_host: true, ..Default::default() };
         assert_eq!(choose_strategy(AppPlatform::MacOs, RemoteAppMode::Hidden, &mac).unwrap().0, HostStrategy::MirrorDesktop);
+    }
+
+    #[test]
+    fn virtual_display_layout_and_input() {
+        // Monitor 4K a sinistra e Full HD a destra, più in alto.
+        let real = [Rect { x: 0, y: 0, w: 3840, h: 2160 }, Rect { x: 3840, y: -300, w: 1920, h: 1080 }];
+        let (vx, vy) = virtual_monitor_origin(&real);
+        assert_eq!((vx, vy), (5760, 2160));
+        let vm = Rect { x: vx, y: vy, w: 1920, h: 1080 };
+        assert!(!real.iter().any(|r| r.intersects(&vm)));
+        // Un messaggio d'errore compare sul monitor principale: va riportato.
+        let popup = Rect { x: 1700, y: 900, w: 400, h: 200 };
+        assert!(needs_move(&popup, &vm));
+        let owner = Rect { x: vx + 100, y: vy + 100, w: 800, h: 600 };
+        let moved = bring_onto(&popup, &vm, Some(&owner));
+        assert_eq!(moved, Rect { x: vx + 300, y: vy + 300, w: 400, h: 200 });
+        assert!(!needs_move(&moved, &vm));
+        // Finestra più grande dello schermo virtuale: ridotta e dentro.
+        let big = bring_onto(&Rect { x: 0, y: 0, w: 2500, h: 1400 }, &vm, None);
+        assert_eq!(big, vm);
+        // Instradamento dell'input.
+        assert_eq!(route_input(InputMethod::Auto, None, 0, 3000), InputRoute::Messages);
+        assert_eq!(route_input(InputMethod::Auto, Some(true), 0, 3000), InputRoute::Messages);
+        assert_eq!(route_input(InputMethod::Auto, Some(false), 1000, 3000), InputRoute::WaitLocalIdle { wait_ms: 2000 });
+        assert_eq!(route_input(InputMethod::RealInput, None, 5000, 3000), InputRoute::RealInputNow);
+        assert_eq!(route_input(InputMethod::Messages, Some(false), 0, 3000), InputRoute::Messages);
+        // Configurazioni vecchie senza i campi nuovi si leggono ancora.
+        let c: RemoteAppConfig = serde_json::from_str(r#"{"name":"Epson Scan","exe":"escndv.exe"}"#).unwrap();
+        assert!(c.input == InputMethod::Auto && c.desktop_shortcut);
     }
 
     #[test]

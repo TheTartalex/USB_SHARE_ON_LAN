@@ -9,7 +9,8 @@
 //!
 //! Nessun comando di sistema viene eseguito tenendo il lucchetto dello stato.
 
-use axum::extract::{ConnectInfo, Path, State};
+use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::response::IntoResponse;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -21,6 +22,9 @@ use lanusb_core::model::{DeviceKey, DeviceKind, Mode, UsbDeviceInfo};
 use lanusb_core::recognize::{self, DeviceProfile, HostFacts};
 use lanusb_core::software::{self, CatalogMatch};
 use lanusb_core::settings::{DeviceSettings, SettingsStore};
+use lanusb_core::shortcuts::{self, RemoteAppOffer};
+use lanusb_core::apphost::{self, LaunchOutcome};
+use lanusb_core::autoshare::remoteapp::RemoteAppConfig;
 use lanusb_core::spooler::PrintSpooler;
 use lanusb_core::time::{Clock, Millis};
 use lanusb_core::USBIP_PORT;
@@ -128,6 +132,9 @@ impl Server {
             .route("/api/v1/sessions/{id}/extend", post(extend))
             .route("/api/v1/sessions/{id}/release", post(release))
             .route("/api/v1/print-queues", get(print_queues))
+            .route("/api/v1/apps", get(list_apps))
+            .route("/api/v1/apps/{id}/icon", get(app_icon))
+            .route("/api/v1/apps/{id}/open", post(open_app))
             .with_state(self.clone())
     }
 
@@ -629,6 +636,79 @@ async fn print_queues(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectIn
     match tokio::task::spawn_blocking(move || s2.cfg.spooler.queues()).await {
         Ok(Ok(q)) => Ok(Json(q)),
         Ok(Err(e)) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+// ------------------------------------------------------------ App remote
+
+#[derive(serde::Deserialize)]
+struct ClientQuery {
+    client: String,
+}
+
+impl Server {
+    /// Programmi offerti a una postazione.
+    pub fn app_offers(&self, client: &str) -> Vec<RemoteAppOffer> {
+        let g = self.inner.lock().unwrap();
+        shortcuts::offers_for(g.devices.iter().map(|(k, e)| (k.0.as_str(), e.info.description.as_str(), &e.settings)), client)
+    }
+
+    /// Configurazione di un programma offerto (qualunque postazione).
+    fn app_config(&self, id: &str) -> Option<(String, RemoteAppConfig, DeviceSettings)> {
+        let g = self.inner.lock().unwrap();
+        g.devices.iter().find_map(|(k, e)| {
+            e.settings.remote_apps.iter().find(|a| shortcuts::offer_id(&k.0, &a.name) == id).map(|a| (k.0.clone(), a.clone(), e.settings.clone()))
+        })
+    }
+
+    /// Icona del programma in PNG, letta una volta e conservata.
+    fn app_icon_png(&self, id: &str) -> Option<Vec<u8>> {
+        let (_, app, _) = self.app_config(id)?;
+        let tag = shortcuts::app_tag(&app);
+        let cache = self.cfg.data_dir.join("icons").join(format!("{id}-{tag}.png"));
+        if let Ok(b) = std::fs::read(&cache) {
+            return Some(b);
+        }
+        if !self.cfg.gather_facts {
+            return None;
+        }
+        let png = apphost::icon_png(&app.exe)?;
+        let _ = std::fs::create_dir_all(cache.parent()?);
+        let _ = std::fs::write(&cache, &png);
+        Some(png)
+    }
+}
+
+async fn list_apps(State(s): State<Arc<Server>>, Query(q): Query<ClientQuery>) -> Json<Vec<RemoteAppOffer>> {
+    Json(s.app_offers(&q.client))
+}
+
+async fn app_icon(State(s): State<Arc<Server>>, Path(id): Path<String>) -> axum::response::Response {
+    let s2 = s.clone();
+    match tokio::task::spawn_blocking(move || s2.app_icon_png(&id)).await.ok().flatten() {
+        Some(png) => ([(axum::http::header::CONTENT_TYPE, "image/png")], png).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(ApiError { error: "icona non disponibile".into() })).into_response(),
+    }
+}
+
+async fn open_app(State(s): State<Arc<Server>>, Path(id): Path<String>, Json(req): Json<UseRequest>) -> ApiResult<LaunchOutcome> {
+    let Some((_, app, settings)) = s.app_config(&id) else {
+        return err(StatusCode::NOT_FOUND, "programma non più offerto da questo PC");
+    };
+    if settings.mode == lanusb_core::model::Mode::Disabled || !settings.is_allowed(&req.client) || !app.allowed(&req.client) {
+        return err(StatusCode::FORBIDDEN, "questa postazione non è ammessa a questo programma");
+    }
+    if !s.cfg.gather_facts {
+        // Prove e dispositivi finti: non si apre nulla davvero.
+        return Ok(Json(LaunchOutcome::Attached { pid: 0 }));
+    }
+    match tokio::task::spawn_blocking(move || apphost::launch(&app)).await {
+        Ok(Ok(o)) => {
+            tracing::info!("App remota {id} aperta per {}: {o:?}", req.client);
+            Ok(Json(o))
+        }
+        Ok(Err(e)) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("il programma non si apre sul principale: {e}")),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }

@@ -17,6 +17,7 @@
 //! * [`api`]: tipi scambiati tra server, client e interfaccia grafica.
 
 pub mod api;
+pub mod apphost;
 pub mod arbiter;
 pub mod autoshare;
 pub mod backend;
@@ -29,6 +30,7 @@ pub mod policy;
 pub mod probe;
 pub mod recognize;
 pub mod settings;
+pub mod shortcuts;
 pub mod software;
 pub mod spooler;
 pub mod time;

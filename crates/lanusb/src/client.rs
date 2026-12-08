@@ -59,6 +59,25 @@ impl ApiClient {
         format!("{}/api/v1{path}", self.base)
     }
 
+    pub async fn apps(&self, client: &str) -> anyhow::Result<Vec<lanusb_core::shortcuts::RemoteAppOffer>> {
+        let r = self.http.get(self.url("/apps")).query(&[("client", client)]).send().await?;
+        Self::decode(r).await
+    }
+
+    /// Icona PNG di un programma offerto (None se il principale non ce l'ha).
+    pub async fn app_icon(&self, id: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        let r = self.http.get(self.url(&format!("/apps/{id}/icon"))).send().await?;
+        if r.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        Ok(Some(r.error_for_status()?.bytes().await?.to_vec()))
+    }
+
+    pub async fn open_app(&self, id: &str, client: &str) -> anyhow::Result<lanusb_core::apphost::LaunchOutcome> {
+        let r = self.http.post(self.url(&format!("/apps/{id}/open"))).json(&UseRequest { client: client.into(), urgent: false }).send().await?;
+        Self::decode(r).await
+    }
+
     pub async fn info(&self) -> anyhow::Result<ServerInfo> {
         Self::decode(self.http.get(self.url("/info")).send().await.with_context(|| format!("server {} non raggiungibile", self.base))?).await
     }
