@@ -1,1 +1,362 @@
-fn main() {}
+//! `lanusb`: riga di comando e servizio.
+//!
+//! ```text
+//! lanusb server                       # sul PC a cui sono collegati i dispositivi
+//! lanusb devices --server pc-stampa   # elenco e stato
+//! lanusb use "V700" --server pc-stampa
+//! lanusb settings "V700" --mode shared --process EpsonScan2.exe
+//! ```
+
+use anyhow::{bail, Context};
+use clap::{Parser, Subcommand, ValueEnum};
+use lanusb::client::{self, ApiClient, UseEnd, UseEvent, UseOptions};
+use lanusb::format;
+use lanusb::server::{self, Server, ServerConfig};
+use lanusb_core::backend::client::{ClientBackend, UsbipClient};
+use lanusb_core::backend::mock::{MockBackend, MockClient};
+use lanusb_core::backend::HostBackend;
+use lanusb_core::model::{DeviceKind, Mode, Priority};
+use lanusb_core::probe::{CameraInUseProbe, PrintQueueProbe, ProbeSet, ProcessProbe};
+use lanusb_core::time::Dur;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+#[derive(Parser)]
+#[command(name = "lanusb", version, about = "Condivisione di dispositivi USB in rete locale")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum BackendChoice {
+    /// Windows: usbipd-win; Linux/Debian: usbip del kernel.
+    Auto,
+    Usbipd,
+    Linux,
+    /// Dispositivi finti per prove e demo.
+    Mock,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ModeArg {
+    Dedicated,
+    Shared,
+    Disabled,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Avvia il servizio sul PC a cui sono collegati i dispositivi.
+    Server {
+        #[arg(long, default_value = "0.0.0.0:7340")]
+        bind: String,
+        /// Nome mostrato alle postazioni (predefinito: nome del PC).
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        #[arg(long, value_enum, default_value = "auto")]
+        backend: BackendChoice,
+    },
+    /// Elenca i dispositivi di un server e il loro stato.
+    Devices {
+        #[arg(long, default_value = "localhost")]
+        server: String,
+    },
+    /// Usa un dispositivo da questa postazione (attende il turno, collega,
+    /// segnala il lavoro in corso, cede quando serve). CTRL+C per rilasciarlo.
+    Use {
+        /// Nome, parte del nome, chiave o busid del dispositivo.
+        device: String,
+        #[arg(long, default_value = "localhost")]
+        server: String,
+        /// Nome di questa postazione (predefinito: nome del PC).
+        #[arg(long)]
+        name: Option<String>,
+        /// Richiesta urgente: chi lo usa ha metà del tempo per cederlo.
+        #[arg(long)]
+        urgent: bool,
+        /// Dispositivo in condivisione vera: prendilo comunque in USB
+        /// dedicata (prestito per manutenzione).
+        #[arg(long)]
+        borrow: bool,
+        /// Programmi che indicano che il dispositivo è in uso (oltre a quelli
+        /// configurati sul server).
+        #[arg(long = "process")]
+        processes: Vec<String>,
+        /// Coda di stampa locale del dispositivo: lavori presenti = lavoro in corso.
+        #[arg(long)]
+        print_queue: Option<String>,
+        /// Non collegare davvero (prove senza driver USB/IP).
+        #[arg(long, hide = true)]
+        mock_client: bool,
+    },
+    /// Mostra o modifica le impostazioni di un dispositivo (solo sul PC server).
+    Settings {
+        device: String,
+        #[arg(long, default_value = "localhost")]
+        server: String,
+        #[arg(long, value_enum)]
+        mode: Option<ModeArg>,
+        /// Nome mostrato.
+        #[arg(long)]
+        display_name: Option<String>,
+        /// Tipo di dispositivo (se riconosciuto male).
+        #[arg(long, value_parser = parse_kind)]
+        kind: Option<DeviceKind>,
+        /// Coda di stampa del server per la condivisione vera ("" per togliere).
+        #[arg(long)]
+        printer_queue: Option<String>,
+        /// Programmi che indicano "in uso" (sostituisce l'elenco; "" per svuotare).
+        #[arg(long = "process")]
+        processes: Option<Vec<String>>,
+        /// Consenti il prestito USB dedicato in condivisione vera.
+        #[arg(long)]
+        allow_borrow: Option<bool>,
+        /// Secondi concessi dopo una richiesta di passaggio.
+        #[arg(long)]
+        grace: Option<f64>,
+        /// Secondi di inattività dopo cui passa a chi aspetta.
+        #[arg(long)]
+        idle_with_queue: Option<f64>,
+        /// Secondi di inattività senza coda dopo cui si libera (0 = mai).
+        #[arg(long)]
+        idle_alone: Option<f64>,
+        /// Secondi massimi di attesa per un lavoro in corso.
+        #[arg(long)]
+        busy_max: Option<f64>,
+        /// Priorità di una postazione: NOME=low|normal|high (ripetibile).
+        #[arg(long = "priority", value_parser = parse_priority)]
+        priorities: Vec<(String, Priority)>,
+    },
+    /// Code di stampa disponibili sul PC server.
+    PrintQueues {
+        #[arg(long, default_value = "localhost")]
+        server: String,
+    },
+}
+
+fn parse_kind(s: &str) -> Result<DeviceKind, String> {
+    serde_json::from_value(serde_json::Value::String(s.to_string()))
+        .map_err(|_| "tipi: printer, scanner, webcam, still_camera, storage, audio, input, other".to_string())
+}
+
+fn parse_priority(s: &str) -> Result<(String, Priority), String> {
+    let (name, p) = s.split_once('=').ok_or("formato: NOME=low|normal|high")?;
+    let p = match p.to_ascii_lowercase().as_str() {
+        "low" | "bassa" => Priority::Low,
+        "normal" | "normale" => Priority::Normal,
+        "high" | "alta" => Priority::High,
+        _ => return Err("priorità: low, normal, high".into()),
+    };
+    Ok((name.to_string(), p))
+}
+
+fn default_data_dir() -> PathBuf {
+    if cfg!(windows) {
+        let base = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+        return base.join("LanUSB");
+    }
+    let system = PathBuf::from("/var/lib/lanusb");
+    if std::fs::create_dir_all(&system).is_ok() {
+        return system;
+    }
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share/lanusb")).unwrap_or_else(|| PathBuf::from("lanusb-data"))
+}
+
+fn host_backend(choice: BackendChoice) -> anyhow::Result<(Arc<dyn HostBackend>, bool)> {
+    use lanusb_core::backend::{linux::LinuxHostBackend, usbipd::UsbipdBackend};
+    Ok(match choice {
+        BackendChoice::Usbipd => (Arc::new(UsbipdBackend::default()), true),
+        BackendChoice::Linux => (Arc::new(LinuxHostBackend::default()), false),
+        BackendChoice::Mock => (Arc::new(MockBackend::sample_lab()), true),
+        BackendChoice::Auto if cfg!(windows) => (Arc::new(UsbipdBackend::default()), true),
+        BackendChoice::Auto if cfg!(target_os = "linux") => (Arc::new(LinuxHostBackend::default()), false),
+        BackendChoice::Auto => bail!("su questo sistema LanUSB funziona solo come postazione (client)"),
+    })
+}
+
+/// CTRL+C, oppure arresto del servizio (SIGTERM su Linux/Debian, systemd).
+async fn ctrl_c() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "lanusb=info,lanusb_core=info".into()))
+        .with_target(false)
+        .init();
+
+    match Cli::parse().cmd {
+        Cmd::Server { bind, name, data_dir, backend } => {
+            let (backend, keeps_local) = host_backend(backend)?;
+            let data_dir = data_dir.unwrap_or_else(default_data_dir);
+            let name = name.unwrap_or_else(client::default_client_name);
+            tracing::info!("LanUSB server «{name}» · backend {} · dati in {}", backend.name(), data_dir.display());
+            let srv = Server::new(ServerConfig {
+                name,
+                data_dir,
+                backend,
+                spooler: Arc::from(lanusb_core::spooler::system_spooler()),
+                share_keeps_local_access: keeps_local,
+                tick: Duration::from_millis(500),
+                refresh: Duration::from_secs(2),
+            })?;
+            let listener = tokio::net::TcpListener::bind(&bind).await.with_context(|| format!("porta {bind} non disponibile"))?;
+            tracing::info!("in ascolto su {bind}");
+            server::serve(srv, listener, ctrl_c()).await?;
+        }
+
+        Cmd::Devices { server } => {
+            let api = ApiClient::new(&server)?;
+            let info = api.info().await?;
+            let devs = api.devices().await?;
+            println!("Server {} · LanUSB {} · {} · {} dispositivi\n", info.name, info.version, info.backend, devs.len());
+            for d in &devs {
+                println!("{}  [{}]", d.name, d.key);
+                println!("    {} · {} · porta {}", d.kind.label_it(), d.mode.label_it(), d.busid);
+                println!("    {}\n", format::device_status(d));
+            }
+        }
+
+        Cmd::Use { device, server, name, urgent, borrow, processes, print_queue, mock_client } => {
+            let api = ApiClient::new(&server)?;
+            let devs = api.devices().await?;
+            let d = client::find_device(&devs, &device)?.clone();
+            if let Some(hint) = client::shared_usage_hint(&d, &api.host()) {
+                if !borrow {
+                    println!("{hint}");
+                    return Ok(());
+                }
+            }
+            let settings = api.settings(&d.key.0).await.ok();
+            let mut probes = ProbeSet::default();
+            let mut names = processes;
+            if let Some(s) = &settings {
+                names.extend(s.busy_processes.iter().cloned());
+            }
+            if !names.is_empty() {
+                probes.push(ProcessProbe::new(names));
+            }
+            if let Some(q) = print_queue {
+                probes.push(PrintQueueProbe { queue: q, spooler: lanusb_core::spooler::system_spooler() });
+            }
+            if d.kind == DeviceKind::Webcam {
+                probes.push(CameraInUseProbe);
+            }
+            let backend: Arc<dyn ClientBackend> = if mock_client { Arc::new(MockClient::default()) } else { Arc::new(UsbipClient::default()) };
+            let opts = UseOptions { client_name: name.unwrap_or_else(client::default_client_name), urgent, ..Default::default() };
+            println!("Richiedo {} come «{}»…", d.name, opts.client_name);
+            let end = client::run_use(&api, &d, &opts, backend, probes, print_event, ctrl_c()).await?;
+            match end {
+                UseEnd::Released => println!("{} rilasciato.", d.name),
+                UseEnd::Revoked(r) => println!("{} passato ad altri: {}.", d.name, r.label_it()),
+                UseEnd::Lost => println!("Il server non riconosce più questa sessione (riavviato?)."),
+            }
+        }
+
+        Cmd::Settings {
+            device,
+            server,
+            mode,
+            display_name,
+            kind,
+            printer_queue,
+            processes,
+            allow_borrow,
+            grace,
+            idle_with_queue,
+            idle_alone,
+            busy_max,
+            priorities,
+        } => {
+            let api = ApiClient::new(&server)?;
+            let devs = api.devices().await?;
+            let d = client::find_device(&devs, &device)?.clone();
+            let mut s = api.settings(&d.key.0).await?;
+            let before = s.clone();
+            if let Some(m) = mode {
+                s.mode = match m {
+                    ModeArg::Dedicated => Mode::Dedicated,
+                    ModeArg::Shared => Mode::Shared,
+                    ModeArg::Disabled => Mode::Disabled,
+                };
+            }
+            if let Some(n) = display_name {
+                s.display_name = Some(n).filter(|n| !n.trim().is_empty());
+            }
+            if let Some(k) = kind {
+                s.kind_override = Some(k);
+            }
+            if let Some(q) = printer_queue {
+                s.printer_queue = Some(q).filter(|q| !q.trim().is_empty());
+            }
+            if let Some(p) = processes {
+                s.busy_processes = p.into_iter().filter(|x| !x.trim().is_empty()).collect();
+            }
+            if let Some(b) = allow_borrow {
+                s.policy.allow_exclusive_borrow = b;
+            }
+            let secs = |v: f64| Dur((v.max(0.0) * 1000.0) as u64);
+            if let Some(v) = grace {
+                s.policy.request_grace = secs(v);
+            }
+            if let Some(v) = idle_with_queue {
+                s.policy.idle_handoff_with_queue = secs(v);
+            }
+            if let Some(v) = idle_alone {
+                s.policy.idle_release_alone = (v > 0.0).then(|| secs(v));
+            }
+            if let Some(v) = busy_max {
+                s.policy.busy_max_wait = secs(v);
+            }
+            for (c, p) in priorities {
+                s.client_priorities.insert(c, p);
+            }
+            if s != before {
+                api.put_settings(&d.key.0, &s).await?;
+                println!("Impostazioni di {} salvate.", d.name);
+            }
+            println!("{}", serde_json::to_string_pretty(&s)?);
+        }
+
+        Cmd::PrintQueues { server } => {
+            for q in ApiClient::new(&server)?.print_queues().await? {
+                println!("{q}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn print_event(e: UseEvent) {
+    match e {
+        UseEvent::Waiting { position, holder } => match holder {
+            Some(h) => println!("In coda: posizione {position}. Ora lo usa {h}."),
+            None => println!("In coda: posizione {position}."),
+        },
+        UseEvent::Granted => println!("Tocca a te."),
+        UseEvent::Attached { port } => println!("Collegato a questo PC (porta virtuale {port}). CTRL+C per rilasciarlo."),
+        UseEvent::AttachRetry { attempt, error } => println!("Collegamento, tentativo {attempt}: {error}"),
+        UseEvent::HandoffRequested { to, remaining, can_extend } => println!(
+            "{to} chiede il dispositivo: passerà a lui tra {} (o a lavoro finito){}.",
+            format::dur(remaining),
+            if can_extend { "" } else { ", non prorogabile" }
+        ),
+        UseEvent::HandoffCleared => println!("Richiesta di passaggio ritirata."),
+    }
+}

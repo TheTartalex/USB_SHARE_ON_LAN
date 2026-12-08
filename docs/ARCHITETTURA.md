@@ -28,6 +28,12 @@ limite di USB Redirector ("un PC alla volta, collega/scollega a mano").
   (stampante, scanner, video, fotocamera PTP, archiviazione, altro) con
   impostazioni predefinite per tipo, modificabili; nessuna lista chiusa di
   modelli.
+* **Server anche su Debian 13** (USB/IP del kernel, systemd, CUPS).
+* **Video 4K con PC poco potenti**: valutazione automatica di chi codifica
+  e distribuisce (server o postazione più potente), vedi `PIANO.md` Fase 6.
+* **Schermi**: interfaccia fluida da sotto il Full HD al 4K, 15"–32",
+  ultrawide.
+* **Firewall e antivirus**: vedi `PIANO.md` §4.
 * **Linguaggio**: Rust per tutto il progetto.
 * **Mockup e icone**: da approvare prima di scrivere codice.
 
