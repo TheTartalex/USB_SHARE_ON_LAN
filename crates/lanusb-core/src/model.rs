@@ -22,14 +22,14 @@ pub enum DeviceKind {
 impl DeviceKind {
     pub fn label_it(self) -> &'static str {
         match self {
-            DeviceKind::Printer => "Stampante",
+            DeviceKind::Printer => crate::tr!("Stampante", "Printer"),
             DeviceKind::Scanner => "Scanner",
             DeviceKind::Webcam => "Webcam",
-            DeviceKind::StillCamera => "Fotocamera",
-            DeviceKind::Storage => "Archiviazione",
+            DeviceKind::StillCamera => crate::tr!("Fotocamera", "Camera"),
+            DeviceKind::Storage => crate::tr!("Archiviazione", "Storage"),
             DeviceKind::Audio => "Audio",
-            DeviceKind::Input => "Dispositivo di input",
-            DeviceKind::Other => "Altro dispositivo USB",
+            DeviceKind::Input => crate::tr!("Dispositivo di input", "Input device"),
+            DeviceKind::Other => crate::tr!("Altro dispositivo USB", "Other USB device"),
         }
     }
 }
@@ -55,9 +55,9 @@ pub enum Mode {
 impl Mode {
     pub fn label_it(self) -> &'static str {
         match self {
-            Mode::Physical => "USB fisico",
+            Mode::Physical => crate::tr!("USB fisico", "Physical USB"),
             Mode::AutoShare => "AutoShare",
-            Mode::Disabled => "Non condiviso",
+            Mode::Disabled => crate::tr!("Non condiviso", "Not shared"),
         }
     }
 }

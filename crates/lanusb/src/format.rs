@@ -15,29 +15,29 @@ pub fn dur(d: Dur) -> String {
 
 pub fn device_status(d: &DeviceView) -> String {
     if !d.online {
-        return "scollegato dal server".into();
+        return lanusb_core::tr!("scollegato dal server", "unplugged from the server").into();
     }
     let st = &d.state;
     let mut parts = Vec::new();
     match &st.holder {
         Some(h) => {
-            let mut s = format!("in uso da {} da {}", h.client, dur(h.held_for));
+            let mut s = lanusb_core::tr!(format!("in uso da {} da {}", h.client, dur(h.held_for)), format!("in use by {} for {}", h.client, dur(h.held_for)));
             if let Some(b) = &h.busy {
                 s.push_str(&format!(" ({b})"));
             } else if h.idle_for.0 >= 10_000 {
-                s.push_str(&format!(" (fermo da {})", dur(h.idle_for)));
+                s.push_str(&lanusb_core::tr!(format!(" (fermo da {})", dur(h.idle_for)), format!(" (idle for {})", dur(h.idle_for))));
             }
             parts.push(s);
         }
-        None if st.shared_busy => parts.push("lavoro in corso".into()),
-        None => parts.push("libero".into()),
+        None if st.shared_busy => parts.push(lanusb_core::tr!("lavoro in corso", "job in progress").into()),
+        None => parts.push(lanusb_core::tr!("libero", "free").into()),
     }
     if !st.queue.is_empty() {
-        let names: Vec<String> = st.queue.iter().map(|w| if w.urgent { format!("{} (urgente)", w.client) } else { w.client.clone() }).collect();
-        parts.push(format!("in coda: {}", names.join(", ")));
+        let names: Vec<String> = st.queue.iter().map(|w| if w.urgent { lanusb_core::tr!(format!("{} (urgente)", w.client), format!("{} (urgent)", w.client)) } else { w.client.clone() }).collect();
+        parts.push(lanusb_core::tr!(format!("in coda: {}", names.join(", ")), format!("queued: {}", names.join(", "))));
     }
     if st.shared_paused {
-        parts.push("coda di stampa in pausa".into());
+        parts.push(lanusb_core::tr!("coda di stampa in pausa", "print queue paused").into());
     }
     parts.join(" · ")
 }
@@ -49,11 +49,11 @@ pub fn profile(p: &serde_json::Value) -> String {
     let mut o = String::new();
     let vendor = p["vendor"].as_str().map(|v| format!("{v} · ")).unwrap_or_default();
     let _ = writeln!(o, "{vendor}{}", s(&p["model"]));
-    let _ = writeln!(o, "  Tipo: {} ({})", s(&p["kind_label"]), s(&p["kind_reason"]));
+    let _ = lanusb_core::tr!(writeln!(o, "  Tipo: {} ({})", s(&p["kind_label"]), s(&p["kind_reason"])), writeln!(o, "  Type: {} ({})", s(&p["kind_label"]), s(&p["kind_reason"])));
     let protos: Vec<String> = p["protocol_labels"].as_array().into_iter().flatten().map(s).collect();
-    let _ = writeln!(o, "  Protocolli USB: {}", if protos.is_empty() { "non noti".into() } else { protos.join(", ") });
+    let _ = lanusb_core::tr!(writeln!(o, "  Protocolli USB: {}", if protos.is_empty() { lanusb_core::tr!("non noti", "unknown").into() } else { protos.join(", ") }), writeln!(o, "  USB protocols: {}", if protos.is_empty() { lanusb_core::tr!("non noti", "unknown").into() } else { protos.join(", ") }));
     for d in p["drivers"].as_array().into_iter().flatten() {
-        let _ = writeln!(o, "  Driver: {} · classe {} · servizio {}", s(&d["name"]), s(&d["class"]), s(&d["service"]));
+        let _ = lanusb_core::tr!(writeln!(o, "  Driver: {} · classe {} · servizio {}", s(&d["name"]), s(&d["class"]), s(&d["service"])), writeln!(o, "  Driver: {} · class {} · service {}", s(&d["name"]), s(&d["class"]), s(&d["service"])));
     }
     let access: Vec<String> = p["access"]
         .as_array()
@@ -64,12 +64,12 @@ pub fn profile(p: &serde_json::Value) -> String {
             format!("{}{extra}", s(&a["via"]))
         })
         .collect();
-    let _ = writeln!(o, "  Il sistema lo usa tramite: {}", if access.is_empty() { "nulla (manca il driver?)".into() } else { access.join(", ") });
+    let _ = lanusb_core::tr!(writeln!(o, "  Il sistema lo usa tramite: {}", if access.is_empty() { "nulla (manca il driver?)".into() } else { access.join(", ") }), writeln!(o, "  The system uses it through: {}", if access.is_empty() { "nulla (manca il driver?)".into() } else { access.join(", ") }));
     let r = &p["recommendation"];
     let methods: Vec<String> = r["autoshare"].as_array().into_iter().flatten().map(s).collect();
-    let _ = writeln!(o, "  Consigliato: {} — {}", s(&r["mode_label"]), s(&r["why"]));
+    let _ = lanusb_core::tr!(writeln!(o, "  Consigliato: {} — {}", s(&r["mode_label"]), s(&r["why"])), writeln!(o, "  Recommended: {} — {}", s(&r["mode_label"]), s(&r["why"])));
     if !methods.is_empty() {
-        let _ = writeln!(o, "  AutoShare possibile: {}", methods.join(", "));
+        let _ = lanusb_core::tr!(writeln!(o, "  AutoShare possibile: {}", methods.join(", ")), writeln!(o, "  AutoShare possible: {}", methods.join(", ")));
     }
     let apps: Vec<String> = p["apps"]
         .as_array()
@@ -78,7 +78,7 @@ pub fn profile(p: &serde_json::Value) -> String {
         .filter(|a| a["installed"].as_bool() == Some(true))
         .map(|a| format!("{}{}", s(&a["name"]), a["version"].as_str().map(|v| format!(" {v}")).unwrap_or_default()))
         .collect();
-    let _ = writeln!(o, "  Programmi installati sul principale: {}", if apps.is_empty() { "nessuno del catalogo".into() } else { apps.join(", ") });
+    let _ = lanusb_core::tr!(writeln!(o, "  Programmi installati sul principale: {}", if apps.is_empty() { "nessuno del catalogo".into() } else { apps.join(", ") }), writeln!(o, "  Programs installed on the main PC: {}", if apps.is_empty() { "nessuno del catalogo".into() } else { apps.join(", ") }));
     for w in p["warnings"].as_array().into_iter().flatten() {
         let _ = writeln!(o, "  ⚠ {}", s(w));
     }
@@ -102,37 +102,48 @@ pub fn busy_patterns(p: &serde_json::Value) -> Vec<String> {
 pub fn update_status(st: &lanusb_core::update::UpdateStatus) -> String {
     let mut out = String::new();
     let v = |v: Option<lanusb_core::update::Version>| v.map(|v| v.to_string()).unwrap_or_else(|| "-".into());
-    out.push_str(&format!("Versione installata: {}\n", v(st.current)));
+    out.push_str(&lanusb_core::tr!(format!("Versione installata: {}\n", v(st.current)), format!("Installed version: {}\n", v(st.current))));
     match (st.latest, st.current) {
-        (Some(l), Some(c)) if l > c => out.push_str(&format!("Disponibile: {l}{}\n", if st.waiting_for_user { " (in attesa di conferma)" } else { "" })),
-        _ => out.push_str("Aggiornato all'ultima versione\n"),
+        (Some(l), Some(c)) if l > c => out.push_str(&lanusb_core::tr!(format!("Disponibile: {l}{}\n", if st.waiting_for_user { lanusb_core::tr!(" (in attesa di conferma)", " (waiting for confirmation)") } else { "" }), format!("Available: {l}{}\n", if st.waiting_for_user { lanusb_core::tr!(" (in attesa di conferma)", " (waiting for confirmation)") } else { "" }))),
+        _ => out.push_str(lanusb_core::tr!("Aggiornato all'ultima versione\n", "Up to date\n")),
     }
     if st.installing {
-        out.push_str("Installazione in corso…\n");
+        out.push_str(lanusb_core::tr!("Installazione in corso…\n", "Installing…\n"));
     }
     if let Some(s) = &st.settings {
-        out.push_str(&format!(
+        out.push_str(&lanusb_core::tr!(format!(
             "Controllo automatico: {} · {} · ogni {} ore · {} · repository {}{}\n",
-            if s.enabled { "attivo" } else { "spento" },
+            if s.enabled { lanusb_core::tr!("attivo", "on") } else { lanusb_core::tr!("spento", "off") },
             match s.mode {
-                lanusb_core::update::UpdateMode::Automatic => "installa da solo",
-                lanusb_core::update::UpdateMode::Ask => "chiede prima",
+                lanusb_core::update::UpdateMode::Automatic => lanusb_core::tr!("installa da solo", "installs on its own"),
+                lanusb_core::update::UpdateMode::Ask => lanusb_core::tr!("chiede prima", "asks first"),
             },
             s.check_every_hours,
-            if s.only_when_idle { "solo a dispositivi liberi" } else { "anche durante l'uso" },
+            if s.only_when_idle { lanusb_core::tr!("solo a dispositivi liberi", "only to free devices") } else { lanusb_core::tr!("anche durante l'uso", "even while in use") },
             s.repo,
-            if st.token_set { " (token impostato)" } else { "" }
-        ));
+            if st.token_set { lanusb_core::tr!(" (token impostato)", " (token set)") } else { "" }
+        ), format!(
+            "Automatic check: {} · {} · every {} hours · {} · repository {}{}\n",
+            if s.enabled { lanusb_core::tr!("attivo", "on") } else { lanusb_core::tr!("spento", "off") },
+            match s.mode {
+                lanusb_core::update::UpdateMode::Automatic => lanusb_core::tr!("installa da solo", "installs on its own"),
+                lanusb_core::update::UpdateMode::Ask => lanusb_core::tr!("chiede prima", "asks first"),
+            },
+            s.check_every_hours,
+            if s.only_when_idle { lanusb_core::tr!("solo a dispositivi liberi", "only to free devices") } else { lanusb_core::tr!("anche durante l'uso", "even while in use") },
+            s.repo,
+            if st.token_set { lanusb_core::tr!(" (token impostato)", " (token set)") } else { "" }
+        )));
     }
     if !st.packages.is_empty() {
         let names: Vec<_> = st.packages.values().map(|(n, _)| n.as_str()).collect();
-        out.push_str(&format!("Pacchetti per le postazioni: {}\n", names.join(", ")));
+        out.push_str(&lanusb_core::tr!(format!("Pacchetti per le postazioni: {}\n", names.join(", ")), format!("Packages for the workstations: {}\n", names.join(", "))));
     }
     if let Some(t) = &st.last_check {
-        out.push_str(&format!("Ultimo controllo: {t}\n"));
+        out.push_str(&lanusb_core::tr!(format!("Ultimo controllo: {t}\n"), format!("Last check: {t}\n")));
     }
     if let Some(e) = &st.last_error {
-        out.push_str(&format!("Ultimo errore: {e}\n"));
+        out.push_str(&lanusb_core::tr!(format!("Ultimo errore: {e}\n"), format!("Last error: {e}\n")));
     }
     out
 }
@@ -142,14 +153,14 @@ pub fn job_state(j: &crate::jobs::JobView) -> String {
     use lanusb_core::autoshare::jobs::JobState;
     match &j.state {
         JobState::Queued => match j.position {
-            Some(p) => format!("in coda ({p}°)"),
-            None => "in coda".into(),
+            Some(p) => lanusb_core::tr!(format!("in coda ({p}°)"), format!("queued (#{p})")),
+            None => lanusb_core::tr!("in coda", "queued").into(),
         },
-        JobState::WaitingConfirm => "tocca a lui: aspetta l'originale sullo scanner".into(),
-        JobState::Running => "in corso".into(),
-        JobState::Done => if j.has_result { "pronto da scaricare".into() } else { "fatto".into() },
-        JobState::Failed { error } => format!("non riuscito: {error}"),
-        JobState::Cancelled => "annullato".into(),
+        JobState::WaitingConfirm => lanusb_core::tr!("tocca a lui: aspetta l'originale sullo scanner", "their turn: waiting for the original on the scanner").into(),
+        JobState::Running => lanusb_core::tr!("in corso", "in progress").into(),
+        JobState::Done => if j.has_result { lanusb_core::tr!("pronto da scaricare", "ready to download").into() } else { lanusb_core::tr!("fatto", "done").into() },
+        JobState::Failed { error } => lanusb_core::tr!(format!("non riuscito: {error}"), format!("failed: {error}")),
+        JobState::Cancelled => lanusb_core::tr!("annullato", "cancelled").into(),
     }
 }
 

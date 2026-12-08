@@ -134,7 +134,7 @@ pub fn notify_user(title: &str, text: &str) {
 
 /// Domanda Sì/No all'utente (aggiornamento in modalità "chiedi").
 pub fn ask_user(title: &str, text: &str) -> bool {
-    ask(title, text, "Aggiorna", "Più tardi").unwrap_or(false)
+    ask(title, text, "Aggiorna", lanusb_core::tr!("Più tardi", "Later")).unwrap_or(false)
 }
 
 /// Domanda Sì/No all'utente. `None` se la finestra non si può mostrare

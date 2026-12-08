@@ -89,15 +89,15 @@ impl ApiClient {
             .timeout(Duration::from_secs(4))
             .send()
             .await
-            .map_err(|e| Unreachable(format!("{} non risponde: {e}", self.host_port())))?;
-        let h: Hello = Self::decode(r).await.map_err(|e| Unreachable(format!("{} non è un principale LanUSB: {e}", self.host_port())))?;
-        let pk = identity::public_from_hex(&h.public_key).ok_or_else(|| Unreachable("chiave del principale illeggibile".into()))?;
+            .map_err(|e| Unreachable(lanusb_core::tr!(format!("{} non risponde: {e}", self.host_port()), format!("{} does not answer: {e}", self.host_port()))))?;
+        let h: Hello = Self::decode(r).await.map_err(|e| Unreachable(lanusb_core::tr!(format!("{} non è un principale LanUSB: {e}", self.host_port()), format!("{} is not a LanUSB main PC: {e}", self.host_port()))))?;
+        let pk = identity::public_from_hex(&h.public_key).ok_or_else(|| Unreachable(lanusb_core::tr!("chiave del principale illeggibile", "unreadable main PC key").into()))?;
         if identity::id_from_public(&pk) != h.id || !identity::verify(&pk, &identity::hello_message(&h.id, &nonce, &h.challenge), &h.signature) {
-            return Err(Unreachable(format!("{} ha risposto con una firma non valida", self.host_port())).into());
+            return Err(Unreachable(lanusb_core::tr!(format!("{} ha risposto con una firma non valida", self.host_port()), format!("{} answered with an invalid signature", self.host_port()))).into());
         }
         if let Some((id, key)) = pinned {
             if h.id != id || h.public_key != key {
-                return Err(Unreachable(format!("a {} risponde un altro PC ({} «{}»)", self.host_port(), h.id, h.name)).into());
+                return Err(Unreachable(lanusb_core::tr!(format!("a {} risponde un altro PC ({} «{}»)", self.host_port(), h.id, h.name), format!("another PC answers at {} ({} «{}»)", self.host_port(), h.id, h.name))).into());
             }
         }
         Ok(h)
@@ -170,7 +170,7 @@ impl ApiClient {
         }
         let r = rb.send().await?;
         if !r.status().is_success() {
-            let msg = r.json::<ApiError>().await.map(|e| e.error).unwrap_or_else(|_| "video non disponibile".into());
+            let msg = r.json::<ApiError>().await.map(|e| e.error).unwrap_or_else(|_| lanusb_core::tr!("video non disponibile", "video not available").into());
             bail!("{msg}");
         }
         let (tx, rx) = tokio::sync::mpsc::channel(4);
@@ -193,7 +193,7 @@ impl ApiClient {
     pub async fn snapshot(&self, key: &str, client: &str) -> anyhow::Result<Vec<u8>> {
         let r = self.send(self.http.get(self.url(&format!("/devices/{}/snapshot", enc(key)))).query(&[("client", client)]).timeout(Duration::from_secs(20))).await?;
         if !r.status().is_success() {
-            let msg = r.json::<ApiError>().await.map(|e| e.error).unwrap_or_else(|_| "immagine non disponibile".into());
+            let msg = r.json::<ApiError>().await.map(|e| e.error).unwrap_or_else(|_| lanusb_core::tr!("immagine non disponibile", "image not available").into());
             bail!("{msg}");
         }
         Ok(r.bytes().await?.to_vec())
@@ -232,7 +232,7 @@ impl ApiClient {
     pub async fn job_result(&self, id: lanusb_core::autoshare::jobs::JobId, client: &str) -> anyhow::Result<(Vec<u8>, String)> {
         let r = self.send(self.http.get(self.url(&format!("/jobs/{}/result", id.0))).query(&[("client", client)]).timeout(Duration::from_secs(600))).await?;
         if !r.status().is_success() {
-            let msg = r.json::<ApiError>().await.map(|e| e.error).unwrap_or_else(|_| "risultato non disponibile".into());
+            let msg = r.json::<ApiError>().await.map(|e| e.error).unwrap_or_else(|_| lanusb_core::tr!("risultato non disponibile", "result not available").into());
             bail!("{msg}");
         }
         let name = r
@@ -272,8 +272,8 @@ impl ApiClient {
     fn status(r: reqwest::Response) -> anyhow::Result<()> {
         match r.status() {
             s if s.is_success() => Ok(()),
-            reqwest::StatusCode::NOT_FOUND => bail!("postazione non trovata"),
-            reqwest::StatusCode::FORBIDDEN => bail!("si può fare solo sul PC principale"),
+            reqwest::StatusCode::NOT_FOUND => lanusb_core::tr!(bail!("postazione non trovata"), bail!("workstation not found")),
+            reqwest::StatusCode::FORBIDDEN => lanusb_core::tr!(bail!("si può fare solo sul PC principale"), bail!("this can only be done on the main PC")),
             s => bail!("{s}"),
         }
     }
@@ -402,12 +402,12 @@ impl ApiClient {
                 Err(WsError::Http(r)) if r.status() == 401 && attempt == 0 && self.session.is_some() => continue,
                 Err(WsError::Http(r)) => {
                     let body = r.body().as_ref().and_then(|b| serde_json::from_slice::<ApiError>(b).ok()).map(|e| e.error);
-                    bail!("{}", body.unwrap_or_else(|| format!("il principale ha risposto {}", r.status())));
+                    bail!("{}", body.unwrap_or_else(|| lanusb_core::tr!(format!("il principale ha risposto {}", r.status()), format!("the main PC answered {}", r.status()))));
                 }
-                Err(e) => return Err(Unreachable(format!("{} non risponde: {e}", self.host_port())).into()),
+                Err(e) => return Err(Unreachable(lanusb_core::tr!(format!("{} non risponde: {e}", self.host_port()), format!("{} does not answer: {e}", self.host_port()))).into()),
             }
         }
-        bail!("accesso al principale non riuscito")
+        lanusb_core::tr!(bail!("accesso al principale non riuscito"), bail!("sign-in to the main PC failed"))
     }
 
     /// Finestra di un programma dal vivo (immagini e comandi).
@@ -421,11 +421,11 @@ impl ApiClient {
     }
 
     pub async fn info(&self) -> anyhow::Result<ServerInfo> {
-        Self::decode(self.send(self.http.get(self.url("/info"))).await.with_context(|| format!("server {} non raggiungibile", self.base))?).await
+        Self::decode(self.send(self.http.get(self.url("/info"))).await.with_context(|| lanusb_core::tr!(format!("server {} non raggiungibile", self.base), format!("server {} unreachable", self.base)))?).await
     }
 
     pub async fn devices(&self) -> anyhow::Result<Vec<DeviceView>> {
-        Self::decode(self.send(self.http.get(self.url("/devices"))).await.with_context(|| format!("server {} non raggiungibile", self.base))?).await
+        Self::decode(self.send(self.http.get(self.url("/devices"))).await.with_context(|| lanusb_core::tr!(format!("server {} non raggiungibile", self.base), format!("server {} unreachable", self.base)))?).await
     }
 
     /// Profilo di riconoscimento (JSON libero: il formato può crescere).
@@ -500,7 +500,7 @@ pub async fn run_scan(
             JobState::WaitingConfirm => {
                 if !confirm(&job).await {
                     let _ = api.cancel_job(id, client).await;
-                    bail!("scansione annullata");
+                    lanusb_core::tr!(bail!("scansione annullata"), bail!("scan cancelled"));
                 }
                 // Se nel frattempo la conferma è scaduta il lavoro è tornato in coda.
                 if let Err(e) = api.confirm_job(id, client).await {
@@ -508,8 +508,8 @@ pub async fn run_scan(
                 }
             }
             JobState::Done => return api.job_result(id, client).await,
-            JobState::Failed { error } => bail!("scansione non riuscita: {error}"),
-            JobState::Cancelled => bail!("scansione annullata"),
+            JobState::Failed { error } => lanusb_core::tr!(bail!("scansione non riuscita: {error}"), bail!("scan failed: {error}")),
+            JobState::Cancelled => lanusb_core::tr!(bail!("scansione annullata"), bail!("scan cancelled")),
             JobState::Queued | JobState::Running => tokio::time::sleep(Duration::from_millis(400)).await,
         }
         job = api.job(id).await?;
@@ -535,11 +535,14 @@ pub fn find_device<'a>(devices: &'a [DeviceView], query: &str) -> anyhow::Result
         .collect();
     match matches.as_slice() {
         [one] => Ok(one),
-        [] => Err(anyhow!("nessun dispositivo corrisponde a «{query}»")),
-        many => Err(anyhow!(
+        [] => Err(lanusb_core::tr!(anyhow!("nessun dispositivo corrisponde a «{query}»"), anyhow!("no device matches «{query}»"))),
+        many => Err(lanusb_core::tr!(anyhow!(
             "«{query}» corrisponde a più dispositivi: {}",
             many.iter().map(|d| format!("{} ({})", d.name, d.key)).collect::<Vec<_>>().join(", ")
-        )),
+        ), anyhow!(
+            "«{query}» matches several devices: {}",
+            many.iter().map(|d| format!("{} ({})", d.name, d.key)).collect::<Vec<_>>().join(", ")
+        ))),
     }
 }
 
@@ -665,7 +668,7 @@ pub async fn run_use(
     }
     let Some(port) = port else {
         api.release(session).await.ok();
-        bail!("collegamento USB/IP a {host} ({busid}) non riuscito");
+        lanusb_core::tr!(bail!("collegamento USB/IP a {host} ({busid}) non riuscito"), bail!("USB/IP connection to {host} ({busid}) failed"));
     };
 
     // 3. Segni di vita con lo stato di lavoro, fino a fine uso.
@@ -716,11 +719,14 @@ pub fn shared_usage_hint(d: &DeviceView, server_host: &str) -> Option<String> {
         return None;
     }
     Some(match (d.kind, &d.printer_queue) {
-        (DeviceKind::Printer, Some(q)) => format!(
+        (DeviceKind::Printer, Some(q)) => lanusb_core::tr!(format!(
             "{} è in AutoShare: stampa sulla stampante di rete \\\\{server_host}\\{q} (Windows) o sulla coda IPP del server (Mac). Per manutenzione usa --borrow.",
             d.name
-        ),
-        _ => format!("{} è in AutoShare. Per collegarlo in USB fisico temporaneamente usa --borrow.", d.name),
+        ), format!(
+            "{} is in AutoShare: print to the network printer \\\\{server_host}\\{q} (Windows) or to the server's IPP queue (Mac). For maintenance use --borrow.",
+            d.name
+        )),
+        _ => lanusb_core::tr!(format!("{} è in AutoShare. Per collegarlo in USB fisico temporaneamente usa --borrow.", d.name), format!("{} is in AutoShare. To attach it as physical USB temporarily use --borrow.", d.name)),
     })
 }
 

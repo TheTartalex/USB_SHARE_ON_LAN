@@ -45,7 +45,7 @@ impl ClientBackend for UsbipClient {
         self.ports()?
             .into_iter()
             .find(|p| p.host == host && p.busid == busid)
-            .ok_or_else(|| BackendError::Parse { cmd: "usbip port".into(), detail: format!("collegamento a {host}/{busid} non trovato dopo attach") })
+            .ok_or_else(|| BackendError::Parse { cmd: "usbip port".into(), detail: crate::tr!(format!("collegamento a {host}/{busid} non trovato dopo attach"), format!("connection to {host}/{busid} not found after attach")) })
     }
 
     fn detach(&self, port: u32) -> Result<()> {

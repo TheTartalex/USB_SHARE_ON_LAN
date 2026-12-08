@@ -66,13 +66,13 @@ impl RevokeReason {
     pub fn label_it(self) -> &'static str {
         match self {
             RevokeReason::Released => "rilasciato",
-            RevokeReason::HeartbeatLost => "postazione non raggiungibile",
-            RevokeReason::IdleWithQueue => "inattivo con altri in attesa",
-            RevokeReason::IdleAlone => "inattivo da tempo",
-            RevokeReason::GraceExpired => "tempo concesso scaduto",
-            RevokeReason::BusyTimeout => "lavoro oltre il tempo massimo",
-            RevokeReason::DeviceRemoved => "dispositivo scollegato dal server",
-            RevokeReason::ModeChanged => "modalità cambiata",
+            RevokeReason::HeartbeatLost => crate::tr!("postazione non raggiungibile", "workstation unreachable"),
+            RevokeReason::IdleWithQueue => crate::tr!("inattivo con altri in attesa", "idle with others waiting"),
+            RevokeReason::IdleAlone => crate::tr!("inattivo da tempo", "idle for a long time"),
+            RevokeReason::GraceExpired => crate::tr!("tempo concesso scaduto", "time granted expired"),
+            RevokeReason::BusyTimeout => crate::tr!("lavoro oltre il tempo massimo", "job over the maximum time"),
+            RevokeReason::DeviceRemoved => crate::tr!("dispositivo scollegato dal server", "device unplugged from the server"),
+            RevokeReason::ModeChanged => crate::tr!("modalità cambiata", "mode changed"),
         }
     }
 }

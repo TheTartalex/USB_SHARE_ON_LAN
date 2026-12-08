@@ -116,7 +116,7 @@ impl JobsService {
     fn view(&self, key: &DeviceKey, e: &Entry, id: JobId) -> Option<JobView> {
         let j = e.book.get(id)?;
         let (kind, title) = match &j.spec {
-            JobSpec::Scan(s) => (JobKind::Scan, if s.preview { "Anteprima".to_string() } else { format!("Scansione {} dpi", s.effective().dpi) }),
+            JobSpec::Scan(s) => (JobKind::Scan, if s.preview { "Anteprima".to_string() } else { lanusb_core::tr!(format!("Scansione {} dpi", s.effective().dpi), format!("Scan {} dpi", s.effective().dpi)) }),
             JobSpec::Print { name, settings, .. } => (JobKind::Print, format!("{name} ×{}", settings.copies)),
         };
         let result = self.results.lock().unwrap().get(&id).map(|(_, p)| p.clone());
@@ -154,12 +154,12 @@ impl JobsService {
     #[allow(clippy::too_many_arguments)]
     pub fn print(&self, dev: &JobDevice, client: &str, priority: Priority, name: &str, settings: PrintSettings, data: &[u8], now: Millis) -> Result<JobView, JobsError> {
         if dev.printer_queue.is_none() {
-            return Err(JobsError::Invalid("su questo principale manca la coda di stampa del dispositivo (impostazioni → coda di stampa)".into()));
+            return Err(JobsError::Invalid(lanusb_core::tr!("su questo principale manca la coda di stampa del dispositivo (impostazioni → coda di stampa)", "this main PC is missing the device's print queue (settings → print queue)").into()));
         }
         let resolved = settings.resolve(&dev.print_presets).map_err(JobsError::Invalid)?;
         resolved.validate().map_err(JobsError::Invalid)?;
         if data.is_empty() {
-            return Err(JobsError::Invalid("file vuoto".into()));
+            return Err(JobsError::Invalid(lanusb_core::tr!("file vuoto", "empty file").into()));
         }
         let safe = safe_name(name);
         let file = self.dir.join(format!("{}-{safe}", uuid::Uuid::new_v4()));
@@ -252,12 +252,12 @@ impl JobsService {
                 let target = ScanTarget { description: dev.name.clone(), busid: dev.busid.clone(), scanner_id: dev.scanner_id.clone() };
                 self.scanner.scan(&target, &eff, &out).map_err(|e| e.to_string())?;
                 if !out.exists() {
-                    return Err("lo scanner non ha prodotto il file".into());
+                    return Err(lanusb_core::tr!("lo scanner non ha prodotto il file", "the scanner did not produce the file").into());
                 }
                 Ok(Some(out))
             }
             JobSpec::Print { file, name, settings } => {
-                let queue = dev.printer_queue.clone().ok_or("coda di stampa non impostata")?;
+                let queue = dev.printer_queue.clone().ok_or(lanusb_core::tr!("coda di stampa non impostata", "print queue not set"))?;
                 // Nome del documento unico: serve a seguirlo nella coda di sistema.
                 let title = format!("LanUSB {} {name}", &id.0.simple().to_string()[..8]);
                 let r = self.sink.submit(&queue, file, &title, settings).map_err(|e| e.to_string());

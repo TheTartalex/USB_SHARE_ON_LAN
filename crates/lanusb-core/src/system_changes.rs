@@ -100,22 +100,22 @@ pub enum Change {
 impl Change {
     pub fn describe_it(&self) -> String {
         match self {
-            Change::FirewallRule { name } => format!("regola del firewall «{name}»"),
-            Change::DefenderExclusion { process } => format!("eccezione di Microsoft Defender per {process}"),
-            Change::ScheduledTask { path, name } => format!("attività pianificata {path}{name}"),
+            Change::FirewallRule { name } => crate::tr!(format!("regola del firewall «{name}»"), format!("firewall rule «{name}»")),
+            Change::DefenderExclusion { process } => crate::tr!(format!("eccezione di Microsoft Defender per {process}"), format!("Microsoft Defender exclusion for {process}")),
+            Change::ScheduledTask { path, name } => crate::tr!(format!("attività pianificata {path}{name}"), format!("scheduled task {path}{name}")),
             Change::RegistryValue { key, name, previous } => match previous {
-                Some(p) => format!("registro {key}\\{name} (prima: {})", p.data),
-                None => format!("registro {key}\\{name} (nuovo)"),
+                Some(p) => crate::tr!(format!("registro {key}\\{name} (prima: {})", p.data), format!("registry {key}\\{name} (before: {})", p.data)),
+                None => crate::tr!(format!("registro {key}\\{name} (nuovo)"), format!("registry {key}\\{name} (new)")),
             },
-            Change::PowerSetting { setting, previous_ac, .. } => format!("risparmio energetico {setting} (prima: {previous_ac} s)"),
-            Change::DevicePowerSaving { instance } => format!("risparmio energetico del dispositivo {instance}"),
-            Change::WingetPackage { id } => format!("programma {id}"),
+            Change::PowerSetting { setting, previous_ac, .. } => crate::tr!(format!("risparmio energetico {setting} (prima: {previous_ac} s)"), format!("power saving {setting} (before: {previous_ac} s)")),
+            Change::DevicePowerSaving { instance } => crate::tr!(format!("risparmio energetico del dispositivo {instance}"), format!("power saving of device {instance}")),
+            Change::WingetPackage { id } => crate::tr!(format!("programma {id}"), format!("program {id}")),
             Change::DriverPackage { published_name } => format!("driver {published_name}"),
-            Change::DeviceNode { hardware_id } => format!("dispositivo {hardware_id}"),
-            Change::UfwRule { rule } => format!("regola ufw «{rule}»"),
-            Change::FirewalldPort { port } => format!("porta firewalld {port}"),
-            Change::SystemdUnit { name } => format!("servizio {name}"),
-            Change::LaunchdJob { plist } => format!("servizio {}", plist.display()),
+            Change::DeviceNode { hardware_id } => crate::tr!(format!("dispositivo {hardware_id}"), format!("device {hardware_id}")),
+            Change::UfwRule { rule } => crate::tr!(format!("regola ufw «{rule}»"), format!("ufw rule «{rule}»")),
+            Change::FirewalldPort { port } => crate::tr!(format!("porta firewalld {port}"), format!("firewalld port {port}")),
+            Change::SystemdUnit { name } => crate::tr!(format!("servizio {name}"), format!("service {name}")),
+            Change::LaunchdJob { plist } => crate::tr!(format!("servizio {}", plist.display()), format!("service {}", plist.display())),
         }
     }
 
@@ -360,7 +360,7 @@ fn step(journal: &mut Journal, log: &mut Vec<String>, what: &str, r: Result<Opti
             log.push(format!("✓ {}", c.describe_it()));
             journal.record(c);
         }
-        Ok(None) => log.push(format!("· {what}: già a posto")),
+        Ok(None) => log.push(crate::tr!(format!("· {what}: già a posto"), format!("· {what}: already fine"))),
         Err(e) => log.push(format!("✗ {what}: {e}")),
     }
 }
@@ -432,11 +432,11 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
     let current = sys.powershell("(Get-MpPreference).ExclusionProcess -join \"`n\"").ok();
     for exe in [inst.exe(), inst.exe_windowless()] {
         let r = match &current {
-            None => Err(crate::backend::BackendError::Parse { cmd: "Get-MpPreference".into(), detail: "Microsoft Defender non disponibile (altro antivirus?)".into() }),
+            None => Err(crate::backend::BackendError::Parse { cmd: "Get-MpPreference".into(), detail: crate::tr!("Microsoft Defender non disponibile (altro antivirus?)", "Microsoft Defender not available (another antivirus?)").into() }),
             Some(c) if c.lines().any(|l| l.trim().eq_ignore_ascii_case(&exe)) => Ok(None),
             Some(_) => sys.powershell(&format!("Add-MpPreference -ExclusionProcess {}", ps_quote(&exe))).map(|_| Some(Change::DefenderExclusion { process: exe.clone() })),
         };
-        step(journal, &mut log, "eccezione antivirus", r);
+        step(journal, &mut log, crate::tr!("eccezione antivirus", "antivirus exclusion"), r);
     }
 
     // Attività pianificate: il servizio parte all'avvio del PC (principale:
@@ -465,7 +465,7 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
     ));
     for (name, script) in tasks {
         let r = sys.powershell(&script).map(|_| Some(Change::ScheduledTask { path: TASK_PATH.into(), name: name.into() }));
-        step(journal, &mut log, &format!("attività {name}"), r);
+        step(journal, &mut log, &crate::tr!(format!("attività {name}"), format!("task {name}")), r);
     }
 
     // Principale: le porte USB e le schede di rete non si spengono per
@@ -479,13 +479,13 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
             Ok(out) => {
                 let changed: Vec<&str> = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
                 if changed.is_empty() {
-                    log.push("· risparmio energetico di USB e rete: già a posto".into());
+                    log.push(crate::tr!("· risparmio energetico di USB e rete: già a posto", "· power saving of USB and network: already fine").into());
                 }
                 for inst_name in changed {
-                    step(journal, &mut log, "risparmio energetico", Ok(Some(Change::DevicePowerSaving { instance: inst_name.into() })));
+                    step(journal, &mut log, crate::tr!("risparmio energetico", "power saving"), Ok(Some(Change::DevicePowerSaving { instance: inst_name.into() })));
                 }
             }
-            Err(e) => log.push(format!("✗ risparmio energetico di USB e rete: {e}")),
+            Err(e) => log.push(crate::tr!(format!("✗ risparmio energetico di USB e rete: {e}"), format!("✗ power saving of USB and network: {e}"))),
         }
     }
     let mut power: Vec<(&str, &str)> = Vec::new();
@@ -583,7 +583,7 @@ pub fn linux_setup(sys: &dyn Sys, role: &Role, journal: &mut Journal) -> Vec<Str
         let r = sys.run("systemctl", &["enable", u]).map(|_| Some(Change::SystemdUnit { name: u.into() }));
         step(journal, &mut log, u, r);
         if let Err(e) = sys.run("systemctl", &["start", u]) {
-            log.push(format!("· {u}: si avvierà al prossimo avvio ({e})"));
+            log.push(crate::tr!(format!("· {u}: si avvierà al prossimo avvio ({e})"), format!("· {u}: will start at the next boot ({e})")));
         }
     }
     log

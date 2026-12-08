@@ -1,7 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=LanUSB
-Comment=Dispositivi USB condivisi in rete: scanner, stampanti, webcam e programmi del principale
+Comment=USB devices shared over the network: scanners, printers, webcams and programs of the main PC
+Comment[it]=Dispositivi USB condivisi in rete: scanner, stampanti, webcam e programmi del principale
 Exec=lanusb gui
 Icon=lanusb
 Terminal=false

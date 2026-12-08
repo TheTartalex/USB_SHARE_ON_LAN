@@ -69,7 +69,7 @@ fn in_path(name: &str) -> bool {
 
 impl X11Surface {
     pub fn new(app: &RemoteAppConfig, pid: Option<u32>, fps: u32) -> Result<Self, String> {
-        let display = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty()).ok_or("nessuno schermo sul principale: serve una sessione grafica (DISPLAY)")?;
+        let display = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty()).ok_or(lanusb_core::tr!("nessuno schermo sul principale: serve una sessione grafica (DISPLAY)", "no screen on the main PC: a graphical session is needed (DISPLAY)"))?;
         Self::with_display(app, pid, fps, &display)
     }
 
@@ -77,11 +77,11 @@ impl X11Surface {
     /// (Xvfb), che chi è al principale non vede; ogni apertura ha il suo.
     pub fn hidden(app: &RemoteAppConfig, fps: u32) -> Result<Self, String> {
         if !in_path("Xvfb") {
-            return Err("manca Xvfb sul principale (apt install xvfb)".into());
+            return Err(lanusb_core::tr!("manca Xvfb sul principale (apt install xvfb)", "Xvfb is missing on the main PC (apt install xvfb)").into());
         }
         let n = (90..400)
             .find(|n| !std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists() && !std::path::Path::new(&format!("/tmp/.X{n}-lock")).exists())
-            .ok_or("nessuno schermo nascosto libero")?;
+            .ok_or(lanusb_core::tr!("nessuno schermo nascosto libero", "no free hidden screen"))?;
         let display = format!(":{n}");
         let mut xvfb = Command::new("Xvfb")
             .args([display.as_str(), "-screen", "0", HIDDEN_SCREEN, "-nolisten", "tcp"])
@@ -89,14 +89,14 @@ impl X11Surface {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("Xvfb non parte: {e}"))?;
+            .map_err(|e| lanusb_core::tr!(format!("Xvfb non parte: {e}"), format!("Xvfb does not start: {e}")))?;
         let sock = std::path::PathBuf::from(format!("/tmp/.X11-unix/X{n}"));
         let t = std::time::Instant::now();
         while !sock.exists() {
             if t.elapsed() > std::time::Duration::from_secs(10) || xvfb.try_wait().ok().flatten().is_some() {
                 let _ = xvfb.kill();
                 let _ = xvfb.wait();
-                return Err("lo schermo nascosto non parte".into());
+                return Err(lanusb_core::tr!("lo schermo nascosto non parte", "the hidden screen does not start").into());
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
@@ -110,7 +110,7 @@ impl X11Surface {
             Err(e) => {
                 let _ = xvfb.kill();
                 let _ = xvfb.wait();
-                return Err(format!("il programma non si apre sul principale: {e}"));
+                return Err(lanusb_core::tr!(format!("il programma non si apre sul principale: {e}"), format!("the program does not open on the main PC: {e}")));
             }
         };
         let pid = child.id();
@@ -133,9 +133,9 @@ impl X11Surface {
     fn with_display(app: &RemoteAppConfig, pid: Option<u32>, fps: u32, display: &str) -> Result<Self, String> {
         let xdotool = PathBuf::from("xdotool");
         if Command::new(&xdotool).arg("version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
-            return Err("manca xdotool sul principale (apt install xdotool)".into());
+            return Err(lanusb_core::tr!("manca xdotool sul principale (apt install xdotool)", "xdotool is missing on the main PC (apt install xdotool)").into());
         }
-        let ffmpeg = crate::video::find_ffmpeg().ok_or("manca ffmpeg sul principale (apt install ffmpeg)")?;
+        let ffmpeg = crate::video::find_ffmpeg().ok_or(lanusb_core::tr!("manca ffmpeg sul principale (apt install ffmpeg)", "ffmpeg is missing on the main PC (apt install ffmpeg)"))?;
         Ok(Self { exe: app.exe.clone(), pid, fps, display: display.to_string(), xdotool, ffmpeg, win: None, capture: None, hidden: None })
     }
 
@@ -190,8 +190,8 @@ impl X11Surface {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("ffmpeg non parte: {e}"))?;
-        let mut out = child.stdout.take().ok_or("ffmpeg senza uscita")?;
+            .map_err(|e| lanusb_core::tr!(format!("ffmpeg non parte: {e}"), format!("ffmpeg does not start: {e}")))?;
+        let mut out = child.stdout.take().ok_or(lanusb_core::tr!("ffmpeg senza uscita", "ffmpeg without output"))?;
         let latest: Arc<Mutex<(u64, Option<Bytes>)>> = Arc::default();
         let l2 = latest.clone();
         std::thread::spawn(move || {
@@ -213,7 +213,7 @@ impl X11Surface {
     }
 
     fn win(&self) -> Result<Win, String> {
-        self.win.ok_or_else(|| "finestra del programma non trovata".into())
+        self.win.ok_or_else(|| lanusb_core::tr!("finestra del programma non trovata", "program window not found").into())
     }
 }
 
@@ -258,7 +258,7 @@ impl Surface for X11Surface {
             let win = c.win;
             self.capture = None;
             self.start_capture(win)?;
-            return Err(format!("cattura interrotta ({st}), riavviata"));
+            return Err(lanusb_core::tr!(format!("cattura interrotta ({st}), riavviata"), format!("capture interrupted ({st}), restarted")));
         }
         let g = c.latest.lock().unwrap();
         if g.0 == c.seen {

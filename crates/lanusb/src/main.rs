@@ -15,7 +15,7 @@
 //! ```
 
 use anyhow::{bail, Context};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use lanusb::client::{self, ApiClient, UseEnd, UseEvent, UseOptions};
 use lanusb::format;
 use lanusb::server::{self, Server, ServerConfig};
@@ -342,7 +342,7 @@ enum Cmd {
     /// Interfaccia grafica (finestra di LanUSB).
     Gui {
         /// Pagina da aprire: dispositivi, programmi, attivita, principali,
-        /// postazioni, aggiornamenti, app/ID.
+        /// postazioni, aggiornamenti, impostazioni, app/ID.
         #[arg(long)]
         page: Option<String>,
         /// Principale da usare.
@@ -477,18 +477,157 @@ enum UpdateAction {
     },
 }
 
+/// Riga di comando nella lingua del programma (i testi di aiuto sono scritti
+/// in italiano nei commenti; in inglese si sostituiscono da [`cli_en`]).
+fn localized_command() -> clap::Command {
+    let cmd = Cli::command();
+    if lanusb_core::i18n::italian() {
+        return cmd;
+    }
+    translate_command(cmd)
+}
+
+fn translate_command(mut c: clap::Command) -> clap::Command {
+    if let Some(e) = c.get_about().and_then(|s| cli_en::help(&s.to_string())) {
+        c = c.about(e);
+    }
+    if let Some(e) = c.get_long_about().and_then(|s| cli_en::help(&s.to_string())) {
+        c = c.long_about(e);
+    }
+    let ids: Vec<String> = c.get_arguments().map(|a| a.get_id().to_string()).collect();
+    for id in ids {
+        c = c.mut_arg(id, |mut a| {
+            if let Some(e) = a.get_help().and_then(|s| cli_en::help(&s.to_string())) {
+                a = a.help(e);
+            }
+            if let Some(e) = a.get_long_help().and_then(|s| cli_en::help(&s.to_string())) {
+                a = a.long_help(e);
+            }
+            a
+        });
+    }
+    let subs: Vec<String> = c.get_subcommands().map(|s| s.get_name().to_string()).collect();
+    for n in subs {
+        c = c.mut_subcommand(n, translate_command);
+    }
+    c
+}
+
+mod cli_en {
+    /// Testo di aiuto in inglese (None: si lascia com'è).
+    pub fn help(it: &str) -> Option<&'static str> {
+        EN.iter().find(|(i, _)| *i == it).map(|(_, e)| *e)
+    }
+
+    const EN: &[(&str, &str)] = &[
+        ("Condivisione di dispositivi USB in rete locale", "Sharing USB devices over the local network"),
+        ("Avvia il servizio sul PC a cui sono collegati i dispositivi", "Starts the service on the PC the devices are plugged into"),
+        ("Nome mostrato alle postazioni (predefinito: nome del PC)", "Name shown to the workstations (default: PC name)"),
+        ("Elenca i dispositivi di un server e il loro stato", "Lists the devices of a server and their state"),
+        ("Principale: nome, identificativo o indirizzo (predefinito: quello usato per ultimo, o l'unico abbinato)", "Main PC: name, ID or address (default: the one used last, or the only paired one)"),
+        ("Riconoscimento: come comunica il dispositivo, driver, programmi installati e modalità consigliata", "Recognition: how the device communicates, drivers, installed programs and recommended mode"),
+        ("Stampa il profilo completo in JSON", "Prints the full profile as JSON"),
+        ("Usa un dispositivo da questa postazione (attende il turno, collega, segnala il lavoro in corso, cede quando serve). CTRL+C per rilasciarlo", "Uses a device from this workstation (waits for its turn, attaches, reports work in progress, hands over when needed). CTRL+C to release it"),
+        ("Nome, parte del nome, chiave o busid del dispositivo", "Name, part of the name, key or busid of the device"),
+        ("Nome di questa postazione (predefinito: nome del PC)", "Name of this workstation (default: PC name)"),
+        ("Richiesta urgente: chi lo usa ha metà del tempo per cederlo", "Urgent request: whoever uses it gets half the time to hand it over"),
+        ("Dispositivo in AutoShare: prendilo comunque in USB fisico (prestito per manutenzione)", "Device in AutoShare: take it as physical USB anyway (loan for maintenance)"),
+        ("Programmi che indicano che il dispositivo è in uso (oltre a quelli configurati sul server)", "Programs that show the device is in use (besides those configured on the server)"),
+        ("Coda di stampa locale del dispositivo: lavori presenti = lavoro in corso", "Local print queue of the device: jobs present = work in progress"),
+        ("Non collegare davvero (prove senza driver USB/IP)", "Do not really attach (tests without USB/IP drivers)"),
+        ("Rilascia quando si chiude l'ingresso (usato dall'interfaccia)", "Release when the input closes (used by the interface)"),
+        ("Mostra o modifica le impostazioni di un dispositivo (solo sul PC server)", "Shows or changes the settings of a device (only on the server PC)"),
+        ("Nome mostrato", "Name shown"),
+        ("Tipo di dispositivo (se riconosciuto male)", "Device type (if recognised wrongly)"),
+        ("Coda di stampa del server per AutoShare (\"\" per togliere)", "Server print queue for AutoShare (\"\" to remove)"),
+        ("Programmi che indicano \"in uso\" (sostituisce l'elenco; \"\" per svuotare)", "Programs that mean \"in use\" (replaces the list; \"\" to empty it)"),
+        ("Consenti il prestito in USB fisico in AutoShare", "Allow borrowing as physical USB in AutoShare"),
+        ("Secondi concessi dopo una richiesta di passaggio", "Seconds granted after a hand-over request"),
+        ("Secondi di inattività dopo cui passa a chi aspetta", "Seconds of inactivity after which it passes to whoever is waiting"),
+        ("Secondi di inattività senza coda dopo cui si libera (0 = mai)", "Seconds of inactivity with no queue after which it is freed (0 = never)"),
+        ("Secondi massimi di attesa per un lavoro in corso", "Maximum seconds of waiting for a job in progress"),
+        ("Priorità di una postazione: NOME=low|normal|high (ripetibile)", "Priority of a workstation: NAME=low|normal|high (repeatable)"),
+        ("Code di stampa disponibili sul PC server", "Print queues available on the server PC"),
+        ("App remote offerte a questa postazione da un principale", "Remote apps offered to this workstation by a main PC"),
+        ("Crea, aggiorna o toglie le icone delle App remote (menu e desktop)", "Creates, updates or removes the icons of the remote apps (menu and desktop)"),
+        ("Principali da cui prendere i programmi (ripetibile; vuoto = quelli già usati)", "Main PCs to take the programs from (repeatable; empty = those already used)"),
+        ("Ripeti ogni N secondi (per tenerle aggiornate)", "Repeat every N seconds (to keep them up to date)"),
+        ("Togli tutte le icone create da LanUSB", "Remove all icons created by LanUSB"),
+        ("AutoShare: scansione dallo scanner del principale (in coda con le altre postazioni). Il file arriva su questo PC", "AutoShare: scan from the main PC's scanner (queued with the other workstations). The file arrives on this PC"),
+        ("Principale (predefinito: quello usato per ultimo)", "Main PC (default: the one used last)"),
+        ("File da salvare (predefinito: nella cartella attuale, nome dal principale)", "File to save (default: in the current folder, name from the main PC)"),
+        ("16 bit per canale (TIFF/PNG)", "16 bit per channel (TIFF/PNG)"),
+        ("Anteprima veloce (75 dpi, passa davanti)", "Quick preview (75 dpi, jumps the queue)"),
+        ("Non chiedere di posizionare l'originale (è già sul vetro)", "Do not ask to place the original (it is already on the glass)"),
+        ("AutoShare: stampa un file sulla stampante del principale", "AutoShare: prints a file on the main PC's printer"),
+        ("Preset del principale (es. \"15x20 opaco\")", "Preset of the main PC (e.g. \"15x20 matte\")"),
+        ("Formato carta (nome del driver)", "Paper size (driver name)"),
+        ("Adatta senza ritagliare (predefinito: riempi)", "Fit without cropping (default: fill)"),
+        ("Opzione del driver CHIAVE=VALORE (ripetibile)", "Driver option KEY=VALUE (repeatable)"),
+        ("Non aspettare la fine della stampa", "Do not wait for the print to finish"),
+        ("AutoShare: webcam del principale su questa postazione", "AutoShare: webcam of the main PC on this workstation"),
+        ("Salva un'immagine e termina", "Save one image and exit"),
+        ("Registra il video (MJPEG) finché non si preme CTRL+C", "Record the video (MJPEG) until CTRL+C is pressed"),
+        ("Debian: manda il video a una webcam virtuale (v4l2loopback, es. /dev/video10) che i programmi della postazione vedono come una webcam vera", "Debian: send the video to a virtual webcam (v4l2loopback, e.g. /dev/video10) that the workstation's programs see as a real webcam"),
+        ("Immagini al secondo massime (rete lenta)", "Maximum frames per second (slow network)"),
+        ("AutoShare: lavori in coda e recenti di un dispositivo", "AutoShare: queued and recent jobs of a device"),
+        ("Cerca i principali LanUSB nella rete", "Searches the network for LanUSB main PCs"),
+        ("Abbina questa postazione a un principale: il principale deve approvarla (stesso codice a 6 cifre sui due PC)", "Pairs this workstation with a main PC: the main PC has to approve it (same 6-digit code on both PCs)"),
+        ("Nome, identificativo o indirizzo (vuoto = l'unico trovato in rete)", "Name, ID or address (empty = the only one found on the network)"),
+        ("Minuti di attesa dell'approvazione", "Minutes to wait for approval"),
+        ("Principali abbinati a questa postazione", "Main PCs paired with this workstation"),
+        ("Dimentica un principale abbinato", "Forgets a paired main PC"),
+        ("Postazioni che hanno chiesto di collegarsi (sul principale): elenco, approvazione, rifiuto", "Workstations that asked to connect (on the main PC): list, approval, refusal"),
+        ("Elenco (predefinito)", "List (default)"),
+        ("Approva una postazione (identificativo, inizio dell'identificativo o nome)", "Approves a workstation (ID, start of the ID or name)"),
+        ("Rifiuta una postazione: non potrà collegarsi", "Refuses a workstation: it will not be able to connect"),
+        ("Dimentica una postazione (dovrà chiedere di nuovo)", "Forgets a workstation (it will have to ask again)"),
+        ("Cambia il nome con cui la postazione compare nelle regole", "Changes the name the workstation has in the rules"),
+        ("Identificativo di questo PC", "ID of this PC"),
+        ("Servizio di sistema (avviato all'accensione dall'installazione)", "System service (started at boot by the installation)"),
+        ("Agente nella sessione dell'utente: icone delle App remote, apertura dei programmi sul principale, avvisi di aggiornamento", "Agent in the user's session: remote app icons, opening programs on the main PC, update notices"),
+        ("Installazione e disinstallazione: modifiche al sistema (le usa l'installer)", "Installation and uninstallation: changes to the system (used by the installer)"),
+        ("Configura il sistema dopo la copia dei file, annotando ogni modifica", "Configures the system after the files are copied, recording every change"),
+        ("Principale a cui collegare questa postazione (ripetibile)", "Main PC to connect this workstation to (repeatable)"),
+        ("Principale: niente sospensione con l'alimentazione collegata", "Main PC: no sleep while on mains power"),
+        ("Cartella dell'installazione (predefinita: quella di questo programma)", "Installation folder (default: the folder of this program)"),
+        ("Rimette il sistema com'era prima dell'installazione", "Puts the system back as it was before the installation"),
+        ("Toglie anche dati, impostazioni, icone e registri di tutti gli utenti (disinstallazione completa)", "Also removes data, settings, icons and logs of all users (complete uninstallation)"),
+        ("Elenca le modifiche fatte al sistema", "Lists the changes made to the system"),
+        ("Avvio automatico: postazione (all'accesso), principale (all'accensione), entrambi o nessuno. Senza valore mostra la scelta attuale", "Automatic start: workstation (at sign-in), main PC (at start-up), both or none. Without a value shows the current choice"),
+        ("Installa il driver dello schermo virtuale (Windows, modalità Nascosto)", "Installs the virtual screen driver (Windows, Hidden mode)"),
+        ("File .inf del pacchetto firmato", ".inf file of the signed package"),
+        ("Strumento per creare il dispositivo (nefconc.exe)", "Tool to create the device (nefconc.exe)"),
+        ("Aggiornamenti (sul PC principale)", "Updates (on the main PC)"),
+        ("Versione attuale, ultima disponibile, pacchetti pronti", "Current version, latest available, packages ready"),
+        ("Controlla adesso", "Check now"),
+        ("Installa adesso la versione scaricata", "Install the downloaded version now"),
+        ("Cambia le impostazioni", "Change the settings"),
+        ("Chiedi prima di installare (altrimenti automatico)", "Ask before installing (otherwise automatic)"),
+        ("Token GitHub in sola lettura (\"\" per toglierlo; serve solo con repository privato)", "Read-only GitHub token (\"\" to remove it; only needed with a private repository)"),
+        ("Installa anche mentre i dispositivi sono in uso", "Install even while devices are in use"),
+        ("Apre un'App remota (è il comando delle icone sul desktop): la finestra del programma arriva su questo PC", "Opens a remote app (it is the command of the desktop icons): the program's window comes to this PC"),
+        ("Identificativo o nome del programma", "ID or name of the program"),
+        ("Apri il programma sullo schermo del principale invece di trasmetterlo qui", "Open the program on the main PC's screen instead of streaming it here"),
+        ("Interfaccia grafica (finestra di LanUSB)", "Graphical interface (LanUSB window)"),
+        ("Pagina da aprire: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, app/ID", "Page to open: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, app/ID"),
+        ("Principale da usare", "Main PC to use"),
+        ("Non aprire la finestra: stampa l'indirizzo", "Do not open the window: print the address"),
+    ];
+}
+
 fn parse_kind(s: &str) -> Result<DeviceKind, String> {
     serde_json::from_value(serde_json::Value::String(s.to_string()))
-        .map_err(|_| "tipi: printer, scanner, webcam, still_camera, storage, audio, input, other".to_string())
+        .map_err(|_| lanusb_core::tr!("tipi", "types").to_string() + ": printer, scanner, webcam, still_camera, storage, audio, input, other")
 }
 
 fn parse_priority(s: &str) -> Result<(String, Priority), String> {
-    let (name, p) = s.split_once('=').ok_or("formato: NOME=low|normal|high")?;
+    let (name, p) = s.split_once('=').ok_or(lanusb_core::tr!("formato: NOME=low|normal|high", "format: NAME=low|normal|high"))?;
     let p = match p.to_ascii_lowercase().as_str() {
         "low" | "bassa" => Priority::Low,
         "normal" | "normale" => Priority::Normal,
         "high" | "alta" => Priority::High,
-        _ => return Err("priorità: low, normal, high".into()),
+        _ => return Err(lanusb_core::tr!("priorità: low, normal, high", "priority: low, normal, high").into()),
     };
     Ok((name.to_string(), p))
 }
@@ -505,7 +644,7 @@ fn host_backend(choice: BackendChoice) -> anyhow::Result<(Arc<dyn HostBackend>, 
         BackendChoice::Mock => (Arc::new(MockBackend::sample_lab()), true),
         BackendChoice::Auto if cfg!(windows) => (Arc::new(UsbipdBackend::default()), true),
         BackendChoice::Auto if cfg!(target_os = "linux") => (Arc::new(LinuxHostBackend::default()), false),
-        BackendChoice::Auto => bail!("su questo sistema LanUSB funziona solo come postazione (client)"),
+        BackendChoice::Auto => lanusb_core::tr!(bail!("su questo sistema LanUSB funziona solo come postazione (client)"), bail!("on this system LanUSB only works as a workstation (client)")),
     })
 }
 
@@ -532,7 +671,7 @@ pub async fn main() -> anyhow::Result<()> {
         .with_target(false)
         .init();
 
-    match Cli::parse().cmd {
+    match Cli::from_arg_matches(&localized_command().get_matches()).unwrap_or_else(|e| e.exit()).cmd {
         Cmd::Server { bind, name, data_dir, backend } => {
             run_server(&bind, name, data_dir, backend, false, ctrl_c()).await?;
         }
@@ -622,7 +761,7 @@ pub async fn main() -> anyhow::Result<()> {
                         if ready {
                             return true;
                         }
-                        println!("Tocca a te: metti l'originale sullo scanner e premi Invio (oppure scrivi «no» per annullare).");
+                        lanusb_core::tr!(println!("Tocca a te: metti l'originale sullo scanner e premi Invio (oppure scrivi «no» per annullare)."), println!("Your turn: put the original on the scanner and press Enter (or type «no» to cancel)."));
                         tokio::task::spawn_blocking(|| {
                             let mut line = String::new();
                             std::io::stdin().read_line(&mut line).is_ok() && !line.trim().eq_ignore_ascii_case("no")
@@ -632,33 +771,33 @@ pub async fn main() -> anyhow::Result<()> {
                     })
                 },
                 |j| match (&j.state, j.position) {
-                    (lanusb_core::autoshare::jobs::JobState::Queued, Some(p)) => println!("In coda: posizione {p}."),
-                    (lanusb_core::autoshare::jobs::JobState::Running, _) => println!("Scansione in corso..."),
+                    (lanusb_core::autoshare::jobs::JobState::Queued, Some(p)) => lanusb_core::tr!(println!("In coda: posizione {p}."), println!("Queued: position {p}.")),
+                    (lanusb_core::autoshare::jobs::JobState::Running, _) => lanusb_core::tr!(println!("Scansione in corso..."), println!("Scanning...")),
                     _ => {}
                 },
             )
             .await?;
-            let path = out.unwrap_or_else(|| PathBuf::from(format!("scansione-{}", remote_name)));
-            std::fs::write(&path, &bytes).with_context(|| format!("non riesco a salvare {}", path.display()))?;
-            println!("Scansione salvata in {} ({} KB).", path.display(), bytes.len() / 1024);
+            let path = out.unwrap_or_else(|| PathBuf::from(format!("{}-{}", lanusb_core::tr!("scansione", "scan"), remote_name)));
+            std::fs::write(&path, &bytes).with_context(|| lanusb_core::tr!(format!("non riesco a salvare {}", path.display()), format!("cannot save {}", path.display())))?;
+            lanusb_core::tr!(println!("Scansione salvata in {} ({} KB).", path.display(), bytes.len() / 1024), println!("Scan saved to {} ({} KB).", path.display(), bytes.len() / 1024));
         }
 
         Cmd::Print { device, file, server, copies, preset, media, fit, options, no_wait, name } => {
             use lanusb_core::autoshare::print::{FitMode, PrintSettings};
             let name = name.unwrap_or_else(client::default_client_name);
-            let data = std::fs::read(&file).with_context(|| format!("non riesco a leggere {}", file.display()))?;
+            let data = std::fs::read(&file).with_context(|| lanusb_core::tr!(format!("non riesco a leggere {}", file.display()), format!("cannot read {}", file.display())))?;
             let mut opts = std::collections::BTreeMap::new();
             for o in options {
-                let (k, v) = o.split_once('=').with_context(|| format!("opzione «{o}»: serve CHIAVE=VALORE"))?;
+                let (k, v) = o.split_once('=').with_context(|| lanusb_core::tr!(format!("opzione «{o}»: serve CHIAVE=VALORE"), format!("option «{o}»: KEY=VALUE needed")))?;
                 opts.insert(k.trim().to_string(), v.trim().to_string());
             }
             let settings = PrintSettings { copies, preset, media, fit: Some(if fit { FitMode::Fit } else { FitMode::Fill }), options: opts };
             let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
             let devs = api.devices().await?;
             let d = client::find_device(&devs, &device)?.clone();
-            let fname = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "documento".into());
+            let fname = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| lanusb_core::tr!("documento", "document").into());
             let mut job = api.print(&d.key.0, &name, &fname, &settings, data).await?;
-            println!("Inviato a {}: {}.", d.name, job.title);
+            lanusb_core::tr!(println!("Inviato a {}: {}.", d.name, job.title), println!("Sent to {}: {}.", d.name, job.title));
             if !no_wait {
                 use lanusb_core::autoshare::jobs::JobState;
                 let mut last = None;
@@ -666,19 +805,19 @@ pub async fn main() -> anyhow::Result<()> {
                     let label = format!("{:?}{:?}", job.state, job.position);
                     if last.as_ref() != Some(&label) {
                         match (&job.state, job.position) {
-                            (JobState::Queued, Some(p)) => println!("In coda: posizione {p}."),
-                            (JobState::Running, _) => println!("In stampa..."),
+                            (JobState::Queued, Some(p)) => lanusb_core::tr!(println!("In coda: posizione {p}."), println!("Queued: position {p}.")),
+                            (JobState::Running, _) => lanusb_core::tr!(println!("In stampa..."), println!("Printing...")),
                             _ => {}
                         }
                         last = Some(label);
                     }
                     match &job.state {
                         JobState::Done => {
-                            println!("Stampato.");
+                            println!("{}", lanusb_core::tr!("Stampato.", "Printed."));
                             break;
                         }
-                        JobState::Failed { error } => bail!("stampa non riuscita: {error}"),
-                        JobState::Cancelled => bail!("stampa annullata"),
+                        JobState::Failed { error } => lanusb_core::tr!(bail!("stampa non riuscita: {error}"), bail!("print failed: {error}")),
+                        JobState::Cancelled => lanusb_core::tr!(bail!("stampa annullata"), bail!("print cancelled")),
                         _ => tokio::time::sleep(Duration::from_millis(700)).await,
                     }
                     job = api.job(job.id).await?;
@@ -694,27 +833,27 @@ pub async fn main() -> anyhow::Result<()> {
             if let Some(path) = snapshot {
                 let jpg = api.snapshot(&d.key.0, &name).await?;
                 std::fs::write(&path, jpg)?;
-                println!("Immagine salvata in {}.", path.display());
+                lanusb_core::tr!(println!("Immagine salvata in {}.", path.display()), println!("Image saved to {}.", path.display()));
                 return Ok(());
             }
             if record.is_none() && to.is_none() {
-                bail!("indica --snapshot FILE, --record FILE oppure --to /dev/videoN (per vedere la webcam usa l'interfaccia: lanusb gui)");
+                lanusb_core::tr!(bail!("indica --snapshot FILE, --record FILE oppure --to /dev/videoN (per vedere la webcam usa l'interfaccia: lanusb gui)"), bail!("give --snapshot FILE, --record FILE or --to /dev/videoN (to watch the webcam use the interface: lanusb gui)"));
             }
             let mut rx = api.video(&d.key.0, &name, fps).await?;
             let mut file = match &record {
-                Some(p) => Some(std::fs::File::create(p).with_context(|| format!("non riesco a creare {}", p.display()))?),
+                Some(p) => Some(std::fs::File::create(p).with_context(|| lanusb_core::tr!(format!("non riesco a creare {}", p.display()), format!("cannot create {}", p.display())))?),
                 None => None,
             };
             let mut sink = match &to {
                 Some(dev) => {
-                    let ff = lanusb::video::find_ffmpeg().context("serve ffmpeg (apt install ffmpeg)")?;
+                    let ff = lanusb::video::find_ffmpeg().context(lanusb_core::tr!("serve ffmpeg (apt install ffmpeg)", "ffmpeg is needed (apt install ffmpeg)"))?;
                     let child = std::process::Command::new(ff)
                         .args(["-hide_banner", "-loglevel", "error", "-f", "mjpeg", "-i", "pipe:0", "-pix_fmt", "yuv420p", "-f", "v4l2"])
                         .arg(dev)
                         .stdin(std::process::Stdio::piped())
                         .spawn()
-                        .context("ffmpeg non parte")?;
-                    println!("Webcam {} disponibile come {} (CTRL+C per fermare).", d.name, dev.display());
+                        .context(lanusb_core::tr!("ffmpeg non parte", "ffmpeg does not start"))?;
+                    lanusb_core::tr!(println!("Webcam {} disponibile come {} (CTRL+C per fermare).", d.name, dev.display()), println!("Webcam {} available as {} (CTRL+C to stop).", d.name, dev.display()));
                     Some(child)
                 }
                 None => None,
@@ -733,7 +872,7 @@ pub async fn main() -> anyhow::Result<()> {
                 }
                 if let Some(c) = sink.as_mut() {
                     if c.stdin.as_mut().map(|i| i.write_all(&f)).transpose().is_err() {
-                        bail!("la webcam virtuale {} non accetta il video (modulo v4l2loopback caricato?)", to.as_ref().unwrap().display());
+                        lanusb_core::tr!(bail!("la webcam virtuale {} non accetta il video (modulo v4l2loopback caricato?)", to.as_ref().unwrap().display()), bail!("the virtual webcam {} does not accept the video (v4l2loopback module loaded?)", to.as_ref().unwrap().display()));
                     }
                 }
             }
@@ -741,7 +880,7 @@ pub async fn main() -> anyhow::Result<()> {
                 drop(c.stdin.take());
                 let _ = c.wait();
             }
-            println!("Fermato dopo {frames} immagini.");
+            lanusb_core::tr!(println!("Fermato dopo {frames} immagini."), println!("Stopped after {frames} frames."));
         }
 
         Cmd::Jobs { device, server } => {
@@ -750,7 +889,7 @@ pub async fn main() -> anyhow::Result<()> {
             let d = client::find_device(&devs, &device)?.clone();
             let jobs = api.jobs(&d.key.0).await?;
             if jobs.is_empty() {
-                println!("Nessun lavoro su {}.", d.name);
+                lanusb_core::tr!(println!("Nessun lavoro su {}.", d.name), println!("No jobs on {}.", d.name));
             }
             for j in jobs {
                 println!("{}  ·  {}  ·  {}", j.client, j.title, format::job_state(&j));
@@ -762,13 +901,13 @@ pub async fn main() -> anyhow::Result<()> {
             let known = c.known();
             let found = c.search().await;
             if found.is_empty() {
-                println!("Nessun principale LanUSB trovato in rete.");
+                lanusb_core::tr!(println!("Nessun principale LanUSB trovato in rete."), println!("No LanUSB main PC found on the network."));
             }
             for f in &found {
                 let state = match known.get(&f.reply.id) {
-                    Some(k) if k.public_key == f.reply.public_key => "abbinato",
-                    Some(_) => "ATTENZIONE: stesso ID con chiave diversa",
-                    None => "non abbinato",
+                    Some(k) if k.public_key == f.reply.public_key => lanusb_core::tr!("abbinato", "paired"),
+                    Some(_) => lanusb_core::tr!("ATTENZIONE: stesso ID con chiave diversa", "WARNING: same ID with a different key"),
+                    None => lanusb_core::tr!("non abbinato", "not paired"),
                 };
                 println!("{}  ·  {}  ·  {}  ·  LanUSB {}  ·  {state}", f.reply.name, f.reply.id, f.address(), f.reply.version);
             }
@@ -782,62 +921,62 @@ pub async fn main() -> anyhow::Result<()> {
             let me = lanusb_core::identity::Identity::load_or_create(&c.data_dir)?;
             let h = c
                 .pair(server.as_deref(), Duration::from_secs(wait * 60), |h, r| {
-                    println!("Principale: {} · {}", h.name, h.id);
-                    println!("Questa postazione: {} · {}", r.name, me.id());
-                    println!("Codice di abbinamento: {}", r.code);
+                    lanusb_core::tr!(println!("Principale: {} · {}", h.name, h.id), println!("Main PC: {} · {}", h.name, h.id));
+                    lanusb_core::tr!(println!("Questa postazione: {} · {}", r.name, me.id()), println!("This workstation: {} · {}", r.name, me.id()));
+                    lanusb_core::tr!(println!("Codice di abbinamento: {}", r.code), println!("Pairing code: {}", r.code));
                     if r.status == lanusb_core::identity::ClientStatus::Pending {
-                        println!("\nIn attesa di approvazione sul principale (deve mostrare lo stesso codice)...");
+                        lanusb_core::tr!(println!("\nIn attesa di approvazione sul principale (deve mostrare lo stesso codice)..."), println!("\nWaiting for approval on the main PC (it must show the same code)..."));
                     }
                 })
                 .await?;
-            println!("Abbinata a «{}». Da ora si ricollega da sola anche se cambia indirizzo.", h.name);
+            lanusb_core::tr!(println!("Abbinata a «{}». Da ora si ricollega da sola anche se cambia indirizzo.", h.name), println!("Paired with «{}». From now on it reconnects on its own even if the address changes.", h.name));
         }
 
         Cmd::Servers => {
             let known = lanusb::net::Connector::system().known();
             if known.servers.is_empty() {
-                println!("Nessun principale abbinato. Cerca con «lanusb discover», abbina con «lanusb pair <nome>».");
+                lanusb_core::tr!(println!("Nessun principale abbinato. Cerca con «lanusb discover», abbina con «lanusb pair <nome>»."), println!("No main PC paired. Search with «lanusb discover», pair with «lanusb pair <name>»."));
             }
             for k in &known.servers {
-                let star = if known.last_used.as_deref() == Some(&k.id) { "  (predefinito)" } else { "" };
-                println!("{}  ·  {}  ·  ultimo indirizzo {}{star}", k.name, k.id, k.last_addr);
+                let star = if known.last_used.as_deref() == Some(&k.id) { lanusb_core::tr!("  (predefinito)", "  (default)") } else { "" };
+                lanusb_core::tr!(println!("{}  ·  {}  ·  ultimo indirizzo {}{star}", k.name, k.id, k.last_addr), println!("{}  ·  {}  ·  last address {}{star}", k.name, k.id, k.last_addr));
             }
         }
 
         Cmd::Forget { server } => {
             let k = lanusb::net::Connector::system().forget(&server)?;
-            println!("Principale «{}» dimenticato.", k.name);
+            lanusb_core::tr!(println!("Principale «{}» dimenticato.", k.name), println!("Main PC «{}» forgotten.", k.name));
         }
 
         Cmd::Clients { action } => {
             let api = ApiClient::new("127.0.0.1")?;
             match action.unwrap_or(ClientsAction::List) {
                 ClientsAction::List => {
-                    let list = api.clients().await.context("il servizio LanUSB di questo PC non risponde")?;
+                    let list = api.clients().await.context(lanusb_core::tr!("il servizio LanUSB di questo PC non risponde", "the LanUSB service of this PC does not answer"))?;
                     if list.is_empty() {
-                        println!("Nessuna postazione ha chiesto di collegarsi.");
+                        lanusb_core::tr!(println!("Nessuna postazione ha chiesto di collegarsi."), println!("No workstation has asked to connect."));
                     }
                     for c in list {
-                        println!("{}  ·  {}  ·  {}  ·  codice {}  ·  ultimo contatto {} da {}", c.name, c.id, c.status.label_it(), c.code, c.last_seen, c.last_ip);
+                        lanusb_core::tr!(println!("{}  ·  {}  ·  {}  ·  codice {}  ·  ultimo contatto {} da {}", c.name, c.id, c.status.label_it(), c.code, c.last_seen, c.last_ip), println!("{}  ·  {}  ·  {}  ·  code {}  ·  last seen {} from {}", c.name, c.id, c.status.label_it(), c.code, c.last_seen, c.last_ip));
                     }
                 }
                 ClientsAction::Accept { client } => {
                     for r in api.approve_client(&client).await? {
-                        println!("Sostituisce la vecchia postazione con lo stesso nome ({}).", r.id);
+                        lanusb_core::tr!(println!("Sostituisce la vecchia postazione con lo stesso nome ({}).", r.id), println!("Replaces the old workstation with the same name ({}).", r.id));
                     }
-                    println!("Postazione approvata.");
+                    lanusb_core::tr!(println!("Postazione approvata."), println!("Workstation approved."));
                 }
                 ClientsAction::Reject { client } => {
                     api.reject_client(&client).await?;
-                    println!("Postazione rifiutata.");
+                    lanusb_core::tr!(println!("Postazione rifiutata."), println!("Workstation refused."));
                 }
                 ClientsAction::Remove { client } => {
                     api.remove_client(&client).await?;
-                    println!("Postazione dimenticata.");
+                    lanusb_core::tr!(println!("Postazione dimenticata."), println!("Workstation forgotten."));
                 }
                 ClientsAction::Rename { client, name } => {
                     api.rename_client(&client, &name).await?;
-                    println!("Nome cambiato in «{name}».");
+                    lanusb_core::tr!(println!("Nome cambiato in «{name}»."), println!("Name changed to «{name}»."));
                 }
             }
         }
@@ -881,10 +1020,10 @@ pub async fn main() -> anyhow::Result<()> {
             let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
             let info = api.info().await?;
             let devs = api.devices().await?;
-            println!("Server {} · LanUSB {} · {} · {} dispositivi\n", info.name, info.version, info.backend, devs.len());
+            lanusb_core::tr!(println!("Server {} · LanUSB {} · {} · {} dispositivi\n", info.name, info.version, info.backend, devs.len()), println!("Server {} · LanUSB {} · {} · {} devices\n", info.name, info.version, info.backend, devs.len()));
             for d in &devs {
                 println!("{}  [{}]", d.name, d.key);
-                println!("    {} · {} · porta {}", d.kind.label_it(), d.mode.label_it(), d.busid);
+                lanusb_core::tr!(println!("    {} · {} · porta {}", d.kind.label_it(), d.mode.label_it(), d.busid), println!("    {} · {} · port {}", d.kind.label_it(), d.mode.label_it(), d.busid));
                 println!("    {}\n", format::device_status(d));
             }
         }
@@ -932,7 +1071,7 @@ pub async fn main() -> anyhow::Result<()> {
             }
             let backend: Arc<dyn ClientBackend> = if mock_client { Arc::new(MockClient::default()) } else { Arc::new(UsbipClient::default()) };
             let opts = UseOptions { client_name: name.unwrap_or_else(client::default_client_name), urgent, ..Default::default() };
-            println!("Richiedo {} come «{}»…", d.name, opts.client_name);
+            lanusb_core::tr!(println!("Richiedo {} come «{}»…", d.name, opts.client_name), println!("Requesting {} as «{}»…", d.name, opts.client_name));
             let stop = async move {
                 if release_on_stdin_close {
                     let closed = tokio::task::spawn_blocking(|| {
@@ -950,9 +1089,9 @@ pub async fn main() -> anyhow::Result<()> {
             };
             let end = client::run_use(&api, &d, &opts, backend, probes, print_event, stop).await?;
             match end {
-                UseEnd::Released => println!("{} rilasciato.", d.name),
-                UseEnd::Revoked(r) => println!("{} passato ad altri: {}.", d.name, r.label_it()),
-                UseEnd::Lost => println!("Il server non riconosce più questa sessione (riavviato?)."),
+                UseEnd::Released => lanusb_core::tr!(println!("{} rilasciato.", d.name), println!("{} released.", d.name)),
+                UseEnd::Revoked(r) => lanusb_core::tr!(println!("{} passato ad altri: {}.", d.name, r.label_it()), println!("{} handed over to others: {}.", d.name, r.label_it())),
+                UseEnd::Lost => lanusb_core::tr!(println!("Il server non riconosce più questa sessione (riavviato?)."), println!("The server no longer recognises this session (restarted?).")),
             }
         }
 
@@ -1016,7 +1155,7 @@ pub async fn main() -> anyhow::Result<()> {
             }
             if s != before {
                 api.put_settings(&d.key.0, &s).await?;
-                println!("Impostazioni di {} salvate.", d.name);
+                lanusb_core::tr!(println!("Impostazioni di {} salvate.", d.name), println!("Settings of {} saved.", d.name));
             }
             println!("{}", serde_json::to_string_pretty(&s)?);
         }
@@ -1031,30 +1170,30 @@ pub async fn main() -> anyhow::Result<()> {
             let name = name.unwrap_or_else(client::default_client_name);
             let offers = lanusb::net::Connector::system().connect(server.as_deref()).await?.apps(&name).await?;
             if offers.is_empty() {
-                println!("Nessun programma offerto a {name}.");
+                lanusb_core::tr!(println!("Nessun programma offerto a {name}."), println!("No programs offered to {name}."));
             }
             for o in offers {
-                println!("{} · {}{}  [{}]", o.name, o.device_name, if o.desktop { "  (icona sul desktop)" } else { "" }, o.id);
+                println!("{} · {}{}  [{}]", o.name, o.device_name, if o.desktop { lanusb_core::tr!("  (icona sul desktop)", "  (desktop icon)") } else { "" }, o.id);
             }
         }
 
         Cmd::Shortcuts { servers, name, watch, remove_all } => {
             use lanusb_core::shortcuts::{default_places, Platform};
             let platform = Platform::current();
-            let places = default_places(platform).context("cartelle dell'utente non trovate")?;
+            let places = default_places(platform).context(lanusb_core::tr!("cartelle dell'utente non trovate", "user folders not found"))?;
             if remove_all {
                 let errors = lanusb::shortcuts_sync::remove_all(&places);
                 errors.iter().for_each(|e| eprintln!("{e}"));
-                println!("Icone di LanUSB tolte.");
+                lanusb_core::tr!(println!("Icone di LanUSB tolte."), println!("LanUSB icons removed."));
                 return Ok(());
             }
             let name = name.unwrap_or_else(client::default_client_name);
             let launcher = std::env::current_exe()?;
             loop {
                 let r = lanusb::shortcuts_sync::sync(&servers, &name, &places, platform, &launcher).await;
-                println!("Programmi offerti: {} · icone scritte: {} · tolte: {}", r.offered, r.written, r.removed);
+                lanusb_core::tr!(println!("Programmi offerti: {} · icone scritte: {} · tolte: {}", r.offered, r.written, r.removed), println!("Programs offered: {} · icons written: {} · removed: {}", r.offered, r.written, r.removed));
                 for (s, e) in &r.unreachable {
-                    println!("{s} non raggiungibile ({e}): le sue icone restano come sono");
+                    lanusb_core::tr!(println!("{s} non raggiungibile ({e}): le sue icone restano come sono"), println!("{s} unreachable ({e}): its icons stay as they are"));
                 }
                 r.errors.iter().for_each(|e| eprintln!("{e}"));
                 let Some(secs) = watch else { break };
@@ -1101,7 +1240,7 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
         scanner: if backend_is_real { Arc::from(lanusb_core::autoshare::scan::system_scanner()) } else { Arc::new(lanusb_core::autoshare::scan::MockScanner::default()) },
         print_sink: if backend_is_real { Arc::from(lanusb_core::autoshare::print::system_print_sink()) } else { Arc::new(lanusb_core::autoshare::print::MockSink::default()) },
     })?;
-    let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| format!("porta {bind} non disponibile"))?;
+    let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| lanusb_core::tr!(format!("porta {bind} non disponibile"), format!("port {bind} not available")))?;
     tracing::info!("in ascolto su {bind}");
     server::serve(srv, listener, stop).await
 }
@@ -1176,11 +1315,14 @@ async fn run_agent() -> anyhow::Result<()> {
                                 continue;
                             }
                             asked.insert(c.id.clone(), std::time::Instant::now());
-                            let text = format!(
+                            let text = lanusb_core::tr!(format!(
                                 "La postazione «{}» chiede di collegarsi a questo PC.\n\nIdentificativo: {}\nIndirizzo: {}\nCodice di abbinamento: {}\n\nAccettarla? Il codice deve essere lo stesso mostrato sulla postazione.\n(No = rifiutata: non potrà usare i dispositivi)",
                                 c.name, c.id, c.last_ip, c.code
-                            );
-                            let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask("LanUSB · nuova postazione", &text, "Accetta", "Rifiuta")).await.ok().flatten();
+                            ), format!(
+                                "The workstation «{}» asks to connect to this PC.\n\nID: {}\nAddress: {}\nPairing code: {}\n\nAccept it? The code must be the same as the one shown on the workstation.\n(No = refused: it will not be able to use the devices)",
+                                c.name, c.id, c.last_ip, c.code
+                            ));
+                            let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask(lanusb_core::tr!("LanUSB · nuova postazione", "LanUSB · new workstation"), &text, "Accetta", "Rifiuta")).await.ok().flatten();
                             let r = match answer {
                                 Some(true) => api.approve_client(&c.id).await.map(|_| ()),
                                 Some(false) => api.reject_client(&c.id).await,
@@ -1227,8 +1369,8 @@ async fn run_agent() -> anyhow::Result<()> {
                     if let Some(v) = st.latest.filter(|v| st.waiting_for_user && asked_for != Some(*v)) {
                         asked_for = Some(v);
                         let yes = lanusb::shortcuts_sync::ask_user(
-                            "LanUSB · aggiornamento disponibile",
-                            &format!("È disponibile LanUSB {v} (questo PC ha la {}).\n\nAggiornare adesso? Le postazioni si aggiorneranno subito dopo.", lanusb_core::update::Version::current()),
+                            lanusb_core::tr!("LanUSB · aggiornamento disponibile", "LanUSB · update available"),
+                            &lanusb_core::tr!(format!("È disponibile LanUSB {v} (questo PC ha la {}).\n\nAggiornare adesso? Le postazioni si aggiorneranno subito dopo.", lanusb_core::update::Version::current()), format!("LanUSB {v} is available (this PC has {}).\n\nUpdate now? The workstations will update right after.", lanusb_core::update::Version::current())),
                         );
                         if yes {
                             let _ = api.update_install().await;
@@ -1256,15 +1398,15 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
             };
             let previous = lanusb::config::InstallConfig::load().autostart;
             let cfg = lanusb::config::InstallConfig { role: Some(role.clone()), servers, keep_awake, autostart: previous };
-            cfg.save().context("configurazione non salvata (serve l'amministratore)")?;
+            cfg.save().context(lanusb_core::tr!("configurazione non salvata (serve l'amministratore)", "configuration not saved (administrator rights needed)"))?;
             let mut journal = Journal::load(&data);
             let log = if cfg!(windows) {
-                let dir = install_dir.or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))).context("cartella dell'installazione")?;
+                let dir = install_dir.or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))).context(lanusb_core::tr!("cartella dell'installazione", "installation folder"))?;
                 sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake }, &mut journal)
             } else if cfg!(target_os = "linux") {
                 sc::linux_setup(&RealSys, &role, &mut journal)
             } else {
-                vec!["macOS: servizi installati dal pacchetto".into()]
+                vec![lanusb_core::tr!("macOS: servizi installati dal pacchetto", "macOS: services installed by the package").into()]
             };
             log.iter().for_each(|l| println!("{l}"));
         }
@@ -1277,7 +1419,7 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
             if purge {
                 purge_everything(&data);
             }
-            println!("Sistema riportato allo stato precedente{}.", if failed.is_empty() { "" } else { " (con le eccezioni elencate)" });
+            lanusb_core::tr!(println!("Sistema riportato allo stato precedente{}.", if failed.is_empty() { "" } else { lanusb_core::tr!(" (con le eccezioni elencate)", " (with the exceptions listed)") }), println!("System restored to its previous state{}.", if failed.is_empty() { "" } else { lanusb_core::tr!(" (con le eccezioni elencate)", " (with the exceptions listed)") }));
         }
         SystemAction::Changes => {
             for c in Journal::load(&data).changes {
@@ -1303,7 +1445,7 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
         SystemAction::VirtualDisplay { inf, nefcon } => {
             let mut journal = Journal::load(&data);
             sc::install_virtual_display(&RealSys, &mut journal, &inf, &nefcon)?;
-            println!("Schermo virtuale installato.");
+            lanusb_core::tr!(println!("Schermo virtuale installato."), println!("Virtual screen installed."));
         }
     }
     Ok(())
@@ -1342,36 +1484,40 @@ fn purge_everything(data: &std::path::Path) {
 
 async fn open_app(app: &str, server: Option<&str>, client_name: &str, on_server: bool) -> anyhow::Result<()> {
     let label = server.unwrap_or("principale");
-    let api = lanusb::net::Connector::system().connect(server).await.with_context(|| format!("il PC {label} non risponde: è acceso e con LanUSB aperto?"))?;
-    let offers = api.apps(client_name).await.with_context(|| format!("il PC {label} non risponde: è acceso e con LanUSB aperto?"))?;
-    let offer = lanusb_core::shortcuts::find_offer(&offers, app).with_context(|| format!("«{app}» non è più offerto a {client_name} dal PC {label}"))?;
+    let api = lanusb::net::Connector::system().connect(server).await.with_context(|| lanusb_core::tr!(format!("il PC {label} non risponde: è acceso e con LanUSB aperto?"), format!("the PC {label} does not answer: is it on with LanUSB running?")))?;
+    let offers = api.apps(client_name).await.with_context(|| lanusb_core::tr!(format!("il PC {label} non risponde: è acceso e con LanUSB aperto?"), format!("the PC {label} does not answer: is it on with LanUSB running?")))?;
+    let offer = lanusb_core::shortcuts::find_offer(&offers, app).with_context(|| lanusb_core::tr!(format!("«{app}» non è più offerto a {client_name} dal PC {label}"), format!("«{app}» is no longer offered to {client_name} by the PC {label}")))?;
     if !on_server {
         // La finestra del programma arriva qui, nell'interfaccia di LanUSB.
         return lanusb::gui::run(Some(format!("app/{}", offer.id)), Some(api.host_port()), true).await;
     }
     let outcome = api.open_app(&offer.id, client_name).await?;
     let how = match outcome {
-        lanusb_core::apphost::LaunchOutcome::Attached { .. } => "era già aperto",
-        lanusb_core::apphost::LaunchOutcome::Started { .. } => "aperto ora",
+        lanusb_core::apphost::LaunchOutcome::Attached { .. } => lanusb_core::tr!("era già aperto", "was already open"),
+        lanusb_core::apphost::LaunchOutcome::Started { .. } => lanusb_core::tr!("aperto ora", "opened now"),
     };
-    println!("{} · {} sul principale: {how}.", offer.name, offer.device_name);
+    lanusb_core::tr!(println!("{} · {} sul principale: {how}.", offer.name, offer.device_name), println!("{} · {} on the main PC: {how}.", offer.name, offer.device_name));
     Ok(())
 }
 
 fn print_event(e: UseEvent) {
     match e {
         UseEvent::Waiting { position, holder } => match holder {
-            Some(h) => println!("In coda: posizione {position}. Ora lo usa {h}."),
-            None => println!("In coda: posizione {position}."),
+            Some(h) => lanusb_core::tr!(println!("In coda: posizione {position}. Ora lo usa {h}."), println!("Queued: position {position}. {h} is using it now.")),
+            None => lanusb_core::tr!(println!("In coda: posizione {position}."), println!("Queued: position {position}.")),
         },
-        UseEvent::Granted => println!("Tocca a te."),
-        UseEvent::Attached { port } => println!("Collegato a questo PC (porta virtuale {port}). CTRL+C per rilasciarlo."),
-        UseEvent::AttachRetry { attempt, error } => println!("Collegamento, tentativo {attempt}: {error}"),
-        UseEvent::HandoffRequested { to, remaining, can_extend } => println!(
+        UseEvent::Granted => lanusb_core::tr!(println!("Tocca a te."), println!("Your turn.")),
+        UseEvent::Attached { port } => lanusb_core::tr!(println!("Collegato a questo PC (porta virtuale {port}). CTRL+C per rilasciarlo."), println!("Attached to this PC (virtual port {port}). CTRL+C to release it.")),
+        UseEvent::AttachRetry { attempt, error } => lanusb_core::tr!(println!("Collegamento, tentativo {attempt}: {error}"), println!("Connecting, attempt {attempt}: {error}")),
+        UseEvent::HandoffRequested { to, remaining, can_extend } => lanusb_core::tr!(println!(
             "{to} chiede il dispositivo: passerà a lui tra {} (o a lavoro finito){}.",
             format::dur(remaining),
             if can_extend { "" } else { ", non prorogabile" }
-        ),
-        UseEvent::HandoffCleared => println!("Richiesta di passaggio ritirata."),
+        ), println!(
+            "{to} asks for the device: it will pass to them in {} (or when the job is done){}.",
+            format::dur(remaining),
+            if can_extend { "" } else { ", non prorogabile" }
+        )),
+        UseEvent::HandoffCleared => lanusb_core::tr!(println!("Richiesta di passaggio ritirata."), println!("Hand-over request withdrawn.")),
     }
 }

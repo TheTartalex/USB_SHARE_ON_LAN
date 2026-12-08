@@ -112,7 +112,7 @@ impl Updater {
         let url = format!("{}/repos/{}/releases?per_page=20", self.api_base, settings.repo);
         let resp = self.github(&url, "application/vnd.github+json").send().await?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND || resp.status() == reqwest::StatusCode::UNAUTHORIZED {
-            anyhow::bail!("GitHub non mostra il repository {}: il token di sola lettura manca o è scaduto", settings.repo);
+            lanusb_core::tr!(anyhow::bail!("GitHub non mostra il repository {}: il token di sola lettura manca o è scaduto", settings.repo), anyhow::bail!("GitHub does not show the repository {}: the read-only token is missing or expired", settings.repo));
         }
         let body = resp.error_for_status()?.text().await?;
         let latest = update::latest_release(&body, settings.prereleases);
@@ -142,7 +142,7 @@ impl Updater {
     }
 
     async fn download(&self, rel: &update::ReleaseInfo) -> anyhow::Result<std::collections::BTreeMap<PackageTarget, (String, String)>> {
-        let sums_asset = rel.assets.iter().find(|a| a.name == "SHA256SUMS.txt").ok_or_else(|| anyhow::anyhow!("la versione {} non ha SHA256SUMS.txt", rel.version))?;
+        let sums_asset = rel.assets.iter().find(|a| a.name == "SHA256SUMS.txt").ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("la versione {} non ha SHA256SUMS.txt", rel.version), anyhow::anyhow!("version {} has no SHA256SUMS.txt", rel.version)))?;
         let sums = update::parse_sha256sums(&self.github(&sums_asset.api_url, "application/octet-stream").send().await?.error_for_status()?.text().await?);
         let dir = self.version_dir(rel.version);
         std::fs::create_dir_all(&dir)?;
@@ -150,14 +150,14 @@ impl Updater {
         for target in PackageTarget::ALL {
             let name = target.asset_name(rel.version);
             let Some(asset) = rel.assets.iter().find(|a| a.name == name) else { continue };
-            let Some(want) = sums.get(&name) else { anyhow::bail!("{name} senza impronta in SHA256SUMS.txt") };
+            let Some(want) = sums.get(&name) else { lanusb_core::tr!(anyhow::bail!("{name} senza impronta in SHA256SUMS.txt"), anyhow::bail!("{name} without a checksum in SHA256SUMS.txt")) };
             let path = dir.join(&name);
             let ok = std::fs::read(&path).map(|b| &update::sha256_hex(&b) == want).unwrap_or(false);
             if !ok {
                 let bytes = self.github(&asset.api_url, "application/octet-stream").send().await?.error_for_status()?.bytes().await?;
                 let got = update::sha256_hex(&bytes);
                 if &got != want {
-                    anyhow::bail!("{name}: impronta diversa da quella pubblicata (scaricamento rovinato o manomesso), non lo uso");
+                    lanusb_core::tr!(anyhow::bail!("{name}: impronta diversa da quella pubblicata (scaricamento rovinato o manomesso), non lo uso"), anyhow::bail!("{name}: checksum differs from the published one (broken or tampered download), not using it"));
                 }
                 std::fs::write(&path, &bytes)?;
             }
@@ -177,16 +177,16 @@ impl Updater {
 
     /// Installa sul principale la versione scaricata.
     pub fn install_now(&self) -> anyhow::Result<()> {
-        let target = PackageTarget::current().ok_or_else(|| anyhow::anyhow!("sistema non supportato"))?;
+        let target = PackageTarget::current().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("sistema non supportato"), anyhow::anyhow!("unsupported system")))?;
         let (v, name, sha) = {
             let next = self.next.lock().unwrap();
-            let (v, p) = next.as_ref().ok_or_else(|| anyhow::anyhow!("nessun aggiornamento scaricato"))?;
-            let (name, sha) = p.get(&target).cloned().ok_or_else(|| anyhow::anyhow!("nessun aggiornamento pronto per questo sistema"))?;
+            let (v, p) = next.as_ref().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("nessun aggiornamento scaricato"), anyhow::anyhow!("no update downloaded")))?;
+            let (name, sha) = p.get(&target).cloned().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("nessun aggiornamento pronto per questo sistema"), anyhow::anyhow!("no update ready for this system")))?;
             (*v, name, sha)
         };
         let path = self.version_dir(v).join(name);
         if update::sha256_hex(&std::fs::read(&path)?) != sha {
-            anyhow::bail!("il pacchetto scaricato è stato modificato: non lo installo");
+            lanusb_core::tr!(anyhow::bail!("il pacchetto scaricato è stato modificato: non lo installo"), anyhow::bail!("the downloaded package was modified: not installing it"));
         }
         tracing::info!("aggiornamento: installo {}", path.display());
         spawn_installer(target, &path)?;
@@ -316,7 +316,7 @@ pub async fn follow_servers(data_dir: PathBuf, stop: impl std::future::Future<Ou
 
 async fn follow_once(api: &ApiClient, data_dir: &Path, attempted: &mut Option<(Version, std::time::Instant)>, failed: &mut Option<(Version, std::time::Instant)>) -> anyhow::Result<Option<Version>> {
     let info = api.info().await?;
-    let server_v = Version::parse(&info.version).ok_or_else(|| anyhow::anyhow!("versione del principale illeggibile"))?;
+    let server_v = Version::parse(&info.version).ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("versione del principale illeggibile"), anyhow::anyhow!("unreadable main PC version")))?;
     let own = Version::current();
     // Tentativo fatto da più di 15 minuti e versione ancora diversa: fallito.
     if let Some((v, t)) = *attempted {
@@ -332,12 +332,12 @@ async fn follow_once(api: &ApiClient, data_dir: &Path, attempted: &mut Option<(V
     if !update::client_should_follow(own, server_v, failed_recently) {
         return Ok(None);
     }
-    let target = PackageTarget::current().ok_or_else(|| anyhow::anyhow!("sistema non supportato"))?;
+    let target = PackageTarget::current().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("sistema non supportato"), anyhow::anyhow!("unsupported system")))?;
     let status = api.update_status().await?;
-    let (_, sha) = status.packages.get(&target).cloned().ok_or_else(|| anyhow::anyhow!("il principale non ha il pacchetto per questo sistema"))?;
+    let (_, sha) = status.packages.get(&target).cloned().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("il principale non ha il pacchetto per questo sistema"), anyhow::anyhow!("the main PC does not have the package for this system")))?;
     let bytes = api.update_package(target).await?;
     if update::sha256_hex(&bytes) != sha {
-        anyhow::bail!("pacchetto ricevuto dal principale con impronta diversa: scartato");
+        lanusb_core::tr!(anyhow::bail!("pacchetto ricevuto dal principale con impronta diversa: scartato"), anyhow::bail!("package received from the main PC with a different checksum: discarded"));
     }
     let dir = data_dir.join("updates");
     std::fs::create_dir_all(&dir)?;

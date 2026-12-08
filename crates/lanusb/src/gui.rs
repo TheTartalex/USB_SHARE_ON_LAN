@@ -239,7 +239,7 @@ fn allowed(g: &Gui, h: &HeaderMap) -> bool {
 
 async fn guard(State(g): State<Arc<Gui>>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     if !allowed(&g, req.headers()) {
-        return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": "apri LanUSB dal suo collegamento" }))).into_response();
+        return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": lanusb_core::tr!("apri LanUSB dal suo collegamento", "open LanUSB from its shortcut") }))).into_response();
     }
     next.run(req).await
 }
@@ -253,7 +253,7 @@ struct IndexQuery {
 async fn index(State(g): State<Arc<Gui>>, headers: HeaderMap, axum::extract::Query(q): axum::extract::Query<IndexQuery>) -> Response {
     if let Some(t) = q.t {
         if t != g.token {
-            return (StatusCode::FORBIDDEN, "Collegamento scaduto: riapri LanUSB.").into_response();
+            return (StatusCode::FORBIDDEN, lanusb_core::tr!("Collegamento scaduto: riapri LanUSB.", "Link expired: open LanUSB again.")).into_response();
         }
         // La chiave passa in un cookie e sparisce dall'indirizzo.
         let to = format!("/#/{}", q.p.unwrap_or_default());
@@ -264,7 +264,7 @@ async fn index(State(g): State<Arc<Gui>>, headers: HeaderMap, axum::extract::Que
             .into_response();
     }
     if !allowed(&g, &headers) {
-        return (StatusCode::FORBIDDEN, axum::response::Html("<meta charset=utf-8><p style='font-family:sans-serif'>Apri LanUSB dal suo collegamento.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, axum::response::Html(lanusb_core::tr!("<meta charset=utf-8><p style='font-family:sans-serif'>Apri LanUSB dal suo collegamento.</p>", "<meta charset=utf-8><p style='font-family:sans-serif'>Open LanUSB from its shortcut.</p>"))).into_response();
     }
     let html = INDEX.replace("<html lang=\"it\">", &format!("<html lang=\"{}\">", lanusb_core::i18n::lang().code()));
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], html).into_response()
@@ -390,7 +390,7 @@ impl Gui {
 
     async fn api(&self, target: &str) -> Result<ApiClient, Response> {
         if target == "local" {
-            return self.local.clone().ok_or_else(|| fail(StatusCode::NOT_FOUND, "questo PC non è un principale"));
+            return self.local.clone().ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("questo PC non è un principale", "this PC is not a main PC")));
         }
         if let Some((api, _)) = self.current.lock().await.as_ref() {
             return Ok(api.clone());
@@ -433,7 +433,7 @@ async fn pair(State(g): State<Arc<Gui>>, Json(r): Json<PairReq>) -> Response {
 }
 
 async fn forget(State(g): State<Arc<Gui>>, Json(r): Json<ConnectReq>) -> Response {
-    let Some(q) = r.server else { return fail(StatusCode::BAD_REQUEST, "quale principale?") };
+    let Some(q) = r.server else { return fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("quale principale?", "which main PC?")) };
     match g.connector.forget(&q) {
         Ok(k) => {
             let mut cur = g.current.lock().await;
@@ -470,7 +470,7 @@ async fn proxy(State(g): State<Arc<Gui>>, Path((target, rest)): Path<(String, St
                 // prossima richiesta lo si cerca di nuovo.
                 *g.current.lock().await = None;
             }
-            fail(StatusCode::BAD_GATEWAY, format!("il principale non risponde: {e}"))
+            fail(StatusCode::BAD_GATEWAY, lanusb_core::tr!(format!("il principale non risponde: {e}"), format!("the main PC does not answer: {e}")))
         }
     }
 }
@@ -549,7 +549,7 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
     }
     let server = match g.current.lock().await.as_ref() {
         Some((_, c)) => c.addr.clone(),
-        None => return fail(StatusCode::SERVICE_UNAVAILABLE, "nessun principale collegato"),
+        None => return fail(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("nessun principale collegato", "no main PC connected")),
     };
     let mut cmd = tokio::process::Command::new(&g.exe);
     cmd.args(["use", &key, "--server", &server, "--release-on-stdin-close"]);
@@ -664,6 +664,6 @@ pub fn open_browser_window(url: &str) {
         std::process::Command::new("xdg-open").arg(url).spawn()
     };
     if r.is_err() {
-        println!("Apri nel browser: {url}");
+        lanusb_core::tr!(println!("Apri nel browser: {url}"), println!("Open in the browser: {url}"));
     }
 }

@@ -146,7 +146,7 @@ pub fn plan_stream(spec: &StreamSpec, server: &NodeCaps, clients: &[NodeCaps], v
         return StreamPlan {
             strategy: Strategy::Passthrough,
             server_uplink_mbps: native * n,
-            reason: format!("flusso della webcam inoltrato senza ricodifica: {:.0} Mbit/s × {} postazioni", native, n as u32),
+            reason: crate::tr!(format!("flusso della webcam inoltrato senza ricodifica: {:.0} Mbit/s × {} postazioni", native, n as u32), format!("webcam stream forwarded without re-encoding: {:.0} Mbit/s × {} workstations", native, n as u32)),
         };
     }
 
@@ -173,18 +173,22 @@ pub fn plan_stream(spec: &StreamSpec, server: &NodeCaps, clients: &[NodeCaps], v
                 return StreamPlan {
                     strategy: Strategy::ServerTranscode { codec: *codec, hardware: *hw },
                     server_uplink_mbps: enc * n,
-                    reason: format!("il server ricodifica in {codec:?} ({}) e invia a tutte le postazioni", if *hw { "hardware" } else { "CPU" }),
+                    reason: crate::tr!(format!("il server ricodifica in {codec:?} ({}) e invia a tutte le postazioni", if *hw { "hardware" } else { "CPU" }), format!("the server re-encodes to {codec:?} ({}) and sends to all workstations", if *hw { "hardware" } else { "CPU" })),
                 };
             }
         } else if relay_ok(node, enc) {
             return StreamPlan {
                 strategy: Strategy::Relay { relay: node.id.clone(), transcode: Some(*codec), hardware: *hw },
                 server_uplink_mbps: native,
-                reason: format!(
+                reason: crate::tr!(format!(
                     "il server invia un solo flusso a {}, che ricodifica in {codec:?} ({}) e lo ridistribuisce: carico spostato sulla postazione",
                     node.id,
                     if *hw { "hardware" } else { "CPU" }
-                ),
+                ), format!(
+                    "the server sends a single stream to {}, which re-encodes it to {codec:?} ({}) and redistributes it: load moved to the workstation",
+                    node.id,
+                    if *hw { "hardware" } else { "CPU" }
+                )),
             };
         }
     }
@@ -199,7 +203,7 @@ pub fn plan_stream(spec: &StreamSpec, server: &NodeCaps, clients: &[NodeCaps], v
             return StreamPlan {
                 strategy: Strategy::Relay { relay: relay.id.clone(), transcode: None, hardware: false },
                 server_uplink_mbps: native,
-                reason: format!("il server invia un solo flusso a {}, che lo ridistribuisce", relay.id),
+                reason: crate::tr!(format!("il server invia un solo flusso a {}, che lo ridistribuisce", relay.id), format!("the server sends a single stream to {}, which redistributes it", relay.id)),
             };
         }
     }
@@ -213,10 +217,13 @@ pub fn plan_stream(spec: &StreamSpec, server: &NodeCaps, clients: &[NodeCaps], v
     StreamPlan {
         strategy: Strategy::Degrade { suggestion },
         server_uplink_mbps: 0.0,
-        reason: format!(
+        reason: crate::tr!(format!(
             "{}x{}@{} ({:.0} Mbit/s) non è distribuibile a {} postazioni con questi PC e questa rete: proposta {}x{}@{}",
             spec.width, spec.height, spec.fps, native, n as u32, suggestion.width, suggestion.height, suggestion.fps
-        ),
+        ), format!(
+            "{}x{}@{} ({:.0} Mbit/s) cannot be distributed to {} workstations with these PCs and this network: proposed {}x{}@{}",
+            spec.width, spec.height, spec.fps, native, n as u32, suggestion.width, suggestion.height, suggestion.fps
+        )),
     }
 }
 

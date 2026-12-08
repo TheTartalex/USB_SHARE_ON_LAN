@@ -44,6 +44,12 @@ VIAddVersionKey /LANG=1040 "FileDescription" "Installazione di ${APP}"
 VIAddVersionKey /LANG=1040 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1040 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=1040 "CompanyName" "${PUBLISHER}"
+VIAddVersionKey /LANG=1033 "ProductName" "${APP}"
+VIAddVersionKey /LANG=1033 "FileDescription" "${APP} setup"
+VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=1033 "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=1033 "CompanyName" "${PUBLISHER}"
+VIAddVersionKey /LANG=1033 "LegalCopyright" "${PUBLISHER}"
 VIAddVersionKey /LANG=1040 "LegalCopyright" "${PUBLISHER}"
 
 !include "MUI2.nsh"
@@ -56,8 +62,8 @@ VIAddVersionKey /LANG=1040 "LegalCopyright" "${PUBLISHER}"
 !define MUI_ICON "..\..\assets\icon\lanusb.ico"
 !define MUI_UNICON "..\..\assets\icon\lanusb.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TITLE "Installazione di ${APP} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "LanUSB condivide in rete locale scanner, stampanti, webcam e altri dispositivi USB tra il PC principale e le postazioni.$\r$\n$\r$\nTutte le modifiche al sistema vengono annotate e la disinstallazione le annulla."
+!define MUI_WELCOMEPAGE_TITLE "$(WelcomeTitle)"
+!define MUI_WELCOMEPAGE_TEXT "$(WelcomeText)"
 
 Var Role          ; server | client | both
 Var Server        ; principale da seguire (postazioni)
@@ -79,15 +85,50 @@ Page custom RolePage RolePageLeave
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
+; Lingua: quella di Windows se è l'italiano, altrimenti inglese (la prima).
+!insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Italian"
+
+LangString WelcomeTitle ${LANG_ENGLISH} "${APP} ${VERSION} setup"
+LangString WelcomeTitle ${LANG_ITALIAN} "Installazione di ${APP} ${VERSION}"
+LangString WelcomeText ${LANG_ENGLISH} "LanUSB shares scanners, printers, webcams and other USB devices over the local network between the main PC and the workstations.$\r$\n$\r$\nEvery change to the system is recorded and uninstalling undoes it."
+LangString WelcomeText ${LANG_ITALIAN} "LanUSB condivide in rete locale scanner, stampanti, webcam e altri dispositivi USB tra il PC principale e le postazioni.$\r$\n$\r$\nTutte le modifiche al sistema vengono annotate e la disinstallazione le annulla."
+LangString Need64 ${LANG_ENGLISH} "LanUSB needs 64-bit Windows."
+LangString Need64 ${LANG_ITALIAN} "LanUSB richiede Windows a 64 bit."
+LangString NeedWin10 ${LANG_ENGLISH} "LanUSB needs Windows 10 or Windows 11."
+LangString NeedWin10 ${LANG_ITALIAN} "LanUSB richiede Windows 10 o Windows 11."
+LangString RoleTitle ${LANG_ENGLISH} "Role of this PC"
+LangString RoleTitle ${LANG_ITALIAN} "Ruolo di questo PC"
+LangString RoleSub ${LANG_ENGLISH} "What does this PC do with LanUSB?"
+LangString RoleSub ${LANG_ITALIAN} "Che cosa fa questo PC con LanUSB?"
+LangString RoleClient ${LANG_ENGLISH} "Workstation: uses the devices plugged into the main PC"
+LangString RoleClient ${LANG_ITALIAN} "Postazione: usa i dispositivi collegati al PC principale"
+LangString RoleServer ${LANG_ENGLISH} "Main PC: the devices are plugged into this PC"
+LangString RoleServer ${LANG_ITALIAN} "PC principale: i dispositivi sono collegati a questo PC"
+LangString RoleBoth ${LANG_ENGLISH} "Both"
+LangString RoleBoth ${LANG_ITALIAN} "Entrambi"
+LangString ServerLabel ${LANG_ENGLISH} "Main PC (empty = searched automatically on the network; e.g. PC-LAB):"
+LangString ServerLabel ${LANG_ITALIAN} "PC principale (vuoto = cercato in automatico nella rete; es. PC-LAB):"
+LangString AwakeLabel ${LANG_ENGLISH} "Main PC: do not go to sleep while on mains power"
+LangString AwakeLabel ${LANG_ITALIAN} "PC principale: non andare in sospensione quando è collegato alla corrente"
+LangString NeedServer ${LANG_ENGLISH} "Type the name of the main PC (you find it in Settings > System > About on the main PC)."
+LangString NeedServer ${LANG_ITALIAN} "Scrivi il nome del PC principale (lo trovi in Impostazioni > Sistema > Informazioni sul PC principale)."
+LangString UpdateKeeps ${LANG_ENGLISH} "Update: role and settings stay as they were."
+LangString UpdateKeeps ${LANG_ITALIAN} "Aggiornamento: ruolo e impostazioni restano quelli di prima."
+LangString Configuring ${LANG_ENGLISH} "Configuring the system (every change is recorded)…"
+LangString Configuring ${LANG_ITALIAN} "Configurazione del sistema (ogni modifica viene annotata)…"
+LangString ConfigWarn ${LANG_ENGLISH} "Warning: configuration finished with warnings (code $0)."
+LangString ConfigWarn ${LANG_ITALIAN} "Attenzione: configurazione completata con avvisi (codice $0)."
+LangString Restoring ${LANG_ENGLISH} "Restoring the system to its previous state…"
+LangString Restoring ${LANG_ITALIAN} "Ripristino del sistema allo stato precedente…"
 
 Function .onInit
   ${IfNot} ${RunningX64}
-    MessageBox MB_ICONSTOP "LanUSB richiede Windows a 64 bit."
+    MessageBox MB_ICONSTOP "$(Need64)"
     Abort
   ${EndIf}
   ${IfNot} ${AtLeastWin10}
-    MessageBox MB_ICONSTOP "LanUSB richiede Windows 10 o Windows 11."
+    MessageBox MB_ICONSTOP "$(NeedWin10)"
     Abort
   ${EndIf}
   SetRegView 64
@@ -123,20 +164,20 @@ Function RolePage
   ${If} $IsUpdate == "1"
     Abort ; aggiornamento: niente domande
   ${EndIf}
-  !insertmacro MUI_HEADER_TEXT "Ruolo di questo PC" "Che cosa fa questo PC con LanUSB?"
+  !insertmacro MUI_HEADER_TEXT "$(RoleTitle)" "$(RoleSub)"
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateRadioButton} 0 0 100% 12u "Postazione: usa i dispositivi collegati al PC principale"
+  ${NSD_CreateRadioButton} 0 0 100% 12u "$(RoleClient)"
   Pop $RadioClient
-  ${NSD_CreateRadioButton} 0 16u 100% 12u "PC principale: i dispositivi sono collegati a questo PC"
+  ${NSD_CreateRadioButton} 0 16u 100% 12u "$(RoleServer)"
   Pop $RadioServer
-  ${NSD_CreateRadioButton} 0 32u 100% 12u "Entrambi"
+  ${NSD_CreateRadioButton} 0 32u 100% 12u "$(RoleBoth)"
   Pop $RadioBoth
-  ${NSD_CreateLabel} 0 56u 100% 10u "PC principale (vuoto = cercato in automatico nella rete; es. PC-LAB):"
+  ${NSD_CreateLabel} 0 56u 100% 10u "$(ServerLabel)"
   Pop $0
   ${NSD_CreateText} 0 68u 60% 12u $Server
   Pop $ServerField
-  ${NSD_CreateCheckBox} 0 92u 100% 12u "PC principale: non andare in sospensione quando è collegato alla corrente"
+  ${NSD_CreateCheckBox} 0 92u 100% 12u "$(AwakeLabel)"
   Pop $AwakeBox
   ${NSD_Check} $AwakeBox
   ${If} $Role == "server"
@@ -168,7 +209,7 @@ Function RolePageLeave
   ${EndIf}
   ${If} $Role == "client"
   ${AndIf} $Server == ""
-    MessageBox MB_ICONEXCLAMATION "Scrivi il nome del PC principale (lo trovi in Impostazioni > Sistema > Informazioni sul PC principale)."
+    MessageBox MB_ICONEXCLAMATION "$(NeedServer)"
     Abort
   ${EndIf}
 FunctionEnd
@@ -221,7 +262,7 @@ Section "LanUSB" SecMain
   CopyFiles /SILENT "$EXEPATH" "$APPDATA\LanUSB\updates\${VERSION}\LanUSB-Setup-${VERSION}-x64.exe"
 
   ${If} $IsUpdate == "1"
-    DetailPrint "Aggiornamento: ruolo e impostazioni restano quelli di prima."
+    DetailPrint "$(UpdateKeeps)"
     nsExec::Exec 'powershell.exe -NoProfile -NonInteractive -Command "Start-ScheduledTask -TaskPath ''\LanUSB\'' -TaskName ''Servizio''"'
     Pop $0
   ${Else}
@@ -233,11 +274,11 @@ Section "LanUSB" SecMain
     ${If} $KeepAwake == "1"
       StrCpy $2 "--keep-awake"
     ${EndIf}
-    DetailPrint "Configurazione del sistema (ogni modifica viene annotata)…"
+    DetailPrint "$(Configuring)"
     nsExec::ExecToLog '"$INSTDIR\lanusb.exe" system setup --role $Role $1 $2 --install-dir "$INSTDIR"'
     Pop $0
     ${If} $0 != "0"
-      DetailPrint "Attenzione: configurazione completata con avvisi (codice $0)."
+      DetailPrint "$(ConfigWarn)"
     ${EndIf}
   ${EndIf}
 SectionEnd
@@ -252,7 +293,7 @@ Section "Uninstall"
   !insertmacro StopLanUSB
 
   ; Rimette il sistema com'era e cancella dati e icone di tutti gli utenti.
-  DetailPrint "Ripristino del sistema allo stato precedente…"
+  DetailPrint "$(Restoring)"
   nsExec::ExecToLog '"$INSTDIR\lanusb.exe" system revert --purge'
   Pop $0
 

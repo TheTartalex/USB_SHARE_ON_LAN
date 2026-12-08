@@ -173,7 +173,7 @@ fn err<T>(code: StatusCode, msg: impl Into<String>) -> ApiResult<T> {
 impl Server {
     pub fn new(cfg: ServerConfig) -> anyhow::Result<Arc<Self>> {
         let store = SettingsStore::open(&cfg.data_dir)?;
-        let identity = Identity::load_or_create(&cfg.data_dir).map_err(|e| anyhow::anyhow!("identità del PC non leggibile: {e}"))?;
+        let identity = Identity::load_or_create(&cfg.data_dir).map_err(|e| lanusb_core::tr!(anyhow::anyhow!("identità del PC non leggibile: {e}"), anyhow::anyhow!("PC identity unreadable: {e}")))?;
         let registry = ClientRegistry::load(&cfg.data_dir);
         let jobs = crate::jobs::JobsService::new(&cfg.data_dir, cfg.scanner.clone(), cfg.print_sink.clone())?;
         Ok(Arc::new(Self {
@@ -321,7 +321,7 @@ impl Server {
                             }
                         };
                         let (kind, kind_reason) = match settings.kind_override {
-                            Some(k) => (k, "scelto dall'utente".to_string()),
+                            Some(k) => (k, lanusb_core::tr!("scelto dall'utente", "chosen by the user").to_string()),
                             None => (detected, reason.to_string()),
                         };
                         tracing::info!("nuovo dispositivo {} ({}) {key}: {}, {}", info.description, info.busid, kind.label_it(), settings.mode.label_it());
@@ -577,7 +577,7 @@ async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
 async fn device_profile(State(s): State<Arc<Server>>, Path(key): Path<String>) -> ApiResult<DeviceProfile> {
     match s.profile(&DeviceKey(key)) {
         Some(p) => Ok(Json(p)),
-        None => err(StatusCode::NOT_FOUND, "dispositivo sconosciuto"),
+        None => err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device")),
     }
 }
 
@@ -585,7 +585,7 @@ async fn get_settings(State(s): State<Arc<Server>>, Path(key): Path<String>) -> 
     let g = s.inner.lock().unwrap();
     match g.devices.get(&DeviceKey(key)) {
         Some(e) => Ok(Json(e.settings.clone())),
-        None => err(StatusCode::NOT_FOUND, "dispositivo sconosciuto"),
+        None => err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device")),
     }
 }
 
@@ -597,7 +597,7 @@ async fn put_settings(
     Json(new): Json<DeviceSettings>,
 ) -> ApiResult<DeviceView> {
     if !addr.ip().is_loopback() {
-        return err(StatusCode::FORBIDDEN, "le impostazioni si modificano solo dal PC a cui il dispositivo è collegato");
+        return err(StatusCode::FORBIDDEN, lanusb_core::tr!("le impostazioni si modificano solo dal PC a cui il dispositivo è collegato", "settings can only be changed from the PC the device is plugged into"));
     }
     let key = DeviceKey(key);
     let now = s.now();
@@ -606,10 +606,10 @@ async fn put_settings(
         let mut g = s.inner.lock().unwrap();
         let inner = &mut *g;
         let Some(e) = inner.devices.get_mut(&key) else {
-            return err(StatusCode::NOT_FOUND, "dispositivo sconosciuto");
+            return err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device"));
         };
         if let Err(io) = inner.store.set(key.clone(), new.clone()) {
-            return err(StatusCode::INTERNAL_SERVER_ERROR, format!("salvataggio non riuscito: {io}"));
+            return err(StatusCode::INTERNAL_SERVER_ERROR, lanusb_core::tr!(format!("salvataggio non riuscito: {io}"), format!("saving failed: {io}")));
         }
         // Una coda di stampa vecchia in pausa per noi va ripresa.
         if e.settings.printer_queue != new.printer_queue && e.arbiter.snapshot(now).shared_paused {
@@ -620,7 +620,7 @@ async fn put_settings(
         match new.kind_override {
             Some(k) => {
                 e.kind = k;
-                e.kind_reason = "scelto dall'utente".into();
+                e.kind_reason = lanusb_core::tr!("scelto dall'utente", "chosen by the user").into();
             }
             None if e.settings.kind_override.is_some() => {
                 let (k, r) = classify(&e.info);
@@ -653,7 +653,7 @@ async fn use_device(
     // non quello che dichiara.
     let client = who.map(|w| w.0.name).unwrap_or(req.client).trim().to_string();
     if client.is_empty() {
-        return err(StatusCode::BAD_REQUEST, "nome postazione mancante");
+        return err(StatusCode::BAD_REQUEST, lanusb_core::tr!("nome postazione mancante", "workstation name missing"));
     }
     let key = DeviceKey(key);
     let now = s.now();
@@ -661,13 +661,13 @@ async fn use_device(
     let inner = &mut *g;
     inner.client_ips.insert(client.clone(), addr.ip());
     let Some(e) = inner.devices.get_mut(&key) else {
-        return err(StatusCode::NOT_FOUND, "dispositivo sconosciuto");
+        return err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device"));
     };
     if !e.online {
-        return err(StatusCode::CONFLICT, "il dispositivo non è collegato al server");
+        return err(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è collegato al server", "the device is not plugged into the server"));
     }
     if !e.settings.is_allowed(&client) {
-        return err(StatusCode::FORBIDDEN, format!("la postazione {client} non è ammessa per questo dispositivo"));
+        return err(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("la postazione {client} non è ammessa per questo dispositivo"), format!("workstation {client} is not allowed for this device")));
     }
     let priority = e.settings.priority_of(&client);
     match e.arbiter.request(&client, priority, req.urgent, now) {
@@ -756,7 +756,7 @@ async fn release(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> St
 
 async fn print_queues(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> ApiResult<Vec<String>> {
     if !addr.ip().is_loopback() {
-        return err(StatusCode::FORBIDDEN, "disponibile solo sul PC server");
+        return err(StatusCode::FORBIDDEN, lanusb_core::tr!("disponibile solo sul PC server", "only available on the server PC"));
     }
     let s2 = s.clone();
     match tokio::task::spawn_blocking(move || s2.cfg.spooler.queues()).await {
@@ -814,7 +814,7 @@ async fn app_icon(State(s): State<Arc<Server>>, Path(id): Path<String>) -> axum:
     let s2 = s.clone();
     match tokio::task::spawn_blocking(move || s2.app_icon_png(&id)).await.ok().flatten() {
         Some(png) => ([(axum::http::header::CONTENT_TYPE, "image/png")], png).into_response(),
-        None => (StatusCode::NOT_FOUND, Json(ApiError { error: "icona non disponibile".into() })).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!("icona non disponibile", "icon not available").into() })).into_response(),
     }
 }
 
@@ -823,10 +823,10 @@ async fn open_app(State(s): State<Arc<Server>>, who: Option<axum::Extension<Auth
         req.client = w.0.name;
     }
     let Some((_, app, settings)) = s.app_config(&id) else {
-        return err(StatusCode::NOT_FOUND, "programma non più offerto da questo PC");
+        return err(StatusCode::NOT_FOUND, lanusb_core::tr!("programma non più offerto da questo PC", "program no longer offered by this PC"));
     };
     if settings.mode == lanusb_core::model::Mode::Disabled || !settings.is_allowed(&req.client) || !app.allowed(&req.client) {
-        return err(StatusCode::FORBIDDEN, "questa postazione non è ammessa a questo programma");
+        return err(StatusCode::FORBIDDEN, lanusb_core::tr!("questa postazione non è ammessa a questo programma", "this workstation is not allowed to use this program"));
     }
     if !s.cfg.gather_facts {
         // Prove e dispositivi finti: non si apre nulla davvero.
@@ -845,8 +845,8 @@ async fn open_app(State(s): State<Arc<Server>>, who: Option<axum::Extension<Auth
         s.launch_ready.notify_waiters();
         return match tokio::time::timeout(Duration::from_secs(20), rx).await {
             Ok(Ok(Ok(o))) => Ok(Json(o)),
-            Ok(Ok(Err(e))) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("il programma non si apre sul principale: {e}")),
-            _ => err(StatusCode::SERVICE_UNAVAILABLE, "nessuno ha fatto l'accesso a Windows sul principale: serve un utente collegato per aprire i programmi"),
+            Ok(Ok(Err(e))) => err(StatusCode::INTERNAL_SERVER_ERROR, lanusb_core::tr!(format!("il programma non si apre sul principale: {e}"), format!("the program does not open on the main PC: {e}"))),
+            _ => err(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("nessuno ha fatto l'accesso a Windows sul principale: serve un utente collegato per aprire i programmi", "nobody is signed in to Windows on the main PC: a signed-in user is needed to open programs")),
         };
     }
     match tokio::task::spawn_blocking(move || apphost::launch(&app)).await {
@@ -854,7 +854,7 @@ async fn open_app(State(s): State<Arc<Server>>, who: Option<axum::Extension<Auth
             tracing::info!("App remota {id} aperta per {}: {o:?}", req.client);
             Ok(Json(o))
         }
-        Ok(Err(e)) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("il programma non si apre sul principale: {e}")),
+        Ok(Err(e)) => err(StatusCode::INTERNAL_SERVER_ERROR, lanusb_core::tr!(format!("il programma non si apre sul principale: {e}"), format!("the program does not open on the main PC: {e}"))),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -863,7 +863,7 @@ fn loopback_only(addr: &SocketAddr) -> Result<(), (StatusCode, Json<ApiError>)> 
     if addr.ip().is_loopback() {
         Ok(())
     } else {
-        Err((StatusCode::FORBIDDEN, Json(ApiError { error: "disponibile solo sul PC principale".into() })))
+        Err((StatusCode::FORBIDDEN, Json(ApiError { error: lanusb_core::tr!("disponibile solo sul PC principale", "only available on the main PC").into() })))
     }
 }
 
@@ -920,10 +920,10 @@ async fn view_app(
     let client = who.map(|w| w.0.name).unwrap_or(q.client);
     let client = if client.trim().is_empty() { "principale".to_string() } else { client };
     let Some((_, app, settings)) = s.app_config(&id) else {
-        return (StatusCode::NOT_FOUND, Json(ApiError { error: "programma non più offerto da questo PC".into() })).into_response();
+        return (StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!("programma non più offerto da questo PC", "program no longer offered by this PC").into() })).into_response();
     };
     if settings.mode == lanusb_core::model::Mode::Disabled || !settings.is_allowed(&client) || !app.allowed(&client) {
-        return (StatusCode::FORBIDDEN, Json(ApiError { error: "questa postazione non è ammessa a questo programma".into() })).into_response();
+        return (StatusCode::FORBIDDEN, Json(ApiError { error: lanusb_core::tr!("questa postazione non è ammessa a questo programma", "this workstation is not allowed to use this program").into() })).into_response();
     }
     let hub = s.remote.get_or_create(&id, app);
     if hub.needs_host() {
@@ -1015,10 +1015,10 @@ async fn agent_stream(
         return e.into_response();
     }
     let Some(hub) = s.remote.get(&hub) else {
-        return (StatusCode::GONE, Json(ApiError { error: "nessuno guarda più questo programma".into() })).into_response();
+        return (StatusCode::GONE, Json(ApiError { error: lanusb_core::tr!("nessuno guarda più questo programma", "nobody is watching this program any more").into() })).into_response();
     };
     let Some(mut input) = hub.attach_host(gen) else {
-        return (StatusCode::GONE, Json(ApiError { error: "trasmissione superata".into() })).into_response();
+        return (StatusCode::GONE, Json(ApiError { error: lanusb_core::tr!("trasmissione superata", "stream superseded").into() })).into_response();
     };
     ws.on_upgrade(move |sock| async move {
         use axum::extract::ws::Message;
@@ -1072,7 +1072,7 @@ impl Server {
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(20)).await;
             if hub.host_unclaimed(gen) {
-                hub.host_ended(gen, Some("nessuno ha fatto l'accesso a Windows sul principale: serve un utente collegato per mostrare i programmi".into()));
+                hub.host_ended(gen, Some(lanusb_core::tr!("nessuno ha fatto l'accesso a Windows sul principale: serve un utente collegato per mostrare i programmi", "nobody is signed in to Windows on the main PC: a signed-in user is needed to show programs").into()));
             }
         });
     }
@@ -1096,7 +1096,7 @@ impl Server {
 }
 
 fn no_updater<T>() -> ApiResult<T> {
-    err(StatusCode::NOT_FOUND, "aggiornamenti non attivi su questo PC")
+    err(StatusCode::NOT_FOUND, lanusb_core::tr!("aggiornamenti non attivi su questo PC", "updates not active on this PC"))
 }
 
 async fn update_status(State(s): State<Arc<Server>>) -> ApiResult<lanusb_core::update::UpdateStatus> {
@@ -1111,7 +1111,7 @@ async fn update_package(State(s): State<Arc<Server>>, Path(target): Path<String>
     let found = t.and_then(|t| s.updater.as_ref()?.package(t));
     match found.and_then(|(p, _)| std::fs::read(p).ok()) {
         Some(bytes) => ([(axum::http::header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response(),
-        None => (StatusCode::NOT_FOUND, Json(ApiError { error: "pacchetto non disponibile".into() })).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!("pacchetto non disponibile", "package not available").into() })).into_response(),
     }
 }
 
@@ -1178,22 +1178,22 @@ impl Server {
         let g = self.inner.lock().unwrap();
         let key = DeviceKey(key.to_string());
         let fail = |c: StatusCode, m: String| (c, Json(ApiError { error: m }));
-        let e = g.devices.get(&key).ok_or_else(|| fail(StatusCode::NOT_FOUND, "dispositivo sconosciuto".into()))?;
+        let e = g.devices.get(&key).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device").into()))?;
         if e.settings.mode != Mode::AutoShare {
-            return Err(fail(StatusCode::CONFLICT, "il dispositivo non è in AutoShare: usalo in USB fisico".into()));
+            return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è in AutoShare: usalo in USB fisico", "the device is not in AutoShare: use it as physical USB").into()));
         }
         let ok_kind = match kind {
             JobKind::Scan => e.kind == DeviceKind::Scanner,
             JobKind::Print => e.kind == DeviceKind::Printer,
         };
         if !ok_kind {
-            return Err(fail(StatusCode::BAD_REQUEST, format!("{} non è {}", e.info.description, if kind == JobKind::Scan { "uno scanner" } else { "una stampante" })));
+            return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è {}", e.info.description, if kind == JobKind::Scan { "uno scanner" } else { "una stampante" }), format!("{} is not {}", e.info.description, if kind == JobKind::Scan { "uno scanner" } else { "una stampante" }))));
         }
         if client.trim().is_empty() {
-            return Err(fail(StatusCode::BAD_REQUEST, "nome postazione mancante".into()));
+            return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("nome postazione mancante", "workstation name missing").into()));
         }
         if !e.settings.is_allowed(client) {
-            return Err(fail(StatusCode::FORBIDDEN, format!("la postazione {client} non è ammessa per questo dispositivo")));
+            return Err(fail(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("la postazione {client} non è ammessa per questo dispositivo"), format!("workstation {client} is not allowed for this device"))));
         }
         Ok((Self::job_device(&key, e), e.settings.priority_of(client)))
     }
@@ -1280,7 +1280,7 @@ async fn submit_print(
     let (dev, prio) = s.job_target(&key, &client, JobKind::Print)?;
     let settings: lanusb_core::autoshare::print::PrintSettings = match q.settings.as_deref().map(serde_json::from_str).transpose() {
         Ok(x) => x.unwrap_or_default(),
-        Err(e) => return err(StatusCode::BAD_REQUEST, format!("impostazioni di stampa non valide: {e}")),
+        Err(e) => return err(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("impostazioni di stampa non valide: {e}"), format!("invalid print settings: {e}"))),
     };
     let s2 = s.clone();
     let name = q.name.clone();
@@ -1299,7 +1299,7 @@ async fn list_jobs(State(s): State<Arc<Server>>, Path(key): Path<String>) -> Jso
 async fn get_job(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> ApiResult<JobView> {
     match s.jobs.get(JobId(id)) {
         Some(v) => Ok(Json(v)),
-        None => err(StatusCode::NOT_FOUND, "lavoro sconosciuto"),
+        None => err(StatusCode::NOT_FOUND, lanusb_core::tr!("lavoro sconosciuto", "unknown job")),
     }
 }
 
@@ -1340,7 +1340,7 @@ async fn job_result(State(s): State<Arc<Server>>, who: Option<axum::Extension<Au
             )
                 .into_response()
         }
-        Err(e) => (StatusCode::GONE, Json(ApiError { error: format!("file non più disponibile: {e}") })).into_response(),
+        Err(e) => (StatusCode::GONE, Json(ApiError { error: lanusb_core::tr!(format!("file non più disponibile: {e}"), format!("file no longer available: {e}")) })).into_response(),
     }
 }
 
@@ -1361,19 +1361,19 @@ impl Server {
         let fail = |c: StatusCode, m: String| (c, Json(ApiError { error: m }));
         let (desc, busid, camera_id) = {
             let g = self.inner.lock().unwrap();
-            let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| fail(StatusCode::NOT_FOUND, "dispositivo sconosciuto".into()))?;
+            let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device").into()))?;
             if e.kind != DeviceKind::Webcam {
-                return Err(fail(StatusCode::BAD_REQUEST, format!("{} non è una webcam", e.info.description)));
+                return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è una webcam", e.info.description), format!("{} is not a webcam", e.info.description))));
             }
             if e.settings.mode != Mode::AutoShare {
-                return Err(fail(StatusCode::CONFLICT, "la webcam non è in AutoShare: usala in USB fisico".into()));
+                return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("la webcam non è in AutoShare: usala in USB fisico", "the webcam is not in AutoShare: use it as physical USB").into()));
             }
             if !e.online {
-                return Err(fail(StatusCode::CONFLICT, "la webcam non è collegata al principale".into()));
+                return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("la webcam non è collegata al principale", "the webcam is not plugged into the main PC").into()));
             }
             if let Some(c) = client {
                 if !e.settings.is_allowed(c) {
-                    return Err(fail(StatusCode::FORBIDDEN, format!("la postazione {c} non è ammessa per questa webcam")));
+                    return Err(fail(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("la postazione {c} non è ammessa per questa webcam"), format!("workstation {c} is not allowed for this webcam"))));
                 }
             }
             (e.info.description.clone(), e.info.busid.clone(), e.settings.camera_id.clone())
@@ -1428,7 +1428,7 @@ async fn video_snapshot(State(s): State<Arc<Server>>, who: Option<axum::Extensio
     match tokio::time::timeout(Duration::from_secs(10), viewer.next()).await {
         Ok(Some(f)) => ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], f).into_response(),
         _ => {
-            let msg = viewer.error().unwrap_or_else(|| "nessuna immagine dalla webcam".into());
+            let msg = viewer.error().unwrap_or_else(|| lanusb_core::tr!("nessuna immagine dalla webcam", "no image from the webcam").into());
             (StatusCode::SERVICE_UNAVAILABLE, Json(ApiError { error: msg })).into_response()
         }
     }
@@ -1461,7 +1461,7 @@ async fn require_auth(
             req.extensions_mut().insert(who);
             next.run(req).await
         }
-        None => (StatusCode::UNAUTHORIZED, Json(ApiError { error: "postazione non riconosciuta: serve l'abbinamento approvato dal principale".into() })).into_response(),
+        None => (StatusCode::UNAUTHORIZED, Json(ApiError { error: lanusb_core::tr!("postazione non riconosciuta: serve l'abbinamento approvato dal principale", "workstation not recognised: a pairing approved by the main PC is needed").into() })).into_response(),
     }
 }
 
@@ -1566,7 +1566,7 @@ struct HelloQuery {
 
 async fn hello(State(s): State<Arc<Server>>, Query(q): Query<HelloQuery>) -> ApiResult<Hello> {
     if q.nonce.is_empty() || q.nonce.len() > 128 {
-        return err(StatusCode::BAD_REQUEST, "sfida non valida");
+        return err(StatusCode::BAD_REQUEST, lanusb_core::tr!("sfida non valida", "invalid challenge"));
     }
     Ok(Json(s.hello(&q.nonce)))
 }
@@ -1590,15 +1590,15 @@ async fn auth(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<Socke
     // La sfida vale una volta sola.
     match a.challenges.remove(&r.challenge) {
         Some(t) if now.duration_since(t) < CHALLENGE_TTL => {}
-        _ => return err(StatusCode::UNAUTHORIZED, "sfida scaduta: riprovare"),
+        _ => return err(StatusCode::UNAUTHORIZED, lanusb_core::tr!("sfida scaduta: riprovare", "challenge expired: try again")),
     }
     let Some(rec) = a.registry.get(&r.client_id).cloned() else {
-        return err(StatusCode::UNAUTHORIZED, "postazione sconosciuta: va prima abbinata al principale");
+        return err(StatusCode::UNAUTHORIZED, lanusb_core::tr!("postazione sconosciuta: va prima abbinata al principale", "unknown workstation: it must first be paired with the main PC"));
     };
     let ok = identity::public_from_hex(&rec.public_key).is_some_and(|pk| identity::verify(&pk, &identity::auth_message(&s.identity.id(), &rec.id, &r.challenge), &r.signature));
     if !ok {
         tracing::warn!("firma non valida per la postazione {} da {}", rec.id, addr.ip());
-        return err(StatusCode::UNAUTHORIZED, "firma non valida");
+        return err(StatusCode::UNAUTHORIZED, lanusb_core::tr!("firma non valida", "invalid signature"));
     }
     match rec.status {
         ClientStatus::Approved => {
@@ -1608,8 +1608,8 @@ async fn auth(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<Socke
             a.registry.touch(&rec.id, &addr.ip().to_string(), &lanusb_core::time::now_rfc3339());
             Ok(Json(AuthResponse { token, expires_in_secs: TOKEN_TTL.as_secs(), name: rec.name }))
         }
-        ClientStatus::Pending => err(StatusCode::FORBIDDEN, format!("in attesa di approvazione sul principale (codice {})", rec.code)),
-        ClientStatus::Rejected => err(StatusCode::FORBIDDEN, "questa postazione è stata rifiutata dal principale"),
+        ClientStatus::Pending => err(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("in attesa di approvazione sul principale (codice {})", rec.code), format!("waiting for approval on the main PC (code {})", rec.code))),
+        ClientStatus::Rejected => err(StatusCode::FORBIDDEN, lanusb_core::tr!("questa postazione è stata rifiutata dal principale", "this workstation was refused by the main PC")),
     }
 }
 
@@ -1619,14 +1619,14 @@ async fn list_clients(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectIn
 }
 
 fn find_client(s: &Server, q: &str) -> Result<String, (StatusCode, Json<ApiError>)> {
-    s.auth.lock().unwrap().registry.find(q).map(|c| c.id.clone()).ok_or((StatusCode::NOT_FOUND, Json(ApiError { error: format!("nessuna postazione «{q}»") })))
+    s.auth.lock().unwrap().registry.find(q).map(|c| c.id.clone()).ok_or((StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!(format!("nessuna postazione «{q}»"), format!("no workstation «{q}»")) })))
 }
 
 async fn approve_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(q): Path<String>) -> ApiResult<Vec<ClientRecord>> {
     loopback_only(&addr)?;
     match s.approve_client(&q) {
         Some(removed) => Ok(Json(removed)),
-        None => err(StatusCode::NOT_FOUND, format!("nessuna postazione «{q}»")),
+        None => err(StatusCode::NOT_FOUND, lanusb_core::tr!(format!("nessuna postazione «{q}»"), format!("no workstation «{q}»"))),
     }
 }
 

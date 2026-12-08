@@ -271,7 +271,7 @@ pub fn render(spec: &ShortcutSpec, platform: Platform, launcher: &Path, places: 
             dirs.push(d.clone());
         }
     }
-    let description = format!("{} sul PC {} (aperto con LanUSB)", spec.title, spec.server);
+    let description = crate::tr!(format!("{} sul PC {} (aperto con LanUSB)", spec.title, spec.server), format!("{} on PC {} (opened with LanUSB)", spec.title, spec.server));
     let (name, file) = match platform {
         Platform::Windows => (
             format!("{}.lnk", file_name(&spec.title)),
@@ -503,7 +503,7 @@ pub fn apply(steps: &[Step]) -> Vec<String> {
     if !lnk.is_empty() {
         let script = windows_lnk_script(&lnk);
         if let Err(e) = crate::backend::run("powershell.exe", &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script]) {
-            errors.push(format!("collegamenti di Windows: {e}"));
+            errors.push(crate::tr!(format!("collegamenti di Windows: {e}"), format!("Windows shortcuts: {e}")));
         }
     }
     errors

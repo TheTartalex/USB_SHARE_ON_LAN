@@ -47,7 +47,7 @@ impl PrintSettings {
     /// quanto indicato dalla postazione.
     pub fn resolve(&self, presets: &BTreeMap<String, PrintSettings>) -> std::result::Result<PrintSettings, String> {
         let Some(name) = &self.preset else { return Ok(self.clone()) };
-        let base = presets.get(name).ok_or_else(|| format!("preset «{name}» non definito sul principale"))?;
+        let base = presets.get(name).ok_or_else(|| crate::tr!(format!("preset «{name}» non definito sul principale"), format!("preset «{name}» not defined on the main PC")))?;
         let mut out = base.clone();
         out.preset = Some(name.clone());
         if self.copies != 1 {
@@ -65,7 +65,7 @@ impl PrintSettings {
 
     pub fn validate(&self) -> std::result::Result<(), String> {
         if !(1..=999).contains(&self.copies) {
-            return Err("copie: da 1 a 999".into());
+            return Err(crate::tr!("copie: da 1 a 999", "copies: from 1 to 999").into());
         }
         Ok(())
     }
@@ -206,15 +206,15 @@ fn powershell_env(script: &str, env: &[(&str, String)]) -> Result<String> {
 
 impl PrintSink for WindowsPrintSink {
     fn name(&self) -> &'static str {
-        "spooler di Windows"
+        crate::tr!("spooler di Windows", "Windows spooler")
     }
 
     fn submit(&self, queue: &str, file: &Path, title: &str, s: &PrintSettings) -> Result<String> {
         if !windows_printable(file) {
             return Err(BackendError::Failed {
-                cmd: "stampa AutoShare".into(),
+                cmd: crate::tr!("stampa AutoShare", "AutoShare print").into(),
                 code: None,
-                stderr: "su un principale Windows AutoShare stampa immagini (JPEG, PNG, TIFF, BMP); per PDF e documenti si usa la stampante condivisa dal programma".into(),
+                stderr: crate::tr!("su un principale Windows AutoShare stampa immagini (JPEG, PNG, TIFF, BMP); per PDF e documenti si usa la stampante condivisa dal programma", "on a Windows main PC AutoShare prints images (JPEG, PNG, TIFF, BMP); for PDFs and documents use the printer shared by the program").into(),
             });
         }
         if !s.options.is_empty() {

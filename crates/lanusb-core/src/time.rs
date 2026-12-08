@@ -52,7 +52,7 @@ impl<'de> Deserialize<'de> for Dur {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let secs = f64::deserialize(d)?;
         if !(secs.is_finite() && secs >= 0.0) {
-            return Err(serde::de::Error::custom("durata non valida"));
+            return Err(serde::de::Error::custom(crate::tr!("durata non valida", "invalid duration")));
         }
         Ok(Dur((secs * 1000.0).round() as u64))
     }

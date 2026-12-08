@@ -60,16 +60,16 @@ pub fn support(kind: DeviceKind, os: HostOs) -> Support {
     use HostOs::*;
     let s = |availability, method, summary| Support { availability, method, summary };
     match (kind, os) {
-        (Scanner, Windows) => s(Ready, "WIA", "scansioni in coda dalle postazioni, risultato inviato a chi le chiede"),
-        (Scanner, Linux | MacOs) => s(Ready, "SANE", "scansioni in coda dalle postazioni, risultato inviato a chi le chiede"),
-        (Printer, Linux | MacOs) => s(Ready, "CUPS", "coda di stampa comune con le impostazioni scelte da ogni postazione"),
-        (Printer, Windows) => s(Ready, "spooler di Windows", "coda di stampa comune con le impostazioni scelte da ogni postazione"),
-        (Webcam, _) => s(Planned, "flusso video + webcam virtuale (Fase 6)", "video a tutte le postazioni insieme"),
-        (Input, _) => s(Planned, "trasmissione input (Fase 7)", "mouse e tastiera comandano tutte le postazioni collegate"),
-        (StillCamera, _) => s(Planned, "PTP / libgphoto2 (Fase 7)", "live view a tutti, scatti distribuiti"),
-        (Storage, _) => s(Planned, "cartella di rete (Fase 7)", "contenuto condiviso come cartella di rete"),
-        (Audio, _) => s(Planned, "microfono virtuale", "microfono trasmesso alle postazioni"),
-        (Other, _) => s(None, "-", "solo USB fisico"),
+        (Scanner, Windows) => s(Ready, "WIA", crate::tr!("scansioni in coda dalle postazioni, risultato inviato a chi le chiede", "scans queued from the workstations, result sent to whoever asked")),
+        (Scanner, Linux | MacOs) => s(Ready, "SANE", crate::tr!("scansioni in coda dalle postazioni, risultato inviato a chi le chiede", "scans queued from the workstations, result sent to whoever asked")),
+        (Printer, Linux | MacOs) => s(Ready, "CUPS", crate::tr!("coda di stampa comune con le impostazioni scelte da ogni postazione", "shared print queue with the settings chosen by each workstation")),
+        (Printer, Windows) => s(Ready, crate::tr!("spooler di Windows", "Windows spooler"), crate::tr!("coda di stampa comune con le impostazioni scelte da ogni postazione", "shared print queue with the settings chosen by each workstation")),
+        (Webcam, _) => s(Planned, crate::tr!("flusso video + webcam virtuale (Fase 6)", "video stream + virtual webcam (Phase 6)"), crate::tr!("video a tutte le postazioni insieme", "video to all workstations at once")),
+        (Input, _) => s(Planned, crate::tr!("trasmissione input (Fase 7)", "input broadcast (Phase 7)"), crate::tr!("mouse e tastiera comandano tutte le postazioni collegate", "mouse and keyboard control all connected workstations")),
+        (StillCamera, _) => s(Planned, crate::tr!("PTP / libgphoto2 (Fase 7)", "PTP / libgphoto2 (Phase 7)"), crate::tr!("live view a tutti, scatti distribuiti", "live view to everyone, shots distributed")),
+        (Storage, _) => s(Planned, crate::tr!("cartella di rete (Fase 7)", "network folder (Phase 7)"), crate::tr!("contenuto condiviso come cartella di rete", "content shared as a network folder")),
+        (Audio, _) => s(Planned, crate::tr!("microfono virtuale", "virtual microphone"), crate::tr!("microfono trasmesso alle postazioni", "microphone broadcast to the workstations")),
+        (Other, _) => s(None, "-", crate::tr!("solo USB fisico", "physical USB only")),
     }
 }
 
