@@ -8,7 +8,7 @@
 
 use super::{to_pixels, windows_vk, Surface, ViewerMsg, WindowInfo};
 use bytes::Bytes;
-use lanusb_core::autoshare::remoteapp::{route_input, InputMethod, InputRoute, RemoteAppConfig};
+use lanusb_core::autoshare::remoteapp::{bring_onto, needs_move, route_input, virtual_monitor_origin, InputMethod, InputRoute, Rect, RemoteAppConfig, RemoteAppMode};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -63,8 +63,16 @@ fn rect_of(hwnd: HWND) -> Option<RECT> {
 
 struct Find<'a> {
     pids: &'a [u32],
-    found: isize,
+    /// Finestre visibili del programma, dall'alto in basso (la prima è
+    /// quella in primo piano, finestre di dialogo comprese).
+    all: Vec<isize>,
     iconic: isize,
+}
+
+impl Find<'_> {
+    fn found(&self) -> isize {
+        self.all.first().copied().unwrap_or(0)
+    }
 }
 
 unsafe extern "system" fn enum_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
@@ -83,15 +91,93 @@ unsafe extern "system" fn enum_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
         }
         return 1;
     }
-    match rect_of(hwnd) {
-        Some(r) if r.right - r.left >= 50 && r.bottom - r.top >= 30 => {
-            // In ordine dall'alto: la prima è quella in primo piano
-            // (finestre di dialogo comprese).
-            f.found = hwnd as isize;
-            0
+    if let Some(r) = rect_of(hwnd) {
+        if r.right - r.left >= 50 && r.bottom - r.top >= 30 {
+            f.all.push(hwnd as isize);
         }
-        _ => 1,
     }
+    1
+}
+
+// ------------------------------------------------------------ schermo virtuale
+
+fn wide_str(buf: &[u16]) -> String {
+    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..n])
+}
+
+fn wide_z(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Monitor collegati al desktop: (nome, rettangolo, è virtuale).
+fn monitors() -> Vec<(String, Rect, bool)> {
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplayDevicesW, EnumDisplaySettingsW, DEVMODEW, DISPLAY_DEVICEW};
+    let mut out = Vec::new();
+    for i in 0..16u32 {
+        let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
+        dd.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+        if unsafe { EnumDisplayDevicesW(std::ptr::null(), i, &mut dd, 0) } == 0 {
+            break;
+        }
+        // DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
+        if dd.StateFlags & 0x1 == 0 {
+            continue;
+        }
+        let name = wide_str(&dd.DeviceName);
+        let what = wide_str(&dd.DeviceString);
+        let mut dm: DEVMODEW = unsafe { std::mem::zeroed() };
+        dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+        let wname = wide_z(&name);
+        // ENUM_CURRENT_SETTINGS
+        if unsafe { EnumDisplaySettingsW(wname.as_ptr(), u32::MAX, &mut dm) } == 0 {
+            continue;
+        }
+        let pos = unsafe { dm.Anonymous1.Anonymous2.dmPosition };
+        let r = Rect { x: pos.x, y: pos.y, w: dm.dmPelsWidth, h: dm.dmPelsHeight };
+        out.push((name, r, is_virtual_display(&what)));
+    }
+    out
+}
+
+/// Il monitor simulato dal driver dello schermo virtuale.
+pub fn is_virtual_display(device_string: &str) -> bool {
+    let d = device_string.to_ascii_lowercase();
+    d.contains("virtual display") || d.contains("iddsampledriver") || d.contains("idd sample")
+}
+
+/// Mette lo schermo virtuale in diagonale rispetto ai monitor veri (vedi
+/// [`virtual_monitor_origin`]) e restituisce dove sta.
+fn place_virtual_monitor() -> Option<Rect> {
+    use windows_sys::Win32::Graphics::Gdi::{ChangeDisplaySettingsExW, EnumDisplaySettingsW, DEVMODEW};
+    let mons = monitors();
+    let (name, vr, _) = mons.iter().find(|m| m.2)?.clone();
+    let real: Vec<Rect> = mons.iter().filter(|m| !m.2).map(|m| m.1).collect();
+    let (ox, oy) = virtual_monitor_origin(&real);
+    if (vr.x, vr.y) == (ox, oy) || real.is_empty() {
+        return Some(vr);
+    }
+    let wname = wide_z(&name);
+    let mut dm: DEVMODEW = unsafe { std::mem::zeroed() };
+    dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+    unsafe {
+        if EnumDisplaySettingsW(wname.as_ptr(), u32::MAX, &mut dm) == 0 {
+            return Some(vr);
+        }
+        dm.Anonymous1.Anonymous2.dmPosition.x = ox;
+        dm.Anonymous1.Anonymous2.dmPosition.y = oy;
+        dm.dmFields = 0x20; // DM_POSITION
+        // CDS_UPDATEREGISTRY | CDS_NORESET, poi si applica tutto insieme.
+        if ChangeDisplaySettingsExW(wname.as_ptr(), &dm, std::ptr::null_mut(), 0x1 | 0x1000_0000, std::ptr::null()) == 0 {
+            ChangeDisplaySettingsExW(std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), 0, std::ptr::null());
+            return Some(Rect { x: ox, y: oy, w: vr.w, h: vr.h });
+        }
+    }
+    Some(vr)
+}
+
+fn to_rect(r: &RECT) -> Rect {
+    Rect { x: r.left, y: r.top, w: (r.right - r.left).max(0) as u32, h: (r.bottom - r.top).max(0) as u32 }
 }
 
 pub struct WinSurface {
@@ -106,6 +192,11 @@ pub struct WinSurface {
     buttons: usize,
     last_down: Option<(u8, i32, i32, u32)>,
     injected_at: u32,
+    /// Nascosto: schermo virtuale su cui tenere le finestre (None = non c'è:
+    /// si resta in Specchio).
+    hidden: bool,
+    virtual_mon: Option<Rect>,
+    notice: Option<String>,
 }
 
 impl WinSurface {
@@ -121,6 +212,47 @@ impl WinSurface {
             buttons: 0,
             last_down: None,
             injected_at: 0,
+            hidden: false,
+            virtual_mon: None,
+            notice: None,
+        }
+        .with_mode(app.mode)
+    }
+
+    fn with_mode(mut self, mode: RemoteAppMode) -> Self {
+        if mode == RemoteAppMode::Hidden {
+            dpi();
+            self.virtual_mon = place_virtual_monitor();
+            self.hidden = self.virtual_mon.is_some();
+            if !self.hidden {
+                self.notice = Some("schermo virtuale non installato sul principale: il programma resta visibile sul suo schermo (Specchio). Si installa con «lanusb system virtual-display».".into());
+            }
+        }
+        self
+    }
+
+    /// Nascosto: riporta sullo schermo virtuale le finestre del programma
+    /// comparse altrove e le toglie dalla barra delle applicazioni.
+    fn keep_on_virtual(&mut self, windows: &[isize]) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindow, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos};
+        let Some(vm) = self.virtual_mon else { return };
+        for &w in windows {
+            let Some(r) = rect_of(h(w)) else { continue };
+            unsafe {
+                let ex = GetWindowLongPtrW(h(w), -20); // GWL_EXSTYLE
+                let owner = GetWindow(h(w), 4); // GW_OWNER
+                if owner.is_null() && ex & 0x80 == 0 {
+                    // WS_EX_TOOLWINDOW sì, WS_EX_APPWINDOW no: niente pulsante nella barra.
+                    SetWindowLongPtrW(h(w), -20, (ex | 0x80) & !0x0004_0000);
+                }
+                let wr = to_rect(&r);
+                if needs_move(&wr, &vm) {
+                    let owner_rect = (!owner.is_null()).then(|| rect_of(owner)).flatten().map(|o| to_rect(&o));
+                    let to = bring_onto(&wr, &vm, owner_rect.as_ref());
+                    // SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+                    SetWindowPos(h(w), std::ptr::null_mut(), to.x, to.y, to.w as i32, to.h as i32, 0x0004 | 0x0010 | 0x0020);
+                }
+            }
         }
     }
 
@@ -374,24 +506,31 @@ fn pixels_hash(px: &[u8]) -> u64 {
 }
 
 impl Surface for WinSurface {
+    fn notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+
     fn locate(&mut self) -> Result<Option<WindowInfo>, String> {
         dpi();
         let pids = lanusb_core::apphost::related_pids(&self.exe, self.pid);
-        let mut f = Find { pids: &pids, found: 0, iconic: 0 };
+        let mut f = Find { pids: &pids, all: Vec::new(), iconic: 0 };
         unsafe {
             EnumWindows(Some(enum_cb), &mut f as *mut Find as LPARAM);
         }
-        if f.found == 0 && f.iconic != 0 {
+        if f.all.is_empty() && f.iconic != 0 {
             // Ridotto a icona sul principale: lo si rimette a posto senza
             // rubare il primo piano.
             unsafe { ShowWindow(h(f.iconic), SW_SHOWNOACTIVATE) };
-            f.found = f.iconic;
+            f.all.push(f.iconic);
         }
-        if f.found == 0 {
+        if f.all.is_empty() {
             self.hwnd = 0;
             return Ok(None);
         }
-        self.hwnd = f.found;
+        if self.hidden {
+            self.keep_on_virtual(&f.all);
+        }
+        self.hwnd = f.found();
         let Some(r) = rect_of(h(self.hwnd)) else { return Ok(None) };
         self.rect = r;
         let mut buf = [0u16; 512];

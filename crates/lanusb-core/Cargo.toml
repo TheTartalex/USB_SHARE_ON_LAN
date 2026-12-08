@@ -18,7 +18,7 @@ getrandom = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
-windows-sys = { version = "0.59", features = ["Win32_System_Power"] }
+windows-sys = { version = "0.59", features = ["Win32_Globalization", "Win32_System_Power"] }
 
 [dev-dependencies]
 tempfile.workspace = true

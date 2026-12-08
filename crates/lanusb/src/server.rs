@@ -972,7 +972,7 @@ async fn remote_viewer(s: Arc<Server>, hub: Arc<crate::remote::RemoteHub>, clien
     tracing::info!("App remota «{}»: {client} ha chiuso", hub.app.name);
     if hub.leave(vid) == 0 {
         tokio::spawn(async move {
-            tokio::time::sleep(crate::remote::HUB_LINGER).await;
+            tokio::time::sleep(hub.linger()).await;
             if s.remote.remove_if_idle(&hub) {
                 tracing::info!("App remota «{}»: trasmissione fermata", hub.app.name);
             }
