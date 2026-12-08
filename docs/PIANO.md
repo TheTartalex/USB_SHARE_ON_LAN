@@ -152,9 +152,17 @@ inglese.
   **Principali** (cerca in rete, abbina con codice, usa, dimentica),
   **Postazioni** e **Aggiornamenti** sul principale. Tema chiaro/scuro
   automatico; provata a 800×700, 1366×768 e 2560×1440.
-- Da fare: icona nella tray/barra menu, pagina Diagnostica, impostazioni
-  complete dei dispositivi (oggi: modalità; il resto da `lanusb settings`),
-  inglese, test di usabilità con persone del laboratorio.
+- ✅ Fatto anche: pagina **Diagnostica** (`lanusb doctor`, semaforo per ogni
+  controllo con suggerimento), pagina **Impostazioni** (avvio automatico di
+  client, server o entrambi; lingua), impostazioni complete dei dispositivi
+  dalla GUI (nome, tipo, modalità, coda di stampa, postazioni ammesse e
+  priorità, tempi, programmi remoti), **cartelle di scambio** file tra
+  postazione e programma remoto, icona nell'area di notifica su Windows
+  (Apri / Diagnostica / Impostazioni). Lingua: italiano se il sistema è in
+  italiano, altrimenti inglese (GUI, CLI, installer, pacchetto Debian).
+- Da fare: icona nella barra menu del Mac e in Linux, menu rapido e notifiche
+  dall'icona, "Ripara" automatico nella Diagnostica, test di usabilità con
+  persone del laboratorio.
 
 **Cancello F3** ✅ mockup approvati; tutte le funzioni di F1–F2 raggiungibili
 dalla GUI; test di usabilità superato.

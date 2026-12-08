@@ -1,0 +1,144 @@
+//! Icona di LanUSB nell'area di notifica (Windows): clic = apre la finestra
+//! di LanUSB; tasto destro = menu (Apri, Diagnostica, Impostazioni).
+//! Sugli altri sistemi non fa niente (Debian e macOS: collegamento
+//! «LanUSB» nel menu delle applicazioni).
+
+use std::path::PathBuf;
+
+/// Avvia l'icona su un thread suo (resta finché il processo vive).
+pub fn spawn(launcher: PathBuf) {
+    #[cfg(windows)]
+    {
+        std::thread::Builder::new().name("tray".into()).spawn(move || imp::run(launcher)).ok();
+    }
+    #[cfg(not(windows))]
+    let _ = launcher;
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::path::PathBuf;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    const WM_TRAY: u32 = WM_APP + 1;
+    const CMD_OPEN: usize = 1;
+    const CMD_DOCTOR: usize = 2;
+    const CMD_SETTINGS: usize = 3;
+
+    static LAUNCHER: OnceLock<PathBuf> = OnceLock::new();
+    static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
+    static ICON: OnceLock<isize> = OnceLock::new();
+
+    fn w(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn open(page: &str) {
+        if let Some(l) = LAUNCHER.get() {
+            let _ = std::process::Command::new(l).args(["gui", "--page", page]).spawn();
+        }
+    }
+
+    fn data(hwnd: HWND) -> NOTIFYICONDATAW {
+        let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = hwnd;
+        nid.uID = 1;
+        nid
+    }
+
+    fn add(hwnd: HWND) {
+        let mut nid = data(hwnd);
+        nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        nid.uCallbackMessage = WM_TRAY;
+        nid.hIcon = *ICON.get().unwrap_or(&0) as HICON;
+        let tip = w(lanusb_core::tr!("LanUSB · dispositivi USB in rete", "LanUSB · USB devices over the network"));
+        let n = tip.len().min(nid.szTip.len());
+        nid.szTip[..n].copy_from_slice(&tip[..n]);
+        nid.szTip[nid.szTip.len() - 1] = 0;
+        unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
+    }
+
+    unsafe fn menu(hwnd: HWND) {
+        let m = CreatePopupMenu();
+        if m.is_null() {
+            return;
+        }
+        let items = [
+            (CMD_OPEN, lanusb_core::tr!("Apri LanUSB", "Open LanUSB")),
+            (CMD_DOCTOR, lanusb_core::tr!("Diagnostica", "Diagnostics")),
+            (CMD_SETTINGS, lanusb_core::tr!("Impostazioni", "Settings")),
+        ];
+        for (id, label) in items {
+            let t = w(label);
+            AppendMenuW(m, MF_STRING, id, t.as_ptr());
+        }
+        SetMenuDefaultItem(m, CMD_OPEN as u32, 0);
+        let mut pt = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut pt);
+        // Senza questo il menu non si chiude cliccando altrove.
+        SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, std::ptr::null()) as usize;
+        DestroyMenu(m);
+        match cmd {
+            CMD_OPEN => open("dispositivi"),
+            CMD_DOCTOR => open("diagnostica"),
+            CMD_SETTINGS => open("impostazioni"),
+            _ => {}
+        }
+    }
+
+    unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if msg == WM_TRAY {
+            match (lp & 0xffff) as u32 {
+                WM_LBUTTONUP | WM_LBUTTONDBLCLK => open("dispositivi"),
+                WM_RBUTTONUP | WM_CONTEXTMENU => menu(hwnd),
+                _ => {}
+            }
+            return 0;
+        }
+        if Some(&msg) == TASKBAR_CREATED.get() {
+            // Esplora risorse riavviato: l'icona va rimessa.
+            add(hwnd);
+            return 0;
+        }
+        if msg == WM_DESTROY {
+            Shell_NotifyIconW(NIM_DELETE, &data(hwnd));
+            PostQuitMessage(0);
+            return 0;
+        }
+        DefWindowProcW(hwnd, msg, wp, lp)
+    }
+
+    pub fn run(launcher: PathBuf) {
+        let _ = LAUNCHER.set(launcher.clone());
+        unsafe {
+            let inst = GetModuleHandleW(std::ptr::null());
+            let ico = w(&launcher.with_file_name("lanusb.ico").to_string_lossy());
+            let mut icon = LoadImageW(std::ptr::null_mut(), ico.as_ptr(), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE);
+            if icon.is_null() {
+                icon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) as _;
+            }
+            let _ = ICON.set(icon as isize);
+            let _ = TASKBAR_CREATED.set(RegisterWindowMessageW(w("TaskbarCreated").as_ptr()));
+            let class = w("LanUSBTray");
+            let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
+            RegisterClassW(&wc);
+            let title = w("LanUSB");
+            let hwnd = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), 0, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null());
+            if hwnd.is_null() {
+                return;
+            }
+            add(hwnd);
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+}
