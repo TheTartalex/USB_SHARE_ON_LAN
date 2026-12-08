@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Tipo di dispositivo, usato per icone, impostazioni predefinite e
-/// funzioni di condivisione vera disponibili.
+/// funzioni di AutoShare disponibili.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceKind {
@@ -38,12 +38,16 @@ impl DeviceKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
-    /// Il dispositivo passa intero (USB/IP) a una postazione alla volta.
-    Dedicated,
-    /// Il server tiene il dispositivo e lo offre a più postazioni insieme
-    /// (coda di stampa, webcam virtuale, scanner di rete). Il prestito USB
-    /// dedicato resta possibile se la policy lo consente.
-    Shared,
+    /// **USB fisico**: il dispositivo passa intero (USB/IP) a una postazione
+    /// alla volta, come se fosse collegato lì.
+    #[serde(alias = "dedicated")]
+    Physical,
+    /// **AutoShare**: il server tiene il dispositivo e lo offre a più
+    /// postazioni insieme, con un servizio su misura per il tipo di
+    /// dispositivo (vedi [`crate::autoshare`]). Il prestito in USB fisico
+    /// resta possibile se la policy lo consente.
+    #[serde(alias = "shared")]
+    AutoShare,
     /// Non condiviso.
     Disabled,
 }
@@ -51,8 +55,8 @@ pub enum Mode {
 impl Mode {
     pub fn label_it(self) -> &'static str {
         match self {
-            Mode::Dedicated => "USB dedicata",
-            Mode::Shared => "Condivisione vera",
+            Mode::Physical => "USB fisico",
+            Mode::AutoShare => "AutoShare",
             Mode::Disabled => "Non condiviso",
         }
     }

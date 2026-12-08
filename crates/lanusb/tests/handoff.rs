@@ -74,15 +74,15 @@ async fn devices_are_classified_and_settings_persist() {
     let devs = api.devices().await.unwrap();
     let v700 = client::find_device(&devs, "V700").unwrap();
     assert_eq!(v700.kind, lanusb_core::model::DeviceKind::Scanner);
-    assert_eq!(v700.mode, Mode::Dedicated);
+    assert_eq!(v700.mode, Mode::Physical);
     let dnp = client::find_device(&devs, "DS620").unwrap();
     assert_eq!(dnp.kind, lanusb_core::model::DeviceKind::Printer);
 
     let mut s = api.settings(&dnp.key.0).await.unwrap();
-    s.mode = Mode::Shared;
+    s.mode = Mode::AutoShare;
     s.printer_queue = Some("DNP DS620".into());
     let view = api.put_settings(&dnp.key.0, &s).await.unwrap();
-    assert_eq!(view.mode, Mode::Shared);
+    assert_eq!(view.mode, Mode::AutoShare);
     let saved = std::fs::read_to_string(dir.path().join("devices.json")).unwrap();
     assert!(saved.contains("\"DNP DS620\""));
     assert!(client::shared_usage_hint(&view, "pc-stampa").unwrap().contains(r"\\pc-stampa\DNP DS620"));

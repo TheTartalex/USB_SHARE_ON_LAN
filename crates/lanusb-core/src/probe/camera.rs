@@ -7,7 +7,7 @@
 //! servizio che gira come SYSTEM.
 //!
 //! Nota: il dato dice che *una* webcam è in uso, non quale. Per un
-//! dispositivo webcam collegato in USB dedicata è comunque l'indizio giusto.
+//! dispositivo webcam collegato in USB fisico è comunque l'indizio giusto.
 
 use super::{ActivityProbe, ProbeSample};
 

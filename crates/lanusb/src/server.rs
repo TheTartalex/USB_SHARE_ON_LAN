@@ -196,13 +196,13 @@ impl Server {
         self.apply(effects);
     }
 
-    /// Condivisione vera: stato delle code di stampa → arbitro.
+    /// AutoShare: stato delle code di stampa → arbitro.
     fn refresh_shared_status(&self) {
         let queues: Vec<(DeviceKey, String)> = {
             let g = self.inner.lock().unwrap();
             g.devices
                 .iter()
-                .filter(|(_, e)| e.online && e.settings.mode == Mode::Shared)
+                .filter(|(_, e)| e.online && e.settings.mode == Mode::AutoShare)
                 .filter_map(|(k, e)| e.settings.printer_queue.clone().map(|q| (k.clone(), q)))
                 .collect()
         };
@@ -298,14 +298,14 @@ fn collect_effects(e: &DeviceEntry, acts: &[Action], keeps_local: bool, out: &mu
     for a in acts {
         match a {
             Action::Granted { .. } => {
-                if e.settings.mode == Mode::Shared && !keeps_local && e.online {
+                if e.settings.mode == Mode::AutoShare && !keeps_local && e.online {
                     out.push(Effect::Share(busid.clone()));
                 }
             }
             Action::Revoked { .. } => {
                 if e.online {
                     out.push(Effect::Disconnect(busid.clone()));
-                    if e.settings.mode == Mode::Shared && !keeps_local {
+                    if e.settings.mode == Mode::AutoShare && !keeps_local {
                         out.push(Effect::Unshare(busid.clone()));
                     }
                 }
@@ -329,10 +329,10 @@ fn collect_effects(e: &DeviceEntry, acts: &[Action], keeps_local: bool, out: &mu
 fn desired_share_state(e: &DeviceEntry, keeps_local: bool, out: &mut Vec<Effect>) {
     let want = match e.settings.mode {
         Mode::Disabled => false,
-        Mode::Dedicated => true,
-        // In condivisione vera il server usa il dispositivo: esportato solo
+        Mode::Physical => true,
+        // In AutoShare il server usa il dispositivo: esportato solo
         // durante un prestito, oppure sempre se il backend lo lascia usabile.
-        Mode::Shared => keeps_local || e.arbiter.holder_client().is_some(),
+        Mode::AutoShare => keeps_local || e.arbiter.holder_client().is_some(),
     };
     if want && !e.info.shared {
         out.push(Effect::Share(e.info.busid.clone()));

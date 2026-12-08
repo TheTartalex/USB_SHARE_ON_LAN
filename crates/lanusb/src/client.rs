@@ -179,8 +179,8 @@ pub fn default_client_name() -> String {
         .unwrap_or_else(|| "postazione".into())
 }
 
-/// Usa un dispositivo in USB dedicata (o in prestito, se è in condivisione
-/// vera) finché `stop` non termina o il server non lo passa ad altri.
+/// Usa un dispositivo in USB fisico (o in prestito, se è in AutoShare)
+/// finché `stop` non termina o il server non lo passa ad altri.
 pub async fn run_use(
     api: &ApiClient,
     device: &DeviceView,
@@ -296,17 +296,17 @@ pub async fn run_use(
     Ok(end)
 }
 
-/// Il dispositivo si usa senza collegamento USB (condivisione vera)?
+/// Il dispositivo si usa senza collegamento USB (AutoShare)?
 pub fn shared_usage_hint(d: &DeviceView, server_host: &str) -> Option<String> {
-    if d.mode != Mode::Shared {
+    if d.mode != Mode::AutoShare {
         return None;
     }
     Some(match (d.kind, &d.printer_queue) {
         (DeviceKind::Printer, Some(q)) => format!(
-            "{} è in condivisione vera: stampa sulla stampante di rete \\\\{server_host}\\{q} (Windows) o sulla coda IPP del server (Mac). Per manutenzione usa --borrow.",
+            "{} è in AutoShare: stampa sulla stampante di rete \\\\{server_host}\\{q} (Windows) o sulla coda IPP del server (Mac). Per manutenzione usa --borrow.",
             d.name
         ),
-        _ => format!("{} è in condivisione vera. Per collegarlo in USB dedicata temporaneamente usa --borrow.", d.name),
+        _ => format!("{} è in AutoShare. Per collegarlo in USB fisico temporaneamente usa --borrow.", d.name),
     })
 }
 

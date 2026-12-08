@@ -41,8 +41,10 @@ enum BackendChoice {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum ModeArg {
-    Dedicated,
-    Shared,
+    /// USB fisico: una postazione alla volta, passaggio automatico.
+    Physical,
+    /// AutoShare: più postazioni insieme.
+    AutoShare,
     Disabled,
 }
 
@@ -78,8 +80,8 @@ enum Cmd {
         /// Richiesta urgente: chi lo usa ha metà del tempo per cederlo.
         #[arg(long)]
         urgent: bool,
-        /// Dispositivo in condivisione vera: prendilo comunque in USB
-        /// dedicata (prestito per manutenzione).
+        /// Dispositivo in AutoShare: prendilo comunque in USB fisico
+        /// (prestito per manutenzione).
         #[arg(long)]
         borrow: bool,
         /// Programmi che indicano che il dispositivo è in uso (oltre a quelli
@@ -106,13 +108,13 @@ enum Cmd {
         /// Tipo di dispositivo (se riconosciuto male).
         #[arg(long, value_parser = parse_kind)]
         kind: Option<DeviceKind>,
-        /// Coda di stampa del server per la condivisione vera ("" per togliere).
+        /// Coda di stampa del server per AutoShare ("" per togliere).
         #[arg(long)]
         printer_queue: Option<String>,
         /// Programmi che indicano "in uso" (sostituisce l'elenco; "" per svuotare).
         #[arg(long = "process")]
         processes: Option<Vec<String>>,
-        /// Consenti il prestito USB dedicato in condivisione vera.
+        /// Consenti il prestito in USB fisico in AutoShare.
         #[arg(long)]
         allow_borrow: Option<bool>,
         /// Secondi concessi dopo una richiesta di passaggio.
@@ -291,8 +293,8 @@ async fn main() -> anyhow::Result<()> {
             let before = s.clone();
             if let Some(m) = mode {
                 s.mode = match m {
-                    ModeArg::Dedicated => Mode::Dedicated,
-                    ModeArg::Shared => Mode::Shared,
+                    ModeArg::Physical => Mode::Physical,
+                    ModeArg::AutoShare => Mode::AutoShare,
                     ModeArg::Disabled => Mode::Disabled,
                 };
             }

@@ -20,7 +20,7 @@ pub struct DeviceSettings {
     /// Tipo scelto dall'utente, se diverso da quello riconosciuto.
     pub kind_override: Option<DeviceKind>,
     pub policy: HandoffPolicy,
-    /// Condivisione vera per stampanti: nome della coda di stampa sul server.
+    /// AutoShare per stampanti: nome della coda di stampa sul server.
     pub printer_queue: Option<String>,
     /// Programmi che, se aperti sulla postazione, indicano che il dispositivo
     /// è in uso (es. "EpsonScan2.exe").
@@ -40,14 +40,14 @@ impl Default for DeviceSettings {
 impl DeviceSettings {
     /// Impostazioni proposte per un dispositivo appena collegato.
     ///
-    /// La condivisione vera richiede che il server abbia il driver e una
-    /// coda/flusso configurati, quindi si parte sempre da USB dedicata (che
-    /// funziona con tutto) e l'utente passa alla condivisione vera dalle
+    /// La AutoShare richiede che il server abbia il driver e una
+    /// coda/flusso configurati, quindi si parte sempre da USB fisico (che
+    /// funziona con tutto) e l'utente passa alAutoShare dalle
     /// impostazioni.
     pub fn for_kind(kind: DeviceKind) -> Self {
         Self {
             display_name: None,
-            mode: Mode::Dedicated,
+            mode: Mode::Physical,
             kind_override: None,
             policy: HandoffPolicy::for_kind(kind),
             printer_queue: None,
@@ -141,15 +141,15 @@ mod tests {
         {
             let mut st = SettingsStore::open(dir.path()).unwrap();
             let mut s = st.get_or_create(&key, DeviceKind::Scanner).unwrap();
-            assert_eq!(s.mode, Mode::Dedicated);
-            s.mode = Mode::Shared;
+            assert_eq!(s.mode, Mode::Physical);
+            s.mode = Mode::AutoShare;
             s.policy.request_grace = Dur::secs(90);
             s.busy_processes.push("EpsonScan2.exe".into());
             st.set(key.clone(), s).unwrap();
         }
         let st = SettingsStore::open(dir.path()).unwrap();
         let s = st.get(&key).unwrap();
-        assert_eq!(s.mode, Mode::Shared);
+        assert_eq!(s.mode, Mode::AutoShare);
         assert_eq!(s.policy.request_grace, Dur::secs(90));
         assert_eq!(s.busy_processes, vec!["EpsonScan2.exe".to_string()]);
     }
@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn missing_fields_take_defaults() {
         let s: DeviceSettings = serde_json::from_str(r#"{"mode":"shared","policy":{"request_grace":120}}"#).unwrap();
-        assert_eq!(s.mode, Mode::Shared);
+        assert_eq!(s.mode, Mode::AutoShare);
         assert_eq!(s.policy.request_grace, Dur::secs(120));
         assert_eq!(s.policy.heartbeat_timeout, Dur::secs(15));
     }
