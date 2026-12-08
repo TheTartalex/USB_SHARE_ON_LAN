@@ -1278,6 +1278,11 @@ async fn run_agent() -> anyhow::Result<()> {
     let (serve, work) = if cfg.role.is_some() { (cfg.starts_server(), cfg.starts_client()) } else { (false, true) };
     let name = client::default_client_name();
     let platform = Platform::current();
+    // Icona nell'area di notifica (Windows): apre la finestra di LanUSB.
+    if serve || work {
+        let launcher = exe.with_file_name(if cfg!(windows) { "lanusbw.exe" } else { "lanusb" });
+        lanusb::tray::spawn(if launcher.exists() { launcher } else { exe.clone() });
+    }
     let places = default_places(platform);
 
     // Principale: apre i programmi chiesti dalle postazioni in questa sessione.
