@@ -44,7 +44,8 @@ sullo schermo del principale.
   nascosta; LanUSB crea i collegamenti e porta automaticamente le cartelle
   della postazione nel principale. Richiede Windows Server e le licenze
   RDS: da valutare se il principale è un PC dedicato.
-* **Principale Windows 10/11 Pro**: Windows permette una sola sessione
+* **Principale Windows 10/11 Pro** (la configurazione del laboratorio):
+  Windows permette una sola sessione
   utente attiva, quindi non esistono sessioni nascoste ufficiali. LanUSB
   apre il programma su uno **schermo virtuale** (driver video virtuale
   firmato, senza driver nostri) che non è collegato a nessun monitor: il

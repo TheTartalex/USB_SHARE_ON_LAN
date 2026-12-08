@@ -105,8 +105,15 @@ funzionalità", con l'eseguibile principale; Debian: `dpkg`; macOS:
 | Telecamere dentali | Dürr VistaSoft, Sidexis, Romexis, Carestream CS Imaging |
 | Fotocamere (tethering) | Canon EOS Utility e EOS Webcam Utility, Nikon NX Tether, Sony Imaging Edge, FUJIFILM X Acquire e X Webcam, Capture One, digiCamControl |
 
-Da completare con i nomi esatti dei programmi del laboratorio (software
-minilab "Carbon" e altri).
+Programmi del laboratorio confermati: Epson SureLab Order Controller
+(SL-D800), Futudent Recording Software (telecamere Futudent), Epson Scan
+(V700), software DNP.
+
+**Programmi "sempre aperti" sui PC di stampa**: Order Controller e Hot
+Folder DNP restano aperti tutto il giorno, quindi hanno ruolo *Generico*:
+per le stampanti conta la coda di stampa (lavori presenti = in uso), non
+il programma aperto. Altrimenti la stampante risulterebbe sempre
+occupata.
 
 ### Note dalla ricerca
 

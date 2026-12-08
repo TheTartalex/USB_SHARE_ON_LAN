@@ -68,7 +68,7 @@ Tre modi di mandare lavori, **una sola coda** sul principale:
 
 | Ingresso | Per chi | Impostazioni |
 |---|---|---|
-| **Stampante di sistema** sulla postazione, con il driver del produttore | Windows: qualsiasi programma, compreso il software originale DNP e il software minilab | Quelle del driver scelte dalla postazione (formato, lucido/opaco, taglio 2×6, copie, profilo colore) viaggiano con il lavoro e il principale stampa esattamente con quelle |
+| **Stampante di sistema** sulla postazione, con il driver del produttore | Windows: qualsiasi programma, compreso il software originale DNP ed Epson SureLab Order Controller | Quelle del driver scelte dalla postazione (formato, lucido/opaco, taglio 2×6, copie, profilo colore) viaggiano con il lavoro e il principale stampa esattamente con quelle |
 | **IPP / AirPrint** | Mac, Debian, PC senza driver | Formato, copie, qualità + **preset LanUSB** del produttore (es. "DS620 15×20 opaco") che il principale traduce nelle impostazioni del driver |
 | **Cartelle calde** (hot folder) | Flussi photo lab, software che esporta in cartella | Una cartella di rete per preset: le foto lasciate lì si stampano in ordine |
 
@@ -88,17 +88,19 @@ CUPS. Da verificare in Fase 0: driver DNP ed Epson per Debian e per macOS.
 
 ---
 
-## Webcam (Photodent e altre)
+## Webcam (Futudent e altre)
 
 * **Video a tutte le postazioni insieme**: il principale cattura una sola
   volta; la distribuzione la decide la valutazione automatica del carico
   (inoltro diretto del flusso compresso, ripetitore sulla postazione più
   potente, ricodifica dove c'è hardware libero; vedi `PIANO.md` Fase 6).
   Bassa latenza in LAN (obiettivo < 100 ms).
-* **Webcam virtuale su ogni postazione**: i programmi (gestionale
-  odontoiatrico, Zoom, OBS, software di ripresa) la vedono come una webcam
+* **Webcam virtuale su ogni postazione**: i programmi (Futudent Recording
+  Software, gestionale odontoiatrico, Zoom, OBS) la vedono come una webcam
   normale:
   * Windows 11: `MFCreateVirtualCamera` (senza driver kernel);
+  * Windows 10: webcam virtuale DirectShow (vista dai programmi DirectShow,
+    non da quelli solo Media Foundation);
   * macOS: Camera Extension;
   * Debian: `v4l2loopback`.
 * **Comandi** (zoom, messa a fuoco, esposizione, bilanciamento, luce delle

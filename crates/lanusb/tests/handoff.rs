@@ -159,7 +159,7 @@ async fn settings_cannot_be_changed_remotely_is_enforced_by_loopback_check() {
     // ammesso; il rifiuto da indirizzo remoto è nel codice del server.
     let (api, _stop, _dir) = start_server().await;
     let devs = api.devices().await.unwrap();
-    let cam = client::find_device(&devs, "Photodent").unwrap();
+    let cam = client::find_device(&devs, "Futudent").unwrap();
     assert_eq!(cam.kind, lanusb_core::model::DeviceKind::Webcam);
     let mut s = api.settings(&cam.key.0).await.unwrap();
     s.mode = Mode::Disabled;
