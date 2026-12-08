@@ -1497,6 +1497,11 @@ fn purge_everything(data: &std::path::Path) {
     if let Some(dir) = cfg.parent().filter(|d| d.ends_with("lanusb")) {
         let _ = std::fs::remove_dir(dir);
     }
+    // Cartelle di scambio con i programmi remoti (solo quella di LanUSB).
+    let x = lanusb::exchange::root(data);
+    if x.file_name().is_some_and(|n| n.eq_ignore_ascii_case("lanusb") || n == "scambio") {
+        let _ = std::fs::remove_dir_all(&x);
+    }
     // Dati di sistema (impostazioni dispositivi, aggiornamenti, registro modifiche).
     let _ = std::fs::remove_dir_all(data);
 }

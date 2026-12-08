@@ -461,11 +461,60 @@ async function pageViewer(main, id) {
   main.innerHTML = `<div class="viewer">
     <div class="vbar"><span class="title" id="v-title">${L('Apertura…', 'Opening…')}</span><span class="pill" id="v-ctl"></span><span class="meta hide-fs" id="v-who"></span>
       <button class="btn" type="button" id="v-take">${L('Prendi il comando', 'Take control')}</button>
+      <button class="btn hide-fs" type="button" id="v-files" title="${L('Cartella di scambio con il programma', 'Exchange folder with the program')}">${L('File…', 'Files…')}</button>
       <button class="btn" type="button" id="v-full" title="${L('Schermo intero (Esc per uscire)', 'Full screen (Esc to leave)')}">${L('Schermo intero', 'Full screen')}</button>
       <a class="btn hide-fs" href="#/programmi">${L('Chiudi', 'Close')}</a></div>
     <div class="notice hide-fs" id="v-notice" hidden></div>
     <div class="stage" id="v-stage" tabindex="0"><canvas id="v-canvas" width="640" height="400"></canvas><div class="msg" id="v-msg">${L('Collegamento al principale…', 'Connecting to the main PC…')}</div></div></div>`;
   S.viewer = new Viewer(id);
+  $('#v-files').onclick = () => filesDialog();
+}
+
+// Cartella di scambio sul principale: i file caricati da qui si aprono nel
+// programma remoto, quelli salvati dal programma si scaricano qui.
+const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
+async function filesDialog() {
+  const base = `/exchange`;
+  const q = `?client=${enc(S.me.name)}`;
+  async function draw() {
+    const box = $('#xf');
+    if (!box) return;
+    let l;
+    try { l = await srv(base + q); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    $('#xf-path').textContent = l.path;
+    box.innerHTML = l.files.length ? `<table><tbody>${l.files.map((f) => `<tr><td><b>${esc(f.name)}</b><div class="meta">${size(f.size)} · ${new Date(f.modified * 1000).toLocaleString(IT ? 'it-IT' : 'en-GB')}</div></td>
+      <td><div class="actions"><a class="btn p" href="/api/p/s${base}/${enc(f.name)}${q}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a><button class="btn danger" type="button" data-xdel="${esc(f.name)}">${L('Elimina', 'Delete')}</button></div></td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty">${L('Cartella vuota. Carica qui i file da aprire nel programma, oppure salva dal programma in questa cartella.', 'Empty folder. Upload here the files to open in the program, or save from the program into this folder.')}</div>`;
+    box.querySelectorAll('[data-xdel]').forEach((b) => (b.onclick = async () => {
+      if (!confirm(L(`Eliminare ${b.dataset.xdel} dal principale?`, `Delete ${b.dataset.xdel} from the main PC?`))) return;
+      await act(() => srv(`${base}/${enc(b.dataset.xdel)}${q}`, { method: 'DELETE' }));
+      draw();
+    }));
+  }
+  const p = dialog(`<h3>${L('File con il programma', 'Files with the program')}</h3>
+    <p class="meta">${L('Nel programma apri e salva in questa cartella del principale:', 'In the program, open and save in this folder of the main PC:')}</p>
+    <div class="code small" id="xf-path">…</div>
+    <div class="actions"><label class="btn p">${L('Carica file…', 'Upload files…')}<input type="file" id="xf-up" multiple hidden></label><button class="btn" type="button" id="xf-refresh">${L('Aggiorna', 'Refresh')}</button></div>
+    <p class="meta" id="xf-msg"></p>
+    <div id="xf"><p class="meta">${L('Caricamento…', 'Loading…')}</p></div>
+    <div class="dlg-actions"><button class="btn" value="">${L('Chiudi', 'Close')}</button></div>`, { wide: true });
+  $('#xf-refresh').onclick = draw;
+  $('#xf-up').onchange = async (e) => {
+    const files = [...e.target.files];
+    for (const [i, f] of files.entries()) {
+      $('#xf-msg').textContent = L(`Invio ${f.name} (${i + 1} di ${files.length})…`, `Sending ${f.name} (${i + 1} of ${files.length})…`);
+      const r = await act(() => srv(`${base}/${enc(f.name)}${q}`, { method: 'PUT', body: f, headers: { 'content-type': 'application/octet-stream' } }));
+      if (!r) break;
+    }
+    $('#xf-msg').textContent = '';
+    e.target.value = '';
+    draw();
+  };
+  const t = setInterval(draw, 3000);
+  draw();
+  await p;
+  clearInterval(t);
+  if (S.viewer) S.viewer.stage.focus();
 }
 
 class Viewer {

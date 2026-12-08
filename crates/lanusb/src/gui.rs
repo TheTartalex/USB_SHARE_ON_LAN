@@ -214,7 +214,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/doctor", get(|| async { Json(crate::doctor::run_all().await) }))
         .route("/api/settings/autostart", post(set_autostart))
         .route("/api/use/{key}", post(start_use).delete(stop_use))
-        .route("/api/p/{target}/{*rest}", any(proxy))
+        .route("/api/p/{target}/{*rest}", any(proxy).layer(axum::extract::DefaultBodyLimit::max(crate::exchange::MAX_UPLOAD)))
         .route("/ws/{target}/{*rest}", get(ws_proxy))
         .layer(axum::middleware::from_fn_with_state(gui.clone(), guard));
     Router::new()

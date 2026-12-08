@@ -231,6 +231,11 @@ impl Server {
             .route("/api/v1/devices/{key}/jobs", get(list_jobs))
             .route("/api/v1/devices/{key}/video", get(video_stream))
             .route("/api/v1/devices/{key}/snapshot", get(video_snapshot))
+            .route("/api/v1/exchange", get(exchange_list))
+            .route(
+                "/api/v1/exchange/{name}",
+                get(exchange_get).put(exchange_put).delete(exchange_delete).layer(axum::extract::DefaultBodyLimit::max(crate::exchange::MAX_UPLOAD)),
+            )
             .route("/api/v1/jobs/{id}", get(get_job).delete(cancel_job))
             .route("/api/v1/jobs/{id}/confirm", post(confirm_job))
             .route("/api/v1/jobs/{id}/result", get(job_result))
@@ -1342,6 +1347,105 @@ async fn job_result(State(s): State<Arc<Server>>, who: Option<axum::Extension<Au
         }
         Err(e) => (StatusCode::GONE, Json(ApiError { error: lanusb_core::tr!(format!("file non più disponibile: {e}"), format!("file no longer available: {e}")) })).into_response(),
     }
+}
+
+// ------------------------------------------------------------ cartelle di scambio
+
+#[derive(serde::Deserialize, Default)]
+struct ExchangeQuery {
+    client: Option<String>,
+}
+
+impl Server {
+    fn exchange_dir(&self, who: &Option<axum::Extension<AuthClient>>, q: &ExchangeQuery) -> Result<PathBuf, (StatusCode, Json<ApiError>)> {
+        let client = requester(who, q.client.as_deref())
+            .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(ApiError { error: lanusb_core::tr!("nome postazione mancante", "workstation name missing").into() })))?;
+        crate::exchange::dir_for(&crate::exchange::root(&self.cfg.data_dir), &client).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: e.to_string() })))
+    }
+}
+
+fn exchange_file(dir: &std::path::Path, name: &str) -> Result<PathBuf, (StatusCode, Json<ApiError>)> {
+    crate::exchange::safe_file_name(name)
+        .map(|n| dir.join(n))
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, Json(ApiError { error: lanusb_core::tr!("nome di file non valido", "invalid file name").into() })))
+}
+
+async fn exchange_list(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Query(q): Query<ExchangeQuery>) -> ApiResult<crate::exchange::Listing> {
+    let dir = s.exchange_dir(&who, &q)?;
+    let files = crate::exchange::list(&dir).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: e.to_string() })))?;
+    Ok(Json(crate::exchange::Listing { path: dir.display().to_string(), files }))
+}
+
+async fn exchange_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(name): Path<String>, Query(q): Query<ExchangeQuery>) -> axum::response::Response {
+    let path = match s.exchange_dir(&who, &q).and_then(|d| exchange_file(&d, &name)) {
+        Ok(p) => p,
+        Err(e) => return e.into_response(),
+    };
+    match tokio::fs::File::open(&path).await {
+        Ok(f) => {
+            let len = f.metadata().await.map(|m| m.len()).unwrap_or(0);
+            let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(f));
+            let ascii: String = name.chars().map(|c| if c.is_ascii_graphic() && c != '"' || c == ' ' { c } else { '_' }).collect();
+            (
+                [
+                    (axum::http::header::CONTENT_TYPE, "application/octet-stream".to_string()),
+                    (axum::http::header::CONTENT_LENGTH, len.to_string()),
+                    (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{}", pct(&name))),
+                ],
+                body,
+            )
+                .into_response()
+        }
+        Err(_) => (StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!("file non trovato", "file not found").into() })).into_response(),
+    }
+}
+
+fn pct(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+async fn exchange_put(
+    State(s): State<Arc<Server>>,
+    who: Option<axum::Extension<AuthClient>>,
+    Path(name): Path<String>,
+    Query(q): Query<ExchangeQuery>,
+    body: axum::body::Body,
+) -> ApiResult<crate::exchange::FileEntry> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    let dir = s.exchange_dir(&who, &q)?;
+    let path = exchange_file(&dir, &name)?;
+    let io = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: e.to_string() }));
+    // Si scrive a parte e si rinomina alla fine: il programma non vede mai
+    // un file a metà.
+    let part = dir.join(format!(".{name}.part"));
+    let mut f = tokio::fs::File::create(&part).await.map_err(io)?;
+    let mut stream = body.into_data_stream();
+    let mut size = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let chunk = match chunk {
+            Ok(c) => c,
+            Err(e) => {
+                drop(f);
+                let _ = tokio::fs::remove_file(&part).await;
+                return err(StatusCode::BAD_REQUEST, e.to_string());
+            }
+        };
+        size += chunk.len() as u64;
+        f.write_all(&chunk).await.map_err(io)?;
+    }
+    f.flush().await.map_err(io)?;
+    drop(f);
+    tokio::fs::rename(&part, &path).await.map_err(io)?;
+    let modified = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    Ok(Json(crate::exchange::FileEntry { name, size, modified }))
+}
+
+async fn exchange_delete(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(name): Path<String>, Query(q): Query<ExchangeQuery>) -> Result<StatusCode, (StatusCode, Json<ApiError>)> {
+    let dir = s.exchange_dir(&who, &q)?;
+    let path = exchange_file(&dir, &name)?;
+    tokio::fs::remove_file(&path).await.map_err(|e| (StatusCode::NOT_FOUND, Json(ApiError { error: e.to_string() })))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ------------------------------------------------------------ webcam
