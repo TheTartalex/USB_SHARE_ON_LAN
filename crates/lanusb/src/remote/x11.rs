@@ -1,0 +1,211 @@
+//! Debian (X11): finestra trovata e comandata con `xdotool`, catturata con
+//! `ffmpeg -f x11grab -window_id` (immagini JPEG senza passare dal disco).
+
+use super::{to_pixels, x11_keysym, Surface, ViewerMsg, WindowInfo};
+use crate::video::MjpegSplitter;
+use bytes::Bytes;
+use lanusb_core::autoshare::remoteapp::RemoteAppConfig;
+use std::io::Read;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Win {
+    id: u64,
+    w: u32,
+    h: u32,
+}
+
+struct Capture {
+    child: Child,
+    latest: Arc<Mutex<(u64, Option<Bytes>)>>,
+    seen: u64,
+    win: Win,
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+pub struct X11Surface {
+    exe: String,
+    pid: Option<u32>,
+    fps: u32,
+    display: String,
+    xdotool: PathBuf,
+    ffmpeg: PathBuf,
+    win: Option<Win>,
+    capture: Option<Capture>,
+}
+
+impl X11Surface {
+    pub fn new(app: &RemoteAppConfig, pid: Option<u32>, fps: u32) -> Result<Self, String> {
+        let display = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty()).ok_or("nessuno schermo sul principale: serve una sessione grafica (DISPLAY)")?;
+        let xdotool = PathBuf::from("xdotool");
+        if Command::new(&xdotool).arg("version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
+            return Err("manca xdotool sul principale (apt install xdotool)".into());
+        }
+        let ffmpeg = crate::video::find_ffmpeg().ok_or("manca ffmpeg sul principale (apt install ffmpeg)")?;
+        Ok(Self { exe: app.exe.clone(), pid, fps, display, xdotool, ffmpeg, win: None, capture: None })
+    }
+
+    fn xdo(&self, args: &[String]) -> Result<String, String> {
+        let out = Command::new(&self.xdotool).args(args).stdin(Stdio::null()).output().map_err(|e| format!("xdotool: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("xdotool {}: {}", args.first().map(String::as_str).unwrap_or(""), String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn ids(out: &str) -> Vec<u64> {
+        out.split_whitespace().filter_map(|s| s.parse().ok()).collect()
+    }
+
+    /// Finestre visibili del programma.
+    fn windows(&self) -> Vec<u64> {
+        let mut ids = Vec::new();
+        for p in lanusb_core::apphost::related_pids(&self.exe, self.pid) {
+            if let Ok(o) = self.xdo(&["search".into(), "--onlyvisible".into(), "--pid".into(), p.to_string()]) {
+                ids.extend(Self::ids(&o));
+            }
+        }
+        if ids.is_empty() {
+            // Programmi che non dichiarano il processo: si cerca per classe.
+            let stem = lanusb_core::apphost::process_name(&self.exe);
+            let stem = stem.split('.').next().unwrap_or(&stem).to_string();
+            if let Ok(o) = self.xdo(&["search".into(), "--onlyvisible".into(), "--classname".into(), format!("^{stem}$")]) {
+                ids.extend(Self::ids(&o));
+            }
+        }
+        ids
+    }
+
+    fn geometry(&self, id: u64) -> Option<(u32, u32)> {
+        let o = self.xdo(&["getwindowgeometry".into(), "--shell".into(), id.to_string()]).ok()?;
+        let get = |k: &str| o.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')?.trim().parse::<u32>().ok());
+        Some((get("WIDTH")?, get("HEIGHT")?))
+    }
+
+    fn start_capture(&mut self, win: Win) -> Result<(), String> {
+        self.capture = None;
+        let mut child = Command::new(&self.ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "x11grab", "-framerate"])
+            .arg(self.fps.to_string())
+            .arg("-window_id")
+            .arg(format!("0x{:x}", win.id))
+            .arg("-i")
+            .arg(&self.display)
+            .args(["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "mjpeg", "-q:v", "6", "-f", "mjpeg", "-"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("ffmpeg non parte: {e}"))?;
+        let mut out = child.stdout.take().ok_or("ffmpeg senza uscita")?;
+        let latest: Arc<Mutex<(u64, Option<Bytes>)>> = Arc::default();
+        let l2 = latest.clone();
+        std::thread::spawn(move || {
+            let mut split = MjpegSplitter::default();
+            let mut buf = vec![0u8; 256 * 1024];
+            while let Ok(n) = out.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                if let Some(f) = split.push(&buf[..n]).pop() {
+                    let mut g = l2.lock().unwrap();
+                    g.0 += 1;
+                    g.1 = Some(f);
+                }
+            }
+        });
+        self.capture = Some(Capture { child, latest, seen: 0, win });
+        Ok(())
+    }
+
+    fn win(&self) -> Result<Win, String> {
+        self.win.ok_or_else(|| "finestra del programma non trovata".into())
+    }
+}
+
+fn button(b: u8) -> String {
+    match b {
+        1 => "2",
+        2 => "3",
+        _ => "1",
+    }
+    .into()
+}
+
+impl Surface for X11Surface {
+    fn locate(&mut self) -> Result<Option<WindowInfo>, String> {
+        let ids = self.windows();
+        if ids.is_empty() {
+            self.win = None;
+            self.capture = None;
+            return Ok(None);
+        }
+        let active = self.xdo(&["getactivewindow".into()]).ok().and_then(|o| Self::ids(&o).first().copied());
+        let id = match active {
+            Some(a) if ids.contains(&a) => a,
+            _ => match self.win {
+                Some(w) if ids.contains(&w.id) => w.id,
+                _ => *ids.last().unwrap(),
+            },
+        };
+        let Some((w, h)) = self.geometry(id) else { return Ok(None) };
+        let win = Win { id, w, h };
+        if self.win != Some(win) || self.capture.is_none() {
+            self.win = Some(win);
+            self.start_capture(win)?;
+        }
+        let title = self.xdo(&["getwindowname".into(), id.to_string()]).unwrap_or_default().trim().to_string();
+        Ok(Some(WindowInfo { title, w, h }))
+    }
+
+    fn grab(&mut self) -> Result<Option<Bytes>, String> {
+        let Some(c) = &mut self.capture else { return Ok(None) };
+        if let Ok(Some(st)) = c.child.try_wait() {
+            let win = c.win;
+            self.capture = None;
+            self.start_capture(win)?;
+            return Err(format!("cattura interrotta ({st}), riavviata"));
+        }
+        let g = c.latest.lock().unwrap();
+        if g.0 == c.seen {
+            return Ok(None);
+        }
+        let f = g.1.clone();
+        let seq = g.0;
+        drop(g);
+        c.seen = seq;
+        Ok(f)
+    }
+
+    fn inject(&mut self, m: &ViewerMsg) -> Result<(), String> {
+        let w = self.win()?;
+        let at = |x: f64, y: f64| {
+            let (px, py) = to_pixels(x, y, w.w, w.h);
+            vec!["mousemove".to_string(), "--window".into(), w.id.to_string(), px.to_string(), py.to_string()]
+        };
+        let args: Vec<String> = match m {
+            ViewerMsg::Move { x, y } => at(*x, *y),
+            ViewerMsg::Down { b, x, y } => [at(*x, *y), vec!["mousedown".into(), button(*b)]].concat(),
+            ViewerMsg::Up { b, x, y } => [at(*x, *y), vec!["mouseup".into(), button(*b)]].concat(),
+            ViewerMsg::Wheel { dy, x, y } => {
+                let n = dy.abs().round().max(1.0) as u32;
+                [at(*x, *y), vec!["click".into(), "--repeat".into(), n.to_string(), if *dy > 0.0 { "5" } else { "4" }.into()]].concat()
+            }
+            ViewerMsg::Key { code, down } => {
+                let Some(sym) = x11_keysym(code) else { return Ok(()) };
+                vec![if *down { "keydown" } else { "keyup" }.into(), sym]
+            }
+            ViewerMsg::Text { text } => vec!["type".into(), "--delay".into(), "0".into(), "--".into(), text.clone()],
+            ViewerMsg::Take | ViewerMsg::Release => return Ok(()),
+        };
+        self.xdo(&args).map(|_| ())
+    }
+}

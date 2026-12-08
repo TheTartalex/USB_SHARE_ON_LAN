@@ -18,6 +18,8 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub type WsStream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
 #[derive(Clone)]
 pub struct ApiClient {
     base: String,
@@ -354,6 +356,49 @@ impl ApiClient {
         }
         let l: L = Self::decode(r).await?;
         Ok(Some((l.id, l.app)))
+    }
+
+    /// L'agente chiede la prossima finestra da trasmettere.
+    pub async fn agent_next_stream(&self) -> anyhow::Result<Option<crate::server::StreamRequest>> {
+        let r = self.send(self.http.get(self.url("/agent/streams")).timeout(Duration::from_secs(40))).await?;
+        if r.status() == reqwest::StatusCode::NO_CONTENT {
+            return Ok(None);
+        }
+        Ok(Some(Self::decode(r).await?))
+    }
+
+    /// WebSocket verso il principale (`path` dopo /api/v1), con l'accesso
+    /// della postazione: si ripresenta se l'accesso è scaduto.
+    pub async fn ws_connect(&self, path: &str) -> anyhow::Result<WsStream> {
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error as WsError};
+        let url = format!("ws{}", self.url(path).trim_start_matches("http"));
+        for attempt in 0..2 {
+            let mut req = url.as_str().into_client_request()?;
+            if let Some(sess) = &self.session {
+                if attempt == 1 || sess.token.read().unwrap().is_none() {
+                    let a = self.authenticate(&sess.identity, &sess.server_id, &sess.server_key).await?;
+                    *sess.token.write().unwrap() = Some(a.token);
+                }
+                if let Some(t) = sess.token.read().unwrap().clone() {
+                    req.headers_mut().insert(reqwest::header::AUTHORIZATION, format!("Bearer {t}").parse()?);
+                }
+            }
+            match tokio_tungstenite::connect_async(req).await {
+                Ok((ws, _)) => return Ok(ws),
+                Err(WsError::Http(r)) if r.status() == 401 && attempt == 0 && self.session.is_some() => continue,
+                Err(WsError::Http(r)) => {
+                    let body = r.body().as_ref().and_then(|b| serde_json::from_slice::<ApiError>(b).ok()).map(|e| e.error);
+                    bail!("{}", body.unwrap_or_else(|| format!("il principale ha risposto {}", r.status())));
+                }
+                Err(e) => return Err(Unreachable(format!("{} non risponde: {e}", self.host_port())).into()),
+            }
+        }
+        bail!("accesso al principale non riuscito")
+    }
+
+    /// Finestra di un programma dal vivo (immagini e comandi).
+    pub async fn view_app(&self, id: &str, client: &str) -> anyhow::Result<WsStream> {
+        self.ws_connect(&format!("/apps/{}/view?client={}", enc(id), enc(client))).await
     }
 
     pub async fn agent_launch_result(&self, id: u64, r: &Result<lanusb_core::apphost::LaunchOutcome, String>) -> anyhow::Result<()> {

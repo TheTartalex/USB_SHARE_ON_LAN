@@ -1,0 +1,197 @@
+//! App remota dal vivo: due postazioni guardano lo stesso programma, una
+//! alla volta lo comanda; la cattura gira nel servizio (Debian, prove) o
+//! nell'agente della sessione utente (Windows).
+
+use futures_util::{SinkExt, StreamExt};
+use lanusb::client::{ApiClient, WsStream};
+use lanusb::remote::{HostStatus, MockSurface, ServerMsg, ViewerMsg};
+use lanusb::server::{self, Server, ServerConfig};
+use lanusb_core::autoshare::remoteapp::RemoteAppConfig;
+use lanusb_core::model::Mode;
+use lanusb_core::spooler::PrintSpooler;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio_tungstenite::tungstenite::Message;
+
+struct NoSpooler;
+impl PrintSpooler for NoSpooler {
+    fn job_count(&self, _: &str) -> lanusb_core::backend::Result<usize> {
+        Ok(0)
+    }
+    fn pause(&self, _: &str) -> lanusb_core::backend::Result<()> {
+        Ok(())
+    }
+    fn resume(&self, _: &str) -> lanusb_core::backend::Result<()> {
+        Ok(())
+    }
+    fn queues(&self) -> lanusb_core::backend::Result<Vec<String>> {
+        Ok(vec![])
+    }
+}
+
+async fn start(dir: &std::path::Path, via_agent: bool) -> (Arc<Server>, ApiClient, String, tokio::sync::oneshot::Sender<()>) {
+    let srv = Server::new(ServerConfig {
+        name: "PC-Lab".into(),
+        data_dir: dir.join("server"),
+        backend: Arc::new(lanusb_core::backend::mock::MockBackend::sample_lab()),
+        spooler: Arc::new(NoSpooler),
+        share_keeps_local_access: true,
+        tick: Duration::from_millis(50),
+        refresh: Duration::from_millis(100),
+        gather_facts: false,
+        updates: false,
+        launch_via_agent: via_agent,
+        trust_loopback: true,
+        discovery_port: None,
+        scanner: Arc::new(lanusb_core::autoshare::scan::MockScanner::default()),
+        print_sink: Arc::new(lanusb_core::autoshare::print::MockSink::default()),
+    })
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(server::serve(srv.clone(), listener, async move {
+        let _ = rx.await;
+    }));
+    let api = ApiClient::new(&addr).unwrap();
+    let mut devices = vec![];
+    for _ in 0..50 {
+        devices = api.devices().await.unwrap_or_default();
+        if !devices.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let scanner = devices.iter().find(|d| d.name.contains("V700")).expect("scanner finto").clone();
+    let mut s = api.settings(&scanner.key.0).await.unwrap();
+    s.mode = Mode::AutoShare;
+    s.remote_apps = vec![RemoteAppConfig { name: "Epson Scan".into(), exe: r"C:\Epson\escndv.exe".into(), allowed_clients: vec!["Banco-1".into(), "Banco-2".into()], ..Default::default() }];
+    api.put_settings(&scanner.key.0, &s).await.unwrap();
+    let id = api.apps("Banco-1").await.unwrap()[0].id.clone();
+    (srv, api, id, tx)
+}
+
+/// Prossimo stato (saltando le immagini) che soddisfa `ok`.
+async fn state_until(ws: &mut WsStream, ok: impl Fn(&ServerMsg) -> bool) -> ServerMsg {
+    let fut = async {
+        loop {
+            match ws.next().await.expect("collegamento chiuso").unwrap() {
+                Message::Text(t) => {
+                    let m: ServerMsg = serde_json::from_str(&t).unwrap();
+                    if ok(&m) {
+                        return m;
+                    }
+                }
+                Message::Binary(_) => {}
+                _ => {}
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), fut).await.expect("stato atteso non arrivato")
+}
+
+async fn frame(ws: &mut WsStream) -> bytes::Bytes {
+    let fut = async {
+        loop {
+            if let Message::Binary(b) = ws.next().await.expect("collegamento chiuso").unwrap() {
+                return b;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), fut).await.expect("nessuna immagine")
+}
+
+async fn send(ws: &mut WsStream, m: &ViewerMsg) {
+    ws.send(Message::text(serde_json::to_string(m).unwrap())).await.unwrap();
+}
+
+fn controls(m: &ServerMsg) -> bool {
+    matches!(m, ServerMsg::State { you: true, .. })
+}
+
+async fn wait_log(log: impl Fn() -> Vec<ViewerMsg>, n: usize) -> Vec<ViewerMsg> {
+    for _ in 0..100 {
+        let v = log();
+        if v.len() >= n {
+            return v;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    log()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_viewers_one_controller() {
+    let dir = tempfile::tempdir().unwrap();
+    let (srv, api, id, stop) = start(dir.path(), false).await;
+
+    // Postazione non ammessa: rifiutata prima di aprire la finestra.
+    let e = api.view_app(&id, "Banco-9").await.unwrap_err();
+    assert!(e.to_string().contains("non è ammessa"), "{e}");
+
+    let mut a = api.view_app(&id, "Banco-1").await.unwrap();
+    let st = state_until(&mut a, |m| matches!(m, ServerMsg::State { host: HostStatus::Running, w: 640, .. })).await;
+    let ServerMsg::State { title, you, .. } = st;
+    assert!(title.contains("Epson Scan"), "{title}");
+    assert!(you, "la prima postazione comanda");
+    let f = frame(&mut a).await;
+    assert_eq!(&f[..2], &[0xFF, 0xD8], "JPEG");
+
+    let mut b = api.view_app(&id, "Banco-2").await.unwrap();
+    let st = state_until(&mut b, |m| matches!(m, ServerMsg::State { viewers, .. } if viewers.len() == 2)).await;
+    let ServerMsg::State { controller, you, .. } = st;
+    assert_eq!((controller.as_deref(), you), (Some("Banco-1"), false));
+    frame(&mut b).await;
+    assert_eq!(srv.remote_viewers(), vec![("Epson Scan".to_string(), 2)]);
+
+    // Comanda Banco-1; Banco-2 è ignorata.
+    send(&mut a, &ViewerMsg::Down { b: 0, x: 0.5, y: 0.5 }).await;
+    send(&mut a, &ViewerMsg::Up { b: 0, x: 0.5, y: 0.5 }).await;
+    send(&mut b, &ViewerMsg::Text { text: "no".into() }).await;
+    send(&mut a, &ViewerMsg::Text { text: "ciào".into() }).await;
+    let log = wait_log(|| srv.remote_mock_input(&id), 3).await;
+    assert_eq!(log, vec![ViewerMsg::Down { b: 0, x: 0.5, y: 0.5 }, ViewerMsg::Up { b: 0, x: 0.5, y: 0.5 }, ViewerMsg::Text { text: "ciào".into() }]);
+
+    // Banco-1 lascia: comanda Banco-2.
+    send(&mut a, &ViewerMsg::Release).await;
+    state_until(&mut b, controls).await;
+    send(&mut b, &ViewerMsg::Key { code: "Enter".into(), down: true }).await;
+    let log = wait_log(|| srv.remote_mock_input(&id), 4).await;
+    assert_eq!(log.last(), Some(&ViewerMsg::Key { code: "Enter".into(), down: true }));
+
+    // Banco-2 chiude: il comando torna a Banco-1.
+    b.close(None).await.unwrap();
+    drop(b);
+    state_until(&mut a, |m| controls(m) && matches!(m, ServerMsg::State { viewers, .. } if viewers.len() == 1)).await;
+    let _ = stop.send(());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn capture_in_user_session_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_srv, api, id, stop) = start(dir.path(), true).await;
+    let log: Arc<Mutex<Vec<ViewerMsg>>> = Arc::default();
+
+    // Senza agente la postazione aspetta (stato "in avvio").
+    let mut a = api.view_app(&id, "Banco-1").await.unwrap();
+    state_until(&mut a, |m| matches!(m, ServerMsg::State { host: HostStatus::Starting, .. })).await;
+
+    // L'agente della sessione utente prende la richiesta e trasmette.
+    let agent = ApiClient::new(&api.host_port()).unwrap();
+    let r = agent.agent_next_stream().await.unwrap().expect("richiesta di trasmissione");
+    assert_eq!(r.app.name, "Epson Scan");
+    let ws = agent.ws_connect(&format!("/agent/stream/{}/{}", r.hub, r.gen)).await.unwrap();
+    let l2 = log.clone();
+    let host = tokio::spawn(lanusb::remote::serve_host_with(ws, move || Ok(Box::new(MockSurface::new("Epson Scan", l2)) as Box<dyn lanusb::remote::Surface>)));
+
+    state_until(&mut a, |m| matches!(m, ServerMsg::State { host: HostStatus::Running, w: 640, .. })).await;
+    frame(&mut a).await;
+    send(&mut a, &ViewerMsg::Wheel { dy: 2.0, x: 0.1, y: 0.9 }).await;
+    let got = wait_log(|| log.lock().unwrap().clone(), 1).await;
+    assert_eq!(got, vec![ViewerMsg::Wheel { dy: 2.0, x: 0.1, y: 0.9 }]);
+
+    // L'agente si ferma (utente uscito da Windows): la postazione lo sa.
+    host.abort();
+    state_until(&mut a, |m| matches!(m, ServerMsg::State { host: HostStatus::Failed { .. }, .. })).await;
+    let _ = stop.send(());
+}

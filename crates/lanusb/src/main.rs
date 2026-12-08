@@ -1070,6 +1070,29 @@ async fn run_agent() -> anyhow::Result<()> {
         });
     }
 
+    // Principale: trasmette alle postazioni le finestre dei programmi
+    // (cattura e input si fanno qui, nella sessione dell'utente).
+    if role.server() {
+        tokio::spawn(async move {
+            let Ok(api) = ApiClient::new("127.0.0.1") else { return };
+            loop {
+                match api.agent_next_stream().await {
+                    Ok(Some(r)) => {
+                        let path = format!("/agent/stream/{}/{}", r.hub, r.gen);
+                        match api.ws_connect(&path).await {
+                            Ok(ws) => {
+                                tokio::spawn(lanusb::remote::serve_host(ws, r.app));
+                            }
+                            Err(e) => tracing::warn!("trasmissione di «{}»: {e:#}", r.app.name),
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(_) => tokio::time::sleep(Duration::from_secs(5)).await,
+                }
+            }
+        });
+    }
+
     // Principale: chiede all'utente se accettare le postazioni nuove.
     if role.server() {
         tokio::spawn(async move {

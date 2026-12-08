@@ -107,6 +107,17 @@ pub struct Server {
     auth: Mutex<AuthState>,
     jobs: crate::jobs::JobsService,
     video: Arc<crate::video::VideoHubs>,
+    remote: crate::remote::RemoteHubs,
+    /// Trasmissioni da avviare nell'agente della sessione utente.
+    streams: Mutex<std::collections::VecDeque<StreamRequest>>,
+    stream_ready: tokio::sync::Notify,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct StreamRequest {
+    pub hub: String,
+    pub gen: u64,
+    pub app: RemoteAppConfig,
 }
 
 /// Sfide, postazioni conosciute e accessi in corso.
@@ -168,6 +179,9 @@ impl Server {
         Ok(Arc::new(Self {
             jobs,
             video: Arc::new(crate::video::VideoHubs::default()),
+            remote: crate::remote::RemoteHubs::default(),
+            streams: Mutex::new(Default::default()),
+            stream_ready: tokio::sync::Notify::new(),
             identity,
             auth: Mutex::new(AuthState { registry, challenges: HashMap::new(), tokens: HashMap::new() }),
             clock: Clock::default(),
@@ -201,6 +215,10 @@ impl Server {
             .route("/api/v1/apps", get(list_apps))
             .route("/api/v1/apps/{id}/icon", get(app_icon))
             .route("/api/v1/apps/{id}/open", post(open_app))
+            .route("/api/v1/apps/{id}/view", get(view_app))
+            .route("/api/v1/apps/live", get(live_apps))
+            .route("/api/v1/agent/streams", get(agent_next_stream))
+            .route("/api/v1/agent/stream/{hub}/{gen}", get(agent_stream))
             .route("/api/v1/agent/launches", get(agent_next_launch))
             .route("/api/v1/agent/launches/{id}", post(agent_launch_result))
             .route("/api/v1/update/status", get(update_status))
@@ -882,10 +900,198 @@ async fn agent_launch_result(
     StatusCode::NO_CONTENT
 }
 
+// ------------------------------------------------------------ app remota dal vivo
+
+#[derive(serde::Deserialize)]
+struct ViewQuery {
+    #[serde(default)]
+    client: String,
+}
+
+/// Una postazione apre la finestra di un programma (WebSocket): riceve le
+/// immagini e manda mouse e tastiera.
+async fn view_app(
+    State(s): State<Arc<Server>>,
+    who: Option<axum::Extension<AuthClient>>,
+    Path(id): Path<String>,
+    Query(q): Query<ViewQuery>,
+    ws: axum::extract::ws::WebSocketUpgrade,
+) -> axum::response::Response {
+    let client = who.map(|w| w.0.name).unwrap_or(q.client);
+    let client = if client.trim().is_empty() { "principale".to_string() } else { client };
+    let Some((_, app, settings)) = s.app_config(&id) else {
+        return (StatusCode::NOT_FOUND, Json(ApiError { error: "programma non più offerto da questo PC".into() })).into_response();
+    };
+    if settings.mode == lanusb_core::model::Mode::Disabled || !settings.is_allowed(&client) || !app.allowed(&client) {
+        return (StatusCode::FORBIDDEN, Json(ApiError { error: "questa postazione non è ammessa a questo programma".into() })).into_response();
+    }
+    let hub = s.remote.get_or_create(&id, app);
+    if hub.needs_host() {
+        s.start_remote_host(&hub);
+    }
+    ws.on_upgrade(move |sock| remote_viewer(s, hub, client, sock))
+}
+
+async fn remote_viewer(s: Arc<Server>, hub: Arc<crate::remote::RemoteHub>, client: String, sock: axum::extract::ws::WebSocket) {
+    use axum::extract::ws::Message;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::sync::broadcast::error::RecvError;
+    let (vid, mut sub) = hub.join(&client);
+    tracing::info!("App remota «{}»: {client} guarda", hub.app.name);
+    let (mut tx, mut rx) = sock.split();
+    let state = |hub: &crate::remote::RemoteHub| Message::Text(serde_json::to_string(&hub.state_for(vid)).unwrap_or_default().into());
+    let mut ok = tx.send(state(&hub)).await.is_ok();
+    if let Some(f) = sub.first.take() {
+        ok = ok && tx.send(Message::Binary(f)).await.is_ok();
+    }
+    sub.changed.borrow_and_update();
+    while ok {
+        tokio::select! {
+            f = sub.frames.recv() => match f {
+                Ok(f) => ok = tx.send(Message::Binary(f)).await.is_ok(),
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => break,
+            },
+            c = sub.changed.changed() => {
+                if c.is_err() {
+                    break;
+                }
+                ok = tx.send(state(&hub)).await.is_ok();
+            }
+            m = rx.next() => match m {
+                Some(Ok(Message::Text(t))) => {
+                    if let Ok(msg) = serde_json::from_str::<crate::remote::ViewerMsg>(&t) {
+                        hub.input(vid, msg);
+                    }
+                }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                _ => {}
+            },
+        }
+    }
+    tracing::info!("App remota «{}»: {client} ha chiuso", hub.app.name);
+    if hub.leave(vid) == 0 {
+        tokio::spawn(async move {
+            tokio::time::sleep(crate::remote::HUB_LINGER).await;
+            if s.remote.remove_if_idle(&hub) {
+                tracing::info!("App remota «{}»: trasmissione fermata", hub.app.name);
+            }
+        });
+    }
+}
+
+/// Programmi trasmessi ora: chi guarda e chi comanda.
+async fn live_apps(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
+    let v: Vec<_> = s.remote.status().into_iter().map(|(app, viewers, controller)| serde_json::json!({ "app": app, "viewers": viewers, "controller": controller })).collect();
+    Json(serde_json::Value::Array(v))
+}
+
+/// L'agente chiede la prossima trasmissione da avviare (attesa fino a
+/// 25 s; 204 se non c'è nulla).
+async fn agent_next_stream(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> axum::response::Response {
+    if let Err(e) = loopback_only(&addr) {
+        return e.into_response();
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+    loop {
+        let notified = s.stream_ready.notified();
+        if let Some(r) = s.streams.lock().unwrap().pop_front() {
+            return Json(r).into_response();
+        }
+        if tokio::time::timeout_at(deadline, notified).await.is_err() {
+            return StatusCode::NO_CONTENT.into_response();
+        }
+    }
+}
+
+/// L'agente trasmette la finestra (immagini) e riceve l'input.
+async fn agent_stream(
+    State(s): State<Arc<Server>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Path((hub, gen)): Path<(String, u64)>,
+    ws: axum::extract::ws::WebSocketUpgrade,
+) -> axum::response::Response {
+    if let Err(e) = loopback_only(&addr) {
+        return e.into_response();
+    }
+    let Some(hub) = s.remote.get(&hub) else {
+        return (StatusCode::GONE, Json(ApiError { error: "nessuno guarda più questo programma".into() })).into_response();
+    };
+    let Some(mut input) = hub.attach_host(gen) else {
+        return (StatusCode::GONE, Json(ApiError { error: "trasmissione superata".into() })).into_response();
+    };
+    ws.on_upgrade(move |sock| async move {
+        use axum::extract::ws::Message;
+        use crate::remote::{HostMsg, HostOut};
+        use futures_util::{SinkExt, StreamExt};
+        let (mut tx, mut rx) = sock.split();
+        loop {
+            tokio::select! {
+                m = input.recv() => match m {
+                    Some(m) => {
+                        if tx.send(Message::Text(serde_json::to_string(&m).unwrap_or_default().into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    None => break, // nessuno guarda più
+                },
+                m = rx.next() => match m {
+                    Some(Ok(Message::Binary(b))) => {
+                        if !hub.host_out(gen, HostOut::Frame(b)) {
+                            break;
+                        }
+                    }
+                    Some(Ok(Message::Text(t))) => {
+                        if let Ok(m) = serde_json::from_str::<HostMsg>(&t) {
+                            hub.host_out(gen, HostOut::Msg(m));
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    _ => {}
+                },
+            }
+        }
+        let _ = tx.close().await;
+        hub.host_ended(gen, None);
+    })
+}
+
+impl Server {
+    /// Avvia la cattura della finestra: nell'agente della sessione utente
+    /// (Windows), oppure qui (Debian, prove).
+    fn start_remote_host(self: &Arc<Self>, hub: &Arc<crate::remote::RemoteHub>) {
+        if !self.cfg.launch_via_agent {
+            // Senza dati veri del sistema (prove, principale finto): finestra finta.
+            crate::remote::start_in_process(hub.clone(), !self.cfg.gather_facts);
+            return;
+        }
+        let gen = hub.host_starting();
+        self.streams.lock().unwrap().push_back(StreamRequest { hub: hub.id.clone(), gen, app: hub.app.clone() });
+        self.stream_ready.notify_waiters();
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            if hub.host_unclaimed(gen) {
+                hub.host_ended(gen, Some("nessuno ha fatto l'accesso a Windows sul principale: serve un utente collegato per mostrare i programmi".into()));
+            }
+        });
+    }
+
+    /// Input ricevuto dalla finestra finta (prove).
+    pub fn remote_mock_input(&self, id: &str) -> Vec<crate::remote::ViewerMsg> {
+        self.remote.get(id).map(|h| h.mock_log.lock().unwrap().clone()).unwrap_or_default()
+    }
+
+    /// Programmi trasmessi ora e quante postazioni li guardano.
+    pub fn remote_viewers(&self) -> Vec<(String, usize)> {
+        self.remote.status().into_iter().map(|(a, v, _)| (a, v.len())).collect()
+    }
+}
+
 impl Server {
     /// Nessuna postazione sta usando un dispositivo (per aggiornare).
     pub fn is_idle(&self) -> bool {
-        self.inner.lock().unwrap().devices.values().all(|e| e.arbiter.holder_client().is_none()) && !self.jobs.busy()
+        self.inner.lock().unwrap().devices.values().all(|e| e.arbiter.holder_client().is_none()) && !self.jobs.busy() && self.remote.status().is_empty()
     }
 }
 
