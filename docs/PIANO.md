@@ -16,7 +16,7 @@ Legenda: 🔍 controllo online · ✅ verifica · 🧪 prova/test · 🩺 diagno
 | Linguaggio | **Rust** per tutto: core, servizio, CLI, app grafica | Un solo stack, eseguibili piccoli, sicuro sulla memoria, ottimo su Windows (windows-rs) e macOS |
 | Interfaccia grafica | **Tauri 2** (Rust + UI web) | Nativo su Windows 11 (WebView2) e macOS (WebKit), icona nella tray/barra menu, aggiornamento automatico integrato, ~10 MB |
 | Installer Windows | Installer unico con scelta **Server / Client / Server + Client** | Richiesta esplicita; installa anche i prerequisiti in automatico |
-| PC del laboratorio | **Windows 10 Pro e Windows 11 Pro** (principale e postazioni) | Confermato. Windows 10 non riceve più aggiornamenti di sicurezza senza ESU: per il PC principale consigliato Windows 11 Pro o ESU. Su Windows 10 la webcam virtuale usa la via DirectShow (vedi Fase 6). Niente Windows Server: l'App remota in background usa lo schermo virtuale |
+| PC del laboratorio | **Windows 10 Pro e Windows 11 Pro** (principale e postazioni) | Confermato. Windows 10 non riceve più aggiornamenti di sicurezza senza ESU: per il PC principale consigliato Windows 11 Pro o ESU. Su Windows 10 la webcam virtuale usa la via DirectShow (vedi Fase 6). Niente Windows Server né macchine virtuali (spazio e prestazioni): su Windows l'App remota è in modalità Specchio |
 | Server Linux | **Debian 13** come alternativa a Windows per il PC server: USB/IP del kernel (`apt install usbip`), servizio systemd, CUPS per le code di stampa |
 | Schermi | Interfaccia fluida da sotto il Full HD (1366×768) fino al 4K, da 15" a 32", ultrawide 21:9 e 32:9: niente testi tagliati o grafica deformata |
 | macOS (M3/M4) | **Client** con condivisione per classe (stampa, scanner, webcam) | macOS non permette a terzi di creare un controller USB virtuale (serve un'autorizzazione Apple riservata), quindi niente redirezione USB grezza su Mac |
@@ -220,7 +220,7 @@ notarizzata (richiede Apple Developer Program).
 
 - Epson Scan, Hot Folder DNP, Order Controller, Futudent... girano sul
   principale e la loro finestra si apre sulla postazione: Specchio (tutti
-  vedono, uno comanda), poi In background, poi trascinamento. Cartelle
+  vedono, uno comanda), poi Nascosto su principale Debian, poi trascinamento. Cartelle
   della postazione nelle finestre Apri/Salva e salvataggio sulla
   postazione. Dettagli e limiti in [APP-REMOTA.md](APP-REMOTA.md).
 - Riconoscimento automatico e catalogo programmi
