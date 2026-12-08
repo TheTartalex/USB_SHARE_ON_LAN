@@ -62,9 +62,13 @@ fissate.
 - Backend: usbipd-win (server Windows), usbip-win2 (client Windows),
   usbip Linux (server alternativo).
 - API HTTP/JSON locale + eventi in tempo reale (WebSocket) per la GUI.
-- Discovery automatica dei server in LAN (mDNS `_lanusb._tcp`).
-- Autenticazione: abbinamento client↔server con codice a 6 cifre,
-  poi token + TLS.
+- ✅ Ricerca automatica dei principali in rete (broadcast UDP 7341 con
+  risposte firmate: più semplice di mDNS e senza servizi in più su
+  Windows), identificativo fisso per PC, riconnessione all'ultimo
+  principale anche dopo un cambio di IP. Vedi [RETE.md](RETE.md).
+- ✅ Abbinamento postazione↔principale con codice a 6 cifre e
+  approvazione/rifiuto sul principale; presentazione reciproca firmata e
+  accesso temporaneo. Da valutare: cifratura (TLS) del traffico.
 - 🧪 Test unitari sulla logica dei lease (tempo simulato).
 - 🧪 Test di integrazione automatici in CI su Linux con **dispositivi USB
   virtuali** (`dummy_hcd` + gadget): attach/detach reali senza hardware.
@@ -158,7 +162,8 @@ si sceglie, si rifinisce.
   va in sospensione; USB e rete non si spengono per risparmio.
 - ✅ **Aggiornamenti automatici** da GitHub (`main` → release), principale
   automatico o "chiedi", postazioni allineate dal principale.
-- Da fare: abbinamento guidato nella app (dopo l'interfaccia grafica),
+- Da fare: abbinamento guidato nella app (dopo l'interfaccia grafica;
+  oggi: finestra Accetta/Rifiuta sul principale e `lanusb pair`),
   firma del codice Windows (Azure Trusted Signing o OV/EV) e Apple.
 - 🧪 T-40…T-46 su PC reali (prova sul campo): installa → aggiorna →
   disinstalla, nessun residuo; SmartScreen con installer non firmato.
