@@ -11,10 +11,17 @@ limite di USB Redirector ("un PC alla volta, collega/scollega a mano").
 
 * **Due modalità per ogni dispositivo**, scelte dalle impostazioni sul PC a
   cui il dispositivo è collegato e memorizzate lì:
-  * **USB dedicata**: il dispositivo passa intero a una postazione alla volta;
-  * **Condivisione vera**: il server tiene il dispositivo e lo offre a più
-    postazioni insieme (coda di stampa, webcam virtuale, scanner di rete),
-    con "prestito USB" opzionale per manutenzione.
+  * **USB fisico**: il dispositivo passa intero a una postazione alla volta;
+  * **AutoShare**: il server tiene il dispositivo e lo offre a più
+    postazioni insieme con un servizio studiato per ogni tipo (coda
+    scanner, coda di stampa, video, trasmissione input; vedi
+    [AUTOSHARE.md](AUTOSHARE.md)) oppure aprendo sulla postazione il
+    programma del produttore che gira sul principale
+    ([APP-REMOTA.md](APP-REMOTA.md)), con "prestito USB fisico" opzionale
+    per manutenzione.
+* **Riconoscimento automatico** di come comunica ogni dispositivo (marca,
+  modello, descrittori, driver installato, programmi installati) con
+  modalità consigliata: [RICONOSCIMENTO.md](RICONOSCIMENTO.md).
 * **Passaggio automatico intelligente in entrambe le modalità**, non solo a
   tempo. Segnali considerati: richieste in coda e priorità delle postazioni,
   lavoro in corso (stampa, scansione, video attivo), traffico/uso reale del

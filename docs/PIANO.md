@@ -201,7 +201,20 @@ notarizzata (richiede Apple Developer Program).
   nativamente da Windows 11 e macOS: nessuna installazione sui client).
 - Fotocamere: lease per il tethering (una postazione alla volta, passaggio
   automatico) + modalità "ingest" (scatti scaricati in cartella condivisa).
+- Scanner AutoShare: coda WIA/SANE con anteprima e conferma "originale
+  posizionato" (dettagli in [AUTOSHARE.md](AUTOSHARE.md)).
 - 🧪 T-70…T-74.
+
+### Fase 7b — App remota (programmi del produttore aperti dalle postazioni)
+
+- Epson Scan, Hot Folder DNP, Order Controller, Futudent... girano sul
+  principale e la loro finestra si apre sulla postazione: Specchio (tutti
+  vedono, uno comanda), poi In background, poi trascinamento. Cartelle
+  della postazione nelle finestre Apri/Salva e salvataggio sulla
+  postazione. Dettagli e limiti in [APP-REMOTA.md](APP-REMOTA.md).
+- Riconoscimento automatico e catalogo programmi
+  ([RICONOSCIMENTO.md](RICONOSCIMENTO.md)) propongono le App remote.
+- 🧪 T-90…T-97 (in APP-REMOTA.md).
 
 ### Fase 8 — macOS (M3/M4) completo
 
