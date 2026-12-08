@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+. /usr/share/debconf/confmodule
+db_input high lanusb/role || true
+db_go || true
+db_get lanusb/role
+if [ "$RET" != "server" ]; then
+    db_input high lanusb/server || true
+    db_go || true
+fi
+exit 0

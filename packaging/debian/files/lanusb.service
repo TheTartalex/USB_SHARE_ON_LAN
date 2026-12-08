@@ -1,0 +1,15 @@
+# Servizio LanUSB (principale: dispositivi, App remote, aggiornamenti;
+# postazione: allineamento della versione al principale).
+[Unit]
+Description=LanUSB - condivisione di dispositivi USB in rete locale
+After=network-online.target lanusb-usbipd.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/lanusb service
+Restart=always
+RestartSec=3
+StateDirectory=lanusb
+
+[Install]
+WantedBy=multi-user.target

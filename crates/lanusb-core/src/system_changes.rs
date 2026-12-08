@@ -79,6 +79,9 @@ pub enum Change {
     /// Windows: impostazione di risparmio energetico (schema attivo), valori
     /// di prima in corrente alternata e a batteria.
     PowerSetting { subgroup: String, setting: String, previous_ac: u32, previous_dc: u32 },
+    /// Windows: "Consenti al computer di spegnere il dispositivo per
+    /// risparmiare energia" tolto (hub USB, schede di rete); prima era attivo.
+    DevicePowerSaving { instance: String },
     /// Programma installato da LanUSB (non c'era prima): winget.
     WingetPackage { id: String },
     /// Pacchetto driver aggiunto (`oemNN.inf`).
@@ -105,6 +108,7 @@ impl Change {
                 None => format!("registro {key}\\{name} (nuovo)"),
             },
             Change::PowerSetting { setting, previous_ac, .. } => format!("risparmio energetico {setting} (prima: {previous_ac} s)"),
+            Change::DevicePowerSaving { instance } => format!("risparmio energetico del dispositivo {instance}"),
             Change::WingetPackage { id } => format!("programma {id}"),
             Change::DriverPackage { published_name } => format!("driver {published_name}"),
             Change::DeviceNode { hardware_id } => format!("dispositivo {hardware_id}"),
@@ -137,6 +141,12 @@ impl Change {
                 sys.run("powercfg", &["/setdcvalueindex", "SCHEME_CURRENT", subgroup, setting, &previous_dc.to_string()])?;
                 sys.run("powercfg", &["/setactive", "SCHEME_CURRENT"]).map(drop)
             }
+            Change::DevicePowerSaving { instance } => sys
+                .powershell(&format!(
+                    "Get-CimInstance -Namespace root\\wmi -ClassName MSPower_DeviceEnable | Where-Object {{ $_.InstanceName -eq {} }} | Set-CimInstance -Property @{{Enable=$true}}",
+                    ps_quote(instance)
+                ))
+                .map(drop),
             Change::WingetPackage { id } => sys
                 .run("winget", &["uninstall", "--id", id, "--exact", "--silent", "--accept-source-agreements", "--disable-interactivity"])
                 .map(drop),
@@ -156,7 +166,11 @@ impl Change {
                 sys.run("firewall-cmd", &["--permanent", &format!("--remove-port={port}")])?;
                 sys.run("firewall-cmd", &["--reload"]).map(drop)
             }
-            Change::SystemdUnit { name } => sys.run("systemctl", &["disable", "--now", name]).map(drop),
+            Change::SystemdUnit { name } => {
+                // Fermarlo può fallire (systemd non attivo): conta togliere l'avvio automatico.
+                let _ = sys.run("systemctl", &["stop", name]);
+                sys.run("systemctl", &["disable", name]).map(drop)
+            }
             Change::LaunchdJob { plist } => {
                 let p = plist.to_string_lossy();
                 let _ = sys.run("launchctl", &["bootout", "system", &p]);
@@ -258,6 +272,24 @@ pub const TASK_PATH: &str = "\\LanUSB\\";
 pub const POWER_SUB_SLEEP: &str = "SUB_SLEEP";
 pub const POWER_STANDBY: &str = "STANDBYIDLE";
 pub const POWER_HIBERNATE: &str = "HIBERNATEIDLE";
+/// Sospensione selettiva USB (sottogruppo e impostazione, GUID di Windows).
+pub const POWER_SUB_USB: &str = "2a737441-1930-4402-8d77-b2bebba308a3";
+pub const POWER_USB_SELECTIVE_SUSPEND: &str = "48e6b7a6-50f5-4782-a5d4-53bb8f07e226";
+
+/// Toglie "Consenti al computer di spegnere il dispositivo" su hub e
+/// dispositivi USB e sulle schede di rete fisiche; stampa quelli cambiati.
+pub const DEVICE_POWER_SCRIPT: &str = r#"
+$net = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | ForEach-Object { $_.PnPDeviceID.ToUpper() })
+foreach ($d in Get-CimInstance -Namespace root\wmi -ClassName MSPower_DeviceEnable -ErrorAction SilentlyContinue) {
+  $id = $d.InstanceName.ToUpper()
+  $isNet = $false
+  foreach ($n in $net) { if ($n -and $id.StartsWith($n)) { $isNet = $true } }
+  if ($d.Enable -and ($id.StartsWith('USB') -or $isNet)) {
+    Set-CimInstance -InputObject $d -Property @{Enable=$false}
+    $d.InstanceName
+  }
+}
+"#;
 
 /// Prerequisiti di terze parti.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -420,18 +452,44 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
         step(journal, &mut log, &format!("attività {name}"), r);
     }
 
-    // Principale: niente sospensione e ibernazione quando è collegato alla
-    // corrente (altrimenti le postazioni lo perdono). Valori di prima annotati.
-    if inst.role.server() && inst.keep_awake {
-        for setting in [POWER_STANDBY, POWER_HIBERNATE] {
-            let r = sys.run("powercfg", &["/query", "SCHEME_CURRENT", POWER_SUB_SLEEP, setting]).and_then(|out| {
+    // Principale: le porte USB e le schede di rete non si spengono per
+    // risparmiare energia (i dispositivi condivisi sparirebbero alle
+    // postazioni). Mentre un dispositivo è condiviso il servizio blocca
+    // anche la sospensione (vedi `power`); con `keep_awake` il PC non va
+    // mai in sospensione né in ibernazione con l'alimentazione collegata.
+    // Valori di prima annotati.
+    if inst.role.server() {
+        match sys.powershell(DEVICE_POWER_SCRIPT) {
+            Ok(out) => {
+                let changed: Vec<&str> = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+                if changed.is_empty() {
+                    log.push("· risparmio energetico di USB e rete: già a posto".into());
+                }
+                for inst_name in changed {
+                    step(journal, &mut log, "risparmio energetico", Ok(Some(Change::DevicePowerSaving { instance: inst_name.into() })));
+                }
+            }
+            Err(e) => log.push(format!("✗ risparmio energetico di USB e rete: {e}")),
+        }
+    }
+    let mut power: Vec<(&str, &str)> = Vec::new();
+    if inst.role.server() {
+        power.push((POWER_SUB_USB, POWER_USB_SELECTIVE_SUSPEND));
+        if inst.keep_awake {
+            power.push((POWER_SUB_SLEEP, POWER_STANDBY));
+            power.push((POWER_SUB_SLEEP, POWER_HIBERNATE));
+        }
+    }
+    {
+        for (sub, setting) in power {
+            let r = sys.run("powercfg", &["/query", "SCHEME_CURRENT", sub, setting]).and_then(|out| {
                 let (ac, dc) = parse_powercfg_query(&out).ok_or_else(|| crate::backend::BackendError::Parse { cmd: "powercfg".into(), detail: out.lines().last().unwrap_or("").into() })?;
                 if ac == 0 {
                     return Ok(None);
                 }
-                sys.run("powercfg", &["/setacvalueindex", "SCHEME_CURRENT", POWER_SUB_SLEEP, setting, "0"])?;
+                sys.run("powercfg", &["/setacvalueindex", "SCHEME_CURRENT", sub, setting, "0"])?;
                 sys.run("powercfg", &["/setactive", "SCHEME_CURRENT"])?;
-                Ok(Some(Change::PowerSetting { subgroup: POWER_SUB_SLEEP.into(), setting: setting.into(), previous_ac: ac, previous_dc: dc }))
+                Ok(Some(Change::PowerSetting { subgroup: sub.into(), setting: setting.into(), previous_ac: ac, previous_dc: dc }))
             });
             step(journal, &mut log, setting, r);
         }
@@ -492,13 +550,20 @@ pub fn linux_setup(sys: &dyn Sys, role: &Role, journal: &mut Journal) -> Vec<Str
             step(journal, &mut log, &port, r);
         }
     }
-    let mut units = Vec::new();
+    // Servizio LanUSB (principale: dispositivi e aggiornamenti; postazione:
+    // allineamento della versione) e demone USB/IP del kernel (principale).
+    let mut units = vec!["lanusb.service"];
     if role.server() {
-        units.push("lanusb.service");
+        units.insert(0, "lanusb-usbipd.service");
     }
     for u in units {
-        let r = sys.run("systemctl", &["enable", "--now", u]).map(|_| Some(Change::SystemdUnit { name: u.into() }));
+        // Prima l'avvio automatico (annotato), poi l'avvio adesso: se systemd
+        // non è attivo il secondo fallisce ma il primo va comunque annullato.
+        let r = sys.run("systemctl", &["enable", u]).map(|_| Some(Change::SystemdUnit { name: u.into() }));
         step(journal, &mut log, u, r);
+        if let Err(e) = sys.run("systemctl", &["start", u]) {
+            log.push(format!("· {u}: si avvierà al prossimo avvio ({e})"));
+        }
     }
     log
 }
@@ -595,6 +660,8 @@ mod tests {
                 ("ExclusionProcess -join", Ok("C:\\Program Files\\LanUSB\\lanusb.exe")),
                 ("/query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE", Ok(POWERCFG_IT)),
                 ("/query SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE", Ok("CA: 0x00000000\nCC: 0x00000000")),
+                ("/query SCHEME_CURRENT 2a737441", Ok("CA: 0x00000001\nCC: 0x00000001")),
+                ("MSPower_DeviceEnable -ErrorAction", Ok("USB\\ROOT_HUB30\\4&1&0_0\nPCI\\VEN_8086&DEV_15F3\\3&11_0\n")),
             ],
             ..Default::default()
         };
@@ -609,6 +676,9 @@ mod tests {
                 Change::DefenderExclusion { process: "C:\\Program Files\\LanUSB\\lanusbw.exe".into() },
                 Change::ScheduledTask { path: TASK_PATH.into(), name: "Servizio".into() },
                 Change::ScheduledTask { path: TASK_PATH.into(), name: "Agente".into() },
+                Change::DevicePowerSaving { instance: "USB\\ROOT_HUB30\\4&1&0_0".into() },
+                Change::DevicePowerSaving { instance: "PCI\\VEN_8086&DEV_15F3\\3&11_0".into() },
+                Change::PowerSetting { subgroup: POWER_SUB_USB.into(), setting: POWER_USB_SELECTIVE_SUSPEND.into(), previous_ac: 1, previous_dc: 1 },
                 Change::PowerSetting { subgroup: "SUB_SLEEP".into(), setting: "STANDBYIDLE".into(), previous_ac: 1800, previous_dc: 900 },
             ],
             "{log:#?}"
@@ -671,6 +741,7 @@ mod tests {
             vec![
                 Change::UfwRule { rule: "allow 7340/tcp".into() },
                 Change::UfwRule { rule: "allow 3240/tcp".into() },
+                Change::SystemdUnit { name: "lanusb-usbipd.service".into() },
                 Change::SystemdUnit { name: "lanusb.service".into() }
             ]
         );

@@ -1,0 +1,13 @@
+LanUSB - componenti di terze parti
+
+LanUSB include librerie open source con licenze MIT, Apache-2.0,
+BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0 e CDLA-Permissive-2.0.
+L'elenco completo con i testi delle licenze viene generato a ogni versione
+(cargo about) e aggiunto a questo file nei pacchetti ufficiali.
+
+Programmi installati dalla loro fonte ufficiale (non inclusi):
+  usbipd-win  - GPL-3.0      - https://github.com/dorssel/usbipd-win
+  usbip-win2  - BSD-2-Clause - https://github.com/vadimgrn/usbip-win2
+  Virtual Display Driver - MIT - https://github.com/VirtualDrivers/Virtual-Display-Driver
+
+Installer creato con NSIS (licenza zlib/libpng).

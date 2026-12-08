@@ -1,0 +1,15 @@
+Package: lanusb
+Version: @VERSION@
+Section: net
+Priority: optional
+Architecture: @ARCH@
+Maintainer: LanUSB <noreply@localhost>
+Depends: debconf (>= 0.5) | debconf-2.0, usbip, systemd
+Recommends: sane-utils, cups-client, xdg-user-dirs, libnotify-bin, zenity
+Homepage: https://github.com/TheTartalex/USB_SHARE_ON_LAN
+Description: condivisione di dispositivi USB in rete locale
+ LanUSB condivide scanner, stampanti, webcam e altri dispositivi USB tra
+ il PC principale e le postazioni della rete locale: "USB fisico" (una
+ postazione alla volta, passaggio automatico) o "AutoShare" (più postazioni
+ insieme), App remote dei programmi dei produttori, aggiornamenti
+ automatici. La rimozione del pacchetto rimette il sistema com'era.

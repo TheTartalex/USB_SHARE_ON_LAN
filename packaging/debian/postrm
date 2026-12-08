@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+case "$1" in
+remove|purge)
+    rm -rf /etc/lanusb /var/lib/lanusb /var/log/lanusb
+    rm -f /usr/share/icons/hicolor/256x256/apps/lanusb.png 2>/dev/null || true
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    ;;
+esac
+if [ "$1" = "purge" ] && [ -e /usr/share/debconf/confmodule ]; then
+    . /usr/share/debconf/confmodule
+    db_purge || true
+fi
+exit 0

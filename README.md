@@ -1,7 +1,8 @@
 # LanUSB
 
 Condivisione in rete locale di dispositivi USB (stampanti DNP / Epson SL-D800,
-webcam, scanner, fotocamere) tra postazioni Windows 11 e Mac, con passaggio
+webcam, scanner, fotocamere) tra PC principale e postazioni Windows 10/11,
+Debian 13 e Mac, con passaggio
 automatico tra postazioni e uso contemporaneo dove il tipo di dispositivo lo
 consente.
 
@@ -10,12 +11,20 @@ consente.
 - [AutoShare per tipo di dispositivo](docs/AUTOSHARE.md)
 - [App remota: programmi del produttore aperti dalle postazioni](docs/APP-REMOTA.md)
 - [Riconoscimento automatico di dispositivi e programmi](docs/RICONOSCIMENTO.md)
+- [Installazione, disinstallazione e aggiornamenti automatici](docs/INSTALLAZIONE.md)
+- [Licenze dei componenti e permessi](docs/LICENZE.md)
 
 Due modalità per dispositivo, scelte sul PC a cui è collegato:
 **USB fisico** (una postazione alla volta, passaggio automatico) e
 **AutoShare** (più postazioni insieme).
 
-Stato: Fase 1 in corso: nucleo, servizio server e riga di comando funzionanti con dispositivi simulati; AutoShare (coda lavori, scanner WIA/SANE, stampa, input), riconoscimento automatico e catalogo programmi nel nucleo.
+Stato: servizio, riga di comando, installer/disinstallatori e aggiornamenti
+automatici pronti; USB fisico con passaggio automatico funzionante (provato con
+dispositivi simulati); App remota: offerta dei programmi, icone sulle
+postazioni e apertura sul principale; schermo virtuale, AutoShare e
+riconoscimento nel nucleo. Mancano l'interfaccia grafica (mockup approvati),
+la trasmissione video delle finestre e delle webcam e i servizi AutoShare
+collegati al servizio: vedi `docs/PIANO.md`.
 
 ## Struttura
 
@@ -24,7 +33,10 @@ Stato: Fase 1 in corso: nucleo, servizio server e riga di comando funzionanti co
   usbipd-win, Debian 13, client usbip-win2), sonde di attività, code di
   stampa (Windows/CUPS), pianificatore dei flussi video.
 - `crates/lanusb`: servizio server con API HTTP, client e riga di comando.
-- `packaging/debian`: servizi systemd per Debian 13.
+- `packaging/windows`: installer NSIS con disinstallatore (voce in "App installate").
+- `packaging/debian`: pacchetto `.deb` (debconf, servizi systemd, rimozione completa).
+- `packaging/macos`: pacchetto `.pkg` con "Disinstalla LanUSB.app".
+- `.github/workflows`: prove a ogni modifica; pacchetti e release a ogni nuova versione su `main`.
 - `assets/icon`: icona (proposta A1): SVG per ogni misura, PNG, `lanusb.ico`,
   glifi per la tray di Windows e la barra menu del Mac.
 
@@ -40,3 +52,11 @@ cargo test
 ```
 
 Build per Windows da Linux: `cargo build --release --target x86_64-pc-windows-gnu`.
+
+Pacchetti in locale:
+
+```sh
+makensis -DVERSION=0.1.0 -DBINDIR=../../target/x86_64-pc-windows-gnu/release packaging/windows/lanusb.nsi
+sh packaging/debian/build-deb.sh target/release/lanusb 0.1.0 amd64 dist
+sh packaging/macos/build-pkg.sh 0.1.0 dist     # su un Mac
+```

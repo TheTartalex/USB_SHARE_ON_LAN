@@ -1,0 +1,22 @@
+#!/bin/sh
+set -e
+. /usr/share/debconf/confmodule
+
+case "$1" in
+configure)
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    if [ -z "$2" ] || [ ! -f /etc/lanusb/config.json ]; then
+        # Prima installazione: configura il sistema annotando ogni modifica.
+        db_get lanusb/role; ROLE="$RET"
+        db_get lanusb/server; SERVER="$RET"
+        set -- system setup --role "$ROLE"
+        [ -n "$SERVER" ] && set -- "$@" --server "$SERVER"
+        /usr/bin/lanusb "$@" || echo "LanUSB: configurazione completata con avvisi" >&2
+    else
+        # Aggiornamento: stesso ruolo, si riavvia il servizio con la nuova versione.
+        systemctl try-restart lanusb.service >/dev/null 2>&1 || true
+    fi
+    ;;
+esac
+db_stop || true
+exit 0
