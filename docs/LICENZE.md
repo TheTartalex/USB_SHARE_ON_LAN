@@ -1,0 +1,71 @@
+# Licenze dei componenti e permessi da chiedere
+
+Sintesi: **per la prima versione non serve chiedere permessi a nessuno**
+per i componenti open source. Tutti quelli scelti hanno licenze che
+permettono l'uso in un prodotto chiuso, oppure vengono **installati dalla
+loro fonte ufficiale** (winget, apt) e usati come programmi separati, senza
+inglobarli nel nostro. Servono invece verifiche per i **programmi dei
+produttori** usati da remoto e per la licenza di Windows (sotto).
+
+Non è una consulenza legale: prima di vendere LanUSB a terzi conviene una
+verifica con un legale, soprattutto per le voci GPL.
+
+## Componenti usati
+
+| Componente | A cosa serve | Licenza | Come lo usiamo | Permesso? |
+|---|---|---|---|---|
+| [usbipd-win](https://github.com/dorssel/usbipd-win) | USB fisico, principale Windows | GPL-3.0 | installato da winget dalla fonte ufficiale, comandato da riga di comando | No. Se un giorno lo includessimo nell'installer: va bene, basta indicare dove si trova il sorgente |
+| [usbip-win2](https://github.com/vadimgrn/usbip-win2) | USB fisico, postazioni Windows | BSD-2-Clause (dalla 0.9.7.0), driver firmati Microsoft | installato da winget | No. ⚠️ Il progetto si dichiara "non pronto per la produzione": va provato bene sul campo |
+| usbip del kernel Linux | USB fisico su Debian | GPL-2.0 | pacchetto Debian `usbip` | No |
+| [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) | schermo virtuale (App remota nascosta su Windows) | MIT, firmato tramite SignPath Foundation; derivato dall'esempio Microsoft (MS-PL) | scaricato dal rilascio ufficiale solo se si attiva "Nascosto" | No (va riportato l'avviso di licenza) |
+| [NefCon](https://github.com/nefarius/nefcon) | crea il dispositivo dello schermo virtuale | BSD-3-Clause (da confermare) | strumento separato | No; in alternativa lo facciamo noi con le API di Windows |
+| [softcam](https://github.com/tshino/softcam) | webcam virtuale su Windows 10 (DirectShow) | MIT | libreria inclusa | No (avviso di licenza) |
+| Webcam virtuale Windows 11 (`MFCreateVirtualCamera`), cattura finestre (Windows Graphics Capture), codifica H.264/HEVC (Media Foundation) | video e App remota | parte di Windows | API del sistema | No: brevetti H.264/HEVC coperti dalla licenza di Windows |
+| Codifica video su Debian | video | GStreamer/FFmpeg in versione **LGPL**, codificatori hardware VA-API | librerie di sistema, collegate dinamicamente | No. Da evitare x264 e le build "GPL" di FFmpeg |
+| [Xpra](https://xpra.org) | App remota nascosta su principale Debian | GPL-2.0+ | programma separato installato con apt sul principale | No. Il visore sulle postazioni lo scriviamo noi (stesso protocollo delle finestre Windows), così non serve distribuire Xpra |
+| SANE (`scanimage`) | scanner su Debian/macOS | GPL con eccezione | programma separato | No |
+| Epson Scan 2 per Linux (`epsonscan2`) | backend scanner Epson su Debian | licenza Epson (gratuito) | installato dall'utente dal sito Epson | No |
+| CUPS | stampa su Debian/macOS | Apache-2.0 | sistema | No |
+| eSCL / IPP Everywhere | scanner e stampa senza driver | protocolli aperti | implementati da noi | No. Nei testi niente marchi Apple ("AirPrint", "AirScan"): si scrive "stampa/scansione di rete standard" |
+| Firewall, rete, IP | regole e porte | `netsh`, Defender, `ufw`, `firewalld` | strumenti del sistema | No |
+| Librerie Rust (≈195) | tutto il programma | MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, CDLA-Permissive-2.0 (certificati radice) | incluse nell'eseguibile | No: va incluso il file degli avvisi (`LICENZE-TERZE-PARTI.txt`, generato a ogni versione) |
+| Tauri 2 + WebView2 (interfaccia grafica) | app LanUSB | MIT/Apache-2.0; WebView2 ridistribuibile Microsoft | incluse | No |
+| NSIS | installer Windows | zlib | strumento di compilazione | No |
+
+**Scartati per la licenza**: Parsec VDD (driver firmato da Parsec, termini di
+ridistribuzione non pubblici), Amyuni usbmmidd (licenza non chiara),
+OBS Virtual Camera (GPL-2, si legherebbe al nostro programma), x264 (GPL).
+Se servissero, si chiede il permesso a Parsec/Amyuni, ma le alternative
+scelte sono equivalenti.
+
+## Da verificare (qui il permesso o la conferma serve davvero)
+
+1. **Programmi dei produttori usati come App remota** (un'installazione sul
+   principale, usata da più postazioni a turno):
+   * Epson Scan / Epson Scan 2, Epson SureLab Order Controller → Epson;
+   * Futudent Recording Software → Futudent;
+   * Hot Folder Print / software DNP → DNP;
+   * SilverFast (licenza legata allo scanner) → LaserSoft Imaging.
+
+   Domanda da fare: "il programma installato su un PC può essere usato a
+   turno da altri PC della stessa rete tramite condivisione dello schermo
+   del PC su cui è installato?". Per la maggior parte dei programmi
+   gratuiti forniti con l'hardware è normale; per quelli a pagamento
+   (Order Controller, SilverFast) è la domanda giusta.
+2. **Windows 10/11 Pro**: un utente al principale e un altro che usa un
+   programma dalla postazione nella stessa sessione (Specchio o schermo
+   virtuale) è simile all'assistenza remota, permessa dalla licenza; da
+   confermare con il rivenditore Microsoft. Ogni postazione ha già la sua
+   licenza di Windows.
+3. **Licenza di LanUSB stesso**: il repository diventerà pubblico; va
+   scelto se pubblicare il codice con una licenza aperta (es. MIT o
+   GPL-3.0) o tenerlo "tutti i diritti riservati" con il codice visibile.
+   Con GPL-3.0 potremmo anche includere usbipd-win nell'installer senza
+   pensieri.
+4. **Firma del codice** (non è una licenza ma serve per distribuire):
+   * Windows: senza firma SmartScreen mostra "Windows ha protetto il PC"
+     al primo avvio dell'installer. LanUSB **non tocca mai SmartScreen**:
+     la soluzione è firmare (Azure Trusted Signing, pochi €/mese, oppure
+     certificato OV/EV);
+   * macOS: senza Apple Developer Program (99 $/anno) il pacchetto va
+     aperto con clic destro › Apri.

@@ -142,24 +142,26 @@ vettoriale → esportata in `.ico` multi-risoluzione (16…256 px) per Windows e
 `.icns` per macOS, varianti per tray chiara/scura. Si propongono 3 concept,
 si sceglie, si rifinisce.
 
-**Installer Windows** (un solo file `LanUSB-Setup.exe`, firmato):
-- Procedura guidata in stile Windows 11 con scelta:
-  - **Client** — postazione che usa i dispositivi;
-  - **Server** — PC a cui sono collegati i dispositivi;
-  - **Server + Client** — il PC server può anche usare i dispositivi.
-- Installa da solo i prerequisiti giusti (usbipd-win per il server,
-  usbip-win2 per il client), crea servizio, regola firewall LAN, avvio
-  automatico, collegamenti.
-- Al termine apre l'app con l'abbinamento guidato (trova il server in LAN,
-  codice a 6 cifre).
-- Supporta aggiornamento in-place, modifica (es. aggiungere il server
-  dopo), disinstallazione pulita, installazione silenziosa per più PC
-  (`/mode=client /server=192.168.1.10`).
-- **Firma del codice** (Authenticode) per evitare gli avvisi SmartScreen:
-  servizio di firma cloud Microsoft o certificato OV/EV.
-
-**Installer macOS**: `.dmg` con app nativa Apple Silicon, firmata e
-notarizzata (richiede Apple Developer Program).
+**Installer e disinstallatori** (dettagli in [INSTALLAZIONE.md](INSTALLAZIONE.md)):
+- ✅ Windows: `LanUSB-Setup-<versione>-x64.exe` (NSIS) con scelta
+  Postazione / PC principale / Entrambi, nome del principale,
+  installazione silenziosa (`/S /ROLE=client /SERVER=pc-lab`), voce in
+  "App installate" con disinstallatore incluso, aggiornamento sul posto.
+- ✅ Debian 13: `.deb` con domande debconf; `apt purge` rimuove tutto
+  (provato: nessuna traccia).
+- ✅ macOS: `.pkg` con "Disinstalla LanUSB.app".
+- ✅ **Registro delle modifiche**: ogni modifica al sistema (firewall,
+  eccezioni Defender, attività, risparmio energetico, registro, programmi e
+  driver) è annotata con lo stato di prima e annullata alla
+  disinstallazione; SmartScreen mai toccato.
+- ✅ **Risparmio energetico**: durante la condivisione il principale non
+  va in sospensione; USB e rete non si spengono per risparmio.
+- ✅ **Aggiornamenti automatici** da GitHub (`main` → release), principale
+  automatico o "chiedi", postazioni allineate dal principale.
+- Da fare: abbinamento guidato nella app (dopo l'interfaccia grafica),
+  firma del codice Windows (Azure Trusted Signing o OV/EV) e Apple.
+- 🧪 T-40…T-46 su PC reali (prova sul campo): installa → aggiorna →
+  disinstalla, nessun residuo; SmartScreen con installer non firmato.
 
 - 🧪 Matrice installazione su VM pulite: Win11 24H2/25H2, con/senza Secure
   Boot, utente standard + UAC; installa → aggiorna → modifica → disinstalla
@@ -331,5 +333,5 @@ lo facesse di nascosto verrebbe giustamente trattato come malevolo). Quindi:
 |---|---|---|
 | Firma codice Windows | Niente avvisi SmartScreen sull'installer | Servizio di firma cloud Microsoft (pochi €/mese) oppure certificato OV/EV (centinaia di €/anno) |
 | Apple Developer Program | Firmare/notarizzare l'app Mac e la Camera Extension | 99 $/anno |
-| Repository GitHub | Conservare il codice e far girare i test automatici (CI) | Gratuito |
+| Repository GitHub | Codice, prove automatiche, pacchetti e aggiornamenti | Gratuito per i repository pubblici; da privato i minuti di GitHub Actions gratuiti sono limitati (macOS conta 10×) |
 | Hardware di test | PC Win11 server + 1–2 client, un Mac M3/M4, i dispositivi reali | Già disponibile (da confermare) |

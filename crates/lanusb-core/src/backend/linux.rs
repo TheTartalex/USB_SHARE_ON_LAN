@@ -146,7 +146,7 @@ fn read_hex_u8(p: &Path) -> Option<u8> {
     read_trim(p).and_then(|s| u8::from_str_radix(&s, 16).ok())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;

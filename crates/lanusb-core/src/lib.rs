@@ -27,6 +27,7 @@ pub mod fairqueue;
 pub mod media;
 pub mod model;
 pub mod policy;
+pub mod power;
 pub mod probe;
 pub mod recognize;
 pub mod settings;

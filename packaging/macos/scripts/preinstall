@@ -1,0 +1,7 @@
+#!/bin/sh
+# Aggiornamento: ferma la versione in esecuzione.
+launchctl bootout system/local.lanusb.service 2>/dev/null || true
+for uid in $(ps -axo uid,comm | awk '/LanUSB.app\/Contents\/MacOS\/lanusb/ {print $1}' | sort -u); do
+    launchctl bootout "gui/$uid/local.lanusb.agent" 2>/dev/null || true
+done
+exit 0

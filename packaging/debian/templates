@@ -1,0 +1,14 @@
+Template: lanusb/role
+Type: select
+Choices-C: client, server, both
+Choices: Postazione, PC principale, Entrambi
+Default: client
+Description: Ruolo di questo PC
+ Postazione: usa i dispositivi collegati al PC principale.
+ PC principale: i dispositivi USB sono collegati a questo PC.
+
+Template: lanusb/server
+Type: string
+Default:
+Description: Nome o indirizzo del PC principale
+ Per le postazioni: il PC a cui sono collegati i dispositivi (es. pc-lab).

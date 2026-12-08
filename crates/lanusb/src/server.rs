@@ -171,11 +171,20 @@ impl Server {
             .name("lanusb-reconciler".into())
             .spawn(move || {
                 let mut last_refresh: Option<std::time::Instant> = None;
+                let mut sleep_guard = lanusb_core::power::SleepGuard::default();
+                let mut usb_power = lanusb_core::power::UsbAutosuspend::default();
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                     if last_refresh.is_none_or(|t| t.elapsed() >= me.cfg.refresh) {
                         me.refresh_devices();
                         me.refresh_shared_status();
                         me.refresh_facts(false);
+                        // Dispositivi condivisi: niente sospensione del PC né
+                        // spegnimento dei dispositivi USB (solo con dispositivi veri).
+                        if me.cfg.gather_facts {
+                            let shared = me.shared_busids();
+                            sleep_guard.update(!shared.is_empty());
+                            usb_power.update(&shared);
+                        }
                         last_refresh = Some(std::time::Instant::now());
                     }
                     me.tick();
@@ -183,6 +192,12 @@ impl Server {
                 }
             })
             .expect("avvio thread riconciliatore")
+    }
+
+    /// Porte USB dei dispositivi collegati e condivisi (non disattivati).
+    pub fn shared_busids(&self) -> Vec<String> {
+        let g = self.inner.lock().unwrap();
+        g.devices.values().filter(|e| e.online && e.settings.mode != Mode::Disabled).map(|e| e.info.busid.clone()).collect()
     }
 
     fn now(&self) -> Millis {

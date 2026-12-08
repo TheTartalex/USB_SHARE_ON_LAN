@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+case "$1" in
+remove|purge|deconfigure)
+    systemctl stop lanusb.service lanusb-usbipd.service >/dev/null 2>&1 || true
+    pkill -x lanusb >/dev/null 2>&1 || true
+    # Rimette il sistema com'era e cancella dati, impostazioni e icone di
+    # tutti gli utenti (finché il programma è ancora installato).
+    /usr/bin/lanusb system revert --purge || true
+    ;;
+upgrade|failed-upgrade)
+    ;;
+esac
+exit 0

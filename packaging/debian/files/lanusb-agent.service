@@ -1,0 +1,15 @@
+# Agente LanUSB nella sessione grafica dell'utente: icone delle App remote,
+# apertura dei programmi, avvisi di aggiornamento. Si riavvia da solo dopo
+# un aggiornamento.
+[Unit]
+Description=LanUSB - agente della sessione utente
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/lanusb agent
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

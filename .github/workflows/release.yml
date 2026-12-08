@@ -1,0 +1,80 @@
+# Pubblicazione: quando su `main` arriva una versione nuova (campo
+# `version` in Cargo.toml) si creano i pacchetti per Windows, Debian e macOS,
+# l'elenco delle impronte SHA256SUMS.txt e la release `v<versione>`.
+# Gli aggiornamenti automatici di LanUSB leggono da qui.
+name: Pubblicazione
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      exists: ${{ steps.v.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+
+  windows:
+    needs: version
+    if: needs.version.outputs.exists == 'false'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release -p lanusb
+      - run: choco install nsis -y --no-progress
+      - shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\NSIS\makensis.exe" /V2 "/DVERSION=${{ needs.version.outputs.version }}" "/DBINDIR=..\..\target\release" "/DOUTDIR=..\..\dist" packaging\windows\lanusb.nsi
+      # Firma (facoltativa): con i segreti per Azure Trusted Signing qui si firma l'installer.
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: dist/*.exe }
+
+  debian:
+    needs: version
+    if: needs.version.outputs.exists == 'false'
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, os: ubuntu-latest }
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release -p lanusb --bin lanusb
+      - run: sh packaging/debian/build-deb.sh target/release/lanusb "${{ needs.version.outputs.version }}" ${{ matrix.arch }} dist
+      - uses: actions/upload-artifact@v4
+        with: { name: "debian-${{ matrix.arch }}", path: dist/*.deb }
+
+  macos:
+    needs: version
+    if: needs.version.outputs.exists == 'false'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sh packaging/macos/build-pkg.sh "${{ needs.version.outputs.version }}" dist
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: dist/*.pkg }
+
+  publish:
+    needs: [version, windows, debian, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create "v${{ needs.version.outputs.version }}" dist/* --target "${{ github.sha }}" --title "LanUSB ${{ needs.version.outputs.version }}" --generate-notes

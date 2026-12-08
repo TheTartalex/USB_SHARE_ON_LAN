@@ -1,0 +1,22 @@
+LanUSB - condizioni d'uso
+
+LanUSB condivide in rete locale dispositivi USB (scanner, stampanti,
+webcam, telecamere e altro) tra un PC principale e le postazioni.
+
+Il software è fornito "così com'è", senza garanzie di alcun tipo. Gli
+autori non sono responsabili di danni derivanti dal suo uso.
+
+Durante l'installazione LanUSB aggiunge al sistema solo ciò che serve
+(regola del firewall per le reti private, eccezione dell'antivirus per i
+propri eseguibili, attività pianificate, eventualmente i programmi
+usbipd-win / usbip-win2 dalla loro fonte ufficiale) e annota ogni modifica.
+La disinstallazione le annulla tutte e rimette il sistema com'era.
+LanUSB non modifica SmartScreen, il Controllo account utente né gli
+aggiornamenti di Windows.
+
+I programmi dei produttori aperti come "App remota" restano soggetti alle
+loro licenze.
+
+Componenti di terze parti: vedi LICENZE-TERZE-PARTI.txt.
+
+(Testo definitivo della licenza da stabilire prima della distribuzione.)
