@@ -211,6 +211,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/forget", post(forget))
         .route("/api/uses", get(list_uses))
         .route("/api/settings", get(settings))
+        .route("/api/doctor", get(|| async { Json(crate::doctor::run_all().await) }))
         .route("/api/settings/autostart", post(set_autostart))
         .route("/api/use/{key}", post(start_use).delete(stop_use))
         .route("/api/p/{target}/{*rest}", any(proxy))
@@ -617,7 +618,7 @@ async fn list_uses(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
 // ------------------------------------------------------------ finestra
 
 /// Browser con la modalità "app" (finestra senza barre).
-fn app_browsers() -> Vec<PathBuf> {
+pub(crate) fn app_browsers() -> Vec<PathBuf> {
     let mut v = Vec::new();
     if cfg!(windows) {
         for base in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {

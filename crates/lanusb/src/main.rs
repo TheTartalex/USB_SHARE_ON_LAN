@@ -339,10 +339,16 @@ enum Cmd {
         #[arg(long)]
         on_server: bool,
     },
+    /// Diagnostica: controlla quello che serve a LanUSB su questo PC e dice cosa fare.
+    Doctor {
+        /// Risultato in JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Interfaccia grafica (finestra di LanUSB).
     Gui {
         /// Pagina da aprire: dispositivi, programmi, attivita, principali,
-        /// postazioni, aggiornamenti, impostazioni, app/ID.
+        /// postazioni, aggiornamenti, impostazioni, diagnostica, app/ID.
         #[arg(long)]
         page: Option<String>,
         /// Principale da usare.
@@ -609,8 +615,10 @@ mod cli_en {
         ("Apre un'App remota (è il comando delle icone sul desktop): la finestra del programma arriva su questo PC", "Opens a remote app (it is the command of the desktop icons): the program's window comes to this PC"),
         ("Identificativo o nome del programma", "ID or name of the program"),
         ("Apri il programma sullo schermo del principale invece di trasmetterlo qui", "Open the program on the main PC's screen instead of streaming it here"),
+        ("Diagnostica: controlla quello che serve a LanUSB su questo PC e dice cosa fare", "Diagnostics: checks what LanUSB needs on this PC and says what to do"),
+        ("Risultato in JSON", "Result as JSON"),
         ("Interfaccia grafica (finestra di LanUSB)", "Graphical interface (LanUSB window)"),
-        ("Pagina da aprire: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, app/ID", "Page to open: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, app/ID"),
+        ("Pagina da aprire: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, diagnostica, app/ID", "Page to open: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, diagnostica, app/ID"),
         ("Principale da usare", "Main PC to use"),
         ("Non aprire la finestra: stampa l'indirizzo", "Do not open the window: print the address"),
     ];
@@ -1204,6 +1212,17 @@ pub async fn main() -> anyhow::Result<()> {
             }
         }
 
+        Cmd::Doctor { json } => {
+            let checks = lanusb::doctor::run_all().await;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&checks)?);
+            } else {
+                print!("{}", lanusb::doctor::render(&checks));
+            }
+            if checks.iter().any(|c| c.status == lanusb::doctor::Status::Fail) {
+                std::process::exit(1);
+            }
+        }
         Cmd::Gui { page, server, no_window } => lanusb::gui::run(page, server, !no_window).await?,
 
         Cmd::OpenApp { app, server, name, on_server } => {

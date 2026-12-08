@@ -140,6 +140,11 @@ fn monitors() -> Vec<(String, Rect, bool)> {
     out
 }
 
+/// C'è lo schermo virtuale (driver installato e attivo).
+pub fn virtual_display_present() -> bool {
+    monitors().iter().any(|m| m.2)
+}
+
 /// Il monitor simulato dal driver dello schermo virtuale.
 pub fn is_virtual_display(device_string: &str) -> bool {
     let d = device_string.to_ascii_lowercase();

@@ -145,7 +145,7 @@ function needServer(main) {
 
 // ------------------------------------------------------------ navigazione
 
-const PAGES = { dispositivi: pageDevices, programmi: pageApps, app: pageViewer, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings };
+const PAGES = { dispositivi: pageDevices, programmi: pageApps, app: pageViewer, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -264,7 +264,8 @@ function deviceCard(d, own) {
   }
   if (use && use.log && use.log.length) text += `<div class="log">${esc(use.log.slice(-2).join('\n'))}</div>`;
   const modeSel = own
-    ? `<label class="meta">${L('Modalità', 'Mode')} <select data-mode="${esc(d.key)}">${Object.entries(MODE).map(([k, [l]]) => `<option value="${k}" ${k === d.mode ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`
+    ? `<div class="row"><label class="meta">${L('Modalità', 'Mode')} <select data-mode="${esc(d.key)}">${Object.entries(MODE).map(([k, [l]]) => `<option value="${k}" ${k === d.mode ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+       <button class="btn" type="button" data-act="settings" data-key="${esc(d.key)}">${L('Impostazioni…', 'Settings…')}</button></div>`
     : '';
   return `<div class="card ${using || mine ? 'hl' : ''} ${d.mode === 'disabled' || !d.online ? 'off' : ''}">
     <div class="row"><div class="ico ${esc(d.kind)}">${icon(d.kind)}</div>
@@ -293,6 +294,7 @@ async function deviceAction(a, key) {
   } else if (a === 'scan') return scanDialog(d);
   else if (a === 'print') return printDialog(d);
   else if (a === 'watch') return webcamDialog(d);
+  else if (a === 'settings') return settingsDialog(d);
   route();
 }
 
@@ -327,6 +329,98 @@ async function printDialog(d) {
   const q = `?client=${enc(S.me.name)}&name=${enc(file.name)}&settings=${enc(JSON.stringify({ copies }))}`;
   const r = await act(() => srv(`/devices/${enc(d.key)}/print${q}`, { method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' } }), L(`${file.name} in coda di stampa`, `${file.name} queued for printing`));
   if (r) location.hash = '#/attivita';
+}
+
+// Impostazioni complete di un dispositivo (solo sul principale a cui è collegato).
+async function settingsDialog(d) {
+  const path = `/devices/${enc(d.key)}/settings`;
+  let st, queues = [], clients = [];
+  try {
+    [st, queues, clients] = await Promise.all([srv(path), srv('/print-queues').catch(() => []), S.local ? loc('/clients').catch(() => []) : []]);
+  } catch (e) { return toast(e.message, true); }
+  clients = clients.filter((c) => c.status === 'approved');
+  const p = st.policy;
+  const sel = (name, list, cur) => `<select name="${name}">${list.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  const num = (name, v, label) => `<label class="field">${label} <input type="number" min="0" step="1" name="${name}" value="${v == null ? 0 : Math.round(v)}"></label>`;
+  const kinds = [['', L('Riconosciuto', 'Detected') + ` (${KIND[d.kind] || d.kind})`], ...Object.entries(KIND)];
+  const PRIO = [['low', L('Bassa', 'Low')], ['normal', L('Normale', 'Normal')], ['high', L('Alta', 'High')]];
+  const appRow = (a = {}) => `<div class="ra-row card">
+      <div class="fields">
+        <label class="field">${L('Nome', 'Name')} <input name="ra-name" value="${esc(a.name || '')}" placeholder="Epson Scan"></label>
+        <label class="field">${L('Programma', 'Program')} <input name="ra-exe" value="${esc(a.exe || '')}" placeholder="C:\\Program Files\\…\\app.exe"></label>
+        <label class="field">${L('Argomenti', 'Arguments')} <input name="ra-args" value="${esc((a.args || []).join(' '))}"></label>
+        <label class="field">${L('Finestra', 'Window')} ${sel('ra-mode', [['mirror', L('Specchio (visibile sul principale)', 'Mirror (visible on the main PC)')], ['hidden', L('Nascosto (schermo virtuale)', 'Hidden (virtual screen)')]], a.mode || 'mirror')}</label>
+        <label class="field">${L('Mouse e tastiera', 'Mouse and keyboard')} ${sel('ra-input', [['auto', L('Automatico', 'Automatic')], ['messages', L('Messaggi alla finestra', 'Window messages')], ['real_input', L('Input vero', 'Real input')]], a.input || 'auto')}</label>
+        <label class="field">${L('Solo per le postazioni (vuoto = tutte)', 'Only for workstations (empty = all)')} <input name="ra-allowed" value="${esc((a.allowed_clients || []).join(', '))}"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="ra-attach" ${a.attach_if_running !== false ? 'checked' : ''}> ${L('Se è già aperto usa quello', 'If already open, use that one')}</label>
+      <label class="check"><input type="checkbox" name="ra-desktop" ${a.desktop_shortcut !== false ? 'checked' : ''}> ${L('Icona sul desktop delle postazioni', 'Desktop icon on the workstations')}</label>
+      <div class="actions"><button class="btn danger" type="button" data-ra-del>${L('Togli', 'Remove')}</button></div>
+    </div>`;
+  const v = await dialog(`<h3>${L('Impostazioni', 'Settings')} · ${esc(d.name)}</h3>
+    <div class="fields">
+      <label class="field">${L('Nome mostrato', 'Display name')} <input name="display_name" value="${esc(st.display_name || '')}" placeholder="${esc(d.name)}"></label>
+      <label class="field">${L('Tipo', 'Type')} ${sel('kind', kinds, st.kind_override || '')}</label>
+      <label class="field">${L('Modalità', 'Mode')} ${sel('mode', Object.entries(MODE).map(([k, [l]]) => [k, l]), st.mode)}</label>
+      ${d.kind === 'printer' ? `<label class="field">${L('Coda di stampa (AutoShare)', 'Print queue (AutoShare)')} ${sel('printer_queue', [['', '—'], ...queues.map((q) => [q, q])], st.printer_queue || '')}</label>` : ''}
+      ${d.kind === 'scanner' ? `<label class="field">${L('Scanner (se non riconosciuto)', 'Scanner (if not recognised)')} <input name="scanner_id" value="${esc(st.scanner_id || '')}"></label>` : ''}
+      ${d.kind === 'webcam' ? `<label class="field">${L('Videocamera (se non riconosciuta)', 'Camera (if not recognised)')} <input name="camera_id" value="${esc(st.camera_id || '')}"></label>` : ''}
+    </div>
+    <label class="field">${L('Programmi che indicano che è in uso (uno per riga)', 'Programs showing it is in use (one per line)')} <textarea name="busy" rows="2">${esc((st.busy_processes || []).join('\n'))}</textarea></label>
+    <h4>${L('Passaggio automatico (secondi)', 'Automatic hand-over (seconds)')}</h4>
+    <div class="fields">
+      ${num('request_grace', p.request_grace, L('Tempo concesso dopo una richiesta', 'Time granted after a request'))}
+      ${num('idle_handoff_with_queue', p.idle_handoff_with_queue, L('Fermo con qualcuno in attesa', 'Idle with someone waiting'))}
+      ${num('idle_release_alone', p.idle_release_alone, L('Fermo senza nessuno in attesa (0 = mai)', 'Idle with nobody waiting (0 = never)'))}
+      ${num('busy_max_wait', p.busy_max_wait, L('Attesa massima per un lavoro in corso', 'Maximum wait for a job in progress'))}
+    </div>
+    <label class="check"><input type="checkbox" name="borrow" ${p.allow_exclusive_borrow ? 'checked' : ''}> ${L('AutoShare: permetti il prestito in USB fisico', 'AutoShare: allow borrowing as physical USB')}</label>
+    ${clients.length ? `<h4>${L('Postazioni', 'Workstations')}</h4><p class="meta">${L('Nessuna spuntata = tutte le postazioni abbinate.', 'None ticked = all paired workstations.')}</p>
+      <table><tbody>${clients.map((c) => `<tr><td><label class="check"><input type="checkbox" name="allow" value="${esc(c.name)}" ${(st.allowed_clients || []).includes(c.name) ? 'checked' : ''}> ${esc(c.name)}</label></td>
+        <td>${L('Priorità', 'Priority')} ${sel('prio:' + c.name, PRIO, (st.client_priorities || {})[c.name] || 'normal')}</td></tr>`).join('')}</tbody></table>` : ''}
+    <h4>${L('Programmi remoti', 'Remote programs')}</h4>
+    <p class="meta">${L('Programmi di questo PC che le postazioni aprono a distanza per usare il dispositivo.', 'Programs of this PC that the workstations open remotely to use the device.')}</p>
+    <div id="ra-list">${(st.remote_apps || []).map(appRow).join('')}</div>
+    <div class="actions"><button class="btn" type="button" id="ra-add">${L('Aggiungi programma', 'Add program')}</button></div>
+    <div class="dlg-actions"><button class="btn" value="" formnovalidate>${L('Annulla', 'Cancel')}</button><button class="btn p" value="ok">${L('Salva', 'Save')}</button></div>`, {
+    wide: true,
+    onOpen: (dlg) => {
+      const bindDel = () => dlg.querySelectorAll('[data-ra-del]').forEach((b) => (b.onclick = () => b.closest('.ra-row').remove()));
+      $('#ra-add').onclick = () => { $('#ra-list').insertAdjacentHTML('beforeend', appRow()); bindDel(); };
+      bindDel();
+    },
+  });
+  if (v !== 'ok') return;
+  const f = $('#dlg-form');
+  const val = (n) => (f.elements[n] ? f.elements[n].value.trim() : '');
+  const secs = (n) => Math.max(0, +val(n) || 0);
+  st.display_name = val('display_name') || null;
+  st.kind_override = val('kind') || null;
+  st.mode = val('mode');
+  if (f.elements.printer_queue) st.printer_queue = val('printer_queue') || null;
+  if (f.elements.scanner_id) st.scanner_id = val('scanner_id') || null;
+  if (f.elements.camera_id) st.camera_id = val('camera_id') || null;
+  st.busy_processes = val('busy').split('\n').map((x) => x.trim()).filter(Boolean);
+  p.request_grace = secs('request_grace');
+  p.idle_handoff_with_queue = secs('idle_handoff_with_queue');
+  p.idle_release_alone = secs('idle_release_alone') || null;
+  p.busy_max_wait = secs('busy_max_wait');
+  p.allow_exclusive_borrow = f.elements.borrow.checked;
+  if (clients.length) {
+    st.allowed_clients = [...f.querySelectorAll('input[name=allow]:checked')].map((c) => c.value);
+    st.client_priorities = {};
+    clients.forEach((c) => { const pr = f.elements['prio:' + c.name].value; if (pr !== 'normal') st.client_priorities[c.name] = pr; });
+  }
+  const old = st.remote_apps || [];
+  st.remote_apps = [...f.querySelectorAll('.ra-row')].map((r, i) => {
+    const q = (n) => r.querySelector(`[name=${n}]`);
+    const base = old[i] && old[i].exe === q('ra-exe').value.trim() ? old[i] : {};
+    return { ...base, name: q('ra-name').value.trim(), exe: q('ra-exe').value.trim(), args: q('ra-args').value.trim() ? q('ra-args').value.trim().split(/\s+/) : [], mode: q('ra-mode').value, input: q('ra-input').value,
+      attach_if_running: q('ra-attach').checked, desktop_shortcut: q('ra-desktop').checked, allowed_clients: q('ra-allowed').value.split(',').map((x) => x.trim()).filter(Boolean) };
+  }).filter((a) => a.exe);
+  for (const a of st.remote_apps) if (!a.name) a.name = a.exe.split(/[\\/]/).pop().replace(/\.exe$/i, '');
+  await act(() => srv(path, { method: 'PUT', json: st }), L('Impostazioni salvate', 'Settings saved'));
+  route();
 }
 
 async function webcamDialog(d) {
@@ -734,6 +828,25 @@ async function pageSettings(main, _arg, alive) {
     if (r) route();
     else { save.disabled = false; save.textContent = L('Salva', 'Save'); }
   };
+}
+
+// ------------------------------------------------------------ diagnostica
+
+async function pageDoctor(main, _arg, alive) {
+  main.innerHTML = `<div class="head"><div><h1>${L('Diagnostica', 'Diagnostics')}</h1><p class="sub">${L('Quello che serve a LanUSB su questo PC, e cosa fare quando manca qualcosa.', 'What LanUSB needs on this PC, and what to do when something is missing.')}</p></div>
+    <button class="btn" type="button" id="doc-again">${L('Ripeti', 'Run again')}</button></div><div id="doc"><p class="meta">${L('Controllo in corso (qualche secondo)…', 'Checking (a few seconds)…')}</p></div>`;
+  $('#doc-again').onclick = () => route();
+  const list = await call('/api/doctor');
+  if (!alive()) return;
+  const MARK = { ok: ['✓', 'ok'], warn: ['!', 'warn'], fail: ['✗', 'bad'] };
+  const areas = [...new Set(list.map((c) => c.area))];
+  const bad = list.filter((c) => c.status === 'fail').length;
+  const warn = list.filter((c) => c.status === 'warn').length;
+  $('#doc').innerHTML = `<p><span class="pill ${bad ? 'bad' : warn ? 'warn' : 'ok'}">${bad || warn ? L(`Problemi: ${bad} · avvisi: ${warn}`, `Problems: ${bad} · warnings: ${warn}`) : L('Tutto a posto', 'All good')}</span></p>` +
+    areas.map((a) => `<h2>${esc(a)}</h2><table><tbody>${list.filter((c) => c.area === a).map((c) => {
+      const [m, cls] = MARK[c.status] || ['?', ''];
+      return `<tr><td style="width:2em"><span class="pill ${cls}">${m}</span></td><td><b>${esc(c.name)}</b><div class="meta">${esc(c.detail)}</div>${c.hint ? `<div class="hint">→ ${esc(c.hint)}</div>` : ''}</td></tr>`;
+    }).join('')}</tbody></table>`).join('');
 }
 
 // ------------------------------------------------------------ avvio
