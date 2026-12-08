@@ -150,6 +150,53 @@ impl ApiClient {
         }
     }
 
+    // ------------------------------------------------------------ webcam
+
+    /// Immagini JPEG della webcam, una alla volta, finché il flusso dura.
+    pub async fn video(&self, key: &str, client: &str, fps: Option<u32>) -> anyhow::Result<tokio::sync::mpsc::Receiver<bytes::Bytes>> {
+        let mut q = vec![("client", client.to_string())];
+        if let Some(f) = fps {
+            q.push(("fps", f.to_string()));
+        }
+        // Nessun limite di tempo sul flusso (solo sulla connessione).
+        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).build()?;
+        let mut rb = http.get(self.url(&format!("/devices/{}/video", enc(key)))).query(&q);
+        if let Some(sess) = &self.session {
+            if let Some(t) = sess.token.read().unwrap().clone() {
+                rb = rb.bearer_auth(t);
+            }
+        }
+        let r = rb.send().await?;
+        if !r.status().is_success() {
+            let msg = r.json::<ApiError>().await.map(|e| e.error).unwrap_or_else(|_| "video non disponibile".into());
+            bail!("{msg}");
+        }
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        tokio::spawn(async move {
+            use futures_util::StreamExt;
+            let mut split = crate::video::MjpegSplitter::default();
+            let mut body = r.bytes_stream();
+            while let Some(Ok(chunk)) = body.next().await {
+                for f in split.push(&chunk) {
+                    // Chi guarda è lento: si salta l'immagine invece di accumulare ritardo.
+                    if let Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) = tx.try_send(f) {
+                        return;
+                    }
+                }
+            }
+        });
+        Ok(rx)
+    }
+
+    pub async fn snapshot(&self, key: &str, client: &str) -> anyhow::Result<Vec<u8>> {
+        let r = self.send(self.http.get(self.url(&format!("/devices/{}/snapshot", enc(key)))).query(&[("client", client)]).timeout(Duration::from_secs(20))).await?;
+        if !r.status().is_success() {
+            let msg = r.json::<ApiError>().await.map(|e| e.error).unwrap_or_else(|_| "immagine non disponibile".into());
+            bail!("{msg}");
+        }
+        Ok(r.bytes().await?.to_vec())
+    }
+
     // ------------------------------------------------- lavori AutoShare
 
     pub async fn scan(&self, key: &str, client: &str, settings: &lanusb_core::autoshare::scan::ScanSettings) -> anyhow::Result<crate::jobs::JobView> {

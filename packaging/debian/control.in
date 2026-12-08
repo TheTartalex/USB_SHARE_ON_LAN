@@ -5,7 +5,8 @@ Priority: optional
 Architecture: @ARCH@
 Maintainer: LanUSB <noreply@localhost>
 Depends: debconf (>= 0.5) | debconf-2.0, usbip, systemd
-Recommends: sane-utils, cups-client, xdg-user-dirs, libnotify-bin, zenity
+Recommends: sane-utils, cups-client, xdg-user-dirs, libnotify-bin, zenity, ffmpeg, xdotool
+Suggests: v4l2loopback-dkms
 Homepage: https://github.com/TheTartalex/USB_SHARE_ON_LAN
 Description: condivisione di dispositivi USB in rete locale
  LanUSB condivide scanner, stampanti, webcam e altri dispositivi USB tra

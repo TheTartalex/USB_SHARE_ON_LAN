@@ -299,12 +299,17 @@ pub struct Prereq {
     pub winget_id: &'static str,
     /// Parte del nome in "Programmi e funzionalità" per capire se c'è già.
     pub installed_name: &'static str,
+    /// Installazione per tutto il PC (programmi "portatili" come ffmpeg:
+    /// così il servizio di sistema li trova).
+    pub machine_scope: bool,
 }
 
 /// Server USB/IP (principale).
-pub const USBIPD_WIN: Prereq = Prereq { winget_id: "dorssel.usbipd-win", installed_name: "usbipd-win" };
+pub const USBIPD_WIN: Prereq = Prereq { winget_id: "dorssel.usbipd-win", installed_name: "usbipd-win", machine_scope: false };
 /// Client USB/IP (postazioni).
-pub const USBIP_WIN2: Prereq = Prereq { winget_id: "vadimgrn.usbip-win2", installed_name: "usbip-win2" };
+pub const USBIP_WIN2: Prereq = Prereq { winget_id: "vadimgrn.usbip-win2", installed_name: "usbip-win2", machine_scope: false };
+/// Cattura video (webcam AutoShare, App remota) sul principale.
+pub const FFMPEG: Prereq = Prereq { winget_id: "Gyan.FFmpeg", installed_name: "ffmpeg", machine_scope: true };
 
 /// Valore "Indice impostazione corrente" di `powercfg /query`: gli ultimi
 /// due esadecimali sono corrente alternata e batteria (vale in ogni lingua).
@@ -374,6 +379,7 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
     let mut prereqs = Vec::new();
     if inst.role.server() {
         prereqs.push(USBIPD_WIN);
+        prereqs.push(FFMPEG);
     }
     if inst.role.client() {
         prereqs.push(USBIP_WIN2);
@@ -382,7 +388,11 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
         let r = if installed.contains(p.installed_name) {
             Ok(None)
         } else {
-            sys.run("winget", &["install", "--id", p.winget_id, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"])
+            let mut args = vec!["install", "--id", p.winget_id, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"];
+            if p.machine_scope {
+                args.extend(["--scope", "machine"]);
+            }
+            sys.run("winget", &args)
                 .map(|_| Some(Change::WingetPackage { id: p.winget_id.into() }))
         };
         step(journal, &mut log, p.winget_id, r);
@@ -665,7 +675,7 @@ mod tests {
         let sys = Fake {
             answers: vec![
                 // usbipd-win c'è già (installato dall'utente): non va toccato.
-                ("Uninstall\\*", Ok("usbipd-win 4.4.0\nusbip-win2 0.9.7\nGoogle Chrome")),
+                ("Uninstall\\*", Ok("usbipd-win 4.4.0\nusbip-win2 0.9.7\nFFmpeg (Gyan) 7.1\nGoogle Chrome")),
                 ("show rule", Err("nessuna regola")),
                 // Un'eccezione per lanusb.exe c'era già prima.
                 ("ExclusionProcess -join", Ok("C:\\Program Files\\LanUSB\\lanusb.exe")),

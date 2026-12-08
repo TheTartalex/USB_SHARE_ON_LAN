@@ -244,6 +244,29 @@ enum Cmd {
         #[arg(long)]
         name: Option<String>,
     },
+    /// AutoShare: webcam del principale su questa postazione.
+    Webcam {
+        device: String,
+        /// Principale (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+        /// Salva un'immagine e termina.
+        #[arg(long)]
+        snapshot: Option<PathBuf>,
+        /// Registra il video (MJPEG) finché non si preme CTRL+C.
+        #[arg(long)]
+        record: Option<PathBuf>,
+        /// Debian: manda il video a una webcam virtuale (v4l2loopback,
+        /// es. /dev/video10) che i programmi della postazione vedono come
+        /// una webcam vera.
+        #[arg(long)]
+        to: Option<PathBuf>,
+        /// Immagini al secondo massime (rete lenta).
+        #[arg(long)]
+        fps: Option<u32>,
+        #[arg(long)]
+        name: Option<String>,
+    },
     /// AutoShare: lavori in coda e recenti di un dispositivo.
     Jobs {
         device: String,
@@ -611,6 +634,64 @@ pub async fn main() -> anyhow::Result<()> {
                     job = api.job(job.id).await?;
                 }
             }
+        }
+
+        Cmd::Webcam { device, server, snapshot, record, to, fps, name } => {
+            let name = name.unwrap_or_else(client::default_client_name);
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devs = api.devices().await?;
+            let d = client::find_device(&devs, &device)?.clone();
+            if let Some(path) = snapshot {
+                let jpg = api.snapshot(&d.key.0, &name).await?;
+                std::fs::write(&path, jpg)?;
+                println!("Immagine salvata in {}.", path.display());
+                return Ok(());
+            }
+            if record.is_none() && to.is_none() {
+                bail!("indica --snapshot FILE, --record FILE oppure --to /dev/videoN (per vedere la webcam usa l'interfaccia: lanusb gui)");
+            }
+            let mut rx = api.video(&d.key.0, &name, fps).await?;
+            let mut file = match &record {
+                Some(p) => Some(std::fs::File::create(p).with_context(|| format!("non riesco a creare {}", p.display()))?),
+                None => None,
+            };
+            let mut sink = match &to {
+                Some(dev) => {
+                    let ff = lanusb::video::find_ffmpeg().context("serve ffmpeg (apt install ffmpeg)")?;
+                    let child = std::process::Command::new(ff)
+                        .args(["-hide_banner", "-loglevel", "error", "-f", "mjpeg", "-i", "pipe:0", "-pix_fmt", "yuv420p", "-f", "v4l2"])
+                        .arg(dev)
+                        .stdin(std::process::Stdio::piped())
+                        .spawn()
+                        .context("ffmpeg non parte")?;
+                    println!("Webcam {} disponibile come {} (CTRL+C per fermare).", d.name, dev.display());
+                    Some(child)
+                }
+                None => None,
+            };
+            let mut frames = 0u64;
+            loop {
+                let f = tokio::select! {
+                    f = rx.recv() => f,
+                    _ = ctrl_c() => None,
+                };
+                let Some(f) = f else { break };
+                frames += 1;
+                use std::io::Write;
+                if let Some(w) = file.as_mut() {
+                    w.write_all(&f)?;
+                }
+                if let Some(c) = sink.as_mut() {
+                    if c.stdin.as_mut().map(|i| i.write_all(&f)).transpose().is_err() {
+                        bail!("la webcam virtuale {} non accetta il video (modulo v4l2loopback caricato?)", to.as_ref().unwrap().display());
+                    }
+                }
+            }
+            if let Some(mut c) = sink {
+                drop(c.stdin.take());
+                let _ = c.wait();
+            }
+            println!("Fermato dopo {frames} immagini.");
         }
 
         Cmd::Jobs { device, server } => {
