@@ -1,0 +1,588 @@
+//! **Interfaccia grafica**: `lanusb gui` avvia un piccolo server su
+//! 127.0.0.1 (porta a caso, chiave a caso) e apre la pagina in una finestra
+//! senza barre del browser (Edge su Windows, Chromium/Chrome su Debian e
+//! macOS; altrimenti il browser predefinito).
+//!
+//! La pagina parla solo con questo server locale, che:
+//! - gira le richieste al principale scelto con l'accesso della postazione
+//!   (firma e token restano qui, la pagina non li vede);
+//! - gira al servizio di questo PC le funzioni riservate al principale
+//!   (postazioni da approvare, aggiornamenti);
+//! - fa da ponte per le finestre delle App remote (WebSocket);
+//! - avvia e ferma l'uso dei dispositivi in USB fisico.
+//!
+//! Un'istanza per utente: un secondo `lanusb gui` apre solo una finestra in
+//! più su quella già avviata. Si chiude da sola quando nessuna finestra è
+//! più aperta.
+
+use crate::client::ApiClient;
+use crate::net::Connector;
+use axum::body::{Body, Bytes};
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::AsyncBufReadExt;
+
+const INDEX: &str = include_str!("../gui/index.html");
+const APP_JS: &str = include_str!("../gui/app.js");
+const STYLE: &str = include_str!("../gui/style.css");
+const ICON: &str = include_str!("../../../assets/icon/lanusb-48.svg");
+const COOKIE: &str = "lanusb_gui";
+/// Senza finestre aperte (nessun segnale dalla pagina) per tanto, si chiude.
+const NO_WINDOW: Duration = Duration::from_secs(25);
+/// Tempo per aprire la prima finestra.
+const FIRST_WINDOW: Duration = Duration::from_secs(90);
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Current {
+    id: String,
+    name: String,
+    addr: String,
+}
+
+struct UseProc {
+    name: String,
+    child: tokio::process::Child,
+    stdin: Option<tokio::process::ChildStdin>,
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+pub struct Gui {
+    token: String,
+    port: u16,
+    connector: Connector,
+    me_id: String,
+    exe: PathBuf,
+    current: tokio::sync::Mutex<Option<(ApiClient, Current)>>,
+    local: Option<ApiClient>,
+    last_ping: Mutex<Option<Instant>>,
+    uses: tokio::sync::Mutex<HashMap<String, UseProc>>,
+    /// Principale chiesto all'apertura (`--server`).
+    hint: Option<String>,
+}
+
+/// Dove si annota l'istanza in corso (per utente).
+fn instance_file() -> PathBuf {
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("LanUSB")
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Library/Application Support/LanUSB")
+    } else {
+        std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
+            .unwrap_or_else(std::env::temp_dir)
+            .join("lanusb")
+    };
+    base.join("gui.json")
+}
+
+#[derive(Serialize, Deserialize)]
+struct Instance {
+    port: u16,
+    token: String,
+}
+
+fn page_url(port: u16, token: &str, page: Option<&str>) -> String {
+    let mut u = format!("http://127.0.0.1:{port}/?t={token}");
+    if let Some(p) = page {
+        u.push_str("&p=");
+        u.push_str(&enc(p));
+    }
+    u
+}
+
+fn enc(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Apre l'interfaccia (sulla pagina `page`, es. "app/ID"), riusando
+/// l'istanza già avviata se c'è.
+pub async fn run(page: Option<String>, server: Option<String>, open_window: bool) -> anyhow::Result<()> {
+    let page = match (&page, &server) {
+        (Some(p), Some(s)) => Some(format!("{p}?server={}", enc(s))),
+        (None, Some(s)) => Some(format!("dispositivi?server={}", enc(s))),
+        _ => page,
+    };
+    // Già aperta: un'altra finestra sulla stessa istanza.
+    if let Ok(t) = std::fs::read_to_string(instance_file()) {
+        if let Ok(i) = serde_json::from_str::<Instance>(&t) {
+            let alive = reqwest::Client::new()
+                .get(format!("http://127.0.0.1:{}/api/alive", i.port))
+                .header("x-lanusb-gui", &i.token)
+                .timeout(Duration::from_secs(2))
+                .send()
+                .await
+                .is_ok_and(|r| r.status().is_success());
+            if alive {
+                open_browser_window(&page_url(i.port, &i.token, page.as_deref()));
+                return Ok(());
+            }
+        }
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let token = lanusb_core::identity::random_nonce();
+    let connector = Connector::system();
+    let me_id = lanusb_core::identity::Identity::load(&connector.data_dir).map(|i| i.id()).unwrap_or_default();
+    let local = connector.local_server.then(|| ApiClient::new("127.0.0.1").ok()).flatten();
+    let gui = Arc::new(Gui {
+        token: token.clone(),
+        port,
+        connector,
+        me_id,
+        exe: std::env::current_exe()?,
+        current: tokio::sync::Mutex::new(None),
+        local,
+        last_ping: Mutex::new(None),
+        uses: tokio::sync::Mutex::new(HashMap::new()),
+        hint: server,
+    });
+    let file = instance_file();
+    if let Some(d) = file.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(&file, serde_json::to_vec(&Instance { port, token: token.clone() })?);
+    restrict_to_user(&file);
+
+    let url = page_url(port, &token, page.as_deref());
+    tracing::info!("interfaccia su http://127.0.0.1:{port}/");
+    if open_window {
+        open_browser_window(&url);
+    } else {
+        println!("{url}");
+    }
+    let started = Instant::now();
+    let g2 = gui.clone();
+    let quit = async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let last = *g2.last_ping.lock().unwrap();
+            let gone = match last {
+                Some(t) => t.elapsed() >= NO_WINDOW,
+                None => started.elapsed() >= FIRST_WINDOW,
+            };
+            if gone {
+                break;
+            }
+        }
+    };
+    axum::serve(listener, router(gui.clone())).with_graceful_shutdown(quit).await?;
+    // Chiusa l'interfaccia: si rilasciano i dispositivi presi da qui.
+    let mut uses = gui.uses.lock().await;
+    for u in uses.values_mut() {
+        u.stdin = None;
+    }
+    for u in uses.values_mut() {
+        let _ = tokio::time::timeout(Duration::from_secs(10), u.child.wait()).await;
+    }
+    if std::fs::read_to_string(&file).is_ok_and(|t| t.contains(&token)) {
+        let _ = std::fs::remove_file(&file);
+    }
+    Ok(())
+}
+
+fn restrict_to_user(p: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = p;
+}
+
+pub fn router(gui: Arc<Gui>) -> Router {
+    let api = Router::new()
+        .route("/api/alive", get(|| async { StatusCode::NO_CONTENT }))
+        .route("/api/ping", post(ping))
+        .route("/api/state", get(state))
+        .route("/api/connect", post(connect))
+        .route("/api/discover", get(discover))
+        .route("/api/pair", post(pair))
+        .route("/api/forget", post(forget))
+        .route("/api/uses", get(list_uses))
+        .route("/api/use/{key}", post(start_use).delete(stop_use))
+        .route("/api/p/{target}/{*rest}", any(proxy))
+        .route("/ws/{target}/{*rest}", get(ws_proxy))
+        .layer(axum::middleware::from_fn_with_state(gui.clone(), guard));
+    Router::new()
+        .route("/", get(index))
+        .route("/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], APP_JS) }))
+        .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STYLE) }))
+        .route("/icon.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], ICON) }))
+        .merge(api)
+        .with_state(gui)
+}
+
+fn cookie_token(h: &HeaderMap) -> Option<String> {
+    h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|c| c.trim().strip_prefix(&format!("{COOKIE}=")).map(str::to_string))
+}
+
+/// Solo la pagina aperta da LanUSB (chiave) e solo con l'indirizzo locale
+/// (niente siti esterni che puntano a 127.0.0.1).
+fn allowed(g: &Gui, h: &HeaderMap) -> bool {
+    let host_ok = h.get(header::HOST).and_then(|v| v.to_str().ok()).is_some_and(|v| v == format!("127.0.0.1:{}", g.port) || v == format!("localhost:{}", g.port));
+    let token = h.get("x-lanusb-gui").and_then(|v| v.to_str().ok()).map(str::to_string).or_else(|| cookie_token(h));
+    host_ok && token.as_deref() == Some(g.token.as_str())
+}
+
+async fn guard(State(g): State<Arc<Gui>>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    if !allowed(&g, req.headers()) {
+        return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": "apri LanUSB dal suo collegamento" }))).into_response();
+    }
+    next.run(req).await
+}
+
+#[derive(Deserialize)]
+struct IndexQuery {
+    t: Option<String>,
+    p: Option<String>,
+}
+
+async fn index(State(g): State<Arc<Gui>>, headers: HeaderMap, axum::extract::Query(q): axum::extract::Query<IndexQuery>) -> Response {
+    if let Some(t) = q.t {
+        if t != g.token {
+            return (StatusCode::FORBIDDEN, "Collegamento scaduto: riapri LanUSB.").into_response();
+        }
+        // La chiave passa in un cookie e sparisce dall'indirizzo.
+        let to = format!("/#/{}", q.p.unwrap_or_default());
+        return (
+            StatusCode::SEE_OTHER,
+            [(header::SET_COOKIE, format!("{COOKIE}={t}; Path=/; HttpOnly; SameSite=Strict")), (header::LOCATION, to)],
+        )
+            .into_response();
+    }
+    if !allowed(&g, &headers) {
+        return (StatusCode::FORBIDDEN, axum::response::Html("<meta charset=utf-8><p style='font-family:sans-serif'>Apri LanUSB dal suo collegamento.</p>")).into_response();
+    }
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], INDEX).into_response()
+}
+
+async fn ping(State(g): State<Arc<Gui>>) -> StatusCode {
+    *g.last_ping.lock().unwrap() = Some(Instant::now());
+    StatusCode::NO_CONTENT
+}
+
+fn fail(code: StatusCode, e: impl std::fmt::Display) -> Response {
+    (code, Json(serde_json::json!({ "error": e.to_string() }))).into_response()
+}
+
+async fn state(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
+    let known = g.connector.known();
+    let current = g.current.lock().await.as_ref().map(|(_, c)| c.clone());
+    // L'identità può nascere dopo l'avvio (primo abbinamento).
+    let me_id = if g.me_id.is_empty() { lanusb_core::identity::Identity::load(&g.connector.data_dir).map(|i| i.id()).unwrap_or_default() } else { g.me_id.clone() };
+    Json(serde_json::json!({
+        "me": { "name": g.connector.client_name, "id": me_id },
+        "version": lanusb_core::update::Version::current().to_string(),
+        "local_server": g.local.is_some(),
+        "current": current,
+        "known": known.servers,
+        "last_used": known.last_used,
+        "hint": g.hint,
+        "os": std::env::consts::OS,
+    }))
+}
+
+#[derive(Deserialize)]
+struct ConnectReq {
+    server: Option<String>,
+}
+
+impl Gui {
+    async fn connect_to(&self, hint: Option<&str>) -> anyhow::Result<Current> {
+        let api = self.connector.connect(hint).await?;
+        let h = api.hello(None).await?;
+        let cur = Current { id: h.id, name: h.name, addr: api.host_port() };
+        *self.current.lock().await = Some((api, cur.clone()));
+        Ok(cur)
+    }
+
+    async fn api(&self, target: &str) -> Result<ApiClient, Response> {
+        if target == "local" {
+            return self.local.clone().ok_or_else(|| fail(StatusCode::NOT_FOUND, "questo PC non è un principale"));
+        }
+        if let Some((api, _)) = self.current.lock().await.as_ref() {
+            return Ok(api.clone());
+        }
+        let hint = self.hint.clone();
+        self.connect_to(hint.as_deref()).await.map_err(|e| fail(StatusCode::SERVICE_UNAVAILABLE, format!("{e:#}")))?;
+        Ok(self.current.lock().await.as_ref().map(|(a, _)| a.clone()).expect("collegato"))
+    }
+}
+
+async fn connect(State(g): State<Arc<Gui>>, Json(r): Json<ConnectReq>) -> Response {
+    let hint = r.server.or_else(|| g.hint.clone());
+    match g.connect_to(hint.as_deref()).await {
+        Ok(c) => Json(c).into_response(),
+        Err(e) => fail(StatusCode::SERVICE_UNAVAILABLE, format!("{e:#}")),
+    }
+}
+
+async fn discover(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
+    let known = g.connector.known();
+    let found = g.connector.search().await;
+    let v: Vec<_> = found
+        .iter()
+        .filter(|f| f.reply.id != g.me_id)
+        .map(|f| serde_json::json!({ "id": f.reply.id, "name": f.reply.name, "addr": f.address(), "version": f.reply.version, "known": known.get(&f.reply.id).is_some() }))
+        .collect();
+    Json(serde_json::Value::Array(v))
+}
+
+#[derive(Deserialize)]
+struct PairReq {
+    addr: String,
+}
+
+async fn pair(State(g): State<Arc<Gui>>, Json(r): Json<PairReq>) -> Response {
+    match g.connector.request_pairing(&r.addr).await {
+        Ok((h, p)) => Json(serde_json::json!({ "server_id": h.id, "server_name": h.name, "status": p.status, "code": p.code, "name": p.name })).into_response(),
+        Err(e) => fail(StatusCode::BAD_GATEWAY, format!("{e:#}")),
+    }
+}
+
+async fn forget(State(g): State<Arc<Gui>>, Json(r): Json<ConnectReq>) -> Response {
+    let Some(q) = r.server else { return fail(StatusCode::BAD_REQUEST, "quale principale?") };
+    match g.connector.forget(&q) {
+        Ok(k) => {
+            let mut cur = g.current.lock().await;
+            if cur.as_ref().is_some_and(|(_, c)| c.id == k.id) {
+                *cur = None;
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => fail(StatusCode::BAD_REQUEST, format!("{e:#}")),
+    }
+}
+
+/// Gira la richiesta al principale (`s`) o al servizio di questo PC (`local`).
+async fn proxy(State(g): State<Arc<Gui>>, Path((target, rest)): Path<(String, String)>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+    let api = match g.api(&target).await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let pq = format!("/{rest}{}", uri.query().map(|q| format!("?{q}")).unwrap_or_default());
+    let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
+    match api.forward(method, &pq, ct, body).await {
+        Ok(r) => {
+            let mut b = Response::builder().status(r.status().as_u16());
+            for h in [header::CONTENT_TYPE, header::CONTENT_DISPOSITION, header::CONTENT_LENGTH] {
+                if let Some(v) = r.headers().get(&h) {
+                    b = b.header(&h, v.as_bytes());
+                }
+            }
+            b.header(header::CACHE_CONTROL, "no-store").body(Body::from_stream(r.bytes_stream())).unwrap_or_else(|e| fail(StatusCode::BAD_GATEWAY, e))
+        }
+        Err(e) => {
+            if target == "s" {
+                // Il principale potrebbe aver cambiato indirizzo: alla
+                // prossima richiesta lo si cerca di nuovo.
+                *g.current.lock().await = None;
+            }
+            fail(StatusCode::BAD_GATEWAY, format!("il principale non risponde: {e}"))
+        }
+    }
+}
+
+/// Ponte WebSocket verso il principale (App remote dal vivo).
+async fn ws_proxy(State(g): State<Arc<Gui>>, Path((target, rest)): Path<(String, String)>, uri: Uri, ws: axum::extract::ws::WebSocketUpgrade) -> Response {
+    let api = match g.api(&target).await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let pq = format!("/{rest}{}", uri.query().map(|q| format!("?{q}")).unwrap_or_default());
+    let remote = match api.ws_connect(&pq).await {
+        Ok(r) => r,
+        Err(e) => return fail(StatusCode::BAD_GATEWAY, format!("{e:#}")),
+    };
+    ws.on_upgrade(move |local| async move {
+        use axum::extract::ws::Message as A;
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message as T;
+        let (mut lt, mut lr) = local.split();
+        let (mut rt, mut rr) = remote.split();
+        let down = async {
+            while let Some(Ok(m)) = rr.next().await {
+                let m = match m {
+                    T::Text(t) => A::Text(t.as_str().into()),
+                    T::Binary(b) => A::Binary(b),
+                    T::Close(_) => break,
+                    _ => continue,
+                };
+                if lt.send(m).await.is_err() {
+                    break;
+                }
+            }
+            let _ = lt.close().await;
+        };
+        let up = async {
+            while let Some(Ok(m)) = lr.next().await {
+                let m = match m {
+                    A::Text(t) => T::text(t.as_str()),
+                    A::Binary(b) => T::Binary(b),
+                    A::Close(_) => break,
+                    _ => continue,
+                };
+                if rt.send(m).await.is_err() {
+                    break;
+                }
+            }
+            let _ = rt.close().await;
+        };
+        tokio::select! {
+            _ = down => {}
+            _ = up => {}
+        }
+    })
+}
+
+// ------------------------------------------------------------ USB fisico
+
+#[derive(Deserialize, Default)]
+struct UseReq {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    urgent: bool,
+    #[serde(default)]
+    borrow: bool,
+}
+
+async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Option<Json<UseReq>>) -> Response {
+    let r = body.map(|b| b.0).unwrap_or_default();
+    let mut uses = g.uses.lock().await;
+    if let Some(u) = uses.get_mut(&key) {
+        if u.child.try_wait().ok().flatten().is_none() {
+            return StatusCode::NO_CONTENT.into_response();
+        }
+    }
+    let server = match g.current.lock().await.as_ref() {
+        Some((_, c)) => c.addr.clone(),
+        None => return fail(StatusCode::SERVICE_UNAVAILABLE, "nessun principale collegato"),
+    };
+    let mut cmd = tokio::process::Command::new(&g.exe);
+    cmd.args(["use", &key, "--server", &server, "--release-on-stdin-close"]);
+    if r.urgent {
+        cmd.arg("--urgent");
+    }
+    if r.borrow {
+        cmd.arg("--borrow");
+    }
+    cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    for out in [child.stdout.take().map(|o| Box::new(o) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), child.stderr.take().map(|o| Box::new(o) as Box<dyn tokio::io::AsyncRead + Unpin + Send>)].into_iter().flatten() {
+        let log = log.clone();
+        tokio::spawn(async move {
+            let mut lines = tokio::io::BufReader::new(out).lines();
+            while let Ok(Some(l)) = lines.next_line().await {
+                let l = l.trim().to_string();
+                if l.is_empty() {
+                    continue;
+                }
+                let mut g = log.lock().unwrap();
+                g.push(l);
+                if g.len() > 30 {
+                    g.remove(0);
+                }
+            }
+        });
+    }
+    let stdin = child.stdin.take();
+    uses.insert(key, UseProc { name: if r.name.is_empty() { "dispositivo".into() } else { r.name }, child, stdin, log });
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn stop_use(State(g): State<Arc<Gui>>, Path(key): Path<String>) -> StatusCode {
+    let mut uses = g.uses.lock().await;
+    if let Some(mut u) = uses.remove(&key) {
+        u.stdin = None; // il comando rilascia e chiude
+        if tokio::time::timeout(Duration::from_secs(10), u.child.wait()).await.is_err() {
+            let _ = u.child.kill().await;
+        }
+    }
+    StatusCode::NO_CONTENT
+}
+
+async fn list_uses(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
+    let mut uses = g.uses.lock().await;
+    let v: Vec<_> = uses
+        .iter_mut()
+        .map(|(k, u)| {
+            let running = u.child.try_wait().ok().flatten().is_none();
+            serde_json::json!({ "key": k, "name": u.name, "running": running, "log": u.log.lock().unwrap().clone() })
+        })
+        .collect();
+    Json(serde_json::Value::Array(v))
+}
+
+// ------------------------------------------------------------ finestra
+
+/// Browser con la modalità "app" (finestra senza barre).
+fn app_browsers() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if cfg!(windows) {
+        for base in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
+            if let Some(b) = std::env::var_os(base).map(PathBuf::from) {
+                v.push(b.join(r"Microsoft\Edge\Application\msedge.exe"));
+                v.push(b.join(r"Google\Chrome\Application\chrome.exe"));
+            }
+        }
+    } else if cfg!(target_os = "macos") {
+        v.push(PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"));
+        v.push(PathBuf::from("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"));
+        v.push(PathBuf::from("/Applications/Chromium.app/Contents/MacOS/Chromium"));
+    } else {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        for name in ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "microsoft-edge-stable"] {
+            for d in std::env::split_paths(&path) {
+                v.push(d.join(name));
+            }
+        }
+    }
+    v.into_iter().filter(|p| p.is_file()).collect()
+}
+
+/// Apre `url` in una finestra a sé.
+pub fn open_browser_window(url: &str) {
+    let profile = instance_file().with_file_name("finestra");
+    if let Some(b) = app_browsers().into_iter().next() {
+        let mut cmd = std::process::Command::new(b);
+        cmd.arg(format!("--app={url}"))
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .args(["--no-first-run", "--no-default-browser-check", "--window-size=1280,820"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if cmd.spawn().is_ok() {
+            return;
+        }
+    }
+    let r = if cfg!(windows) {
+        std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(url).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    };
+    if r.is_err() {
+        println!("Apri nel browser: {url}");
+    }
+}

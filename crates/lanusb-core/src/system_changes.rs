@@ -597,7 +597,7 @@ pub fn per_user_data_dirs(users_root: &Path, platform: crate::shortcuts::Platfor
     use crate::shortcuts::Platform::*;
     let rel: &[&str] = match platform {
         Windows => &["AppData\\Local\\LanUSB", "AppData\\Roaming\\LanUSB", "AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\LanUSB"],
-        Linux => &[".local/share/lanusb", ".config/lanusb", ".cache/lanusb"],
+        Linux => &[".local/share/lanusb", ".local/state/lanusb", ".config/lanusb", ".cache/lanusb"],
         MacOs => &["Library/Application Support/LanUSB", "Library/Caches/LanUSB", "Library/Logs/LanUSB", "Library/Preferences/local.lanusb.plist", "Applications/LanUSB"],
     };
     let Ok(rd) = std::fs::read_dir(users_root) else { return vec![] };

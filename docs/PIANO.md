@@ -14,7 +14,7 @@ Legenda: 🔍 controllo online · ✅ verifica · 🧪 prova/test · 🩺 diagno
 |---|---|---|
 | Trasporto USB | USB/IP standard: **usbipd-win** (server) + **usbip-win2** (client) | Driver già firmati Microsoft, mantenuti; niente driver nostro da certificare WHCP |
 | Linguaggio | **Rust** per tutto: core, servizio, CLI, app grafica | Un solo stack, eseguibili piccoli, sicuro sulla memoria, ottimo su Windows (windows-rs) e macOS |
-| Interfaccia grafica | **Tauri 2** (Rust + UI web) | Nativo su Windows 11 (WebView2) e macOS (WebKit), icona nella tray/barra menu, aggiornamento automatico integrato, ~10 MB |
+| Interfaccia grafica | ~~Tauri 2~~ → **pagina web locale in finestra app** (Edge/Chromium; vedi Fase 3) | Nativo su Windows 11 (WebView2) e macOS (WebKit), icona nella tray/barra menu, aggiornamento automatico integrato, ~10 MB |
 | Installer Windows | Installer unico con scelta **Server / Client / Server + Client** | Richiesta esplicita; installa anche i prerequisiti in automatico |
 | PC del laboratorio | **Windows 10 Pro e Windows 11 Pro** (principale e postazioni) | Confermato. Windows 10 non riceve più aggiornamenti di sicurezza senza ESU: per il PC principale consigliato Windows 11 Pro o ESU. Su Windows 10 la webcam virtuale usa la via DirectShow (vedi Fase 6). Niente Windows Server né macchine virtuali (spazio e prestazioni): su Windows l'App remota è in Specchio oppure Nascosta su uno **schermo virtuale** (driver Indirect Display già firmato, MIT) |
 | Server Linux | **Debian 13** come alternativa a Windows per il PC server: USB/IP del kernel (`apt install usbip`), servizio systemd, CUPS per le code di stampa |
@@ -136,6 +136,26 @@ inglese.
 - 🧪 Test a 100/125/150/200 % di scala, tema chiaro/scuro, accessibilità
   (contrasto, tastiera).
 
+**Stato (dicembre 2026)**:
+- ✅ `lanusb gui` (collegamento **LanUSB** nel menu Start/desktop, nel menu
+  applicazioni di Debian e in Applicazioni su macOS): pagina web locale su
+  127.0.0.1 aperta in una finestra senza barre (Edge su Windows, già
+  presente su 10/11; Chromium/Chrome su Debian e macOS; altrimenti il
+  browser predefinito). Scelta al posto di Tauri: nessun runtime in più da
+  installare, stesso codice per i tre sistemi, aggiornata insieme al
+  programma. La pagina non vede firme né token: parla solo con il server
+  locale (chiave a caso, solo 127.0.0.1, controllo dell'host).
+- ✅ Schermate: **Dispositivi** (Usa/Rilascia/Urgente in USB fisico,
+  Scansiona, Stampa foto, Guarda webcam, Prestito USB, modalità sul
+  principale), **Programmi** e finestra dell'**App remota** dal vivo,
+  **Attività e code** (conferma "originale posizionato", annulla, scarica),
+  **Principali** (cerca in rete, abbina con codice, usa, dimentica),
+  **Postazioni** e **Aggiornamenti** sul principale. Tema chiaro/scuro
+  automatico; provata a 800×700, 1366×768 e 2560×1440.
+- Da fare: icona nella tray/barra menu, pagina Diagnostica, impostazioni
+  complete dei dispositivi (oggi: modalità; il resto da `lanusb settings`),
+  inglese, test di usabilità con persone del laboratorio.
+
 **Cancello F3** ✅ mockup approvati; tutte le funzioni di F1–F2 raggiungibili
 dalla GUI; test di usabilità superato.
 
@@ -162,9 +182,9 @@ si sceglie, si rifinisce.
   va in sospensione; USB e rete non si spengono per risparmio.
 - ✅ **Aggiornamenti automatici** da GitHub (`main` → release), principale
   automatico o "chiedi", postazioni allineate dal principale.
-- Da fare: abbinamento guidato nella app (dopo l'interfaccia grafica;
-  oggi: finestra Accetta/Rifiuta sul principale e `lanusb pair`),
-  firma del codice Windows (Azure Trusted Signing o OV/EV) e Apple.
+- ✅ Abbinamento guidato nella app (pagina Principali, codice a 6 cifre;
+  sul principale pagina Postazioni oltre alla finestra Accetta/Rifiuta).
+- Da fare: firma del codice Windows (Azure Trusted Signing o OV/EV) e Apple.
 - 🧪 T-40…T-46 su PC reali (prova sul campo): installa → aggiorna →
   disinstalla, nessun residuo; SmartScreen con installer non firmato.
 
@@ -239,6 +259,19 @@ si sceglie, si rifinisce.
   delle postazioni, aggiornate da sole. Cartelle
   della postazione nelle finestre Apri/Salva e salvataggio sulla
   postazione. Dettagli e limiti in [APP-REMOTA.md](APP-REMOTA.md).
+- ✅ **Specchio dal vivo** (dicembre 2026): la finestra del programma arriva
+  alla postazione (JPEG su WebSocket, ~10 immagini/s, solo quando cambia),
+  mouse, rotella e tastiera tornano al programma; più postazioni guardano,
+  una comanda (passa a chi lo chiede dopo 3 s di inattività o quando chi
+  comanda lo lascia). Windows: cattura `PrintWindow` (anche finestre
+  coperte, dialoghi compresi) e input con messaggi alle finestre o input
+  vero, nell'agente della sessione utente. Debian: `xdotool` + `ffmpeg
+  x11grab` (provato con una finestra vera su X11). Le icone delle
+  postazioni aprono la finestra in LanUSB (`open-app --on-server` per il
+  vecchio comportamento).
+- Da fare: modalità Nascosto (schermo virtuale: posizionare la finestra sul
+  monitor simulato), cartelle della postazione in Apri/Salva,
+  trascinamento di file, macOS come principale, prova su Windows reale.
 - Riconoscimento automatico e catalogo programmi
   ([RICONOSCIMENTO.md](RICONOSCIMENTO.md)) propongono le App remote.
 - 🧪 T-90…T-100 (in APP-REMOTA.md).

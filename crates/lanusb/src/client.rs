@@ -358,6 +358,20 @@ impl ApiClient {
         Ok(Some((l.id, l.app)))
     }
 
+    /// Gira una richiesta così com'è (interfaccia grafica): `path_and_query`
+    /// dopo /api/v1. Tempi lunghi per stampe, scansioni e video.
+    pub async fn forward(&self, method: reqwest::Method, path_and_query: &str, content_type: Option<&str>, body: bytes::Bytes) -> reqwest::Result<reqwest::Response> {
+        let long = if path_and_query.contains("/video") { Duration::from_secs(24 * 3600) } else { Duration::from_secs(900) };
+        let mut rb = self.http.request(method, self.url(path_and_query)).timeout(long);
+        if let Some(ct) = content_type {
+            rb = rb.header(reqwest::header::CONTENT_TYPE, ct);
+        }
+        if !body.is_empty() {
+            rb = rb.body(body);
+        }
+        self.send(rb).await
+    }
+
     /// L'agente chiede la prossima finestra da trasmettere.
     pub async fn agent_next_stream(&self) -> anyhow::Result<Option<crate::server::StreamRequest>> {
         let r = self.send(self.http.get(self.url("/agent/streams")).timeout(Duration::from_secs(40))).await?;
