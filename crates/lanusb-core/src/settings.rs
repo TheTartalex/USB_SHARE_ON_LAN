@@ -5,6 +5,8 @@
 //! se il PC si spegne durante il salvataggio.
 
 use crate::model::{ClientId, DeviceKey, DeviceKind, Mode, Priority};
+use crate::autoshare::print::PrintSettings;
+use crate::autoshare::remoteapp::RemoteAppConfig;
 use crate::policy::HandoffPolicy;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -29,6 +31,13 @@ pub struct DeviceSettings {
     pub client_priorities: BTreeMap<ClientId, Priority>,
     /// Postazioni ammesse (vuoto = tutte quelle abbinate).
     pub allowed_clients: Vec<ClientId>,
+    /// Scanner: identificativo esplicito (nome SANE o ID WIA), se il
+    /// riconoscimento automatico non basta.
+    pub scanner_id: Option<String>,
+    /// Stampa AutoShare: preset del produttore offerti alle postazioni.
+    pub print_presets: BTreeMap<String, PrintSettings>,
+    /// Programmi del produttore offerti come App remota (quanti se ne vuole).
+    pub remote_apps: Vec<RemoteAppConfig>,
 }
 
 impl Default for DeviceSettings {
@@ -40,9 +49,9 @@ impl Default for DeviceSettings {
 impl DeviceSettings {
     /// Impostazioni proposte per un dispositivo appena collegato.
     ///
-    /// La AutoShare richiede che il server abbia il driver e una
+    /// L'AutoShare richiede che il server abbia il driver e una
     /// coda/flusso configurati, quindi si parte sempre da USB fisico (che
-    /// funziona con tutto) e l'utente passa alAutoShare dalle
+    /// funziona con tutto) e l'utente passa ad AutoShare dalle
     /// impostazioni.
     pub fn for_kind(kind: DeviceKind) -> Self {
         Self {
@@ -54,6 +63,9 @@ impl DeviceSettings {
             busy_processes: Vec::new(),
             client_priorities: BTreeMap::new(),
             allowed_clients: Vec::new(),
+            scanner_id: None,
+            print_presets: BTreeMap::new(),
+            remote_apps: Vec::new(),
         }
     }
 
