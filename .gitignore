@@ -3,3 +3,4 @@
 /dist
 packaging/windows/deps/
 installer-*/
+node_modules/
