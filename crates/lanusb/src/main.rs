@@ -677,8 +677,19 @@ async fn ctrl_c() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-#[tokio::main]
-pub async fn main() -> anyhow::Result<()> {
+/// Il programma gira in un thread con una pila ampia: su Windows quella
+/// del thread principale è di 1 MB e i comandi più ricchi la superano.
+pub fn main() -> anyhow::Result<()> {
+    const STACK: usize = 16 << 20;
+    std::thread::Builder::new()
+        .name("lanusb-main".into())
+        .stack_size(STACK)
+        .spawn(|| tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(8 << 20).build()?.block_on(run()))?
+        .join()
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("errore interno")))
+}
+
+async fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "lanusb=info,lanusb_core=info".into()))
         .with_target(false)

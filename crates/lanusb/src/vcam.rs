@@ -80,7 +80,8 @@ pub fn loopback_devices(sys_class: &Path) -> Vec<PathBuf> {
 }
 
 /// Opzioni consigliate del modulo (nome visibile ai programmi, due webcam).
-pub const V4L2LOOPBACK_OPTIONS: &str = "devices=2 video_nr=40,41 card_label=\"LanUSB Webcam\",\"LanUSB Webcam #2\" exclusive_caps=1,1";
+/// (Le virgolette racchiudono tutto il valore: il kernel divide alle virgole.)
+pub const V4L2LOOPBACK_OPTIONS: &str = "devices=2 video_nr=40,41 card_label=\"LanUSB Webcam,LanUSB Webcam #2\" exclusive_caps=1,1";
 
 /// Filtro DirectShow (64 bit) registrato: chiave del CLSID di Unity Capture.
 #[cfg(windows)]
