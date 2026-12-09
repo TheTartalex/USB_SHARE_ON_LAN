@@ -14,6 +14,12 @@ L'installer chiede:
 Senza finestre (per installarlo su molti PC):
 `LanUSB-Setup-x.y.z-x64.exe /S /ROLE=client /SERVER=pc-lab`.
 
+**Senza Internet**: l'installer contiene già tutto quello che serve
+(usbipd-win, usbip-win2, ffmpeg in versione LGPL, il filtro della webcam
+virtuale e il driver dello schermo virtuale), preso dalle fonti ufficiali
+quando si crea la versione. Anche le riparazioni della Diagnostica usano
+questi file. winget si usa solo se un file manca (versioni di sviluppo).
+
 Che cosa fa, **annotando ogni modifica con lo stato di prima**
 (`lanusb system changes` le elenca):
 
@@ -24,7 +30,9 @@ Che cosa fa, **annotando ogni modifica con lo stato di prima**
 | Regola del firewall "LanUSB" (in entrata, solo reti private e di dominio, solo per `lanusb.exe`) | Windows Defender Firewall | sempre |
 | Eccezione di Microsoft Defender per `lanusb.exe` e `lanusbw.exe` (mai cartelle, mai disattivazioni) | Defender | sempre (se c'era già, resta com'era) |
 | Attività pianificate `\LanUSB\Servizio` (all'avvio, come sistema) e `\LanUSB\Agente` (all'accesso di ogni utente) | Utilità di pianificazione | sempre |
-| usbipd-win (principale) / usbip-win2 (postazioni) da winget | programmi | solo se non c'erano già |
+| usbipd-win (principale) / usbip-win2 (postazioni), dagli installer inclusi | programmi | solo se non c'erano già |
+| ffmpeg (`C:\Program Files\LanUSB\ffmpeg.exe`) | file del programma | principale |
+| Webcam virtuale «LanUSB Webcam» (filtro DirectShow, 64 e 32 bit) | registro dei componenti | postazioni |
 | Sospensione selettiva USB spenta; "consenti al computer di spegnere il dispositivo" tolto su hub USB e schede di rete | risparmio energetico | principale |
 | Niente sospensione né ibernazione con l'alimentazione collegata | risparmio energetico | principale, se scelto |
 | Driver dello schermo virtuale (firmato) | driver | solo attivando "Nascosto" per un'App remota |
@@ -58,8 +66,24 @@ servizio in esecuzione.
 
 ```sh
 sudo apt install ./lanusb_<versione>_amd64.deb      # chiede ruolo e principale
-sudo apt purge --autoremove lanusb                  # rimozione completa
+sudo sh /usr/share/lanusb/disinstalla.sh            # rimozione completa
 ```
+
+**Senza Internet**: `lanusb-offline-debian13_<versione>_amd64.tar.gz`
+contiene il pacchetto e tutte le dipendenze (usbip, ffmpeg, xdotool, Xvfb,
+sane-utils, cups-client…) prese da Debian 13:
+
+```sh
+tar xzf lanusb-offline-debian13_<versione>_amd64.tar.gz
+sudo sh lanusb-offline-debian13_<versione>_amd64/installa.sh
+```
+
+**Disinstallare con le dipendenze**: `disinstalla.sh` toglie LanUSB e poi
+i programmi che apt aveva installato *per LanUSB* (dal registro di apt),
+solo se nessun altro programma li usa; quelli che c'erano già prima
+restano. Va bene sia dopo l'installazione normale sia dopo quella senza
+Internet. La webcam virtuale (v4l2loopback, facoltativa) richiede Internet
+perché si compila per il kernel in uso: si attiva da Diagnostica → Ripara.
 
 Installa il programma (`/usr/bin/lanusb`), i servizi systemd `lanusb`
 (tutti i ruoli) e `lanusb-usbipd` (principale), l'agente per le sessioni
@@ -71,14 +95,14 @@ condivisi (valore di prima rimesso subito dopo).
 
 La rimozione (`remove` o `purge`) annulla le modifiche annotate e cancella
 `/etc/lanusb`, `/var/lib/lanusb`, icone e dati di tutti gli utenti, le
-risposte di debconf. `--autoremove` toglie anche `usbip` se l'aveva
-portato LanUSB. **Provato**: dopo `dpkg --purge` il confronto del file
+risposte di debconf. `disinstalla.sh` toglie anche le dipendenze portate da LanUSB. **Provato**: dopo `dpkg --purge` il confronto del file
 system con quello di prima dell'installazione non mostra differenze.
 
 ## macOS (M3/M4, anche Intel)
 
 `LanUSB-<versione>-macos.pkg` installa `LanUSB.app`, il servizio e
-l'agente (launchd) e **"Disinstalla LanUSB.app"** in Applicazioni. Il Mac è
+l'agente (launchd) e **"Disinstalla LanUSB.app"** in Applicazioni. Non ha
+dipendenze esterne: si installa anche senza Internet. Il Mac è
 una postazione: il principale si indica dalla app o con
 `sudo /Applications/LanUSB.app/Contents/MacOS/lanusb system setup --role client --server pc-lab`.
 Durante la condivisione (Mac come principale): `caffeinate`.

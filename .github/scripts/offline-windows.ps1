@@ -17,6 +17,17 @@ foreach ($n in 'usbipd-win', 'usbip-win2') { Write-Host "$n prima: $(Installed $
 $log = & (Join-Path $dir 'lanusb.exe') system setup --role both --install-dir $dir 2>&1 | Out-String
 Write-Host $log
 if ($log -match 'winget') { throw 'ha usato winget invece degli installer inclusi' }
+if (-not (Installed 'usbip-win2')) {
+  # Che installer è? (per scegliere le opzioni silenziose giuste)
+  $exe = Join-Path $dir 'deps\usbip-win2.exe'
+  (Get-Item $exe).VersionInfo | Format-List * | Out-String | Write-Host
+  $bytes = [IO.File]::ReadAllBytes($exe)
+  $text = [Text.Encoding]::ASCII.GetString($bytes)
+  foreach ($k in 'Inno Setup', 'WiX', 'Burn', 'Nullsoft', 'InstallShield', 'Advanced Installer', 'MSI') { if ($text.Contains($k)) { Write-Host "contiene: $k" } }
+  $p = Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$env:RUNNER_TEMP\usbip-win2.log`"" -Wait -PassThru
+  Write-Host "uscita: $($p.ExitCode)"
+  Get-Content "$env:RUNNER_TEMP\usbip-win2.log" -ErrorAction SilentlyContinue | Select-Object -Last 40 | Write-Host
+}
 foreach ($n in 'usbipd-win', 'usbip-win2') { if (-not (Installed $n)) { throw "$n non installato" } }
 & (Join-Path $dir 'ffmpeg.exe') -hide_banner -version | Select-Object -First 1
 & (Join-Path $dir 'lanusb.exe') doctor | Select-String 'usbip|ffmpeg|USB/IP'

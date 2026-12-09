@@ -12,7 +12,8 @@ LIST=$(mktemp); PARTS=$(mktemp -d)
 trap 'rm -rf "$LIST" "$PARTS"' EXIT
 echo "deb [trusted=yes] file:$HERE/debs ./" > "$LIST"
 # Solo l'archivio locale: niente rete. Gli elenchi degli altri archivi restano.
-set -- -o "Dir::Etc::SourceList=$LIST" -o "Dir::Etc::SourceParts=$PARTS" -o APT::Get::List-Cleanup=false
+# apt legge i file come root: la cartella può stare anche nella home (privata).
+set -- -o "Dir::Etc::SourceList=$LIST" -o "Dir::Etc::SourceParts=$PARTS" -o APT::Get::List-Cleanup=false -o APT::Sandbox::User=root
 apt-get "$@" update
 apt-get "$@" install -y lanusb
 echo "LanUSB installato. Apri «LanUSB» dal menu delle applicazioni."
