@@ -66,6 +66,8 @@ pub struct Gui {
     uses: tokio::sync::Mutex<HashMap<String, UseProc>>,
     /// Principale chiesto all'apertura (`--server`).
     hint: Option<String>,
+    /// File da stampare scelti con «Stampa con LanUSB», per numero.
+    staged: Mutex<HashMap<String, PathBuf>>,
 }
 
 /// Dove si annota l'istanza in corso (per utente).
@@ -105,7 +107,17 @@ fn enc(s: &str) -> String {
 
 /// Apre l'interfaccia (sulla pagina `page`, es. "app/ID"), riusando
 /// l'istanza già avviata se c'è.
-pub async fn run(page: Option<String>, server: Option<String>, open_window: bool) -> anyhow::Result<()> {
+pub async fn run(page: Option<String>, server: Option<String>, open_window: bool, print: Option<PathBuf>) -> anyhow::Result<()> {
+    // «Stampa con LanUSB» dal menu dei file: la pagina di stampa con il file.
+    let print = match print {
+        Some(f) => Some(std::fs::canonicalize(&f).map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?).filter(|f| f.is_file()),
+        None => None,
+    };
+    let print_id = print.as_ref().map(|_| lanusb_core::identity::random_nonce());
+    let page = match &print_id {
+        Some(id) => Some(format!("stampa/{id}")),
+        None => page,
+    };
     // Un programma remoto si apre in una finestra sua, fuori da LanUSB.
     let page = page.map(|p| match p.strip_prefix("app/") {
         Some(id) if !id.is_empty() && !id.contains('/') => format!("float/{id}/main"),
@@ -126,7 +138,18 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
                 .send()
                 .await
                 .is_ok_and(|r| r.status().is_success());
-            if alive {
+            let staged = match (&print, &print_id) {
+                (Some(f), Some(id)) if alive => reqwest::Client::new()
+                    .post(format!("http://127.0.0.1:{}/api/stage", i.port))
+                    .header("x-lanusb-gui", &i.token)
+                    .json(&serde_json::json!({ "id": id, "path": f }))
+                    .timeout(Duration::from_secs(5))
+                    .send()
+                    .await
+                    .is_ok_and(|r| r.status().is_success()),
+                _ => alive,
+            };
+            if alive && staged {
                 open_browser_window(&page_url(i.port, &i.token, page.as_deref()));
                 return Ok(());
             }
@@ -150,6 +173,7 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
         last_ping: Mutex::new(None),
         uses: tokio::sync::Mutex::new(HashMap::new()),
         hint: server,
+        staged: Mutex::new(print_id.zip(print).into_iter().collect()),
     });
     let file = instance_file();
     if let Some(d) = file.parent() {
@@ -221,6 +245,9 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/settings/autostart", post(set_autostart))
         .route("/api/use/{key}", post(start_use).delete(stop_use))
         .route("/api/float", post(open_float))
+        .route("/api/stage", post(stage_file))
+        .route("/api/stage/{id}", get(staged_info))
+        .route("/api/stage/{id}/data", get(staged_data))
         .route("/api/p/{target}/{*rest}", any(proxy).layer(axum::extract::DefaultBodyLimit::max(crate::exchange::MAX_UPLOAD)))
         .route("/ws/{target}/{*rest}", get(ws_proxy))
         .layer(axum::middleware::from_fn_with_state(gui.clone(), guard));
@@ -729,6 +756,40 @@ async fn open_float(State(g): State<Arc<Gui>>, Json(r): Json<FloatReq>) -> Statu
     let pos = r.x.zip(r.y);
     tokio::task::spawn_blocking(move || open_browser_window_at(&url, size, pos));
     StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+struct StageReq {
+    id: String,
+    path: PathBuf,
+}
+
+/// Un altro `lanusb gui --print` passa il suo file a questa istanza.
+async fn stage_file(State(g): State<Arc<Gui>>, Json(r): Json<StageReq>) -> StatusCode {
+    if r.id.is_empty() || !r.id.chars().all(|c| c.is_ascii_alphanumeric()) || !r.path.is_file() {
+        return StatusCode::BAD_REQUEST;
+    }
+    g.staged.lock().unwrap().insert(r.id, r.path);
+    StatusCode::NO_CONTENT
+}
+
+fn staged(g: &Gui, id: &str) -> Option<PathBuf> {
+    g.staged.lock().unwrap().get(id).cloned()
+}
+
+async fn staged_info(State(g): State<Arc<Gui>>, Path(id): Path<String>) -> Response {
+    let Some(f) = staged(&g, &id) else { return StatusCode::NOT_FOUND.into_response() };
+    let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
+    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Json(serde_json::json!({ "name": name, "size": size, "printable": lanusb_core::autoshare::print::windows_printable(&f) })).into_response()
+}
+
+async fn staged_data(State(g): State<Arc<Gui>>, Path(id): Path<String>) -> Response {
+    let Some(f) = staged(&g, &id) else { return StatusCode::NOT_FOUND.into_response() };
+    match tokio::fs::read(&f).await {
+        Ok(b) => ([(header::CONTENT_TYPE, "application/octet-stream"), (header::CACHE_CONTROL, "no-store")], b).into_response(),
+        Err(e) => (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": e.to_string() }))).into_response(),
+    }
 }
 
 /// Apre `url` in una finestra a sé.

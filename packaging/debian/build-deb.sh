@@ -17,6 +17,7 @@ ln -s ../lanusb-agent.service "$STAGE/usr/lib/systemd/user/graphical-session.tar
 install -Dm644 "$ROOT/assets/icon/png/lanusb-256.png" "$STAGE/usr/share/icons/hicolor/256x256/apps/lanusb.png"
 install -Dm755 "$HERE/files/disinstalla.sh" "$STAGE/usr/share/lanusb/disinstalla.sh"
 install -Dm644 "$HERE/files/lanusb.desktop" "$STAGE/usr/share/applications/lanusb.desktop"
+install -Dm644 "$HERE/files/lanusb-print.desktop" "$STAGE/usr/share/applications/lanusb-print.desktop"
 install -Dm644 "$ROOT/packaging/windows/license.txt" "$STAGE/usr/share/doc/lanusb/copyright"
 install -Dm644 "$ROOT/packaging/windows/third-party.txt" "$STAGE/usr/share/doc/lanusb/LICENZE-TERZE-PARTI.txt"
 

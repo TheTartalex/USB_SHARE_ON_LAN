@@ -145,7 +145,7 @@ function needServer(main) {
 
 // ------------------------------------------------------------ navigazione
 
-const PAGES = { dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk };
+const PAGES = { dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -348,6 +348,44 @@ async function printDialog(d) {
   const q = `?client=${enc(S.me.name)}&name=${enc(file.name)}&settings=${enc(JSON.stringify({ copies }))}`;
   const r = await act(() => srv(`/devices/${enc(d.key)}/print${q}`, { method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' } }), L(`${file.name} in coda di stampa`, `${file.name} queued for printing`));
   if (r) location.hash = '#/attivita';
+}
+
+// «Stampa con LanUSB» dal menu dei file: il file scelto, le stampanti
+// AutoShare del server, copie e adattamento.
+async function pagePrint(main, id) {
+  if (!(await ensureConnected())) return needServer(main);
+  let f;
+  try { f = await call(`/api/stage/${enc(id)}`); } catch (_) {
+    main.innerHTML = `<div class="empty">${L('File non più disponibile: sceglilo di nuovo con «Stampa con LanUSB».', 'File no longer available: choose it again with "Print with LanUSB".')}</div>`;
+    return;
+  }
+  const printers = (await srv('/devices')).filter((d) => d.kind === 'printer' && d.mode === 'auto_share');
+  const head = `<div class="head"><div><h1>${L('Stampa', 'Print')}</h1><p class="sub">${esc(f.name)} · ${size(f.size)} · ${L('server', 'server')} ${esc(S.current.name)}</p></div></div>`;
+  if (!printers.length) {
+    main.innerHTML = head + `<div class="empty">${L('Il server non ha stampanti in AutoShare. Sul server: Dispositivi → stampante → Impostazioni → modalità AutoShare.', 'The server has no AutoShare printers. On the server: Devices → printer → Settings → AutoShare mode.')}</div>`;
+    return;
+  }
+  main.innerHTML = head + `<form class="print-page" id="pf">
+    ${f.printable ? `<img class="print-preview" src="/api/stage/${enc(id)}/data" alt="">` : `<div class="notice">${L('Questo file non è un\'immagine: un server Windows stampa da sé solo JPEG, PNG, TIFF, BMP e GIF.', 'This file is not an image: a Windows server prints by itself only JPEG, PNG, TIFF, BMP and GIF.')}</div>`}
+    <label class="field">${L('Stampante', 'Printer')} <select name="dev">${printers.map((d) => `<option value="${esc(d.key)}">${esc(d.name)}</option>`).join('')}</select></label>
+    <div class="fields"><label class="field">${L('Copie', 'Copies')} <input type="number" name="copies" min="1" max="99" value="1"></label>
+    <label class="field">${L('Adattamento', 'Fit')} <select name="fit"><option value="fill">${L('Riempi il foglio (taglia i bordi)', 'Fill the sheet (crops the edges)')}</option><option value="fit">${L('Intera, senza tagliare', 'Whole, without cropping')}</option></select></label></div>
+    <div class="actions"><button class="btn p" type="submit" id="pf-go">${L('Stampa', 'Print')}</button></div></form>`;
+  $('#pf').onsubmit = async (e) => {
+    e.preventDefault();
+    const fm = e.target, d = printers.find((x) => x.key === fm.dev.value);
+    $('#pf-go').disabled = true;
+    try {
+      const blob = await (await call(`/api/stage/${enc(id)}/data`)).blob();
+      const settings = { copies: Math.max(1, +fm.copies.value || 1), fit: fm.fit.value };
+      const q = `?client=${enc(S.me.name)}&name=${enc(f.name)}&settings=${enc(JSON.stringify(settings))}`;
+      const r = await act(() => srv(`/devices/${enc(d.key)}/print${q}`, { method: 'POST', body: blob, headers: { 'content-type': 'application/octet-stream' } }), L(`${f.name} in coda su ${d.name}`, `${f.name} queued on ${d.name}`));
+      if (r) location.hash = '#/attivita';
+    } finally {
+      const b = $('#pf-go');
+      if (b) b.disabled = false;
+    }
+  };
 }
 
 // Impostazioni complete di un dispositivo (solo sul principale a cui è collegato).

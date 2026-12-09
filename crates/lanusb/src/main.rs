@@ -424,6 +424,9 @@ enum Cmd {
         /// Non aprire la finestra: stampa l'indirizzo.
         #[arg(long)]
         no_window: bool,
+        /// Apri la pagina di stampa con questo file (menu «Stampa con LanUSB»).
+        #[arg(long, value_name = "FILE")]
+        print: Option<PathBuf>,
     },
 }
 
@@ -716,6 +719,7 @@ mod cli_en {
         ("Pagina da aprire: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, diagnostica, app/ID", "Page to open: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, diagnostica, app/ID"),
         ("Server da usare", "Server to use"),
         ("Non aprire la finestra: stampa l'indirizzo", "Do not open the window: print the address"),
+        ("Apri la pagina di stampa con questo file (menu «Stampa con LanUSB»)", "Open the print page with this file (\"Print with LanUSB\" menu)"),
     ];
 }
 
@@ -1451,7 +1455,7 @@ async fn run() -> anyhow::Result<()> {
                 std::process::exit(1);
             }
         }
-        Cmd::Gui { page, server, no_window } => lanusb::gui::run(page, server, !no_window).await?,
+        Cmd::Gui { page, server, no_window, print } => lanusb::gui::run(page, server, !no_window, print).await?,
 
         Cmd::OpenApp { app, server, name, on_server } => {
             let name = name.unwrap_or_else(client::default_client_name);
@@ -1832,7 +1836,7 @@ async fn open_app(app: &str, server: Option<&str>, client_name: &str, on_server:
     let offer = lanusb_core::shortcuts::find_offer(&offers, app).with_context(|| lanusb_core::tr!(format!("«{app}» non è più offerto a {client_name} dal PC {label}"), format!("«{app}» is no longer offered to {client_name} by the PC {label}")))?;
     if !on_server {
         // La finestra del programma arriva qui, nell'interfaccia di LanUSB.
-        return lanusb::gui::run(Some(format!("app/{}", offer.id)), Some(api.host_port()), true).await;
+        return lanusb::gui::run(Some(format!("app/{}", offer.id)), Some(api.host_port()), true, None).await;
     }
     let outcome = api.open_app(&offer.id, client_name).await?;
     let how = match outcome {

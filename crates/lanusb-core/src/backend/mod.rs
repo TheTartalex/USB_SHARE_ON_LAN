@@ -46,6 +46,14 @@ pub trait HostBackend: Send + Sync {
     fn disconnect(&self, busid: &str) -> Result<()>;
 }
 
+/// Avviato da PowerShell 7, Windows PowerShell 5 erediterebbe i percorsi
+/// dei moduli della 7 e non caricherebbe i propri (Get-PnpDevice...).
+fn clean_env(c: &mut Command, program: &str) {
+    if program.to_ascii_lowercase().ends_with("powershell.exe") {
+        c.env_remove("PSModulePath");
+    }
+}
+
 /// Come [`run`], ma ferma il comando se supera `secs` secondi (per i
 /// programmi che potrebbero aspettare una risposta che nessuno darà).
 pub(crate) fn run_limited(program: &str, args: &[&str], secs: u64) -> Result<String> {
@@ -60,6 +68,7 @@ pub(crate) fn run_limited(program: &str, args: &[&str], secs: u64) -> Result<Str
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         c.creation_flags(CREATE_NO_WINDOW);
     }
+    clean_env(&mut c, program);
     let mut child = c.spawn().map_err(|source| BackendError::Spawn { cmd: cmd.clone(), source })?;
     let pipe = |r: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
@@ -102,6 +111,7 @@ pub(crate) fn run(program: &str, args: &[&str]) -> Result<String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         c.creation_flags(CREATE_NO_WINDOW);
     }
+    clean_env(&mut c, program);
     let out = c.output().map_err(|source| BackendError::Spawn { cmd: cmd.clone(), source })?;
     if !out.status.success() {
         return Err(BackendError::Failed {

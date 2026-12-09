@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Print with LanUSB
+Name[it]=Stampa con LanUSB
+Comment=Print on an AutoShare printer of the LanUSB server
+Comment[it]=Stampa su una stampante AutoShare del server LanUSB
+Exec=lanusb gui --print %f
+Icon=lanusb
+Terminal=false
+NoDisplay=true
+MimeType=image/jpeg;image/png;image/tiff;image/bmp;image/gif;
+StartupNotify=false

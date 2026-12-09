@@ -773,7 +773,8 @@ pub fn install_virtual_display(sys: &dyn Sys, journal: &mut Journal, inf: &Path,
 /// ha firmato `cat`; scrive `added <impronta>` se l'ha aggiunto.
 fn trust_signer_script(cat: &Path) -> String {
     format!(
-        "$c = (Get-AuthenticodeSignature -FilePath {}).SignerCertificate; \
+        "Add-Type -AssemblyName System.Security; $m = New-Object System.Security.Cryptography.Pkcs.SignedCms; \
+         $m.Decode([System.IO.File]::ReadAllBytes({})); $c = $m.SignerInfos[0].Certificate; \
          if ($c) {{ $s = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher','LocalMachine'); $s.Open('ReadWrite'); \
          if ($s.Certificates.Find('FindByThumbprint', $c.Thumbprint, $false).Count -eq 0) {{ $s.Add($c); 'added ' + $c.Thumbprint }}; $s.Close() }}",
         ps_quote(&cat.to_string_lossy())

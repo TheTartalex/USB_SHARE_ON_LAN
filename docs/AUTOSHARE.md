@@ -72,6 +72,15 @@ Tre modi di mandare lavori, **una sola coda** sul server:
 | **IPP / AirPrint** | Mac, Debian, PC senza driver | Formato, copie, qualità + **preset LanUSB** del produttore (es. "DS620 15×20 opaco") che il server traduce nelle impostazioni del driver |
 | **Cartelle calde** (hot folder) | Flussi photo lab, software che esporta in cartella | Una cartella di rete per preset: le foto lasciate lì si stampano in ordine |
 
+**«Stampa con LanUSB»** (dalla 0.3.5): clic destro su una foto (JPEG,
+PNG, TIFF, BMP, GIF) in Esplora file di Windows (su Windows 11 sotto
+«Mostra altre opzioni») o in "Apri con" su Debian. Si apre LanUSB con
+l'anteprima, la scelta tra le stampanti AutoShare del server, le copie e
+l'adattamento (riempi il foglio o intera); il lavoro va nella coda e si
+segue da "Attività e code". Da riga di comando:
+`lanusb gui --print foto.jpg`. L'installer aggiunge la voce e la
+disinstallazione la toglie.
+
 **La coda** (nella app, su ogni client):
 * lavori di tutti con miniatura, client, impostazioni, copie, stato e
   tempo stimato;

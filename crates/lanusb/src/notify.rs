@@ -129,7 +129,7 @@ pub async fn handle_url(u: &str) -> anyhow::Result<()> {
     let get = |k: &str| params.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
     let server = get("server");
     match action.as_str() {
-        "open" => crate::gui::run(get("page"), server, true).await,
+        "open" => crate::gui::run(get("page"), server, true, None).await,
         "release" | "extend" => {
             let session = get("session").and_then(|s| uuid::Uuid::parse_str(&s).ok()).context("session")?;
             let api = crate::net::Connector::system().connect(server.as_deref()).await?;
