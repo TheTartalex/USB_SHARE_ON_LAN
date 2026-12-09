@@ -115,7 +115,7 @@ pub fn parse_headers(mut d: &[u8]) -> io::Result<Vec<(u8, Vec<u8>)>> {
 }
 
 fn decode_unicode(b: &[u8]) -> String {
-    let units: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
+    let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).take_while(|&c| c != 0).collect();
     String::from_utf16_lossy(&units)
 }
 

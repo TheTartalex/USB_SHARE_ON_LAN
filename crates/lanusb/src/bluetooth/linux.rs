@@ -43,7 +43,7 @@ fn socket(ty: i32, proto: i32) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-fn set_timeout(fd: &OwnedFd, secs: i64) {
+fn set_timeout(fd: &OwnedFd, secs: libc::time_t) {
     let tv = libc::timeval { tv_sec: secs, tv_usec: 0 };
     for opt in [libc::SO_RCVTIMEO, libc::SO_SNDTIMEO] {
         // SAFETY: struttura valida per la durata della chiamata.
