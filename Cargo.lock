@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "lanusb"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -1012,7 +1012,7 @@ dependencies = [
 
 [[package]]
 name = "lanusb-core"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",

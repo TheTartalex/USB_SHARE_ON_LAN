@@ -24,6 +24,8 @@ RequestExecutionLevel admin
 !ifndef BINDIR
   !define BINDIR "..\..\target\x86_64-pc-windows-msvc\release"
 !endif
+; Attività temporanea con cui l'aggiornamento automatico gira staccato dal servizio.
+!define UPDATE_TASK "LanUSB-Aggiornamento"
 !ifndef OUTDIR
   !define OUTDIR "."
 !endif
@@ -151,6 +153,23 @@ Function .onInit
   ${GetOptions} $R0 "/UPDATE" $R1
   ${IfNot} ${Errors}
     StrCpy $IsUpdate "1"
+    ; Aggiornamento automatico: l'installer è stato avviato dal servizio di
+    ; LanUSB, che sta per essere fermato (con tutti i suoi processi figli,
+    ; installer compreso). Ci si rilancia come attività pianificata a sé,
+    ; che non dipende da LanUSB, e questa copia esce subito.
+    ClearErrors
+    ${GetOptions} $R0 "/DETACHED" $R1
+    ${If} ${Errors}
+      nsExec::Exec `schtasks.exe /Create /TN "${UPDATE_TASK}" /TR "\"$EXEPATH\" /S /UPDATE /DETACHED" /SC ONCE /ST 00:00 /RU SYSTEM /RL HIGHEST /F`
+      Pop $0
+      ${If} $0 == "0"
+        nsExec::Exec `schtasks.exe /Run /TN "${UPDATE_TASK}"`
+        Pop $0
+        ${If} $0 == "0"
+          Quit
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
   ; Già installato: si aggiorna mantenendo cartella, ruolo e impostazioni.
   ReadRegStr $R2 HKLM "${UNINST_KEY}" "InstallLocation"
@@ -321,6 +340,8 @@ Section "LanUSB" SecMain
 
   ${If} $IsUpdate == "1"
     DetailPrint "$(UpdateKeeps)"
+    nsExec::Exec `schtasks.exe /Delete /TN "${UPDATE_TASK}" /F`
+    Pop $0
     nsExec::Exec 'powershell.exe -NoProfile -NonInteractive -Command "Start-ScheduledTask -TaskPath ''\LanUSB\'' -TaskName ''Servizio''"'
     Pop $0
   ${Else}
@@ -353,6 +374,8 @@ Section "Uninstall"
   ; Rimette il sistema com'era e cancella dati e icone di tutti gli utenti.
   DetailPrint "$(Restoring)"
   nsExec::ExecToLog '"$INSTDIR\lanusb.exe" system revert --purge'
+  Pop $0
+  nsExec::Exec `schtasks.exe /Delete /TN "${UPDATE_TASK}" /F`
   Pop $0
 
   ; Webcam virtuale: si toglie dal sistema prima di cancellare i file.

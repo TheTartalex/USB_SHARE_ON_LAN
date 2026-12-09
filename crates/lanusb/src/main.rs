@@ -503,6 +503,14 @@ enum SystemAction {
         #[arg(long)]
         nefcon: PathBuf,
     },
+    /// Installa un pacchetto come fa l'aggiornamento automatico (staccato da questo processo).
+    ApplyUpdate {
+        /// Pacchetto (.exe, .deb o .pkg).
+        package: PathBuf,
+        /// Resta aperto per questi secondi dopo l'avvio (prove).
+        #[arg(long, default_value_t = 0)]
+        stay: u64,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -683,6 +691,9 @@ mod cli_en {
         ("Elenca le modifiche fatte al sistema", "Lists the changes made to the system"),
         ("Avvio automatico: postazione (all'accesso), principale (all'accensione), entrambi o nessuno. Senza valore mostra la scelta attuale", "Automatic start: workstation (at sign-in), main PC (at start-up), both or none. Without a value shows the current choice"),
         ("Installa il driver dello schermo virtuale (Windows, modalità Nascosto)", "Installs the virtual screen driver (Windows, Hidden mode)"),
+        ("Installa un pacchetto come fa l'aggiornamento automatico (staccato da questo processo)", "Installs a package like the automatic update does (detached from this process)"),
+        ("Pacchetto (.exe, .deb o .pkg)", "Package (.exe, .deb or .pkg)"),
+        ("Resta aperto per questi secondi dopo l'avvio (prove)", "Stays open for these seconds after starting it (tests)"),
         ("File .inf del pacchetto firmato", ".inf file of the signed package"),
         ("Strumento per creare il dispositivo (nefconc.exe)", "Tool to create the device (nefconc.exe)"),
         ("Aggiornamenti (sul PC principale)", "Updates (on the main PC)"),
@@ -1704,6 +1715,13 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
                 vec![lanusb_core::tr!("macOS: servizi installati dal pacchetto", "macOS: services installed by the package").into()]
             };
             log.iter().for_each(|l| println!("{l}"));
+        }
+        SystemAction::ApplyUpdate { package, stay } => {
+            let target = lanusb_core::update::PackageTarget::current().ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!("sistema non supportato", "unsupported system")))?;
+            let package = std::path::absolute(&package)?;
+            lanusb::updater::spawn_installer(target, &package)?;
+            println!("{}", lanusb_core::tr!(format!("installazione avviata: {}", package.display()), format!("installation started: {}", package.display())));
+            std::thread::sleep(std::time::Duration::from_secs(stay));
         }
         SystemAction::Revert { purge } => {
             let mut journal = Journal::load(&data);

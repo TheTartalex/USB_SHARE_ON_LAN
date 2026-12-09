@@ -1,0 +1,27 @@
+# Aggiornamento automatico su Windows: l'installer avviato dal servizio di
+# LanUSB deve arrivare in fondo anche se il servizio viene fermato.
+name: Aggiornamento Windows
+on:
+  push:
+    branches: ["**"]
+    paths: ["packaging/windows/**", "crates/lanusb/src/updater.rs", ".github/workflows/update-windows.yml", ".github/scripts/update-windows.ps1"]
+  workflow_dispatch:
+jobs:
+  update:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p lanusb
+      - run: choco install nsis -y --no-progress
+      - shell: pwsh
+        run: |
+          $dist = Join-Path $env:RUNNER_TEMP 'dist'
+          New-Item -ItemType Directory -Force $dist | Out-Null
+          foreach ($v in '0.0.1', '0.0.2') {
+            & "C:\Program Files (x86)\NSIS\makensis.exe" /V2 "/DVERSION=$v" "/DBINDIR=..\..\target\debug" "/DOUTDIR=$dist" packaging\windows\lanusb.nsi
+            if ($LASTEXITCODE) { throw "makensis $v" }
+          }
+      - run: ./.github/scripts/update-windows.ps1
