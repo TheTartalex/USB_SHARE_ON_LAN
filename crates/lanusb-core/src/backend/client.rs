@@ -19,19 +19,44 @@ pub trait ClientBackend: Send + Sync {
     fn ports(&self) -> Result<Vec<ImportedPort>>;
 }
 
+/// Con `exe` vuoto il programma si cerca a ogni comando (su Windows
+/// usbip-win2 può essere installato mentre LanUSB è già avviato, e non è
+/// nel PATH).
+#[derive(Default)]
 pub struct UsbipClient {
     exe: String,
-}
-
-impl Default for UsbipClient {
-    fn default() -> Self {
-        Self { exe: if cfg!(windows) { "usbip.exe".into() } else { "usbip".into() } }
-    }
 }
 
 impl UsbipClient {
     pub fn with_exe(exe: impl Into<String>) -> Self {
         Self { exe: exe.into() }
+    }
+
+    fn exe(&self) -> String {
+        if !self.exe.is_empty() {
+            return self.exe.clone();
+        }
+        if cfg!(windows) {
+            crate::system_changes::usbip_win2_exe().to_string_lossy().into_owned()
+        } else {
+            "usbip".into()
+        }
+    }
+
+    fn run(&self, args: &[&str]) -> Result<String> {
+        let exe = self.exe();
+        match run(&exe, args) {
+            Err(BackendError::Spawn { .. }) if cfg!(windows) => Err(BackendError::Failed {
+                cmd: exe,
+                code: None,
+                stderr: crate::tr!(
+                    "usbip-win2 non è installato su questo PC: apri Diagnostica e premi «Installa» accanto a usbip-win2 (poi riavvia il PC)",
+                    "usbip-win2 is not installed on this PC: open Diagnostics and press «Install» next to usbip-win2 (then restart the PC)"
+                )
+                .into(),
+            }),
+            r => r,
+        }
     }
 }
 
@@ -41,7 +66,7 @@ impl ClientBackend for UsbipClient {
         if let Some(p) = self.ports()?.into_iter().find(|p| p.host == host && p.busid == busid) {
             return Ok(p);
         }
-        run(&self.exe, &["attach", "-r", host, "-b", busid])?;
+        self.run(&["attach", "-r", host, "-b", busid])?;
         self.ports()?
             .into_iter()
             .find(|p| p.host == host && p.busid == busid)
@@ -49,11 +74,11 @@ impl ClientBackend for UsbipClient {
     }
 
     fn detach(&self, port: u32) -> Result<()> {
-        run(&self.exe, &["detach", "-p", &port.to_string()]).map(drop)
+        self.run(&["detach", "-p", &port.to_string()]).map(drop)
     }
 
     fn ports(&self) -> Result<Vec<ImportedPort>> {
-        Ok(parse_ports(&run(&self.exe, &["port"])?))
+        Ok(parse_ports(&self.run(&["port"])?))
     }
 }
 

@@ -10,7 +10,9 @@ Copy-Item packaging\windows\deps\ffmpeg.exe $dir
 Get-ChildItem -Recurse $dir | Select-Object Length, FullName | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 
 function Installed([string]$name) {
-  [bool](Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "*$name*" })
+  # usbip-win2 compare come «USBip …» in Programmi e funzionalità.
+  $pat = if ($name -eq 'usbip-win2') { @('USBip', 'USBip *', '*usbip-win2*') } else { @("*$name*") }
+  [bool](Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*, HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object { $n = $_.DisplayName; $pat | Where-Object { $n -like $_ } })
 }
 foreach ($n in 'usbipd-win', 'usbip-win2') { Write-Host "$n prima: $(Installed $n)" }
 

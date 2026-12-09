@@ -495,7 +495,7 @@ pub async fn run_all() -> Vec<Check> {
             out.push(tool(
                 cli,
                 "usbip-win2",
-                find_tool("usbip", &[r"C:\Program Files\USBip\usbip.exe"]),
+                Some(lanusb_core::system_changes::usbip_win2_exe()).filter(|p| p.is_file()),
                 tr!("usare i dispositivi in USB fisico", "using devices as physical USB"),
                 tr!("si installa con LanUSB (programma usbip-win2, firmato)", "installed with LanUSB (usbip-win2, signed)").into(),
             )

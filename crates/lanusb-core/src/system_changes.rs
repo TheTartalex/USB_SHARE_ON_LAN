@@ -323,10 +323,58 @@ pub const FFMPEG: Prereq = Prereq { winget_id: "Gyan.FFmpeg", installed_name: "f
 
 /// Voce di «Programmi e funzionalità» che contiene `name`.
 fn arp_lookup(name: &str) -> String {
+    let cond = arp_patterns(name).iter().map(|p| format!("$_.DisplayName -like {}", ps_quote(p))).collect::<Vec<_>>().join(" -or ");
     format!(
-        "$e = Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*, HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -ErrorAction SilentlyContinue | Where-Object {{ $_.DisplayName -like {} }} | Select-Object -First 1",
-        ps_quote(&format!("*{name}*"))
+        "$e = Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*, HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -ErrorAction SilentlyContinue | Where-Object {{ {cond} }} | Select-Object -First 1"
     )
+}
+
+/// Come compare il programma in «Programmi e funzionalità». usbip-win2 si
+/// chiama «USBip» (versione nel nome), da non confondere con usbipd-win.
+fn arp_patterns(name: &str) -> Vec<String> {
+    if name == USBIP_WIN2.installed_name {
+        vec!["USBip".into(), "USBip *".into(), "*usbip-win2*".into()]
+    } else {
+        vec![format!("*{name}*")]
+    }
+}
+
+/// `name` è tra i programmi installati (`display_names`: un nome per riga).
+fn arp_installed(display_names: &str, name: &str) -> bool {
+    display_names.lines().map(|l| l.trim().to_lowercase()).any(|l| {
+        if name == USBIP_WIN2.installed_name {
+            l == "usbip" || l.starts_with("usbip ") || l.contains("usbip-win2")
+        } else {
+            l.contains(&name.to_lowercase())
+        }
+    })
+}
+
+/// Parametri del client WebDAV di Windows (unità di rete).
+pub const WEBCLIENT_PARAMS: &str = r"HKLM\SYSTEM\CurrentControlSet\Services\WebClient\Parameters";
+
+/// Cartella dei programmi di Windows (`C:\Program Files`).
+fn program_files() -> PathBuf {
+    std::env::var_os("ProgramW6432").or_else(|| std::env::var_os("ProgramFiles")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
+}
+
+/// `usbip.exe` di usbip-win2: dalla versione 0.9.7.7 non è più nel PATH e
+/// sta sempre in `C:\Program Files\USBip`.
+pub fn usbip_win2_exe() -> PathBuf {
+    let p = program_files().join("USBip").join("usbip.exe");
+    if p.is_file() {
+        return p;
+    }
+    // Installazioni vecchie con l'opzione «aggiungi al PATH».
+    if let Some(paths) = std::env::var_os("PATH") {
+        for d in std::env::split_paths(&paths) {
+            let c = d.join("usbip.exe");
+            if c.is_file() {
+                return c;
+            }
+        }
+    }
+    p
 }
 
 /// Disinstallazione silenziosa di un programma installato da LanUSB:
@@ -347,15 +395,32 @@ if ($p.ExitCode -notin 0, 3010, 1605) {{ throw \"uscita $($p.ExitCode)\" }}",
 pub fn install_prereq(sys: &dyn Sys, deps_dir: &Path, p: &Prereq) -> Result<Option<Change>> {
     if let Some(file) = p.bundled.map(|f| deps_dir.join(f)).filter(|f| f.is_file()) {
         let path = file.to_string_lossy().to_string();
+        // Registro dell'installazione: se qualcosa va storto, il motivo
+        // finisce nel messaggio (e nella Diagnostica).
+        let log = std::env::temp_dir().join(format!("lanusb-{}.log", p.installed_name));
+        let _ = std::fs::remove_file(&log);
         let r = if path.to_ascii_lowercase().ends_with(".msi") {
-            sys.run("msiexec", &["/i", &path, "/qn", "/norestart"])
+            sys.run("msiexec", &["/i", &path, "/qn", "/norestart", "/l*", &log.to_string_lossy()])
         } else {
-            sys.run(&path, &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"])
+            sys.run(&path, &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", &format!("/LOG={}", log.display())])
         };
         match r {
             // 3010: installato, serve un riavvio.
             Err(crate::backend::BackendError::Failed { code: Some(3010), .. }) | Ok(_) => {}
+            Err(crate::backend::BackendError::Failed { cmd, code, stderr }) => {
+                let why = install_log_reason(&std::fs::read_to_string(&log).unwrap_or_default());
+                return Err(crate::backend::BackendError::Failed { cmd, code, stderr: [stderr, why].into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(" · ") });
+            }
             Err(e) => return Err(e),
+        }
+        // usbip-win2: l'installer può uscire senza errori e senza installare.
+        if p.installed_name == USBIP_WIN2.installed_name && cfg!(windows) && !usbip_win2_exe().is_file() {
+            let why = install_log_reason(&std::fs::read_to_string(&log).unwrap_or_default());
+            return Err(crate::backend::BackendError::Failed {
+                cmd: path,
+                code: None,
+                stderr: crate::tr!(format!("usbip-win2 non risulta installato ({}) {why}", usbip_win2_exe().display()), format!("usbip-win2 does not look installed ({}) {why}", usbip_win2_exe().display())),
+            });
         }
         return Ok(Some(Change::Program { name: p.installed_name.into() }));
     }
@@ -364,6 +429,19 @@ pub fn install_prereq(sys: &dyn Sys, deps_dir: &Path, p: &Prereq) -> Result<Opti
         args.extend(["--scope", "machine"]);
     }
     sys.run("winget", &args).map(|_| Some(Change::WingetPackage { id: p.winget_id.into() }))
+}
+
+/// Le righe utili del registro di un'installazione (Inno Setup o MSI).
+pub fn install_log_reason(log: &str) -> String {
+    let keys = ["does not support", "error", "errore", "failed", "abort", "requires", "restart", "riavvi", "test-sign", "testsigning"];
+    let mut lines: Vec<&str> = log
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && keys.iter().any(|k| l.to_lowercase().contains(k)))
+        .collect();
+    lines.dedup();
+    let n = lines.len();
+    lines[n.saturating_sub(4)..].join(" | ")
 }
 
 /// Valore "Indice impostazione corrente" di `powercfg /query`: gli ultimi
@@ -429,8 +507,7 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
     // installati da noi si tolgono alla disinstallazione.
     let installed = sys
         .powershell("Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*, HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName }")
-        .unwrap_or_default()
-        .to_lowercase();
+        .unwrap_or_default();
     let mut prereqs = Vec::new();
     if inst.role.server() {
         prereqs.push(USBIPD_WIN);
@@ -441,9 +518,18 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
     }
     if inst.role.client() {
         prereqs.push(USBIP_WIN2);
+        // «Collega come unità»: Windows rifiuta di default i file oltre i
+        // 50 MB nelle unità WebDAV. Si alza al massimo (4 GB), annotato.
+        let what = crate::tr!("unità di rete: file fino a 4 GB", "network drives: files up to 4 GB");
+        let before = journal.changes.len();
+        match set_registry_value(sys, journal, WEBCLIENT_PARAMS, "FileSizeLimitInBytes", &RegData { kind: "REG_DWORD".into(), data: "0xffffffff".into() }) {
+            Ok(()) if journal.changes.len() > before => log.push(format!("✓ {what}")),
+            Ok(()) => log.push(crate::tr!(format!("· {what}: già a posto"), format!("· {what}: already fine"))),
+            Err(e) => log.push(format!("✗ {what}: {e}")),
+        }
     }
     for p in prereqs {
-        let r = if installed.contains(p.installed_name) { Ok(None) } else { install_prereq(sys, &inst.dir.join("deps"), &p) };
+        let r = if arp_installed(&installed, p.installed_name) { Ok(None) } else { install_prereq(sys, &inst.dir.join("deps"), &p) };
         step(journal, &mut log, p.winget_id, r);
     }
 
@@ -679,6 +765,17 @@ pub fn shortcut_files_from_manifests(manifests: &[PathBuf]) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn usbip_win2_is_recognised_in_programs_list() {
+        let names = "usbipd-win\nUSBip version 0.9.8.1\nMicrosoft Edge";
+        assert!(super::arp_installed(names, "usbip-win2"));
+        assert!(super::arp_installed(names, "usbipd-win"));
+        assert!(!super::arp_installed("usbipd-win\nMicrosoft Edge", "usbip-win2"), "usbipd-win non è usbip-win2");
+        assert!(super::arp_lookup("usbip-win2").contains("'USBip *'"));
+        let log = "2026-12-09 Setup started\nThis program does not support the version of Windows your computer is running.\nExiting";
+        assert!(super::install_log_reason(log).contains("does not support"));
+    }
+
     use super::*;
     use std::cell::RefCell;
 
@@ -747,6 +844,7 @@ mod tests {
         assert_eq!(
             j.changes,
             vec![
+                Change::RegistryValue { key: WEBCLIENT_PARAMS.into(), name: "FileSizeLimitInBytes".into(), previous: None },
                 Change::FirewallRule { name: "LanUSB".into() },
                 Change::FirewallRule { name: "LanUSB servizio".into() },
                 Change::DefenderExclusion { process: "C:\\Program Files\\LanUSB\\lanusbw.exe".into() },
@@ -772,7 +870,9 @@ mod tests {
         assert!(calls.iter().any(|c| c.contains("Unregister-ScheduledTask -TaskPath '\\LanUSB\\' -TaskName 'Agente'")));
         assert!(calls.iter().any(|c| c.contains("Remove-MpPreference -ExclusionProcess 'C:\\Program Files\\LanUSB\\lanusbw.exe'")));
         assert!(!calls.iter().any(|c| c.contains("Remove-MpPreference -ExclusionProcess 'C:\\Program Files\\LanUSB\\lanusb.exe'")), "quella di prima resta");
-        assert_eq!(calls.last().unwrap(), "netsh advfirewall firewall delete rule name=LanUSB");
+        assert!(calls.iter().any(|c| c == "netsh advfirewall firewall delete rule name=LanUSB"));
+        // Prima modifica, ultima a essere annullata: il limite delle unità di rete.
+        assert_eq!(calls.last().unwrap(), "reg delete HKLM\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters /v FileSizeLimitInBytes /f");
         assert!(!calls.iter().any(|c| c.to_lowercase().contains("smartscreen")));
     }
 
