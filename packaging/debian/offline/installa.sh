@@ -7,13 +7,15 @@
 set -eu
 [ "$(id -u)" -eq 0 ] || exec sudo sh "$0" "$@"
 HERE=$(cd "$(dirname "$0")" && pwd)
-case "$HERE" in *" "*) echo "Sposta la cartella in un percorso senza spazi (es. /tmp/lanusb)."; exit 1 ;; esac
-LIST=$(mktemp); PARTS=$(mktemp -d)
-trap 'rm -rf "$LIST" "$PARTS"' EXIT
-echo "deb [trusted=yes] file:$HERE/debs ./" > "$LIST"
-# Solo l'archivio locale: niente rete. Gli elenchi degli altri archivi restano.
-# apt legge i file come root: la cartella può stare anche nella home (privata).
-set -- -o "Dir::Etc::SourceList=$LIST" -o "Dir::Etc::SourceParts=$PARTS" -o APT::Get::List-Cleanup=false -o APT::Sandbox::User=root
-apt-get "$@" update
-apt-get "$@" install -y lanusb
+# Copia in una cartella di sistema leggibile da apt (la home può essere privata).
+REPO=/var/cache/lanusb-offline
+LIST=/etc/apt/sources.list.d/lanusb-offline.list
+trap 'rm -rf "$REPO" "$LIST"' EXIT
+rm -rf "$REPO"; mkdir -p "$REPO"
+cp "$HERE"/debs/* "$REPO/"
+chmod -R a+rX "$REPO"
+echo "deb [trusted=yes] file:$REPO ./" > "$LIST"
+# Solo questo archivio: niente rete. Gli elenchi degli altri archivi restano.
+apt-get update -o Dir::Etc::sourcelist=sources.list.d/lanusb-offline.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
+DEBIAN_FRONTEND=${DEBIAN_FRONTEND:-} apt-get install -y lanusb
 echo "LanUSB installato. Apri «LanUSB» dal menu delle applicazioni."
