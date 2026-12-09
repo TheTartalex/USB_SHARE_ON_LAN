@@ -53,7 +53,7 @@ pub fn root(data_dir: &Path) -> PathBuf {
 pub fn folder_name(client: &str) -> String {
     let s: String = client.chars().map(|c| if c.is_alphanumeric() || " -_.".contains(c) { c } else { '_' }).collect();
     let s = s.trim().trim_matches('.').to_string();
-    if s.is_empty() { "postazione".into() } else { s }
+    if s.is_empty() { "client".into() } else { s }
 }
 
 /// Nome di file accettato (niente percorsi, niente nascosti).
@@ -107,7 +107,7 @@ mod tests {
     fn names() {
         assert_eq!(folder_name("Banco-1"), "Banco-1");
         assert_eq!(folder_name("../../etc"), "_.._etc");
-        assert_eq!(folder_name(""), "postazione");
+        assert_eq!(folder_name(""), "client");
         assert!(safe_file_name("scansione 1.tif").is_some());
         for bad in ["", "../x", "a/b", "a\\b", ".nascosto", "C:x", " spazio"] {
             assert!(safe_file_name(bad).is_none(), "{bad}");

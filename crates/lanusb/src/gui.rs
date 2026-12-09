@@ -438,7 +438,7 @@ impl Gui {
 
     async fn api(&self, target: &str) -> Result<ApiClient, Response> {
         if target == "local" {
-            return self.local.clone().ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("questo PC non è un principale", "this PC is not a main PC")));
+            return self.local.clone().ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("questo PC non è un server", "this PC is not a server")));
         }
         if let Some((api, _)) = self.current.lock().await.as_ref() {
             return Ok(api.clone());
@@ -481,7 +481,7 @@ async fn pair(State(g): State<Arc<Gui>>, Json(r): Json<PairReq>) -> Response {
 }
 
 async fn forget(State(g): State<Arc<Gui>>, Json(r): Json<ConnectReq>) -> Response {
-    let Some(q) = r.server else { return fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("quale principale?", "which main PC?")) };
+    let Some(q) = r.server else { return fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("quale server?", "which server?")) };
     match g.connector.forget(&q) {
         Ok(k) => {
             let mut cur = g.current.lock().await;
@@ -518,7 +518,7 @@ async fn proxy(State(g): State<Arc<Gui>>, Path((target, rest)): Path<(String, St
                 // prossima richiesta lo si cerca di nuovo.
                 *g.current.lock().await = None;
             }
-            fail(StatusCode::BAD_GATEWAY, lanusb_core::tr!(format!("il principale non risponde: {e}"), format!("the main PC does not answer: {e}")))
+            fail(StatusCode::BAD_GATEWAY, lanusb_core::tr!(format!("il server non risponde: {e}"), format!("the server does not answer: {e}")))
         }
     }
 }
@@ -602,7 +602,7 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
     }
     let server = match g.current.lock().await.as_ref() {
         Some((_, c)) => c.addr.clone(),
-        None => return fail(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("nessun principale collegato", "no main PC connected")),
+        None => return fail(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("nessun server collegato", "no server connected")),
     };
     let mut cmd = tokio::process::Command::new(&g.exe);
     if let Some(dev) = key.strip_prefix(VCAM_PREFIX) {

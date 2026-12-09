@@ -906,9 +906,9 @@ mod tests {
         let mut j = Journal::in_memory();
         windows_setup(&sys, &inst, &mut j);
         assert!(j.changes.contains(&Change::WingetPackage { id: "vadimgrn.usbip-win2".into() }));
-        assert!(!j.changes.contains(&Change::WingetPackage { id: "dorssel.usbipd-win".into() }), "postazione: niente server USB/IP");
-        assert!(!j.changes.iter().any(|c| matches!(c, Change::PowerSetting { .. })), "solo il principale resta acceso");
-        assert!(j.changes.iter().any(|c| matches!(c, Change::ScheduledTask { name, .. } if name == "Servizio")), "anche la postazione: segue gli aggiornamenti");
+        assert!(!j.changes.contains(&Change::WingetPackage { id: "dorssel.usbipd-win".into() }), "client: niente server USB/IP");
+        assert!(!j.changes.iter().any(|c| matches!(c, Change::PowerSetting { .. })), "solo il server resta acceso");
+        assert!(j.changes.iter().any(|c| matches!(c, Change::ScheduledTask { name, .. } if name == "Servizio")), "anche il client: segue gli aggiornamenti");
 
         let mut j = Journal::in_memory();
         set_registry_value(&sys, &mut j, "HKLM\\SOFTWARE\\X", "Modalita", &RegData { kind: "REG_DWORD".into(), data: "0x1".into() }).unwrap();

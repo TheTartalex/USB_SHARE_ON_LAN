@@ -90,8 +90,8 @@ impl ApiClient {
             .send()
             .await
             .map_err(|e| Unreachable(lanusb_core::tr!(format!("{} non risponde: {e}", self.host_port()), format!("{} does not answer: {e}", self.host_port()))))?;
-        let h: Hello = Self::decode(r).await.map_err(|e| Unreachable(lanusb_core::tr!(format!("{} non è un principale LanUSB: {e}", self.host_port()), format!("{} is not a LanUSB main PC: {e}", self.host_port()))))?;
-        let pk = identity::public_from_hex(&h.public_key).ok_or_else(|| Unreachable(lanusb_core::tr!("chiave del principale illeggibile", "unreadable main PC key").into()))?;
+        let h: Hello = Self::decode(r).await.map_err(|e| Unreachable(lanusb_core::tr!(format!("{} non è un server LanUSB: {e}", self.host_port()), format!("{} is not a LanUSB server: {e}", self.host_port()))))?;
+        let pk = identity::public_from_hex(&h.public_key).ok_or_else(|| Unreachable(lanusb_core::tr!("chiave del server illeggibile", "unreadable server key").into()))?;
         if identity::id_from_public(&pk) != h.id || !identity::verify(&pk, &identity::hello_message(&h.id, &nonce, &h.challenge), &h.signature) {
             return Err(Unreachable(lanusb_core::tr!(format!("{} ha risposto con una firma non valida", self.host_port()), format!("{} answered with an invalid signature", self.host_port()))).into());
         }
@@ -380,8 +380,8 @@ impl ApiClient {
     fn status(r: reqwest::Response) -> anyhow::Result<()> {
         match r.status() {
             s if s.is_success() => Ok(()),
-            reqwest::StatusCode::NOT_FOUND => lanusb_core::tr!(bail!("postazione non trovata"), bail!("workstation not found")),
-            reqwest::StatusCode::FORBIDDEN => lanusb_core::tr!(bail!("si può fare solo sul PC principale"), bail!("this can only be done on the main PC")),
+            reqwest::StatusCode::NOT_FOUND => lanusb_core::tr!(bail!("client non trovato"), bail!("client not found")),
+            reqwest::StatusCode::FORBIDDEN => lanusb_core::tr!(bail!("si può fare solo sul server"), bail!("this can only be done on the server")),
             s => bail!("{s}"),
         }
     }
@@ -518,12 +518,12 @@ impl ApiClient {
                 Err(WsError::Http(r)) if r.status() == 401 && attempt == 0 && self.session.is_some() => continue,
                 Err(WsError::Http(r)) => {
                     let body = r.body().as_ref().and_then(|b| serde_json::from_slice::<ApiError>(b).ok()).map(|e| e.error);
-                    bail!("{}", body.unwrap_or_else(|| lanusb_core::tr!(format!("il principale ha risposto {}", r.status()), format!("the main PC answered {}", r.status()))));
+                    bail!("{}", body.unwrap_or_else(|| lanusb_core::tr!(format!("il server ha risposto {}", r.status()), format!("the server answered {}", r.status()))));
                 }
                 Err(e) => return Err(Unreachable(lanusb_core::tr!(format!("{} non risponde: {e}", self.host_port()), format!("{} does not answer: {e}", self.host_port()))).into()),
             }
         }
-        lanusb_core::tr!(bail!("accesso al principale non riuscito"), bail!("sign-in to the main PC failed"))
+        lanusb_core::tr!(bail!("accesso al server non riuscito"), bail!("sign-in to the server failed"))
     }
 
     /// Finestra di un programma dal vivo (immagini e comandi).
@@ -729,7 +729,7 @@ pub fn default_client_name() -> String {
         .ok()
         .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string()))
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "postazione".into())
+        .unwrap_or_else(|| "client".into())
 }
 
 /// Usa un dispositivo in USB fisico (o in prestito, se è in AutoShare)

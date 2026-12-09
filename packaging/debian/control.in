@@ -10,7 +10,7 @@ Suggests: v4l2loopback-dkms
 Homepage: https://github.com/TheTartalex/USB_SHARE_ON_LAN
 Description: condivisione di dispositivi USB in rete locale
  LanUSB condivide scanner, stampanti, webcam e altri dispositivi USB tra
- il PC principale e le postazioni della rete locale: "USB fisico" (una
- postazione alla volta, passaggio automatico) o "AutoShare" (più postazioni
+ il server e i client della rete locale: "USB fisico" (un
+ client alla volta, passaggio automatico) o "AutoShare" (più client
  insieme), App remote dei programmi dei produttori, aggiornamenti
  automatici. La rimozione del pacchetto rimette il sistema com'era.

@@ -78,7 +78,7 @@ pub fn profile(p: &serde_json::Value) -> String {
         .filter(|a| a["installed"].as_bool() == Some(true))
         .map(|a| format!("{}{}", s(&a["name"]), a["version"].as_str().map(|v| format!(" {v}")).unwrap_or_default()))
         .collect();
-    let _ = lanusb_core::tr!(writeln!(o, "  Programmi installati sul principale: {}", if apps.is_empty() { "nessuno del catalogo".into() } else { apps.join(", ") }), writeln!(o, "  Programs installed on the main PC: {}", if apps.is_empty() { "nessuno del catalogo".into() } else { apps.join(", ") }));
+    let _ = lanusb_core::tr!(writeln!(o, "  Programmi installati sul server: {}", if apps.is_empty() { "nessuno del catalogo".into() } else { apps.join(", ") }), writeln!(o, "  Programs installed on the server: {}", if apps.is_empty() { "nessuno del catalogo".into() } else { apps.join(", ") }));
     for w in p["warnings"].as_array().into_iter().flatten() {
         let _ = writeln!(o, "  ⚠ {}", s(w));
     }
@@ -137,7 +137,7 @@ pub fn update_status(st: &lanusb_core::update::UpdateStatus) -> String {
     }
     if !st.packages.is_empty() {
         let names: Vec<_> = st.packages.values().map(|(n, _)| n.as_str()).collect();
-        out.push_str(&lanusb_core::tr!(format!("Pacchetti per le postazioni: {}\n", names.join(", ")), format!("Packages for the workstations: {}\n", names.join(", "))));
+        out.push_str(&lanusb_core::tr!(format!("Pacchetti per i client: {}\n", names.join(", ")), format!("Packages for the clients: {}\n", names.join(", "))));
     }
     if let Some(t) = &st.last_check {
         out.push_str(&lanusb_core::tr!(format!("Ultimo controllo: {t}\n"), format!("Last check: {t}\n")));

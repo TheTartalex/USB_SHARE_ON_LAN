@@ -73,7 +73,7 @@ async fn icons_follow_the_main_pc() {
     ];
     api.put_settings(&scanner.key.0, &s).await.unwrap();
 
-    let home = dir.path().join("postazione");
+    let home = dir.path().join("client");
     let places = Places {
         menu_dir: home.join("applications"),
         desktop_dir: Some(home.join("Scrivania")),

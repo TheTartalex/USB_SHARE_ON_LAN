@@ -199,7 +199,7 @@ pub fn camera_source(description: &str, busid: &str, camera_id: Option<&str>, mo
             None => Source::Synthetic { fps: 10 },
         });
     }
-    let exe = ffmpeg.ok_or(lanusb_core::tr!("ffmpeg non trovato sul principale (si installa con LanUSB; su Debian: apt install ffmpeg)", "ffmpeg not found on the main PC (installed with LanUSB; on Debian: apt install ffmpeg)"))?;
+    let exe = ffmpeg.ok_or(lanusb_core::tr!("ffmpeg non trovato sul server (si installa con LanUSB; su Debian: apt install ffmpeg)", "ffmpeg not found on the server (installed with LanUSB; on Debian: apt install ffmpeg)"))?;
     let list = |format: &str, input: &str| -> Vec<String> {
         let out = std::process::Command::new(&exe).args(["-hide_banner", "-list_devices", "true", "-f", format, "-i", input]).output();
         out.map(|o| parse_camera_list(&String::from_utf8_lossy(&o.stderr))).unwrap_or_default()

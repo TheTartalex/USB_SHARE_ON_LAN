@@ -118,7 +118,7 @@ mod tests {
         c.autostart = Some(AutoStart::Client);
         assert!(!c.starts_server() && c.starts_client());
         c.role = Some(Role::Server);
-        assert!(!c.starts_client(), "senza ruolo postazione non c'è niente da avviare");
+        assert!(!c.starts_client(), "senza ruolo client non c'è niente da avviare");
         c.autostart = Some(AutoStart::None);
         assert!(!c.starts_server());
         let old: InstallConfig = serde_json::from_str(r#"{"role":"client","servers":[],"keep_awake":false}"#).unwrap();

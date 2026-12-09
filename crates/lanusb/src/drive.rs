@@ -81,7 +81,7 @@ pub async fn run(api: ApiClient, key: String, client: String, vol: usize, label:
             loop {
                 tokio::time::sleep(Duration::from_secs(60)).await;
                 if let Err(e) = api.storage(&key, &client).await {
-                    tracing::warn!("unità di rete: il principale non risponde ({e})");
+                    tracing::warn!("unità di rete: il server non risponde ({e})");
                 }
             }
         })

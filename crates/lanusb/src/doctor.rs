@@ -76,7 +76,7 @@ pub fn fix_info(id: &str) -> Option<Fix> {
         "virtual-display" if win && virtual_display_files().is_some() => (tr!("Installa", "Install"), true),
         "webdav" if win => (tr!("Ripara", "Repair"), true),
         "vcam" if crate::vcam::can_install() => (tr!("Installa", "Install"), true),
-        "page:principali" => (tr!("Cerca in rete", "Search the network"), false),
+        "page:server" => (tr!("Cerca in rete", "Search the network"), false),
         _ if id.starts_with("module:") && cfg!(target_os = "linux") => (tr!("Carica", "Load"), true),
         // Homebrew non si usa come amministratore.
         _ if id.starts_with("pkg:") && package_for(&id[4..]).is_some() => (tr!("Installa", "Install"), !mac),
@@ -199,7 +199,7 @@ pub fn apply_fix(id: &str) -> Result<String, String> {
             let role = c.role.clone().ok_or_else(|| tr!("LanUSB non è installato", "LanUSB is not installed").to_string())?;
             c.autostart = Some(if role.client() { crate::config::AutoStart::Both } else { crate::config::AutoStart::Server });
             c.save().map_err(|e| e.to_string())?;
-            Ok(tr!("avvio automatico del principale acceso", "automatic start of the main PC switched on").into())
+            Ok(tr!("avvio automatico del server acceso", "automatic start of the server switched on").into())
         }
         "clock" => {
             if cfg!(windows) {
@@ -329,8 +329,8 @@ pub async fn run_all() -> Vec<Check> {
     let mut out = Vec::new();
     let cfg = InstallConfig::load();
     let pc = tr!("Questo PC", "This PC");
-    let srv = tr!("Principale", "Main PC");
-    let cli = tr!("Postazione", "Workstation");
+    let srv = tr!("Server", "Server");
+    let cli = tr!("Client", "Client");
     let net = tr!("Rete", "Network");
 
     // ---------------------------------------------------------- questo PC
@@ -342,14 +342,14 @@ pub async fn run_all() -> Vec<Check> {
     out.push(match &cfg.role {
         Some(_) => {
             let role = match (is_server, is_client) {
-                (true, true) => tr!("principale e postazione", "main PC and workstation"),
-                (true, false) => tr!("principale", "main PC"),
-                _ => tr!("postazione", "workstation"),
+                (true, true) => tr!("server e client", "server and client"),
+                (true, false) => tr!("server", "server"),
+                _ => tr!("client", "client"),
             };
             let auto = match (cfg.starts_client(), cfg.starts_server()) {
-                (true, true) => tr!("avvio automatico: postazione e principale", "automatic start: workstation and main PC"),
-                (true, false) => tr!("avvio automatico: postazione", "automatic start: workstation"),
-                (false, true) => tr!("avvio automatico: principale", "automatic start: main PC"),
+                (true, true) => tr!("avvio automatico: client e server", "automatic start: client and server"),
+                (true, false) => tr!("avvio automatico: client", "automatic start: client"),
+                (false, true) => tr!("avvio automatico: server", "automatic start: server"),
                 (false, false) => tr!("avvio automatico: nessuno", "automatic start: none"),
             };
             check(pc, tr!("Installazione", "Installation"), Status::Ok, format!("LanUSB {} · {role} · {auto}", lanusb_core::update::Version::current()), None)
@@ -393,7 +393,7 @@ pub async fn run_all() -> Vec<Check> {
                 srv,
                 tr!("Avvio automatico", "Automatic start"),
                 Status::Warn,
-                tr!("spento: il principale non condivide i dispositivi", "off: the main PC does not share the devices"),
+                tr!("spento: il server non condivide i dispositivi", "off: the server does not share the devices"),
                 Some(tr!("riaccendilo in Impostazioni → Avvio automatico", "switch it on in Settings → Automatic start").into()),
             )
             .fix("autostart"));
@@ -445,14 +445,14 @@ pub async fn run_all() -> Vec<Check> {
                     srv,
                     tr!("Demone USB/IP", "USB/IP daemon"),
                     Status::Warn,
-                    tr!("porta 3240 chiusa: le postazioni non possono collegare i dispositivi in USB fisico", "port 3240 closed: workstations cannot attach devices as physical USB"),
+                    tr!("porta 3240 chiusa: i client non possono collegare i dispositivi in USB fisico", "port 3240 closed: clients cannot attach devices as physical USB"),
                     Some(if cfg!(windows) { tr!("servizio «usbipd» di Windows avviato?", "is the Windows «usbipd» service running?").into() } else { "sudo systemctl restart lanusb-usbipd".into() }),
                 )
                 .fix("usbipd")
             });
             // Il tunnel lo apre il servizio di LanUSB.
             out.push(if tcp_open(lanusb_core::TUNNEL_PORT) {
-                check(srv, tr!("Tunnel USB/IP cifrato", "Encrypted USB/IP tunnel"), Status::Ok, tr!("in ascolto sulla porta 7343: solo le postazioni abbinate collegano i dispositivi", "listening on port 7343: only paired workstations attach devices"), None)
+                check(srv, tr!("Tunnel USB/IP cifrato", "Encrypted USB/IP tunnel"), Status::Ok, tr!("in ascolto sulla porta 7343: solo i client abbinati collegano i dispositivi", "listening on port 7343: only paired clients attach devices"), None)
             } else {
                 check(
                     srv,
@@ -539,7 +539,7 @@ pub async fn run_all() -> Vec<Check> {
                 vname,
                 Status::Warn,
                 e,
-                Some(tr!("serve per usare le webcam del principale in Zoom, Teams e nei programmi di acquisizione", "needed to use the main PC's webcams in Zoom, Teams and capture programs").into()),
+                Some(tr!("serve per usare le webcam del server in Zoom, Teams e nei programmi di acquisizione", "needed to use the server's webcams in Zoom, Teams and capture programs").into()),
             )
             .fix("vcam"),
         });
@@ -547,12 +547,12 @@ pub async fn run_all() -> Vec<Check> {
         if known.servers.is_empty() {
             out.push(check(
                 cli,
-                tr!("Principali abbinati", "Paired main PCs"),
+                tr!("Server abbinati", "Paired servers"),
                 Status::Warn,
                 tr!("nessuno", "none"),
-                Some(tr!("Principali → Cerca in rete → Abbina", "Main PCs → Search the network → Pair").into()),
+                Some(tr!("Server → Cerca in rete → Abbina", "Servers → Search the network → Pair").into()),
             )
-            .fix("page:principali"));
+            .fix("page:server"));
         }
         for k in &known.servers {
             let r = tokio::time::timeout(Duration::from_secs(6), async {
@@ -565,28 +565,28 @@ pub async fn run_all() -> Vec<Check> {
                 // I passaggi automatici contano i secondi: l'orologio conta.
                 let name = format!("{} · {}", tr!("Orologio", "Clock"), k.name);
                 out.push(if skew.abs() <= 3 {
-                    check(cli, &name, Status::Ok, tr!(format!("allineato al principale ({skew:+} s)"), format!("in step with the main PC ({skew:+} s)")), None)
+                    check(cli, &name, Status::Ok, tr!(format!("allineato al server ({skew:+} s)"), format!("in step with the server ({skew:+} s)")), None)
                 } else {
                     check(
                         cli,
                         &name,
                         Status::Warn,
-                        tr!(format!("sfasato di {} s rispetto al principale", skew.abs()), format!("{} s off compared to the main PC", skew.abs())),
+                        tr!(format!("sfasato di {} s rispetto al server", skew.abs()), format!("{} s off compared to the server", skew.abs())),
                         Some(tr!("può ritardare i passaggi automatici di qualche secondo", "it can delay automatic hand-overs by a few seconds").into()),
                     )
                     .fix("clock")
                 });
             }
             out.push(match r {
-                Ok(Ok((addr, _, ms))) => check(cli, &format!("{} «{}»", tr!("Principale", "Main PC"), k.name), if ms > 200 { Status::Warn } else { Status::Ok }, format!("{} {addr} · {ms} ms", tr!("raggiungibile a", "reachable at")), (ms > 200).then(|| tr!("rete lenta: meglio il cavo che il Wi-Fi", "slow network: cable is better than Wi-Fi").into())),
+                Ok(Ok((addr, _, ms))) => check(cli, &format!("{} «{}»", tr!("Server", "Server"), k.name), if ms > 200 { Status::Warn } else { Status::Ok }, format!("{} {addr} · {ms} ms", tr!("raggiungibile a", "reachable at")), (ms > 200).then(|| tr!("rete lenta: meglio il cavo che il Wi-Fi", "slow network: cable is better than Wi-Fi").into())),
                 Ok(Err(e)) => check(
                     cli,
-                    &format!("{} «{}»", tr!("Principale", "Main PC"), k.name),
+                    &format!("{} «{}»", tr!("Server", "Server"), k.name),
                     Status::Fail,
                     format!("{e:#}"),
                     Some(tr!("è acceso, con LanUSB avviato, nella stessa rete?", "is it on, with LanUSB running, on the same network?").into()),
                 ),
-                Err(_) => check(cli, &format!("{} «{}»", tr!("Principale", "Main PC"), k.name), Status::Fail, tr!("nessuna risposta in 6 secondi", "no answer within 6 seconds"), None),
+                Err(_) => check(cli, &format!("{} «{}»", tr!("Server", "Server"), k.name), Status::Fail, tr!("nessuna risposta in 6 secondi", "no answer within 6 seconds"), None),
             });
         }
     }
@@ -596,14 +596,14 @@ pub async fn run_all() -> Vec<Check> {
     out.push(if found.is_empty() {
         check(
             net,
-            tr!("Ricerca dei principali", "Main PC search"),
+            tr!("Ricerca dei server", "Server search"),
             if is_client { Status::Warn } else { Status::Ok },
-            tr!("nessun principale risponde in rete", "no main PC answers on the network"),
+            tr!("nessun server risponde in rete", "no server answers on the network"),
             is_client.then(|| tr!("firewall o rete che blocca la ricerca (UDP 7341-7342)? Si può abbinare anche con nome o indirizzo", "firewall or network blocking the search (UDP 7341-7342)? You can also pair by name or address").into()),
         )
     } else {
         let names: Vec<String> = found.iter().map(|f| format!("{} ({})", f.reply.name, f.address())).collect();
-        check(net, tr!("Ricerca dei principali", "Main PC search"), Status::Ok, names.join(", "), None)
+        check(net, tr!("Ricerca dei server", "Server search"), Status::Ok, names.join(", "), None)
     });
     #[cfg(windows)]
     {
@@ -613,7 +613,7 @@ pub async fn run_all() -> Vec<Check> {
         let public = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", "@(Get-NetConnectionProfile | Where-Object NetworkCategory -eq 'Public').Count"]).ok().and_then(|o| o.trim().parse::<u32>().ok()).unwrap_or(0) > 0;
         let profile = profile.trim();
         out.push(if profile.is_empty() {
-            check(net, "Firewall", Status::Warn, tr!("regola «LanUSB» assente: le postazioni non trovano questo PC", "«LanUSB» rule missing: workstations cannot find this PC"), None).fix("setup")
+            check(net, "Firewall", Status::Warn, tr!("regola «LanUSB» assente: i client non trovano questo PC", "«LanUSB» rule missing: clients cannot find this PC"), None).fix("setup")
         } else if profile != "Any" && public {
             check(
                 net,

@@ -60,16 +60,16 @@ pub fn support(kind: DeviceKind, os: HostOs) -> Support {
     use HostOs::*;
     let s = |availability, method, summary| Support { availability, method, summary };
     match (kind, os) {
-        (Scanner, Windows) => s(Ready, "WIA", crate::tr!("scansioni in coda dalle postazioni, risultato inviato a chi le chiede", "scans queued from the workstations, result sent to whoever asked")),
-        (Scanner, Linux | MacOs) => s(Ready, "SANE", crate::tr!("scansioni in coda dalle postazioni, risultato inviato a chi le chiede", "scans queued from the workstations, result sent to whoever asked")),
-        (Printer, Linux | MacOs) => s(Ready, "CUPS", crate::tr!("coda di stampa comune con le impostazioni scelte da ogni postazione", "shared print queue with the settings chosen by each workstation")),
-        (Printer, Windows) => s(Ready, crate::tr!("spooler di Windows", "Windows spooler"), crate::tr!("coda di stampa comune con le impostazioni scelte da ogni postazione", "shared print queue with the settings chosen by each workstation")),
-        (Webcam, _) => s(Ready, crate::tr!("flusso video + webcam virtuale", "video stream + virtual webcam"), crate::tr!("video a tutte le postazioni insieme", "video to all workstations at once")),
-        (Input, _) => s(Planned, crate::tr!("trasmissione input (Fase 7)", "input broadcast (Phase 7)"), crate::tr!("mouse e tastiera comandano tutte le postazioni collegate", "mouse and keyboard control all connected workstations")),
+        (Scanner, Windows) => s(Ready, "WIA", crate::tr!("scansioni in coda dai client, risultato inviato a chi le chiede", "scans queued from the clients, result sent to whoever asked")),
+        (Scanner, Linux | MacOs) => s(Ready, "SANE", crate::tr!("scansioni in coda dai client, risultato inviato a chi le chiede", "scans queued from the clients, result sent to whoever asked")),
+        (Printer, Linux | MacOs) => s(Ready, "CUPS", crate::tr!("coda di stampa comune con le impostazioni scelte da ogni client", "shared print queue with the settings chosen by each client")),
+        (Printer, Windows) => s(Ready, crate::tr!("spooler di Windows", "Windows spooler"), crate::tr!("coda di stampa comune con le impostazioni scelte da ogni client", "shared print queue with the settings chosen by each client")),
+        (Webcam, _) => s(Ready, crate::tr!("flusso video + webcam virtuale", "video stream + virtual webcam"), crate::tr!("video a tutti i client insieme", "video to all clients at once")),
+        (Input, _) => s(Planned, crate::tr!("trasmissione input (Fase 7)", "input broadcast (Phase 7)"), crate::tr!("mouse e tastiera comandano tutti i client collegati", "mouse and keyboard control all connected clients")),
         (StillCamera, _) => s(Planned, crate::tr!("PTP / libgphoto2 (Fase 7)", "PTP / libgphoto2 (Phase 7)"), crate::tr!("live view a tutti, scatti distribuiti", "live view to everyone, shots distributed")),
-        (Storage, Windows | Linux) => s(Ready, crate::tr!("cartella condivisa", "shared folder"), crate::tr!("file della chiavetta visibili a tutte le postazioni insieme (anche in sola lettura)", "files on the drive visible to all workstations at once (read-only too)")),
-        (Storage, MacOs) => s(Planned, crate::tr!("cartella condivisa", "shared folder"), crate::tr!("file della chiavetta visibili a tutte le postazioni insieme", "files on the drive visible to all workstations at once")),
-        (Audio, _) => s(Planned, crate::tr!("microfono virtuale", "virtual microphone"), crate::tr!("microfono trasmesso alle postazioni", "microphone broadcast to the workstations")),
+        (Storage, Windows | Linux) => s(Ready, crate::tr!("cartella condivisa", "shared folder"), crate::tr!("file della chiavetta visibili a tutti i client insieme (anche in sola lettura)", "files on the drive visible to all clients at once (read-only too)")),
+        (Storage, MacOs) => s(Planned, crate::tr!("cartella condivisa", "shared folder"), crate::tr!("file della chiavetta visibili a tutti i client insieme", "files on the drive visible to all clients at once")),
+        (Audio, _) => s(Planned, crate::tr!("microfono virtuale", "virtual microphone"), crate::tr!("microfono trasmesso ai client", "microphone broadcast to the clients")),
         (Other, _) => s(None, "-", crate::tr!("solo USB fisico", "physical USB only")),
     }
 }

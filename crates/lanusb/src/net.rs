@@ -80,14 +80,14 @@ impl Connector {
     async fn no_default(&self, known: &KnownServers) -> anyhow::Error {
         if known.servers.len() > 1 {
             let list: Vec<String> = known.servers.iter().map(|s| format!("  {} · {} · {}", s.name, s.id, s.last_addr)).collect();
-            return lanusb_core::tr!(anyhow::anyhow!("questa postazione è abbinata a più principali: indicane uno con --server\n{}", list.join("\n")), anyhow::anyhow!("this workstation is paired with several main PCs: pick one with --server\n{}", list.join("\n")));
+            return lanusb_core::tr!(anyhow::anyhow!("questo client è abbinato a più server: indicane uno con --server\n{}", list.join("\n")), anyhow::anyhow!("this client is paired with several servers: pick one with --server\n{}", list.join("\n")));
         }
         let found = self.search().await;
         match found.len() {
-            0 => lanusb_core::tr!(anyhow::anyhow!("nessun principale LanUSB trovato in rete: è acceso, con LanUSB avviato, nella stessa rete?"), anyhow::anyhow!("no LanUSB main PC found on the network: is it on, with LanUSB running, on the same network?")),
+            0 => lanusb_core::tr!(anyhow::anyhow!("nessun server LanUSB trovato in rete: è acceso, con LanUSB avviato, nella stessa rete?"), anyhow::anyhow!("no LanUSB server found on the network: is it on, with LanUSB running, on the same network?")),
             _ => {
                 let list: Vec<String> = found.iter().map(|f| format!("  {} · {} · {}", f.reply.name, f.reply.id, f.address())).collect();
-                lanusb_core::tr!(anyhow::anyhow!("questa postazione non è ancora abbinata a un principale. Trovati in rete:\n{}\nAbbinala con: lanusb pair <nome>", list.join("\n")), anyhow::anyhow!("this workstation is not paired with a main PC yet. Found on the network:\n{}\nPair it with: lanusb pair <name>", list.join("\n")))
+                lanusb_core::tr!(anyhow::anyhow!("questo client non è ancora abbinato a un server. Trovati in rete:\n{}\nAbbinalo con: lanusb pair <nome>", list.join("\n")), anyhow::anyhow!("this client is not paired with a server yet. Found on the network:\n{}\nPair it with: lanusb pair <name>", list.join("\n")))
             }
         }
     }
@@ -106,11 +106,11 @@ impl Connector {
                 self.connect_known(&k).await
             }
             None => lanusb_core::tr!(bail!(
-                "il PC {addr} («{}», ID {}) non è ancora abbinato a questa postazione.\nAbbinalo con: lanusb pair {addr}",
+                "il PC {addr} («{}», ID {}) non è ancora abbinato a questo client.\nAbbinalo con: lanusb pair {addr}",
                 hello.name,
                 hello.id
             ), bail!(
-                "the PC {addr} («{}», ID {}) is not paired with this workstation yet.\nPair it with: lanusb pair {addr}",
+                "the PC {addr} («{}», ID {}) is not paired with this client yet.\nPair it with: lanusb pair {addr}",
                 hello.name,
                 hello.id
             )),
@@ -129,12 +129,12 @@ impl Connector {
                 // Indirizzo cambiato (DHCP) o PC spento: lo si cerca per ID.
                 let found = self.search().await;
                 let Some(f) = found.iter().find(|f| f.reply.id == k.id && f.reply.public_key == k.public_key) else {
-                    lanusb_core::tr!(bail!("principale «{}» ({}) non trovato in rete: è acceso? ({e})", k.name, k.id), bail!("main PC «{}» ({}) not found on the network: is it on? ({e})", k.name, k.id));
+                    lanusb_core::tr!(bail!("server «{}» ({}) non trovato in rete: è acceso? ({e})", k.name, k.id), bail!("server «{}» ({}) not found on the network: is it on? ({e})", k.name, k.id));
                 };
-                tracing::info!("principale «{}» ritrovato a {} (prima {})", k.name, f.address(), k.last_addr);
+                tracing::info!("server «{}» ritrovato a {} (prima {})", k.name, f.address(), k.last_addr);
                 ApiClient::new(&f.address())?.login(me, &k.id, &k.public_key).await?
             }
-            Err(e) => return Err(e.context(lanusb_core::tr!(format!("principale «{}»", k.name), format!("main PC «{}»", k.name)))),
+            Err(e) => return Err(e.context(lanusb_core::tr!(format!("server «{}»", k.name), format!("server «{}»", k.name)))),
         };
         let _ = auth;
         self.remember(k, &api);
@@ -153,7 +153,7 @@ impl Connector {
         known.upsert(KnownServer { last_addr: addr, last_seen: lanusb_core::time::now_rfc3339(), ..k.clone() });
         known.last_used = Some(k.id.clone());
         if let Err(e) = known.save() {
-            tracing::debug!("elenco dei principali non aggiornato: {e}");
+            tracing::debug!("elenco dei server non aggiornato: {e}");
         }
     }
 
@@ -177,11 +177,11 @@ impl Connector {
         }
         let found = self.search().await;
         match found.as_slice() {
-            [] => lanusb_core::tr!(bail!("nessun principale LanUSB trovato in rete: indica il suo nome o indirizzo"), bail!("no LanUSB main PC found on the network: give its name or address")),
+            [] => lanusb_core::tr!(bail!("nessun server LanUSB trovato in rete: indica il suo nome o indirizzo"), bail!("no LanUSB server found on the network: give its name or address")),
             [one] => Ok(one.address()),
             many => {
                 let list: Vec<String> = many.iter().map(|f| format!("  {} · {} · {}", f.reply.name, f.reply.id, f.address())).collect();
-                lanusb_core::tr!(bail!("ci sono più principali in rete, indica quale:\n{}", list.join("\n")), bail!("there are several main PCs on the network, say which one:\n{}", list.join("\n")))
+                lanusb_core::tr!(bail!("ci sono più server in rete, indica quale:\n{}", list.join("\n")), bail!("there are several servers on the network, say which one:\n{}", list.join("\n")))
             }
         }
     }
@@ -238,9 +238,9 @@ impl Connector {
                     let _ = known.save();
                     return Ok(hello);
                 }
-                ClientStatus::Rejected => lanusb_core::tr!(bail!("il principale «{}» ha rifiutato questa postazione", hello.name), bail!("the main PC «{}» refused this workstation", hello.name)),
+                ClientStatus::Rejected => lanusb_core::tr!(bail!("il server «{}» ha rifiutato questo client", hello.name), bail!("the server «{}» refused this client", hello.name)),
                 ClientStatus::Pending if tokio::time::Instant::now() >= deadline => {
-                    lanusb_core::tr!(bail!("ancora in attesa di approvazione sul principale «{}»: la richiesta resta valida, riprova più tardi", hello.name), bail!("still waiting for approval on the main PC «{}»: the request stays valid, try again later", hello.name))
+                    lanusb_core::tr!(bail!("ancora in attesa di approvazione sul server «{}»: la richiesta resta valida, riprova più tardi", hello.name), bail!("still waiting for approval on the server «{}»: the request stays valid, try again later", hello.name))
                 }
                 ClientStatus::Pending => tokio::time::sleep(Duration::from_secs(2)).await,
             }
@@ -250,7 +250,7 @@ impl Connector {
     /// Dimentica un principale.
     pub fn forget(&self, q: &str) -> anyhow::Result<KnownServer> {
         let mut known = self.known();
-        let k = known.find(q).cloned().with_context(|| lanusb_core::tr!(format!("nessun principale abbinato «{q}»"), format!("no paired main PC «{q}»")))?;
+        let k = known.find(q).cloned().with_context(|| lanusb_core::tr!(format!("nessun server abbinato «{q}»"), format!("no paired server «{q}»")))?;
         known.remove(&k.id);
         known.save()?;
         Ok(k)
@@ -269,7 +269,7 @@ impl Connector {
             match others.as_slice() {
                 [one] => to_pair.push(one.address()),
                 [] => {}
-                many => tracing::info!("{} principali in rete: scegliere quello giusto con «lanusb pair <nome>»", many.len()),
+                many => tracing::info!("{} server in rete: scegliere quello giusto con «lanusb pair <nome>»", many.len()),
             }
         }
         for addr in to_pair {
@@ -280,7 +280,7 @@ impl Connector {
         }
         for k in self.known().servers {
             if let Err(e) = self.connect_known(&k).await {
-                tracing::debug!("principale «{}»: {e:#}", k.name);
+                tracing::debug!("server «{}»: {e:#}", k.name);
             }
         }
     }

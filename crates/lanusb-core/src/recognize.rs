@@ -367,33 +367,33 @@ pub fn profile(dev: &UsbDeviceInfo, facts: &HostFacts, installed: &[CatalogMatch
     let has = |f: &dyn Fn(&Access) -> bool| access.iter().any(f);
     let (mode, mut autoshare, why): (Mode, Vec<ShareMethod>, String) = match kind {
         DeviceKind::Printer if has(&|a| matches!(a, Access::PrintQueue { .. } | Access::IppUsb)) => {
-            (Mode::AutoShare, vec![ShareMethod::PrintQueue], crate::tr!("c'è già una coda di stampa con il driver: le postazioni stampano tutte insieme in coda", "there is already a print queue with the driver: workstations all print together in the queue").into())
+            (Mode::AutoShare, vec![ShareMethod::PrintQueue], crate::tr!("c'è già una coda di stampa con il driver: i client stampano tutti insieme in coda", "there is already a print queue with the driver: clients all print together in the queue").into())
         }
         DeviceKind::Printer => {
-            warnings.push(crate::tr!("Nessuna coda di stampa trovata per questa stampante: installa il driver del produttore sul PC principale per usare AutoShare.", "No print queue found for this printer: install the manufacturer's driver on the main PC to use AutoShare.").into());
-            (Mode::Physical, vec![], crate::tr!("senza driver sul principale si può usare solo in USB fisico", "without a driver on the main PC it can only be used as physical USB").into())
+            warnings.push(crate::tr!("Nessuna coda di stampa trovata per questa stampante: installa il driver del produttore sul server per usare AutoShare.", "No print queue found for this printer: install the manufacturer's driver on the server to use AutoShare.").into());
+            (Mode::Physical, vec![], crate::tr!("senza driver sul server si può usare solo in USB fisico", "without a driver on the server it can only be used as physical USB").into())
         }
         DeviceKind::Scanner if has(&|a| matches!(a, Access::WiaScanner { .. } | Access::SaneScanner { .. })) => (
             Mode::AutoShare,
             vec![ShareMethod::ScanQueue],
-            crate::tr!("il sistema sa già usare lo scanner (WIA/SANE): le scansioni delle postazioni vanno in coda sul principale", "the system can already use the scanner (WIA/SANE): workstation scans queue up on the main PC").into(),
+            crate::tr!("il sistema sa già usare lo scanner (WIA/SANE): le scansioni dei client vanno in coda sul server", "the system can already use the scanner (WIA/SANE): client scans queue up on the server").into(),
         ),
         DeviceKind::Scanner => {
             if known.is_some_and(|k| k.note == Some(ModelNote::VendorScanner)) {
                 warnings.push(crate::tr!(format!(
-                    "Scanner con protocollo del produttore: installa il driver sul PC principale{}.",
+                    "Scanner con protocollo del produttore: installa il driver sul server{}.",
                     known.and_then(|k| k.sane_backend).map(|b| format!(" (su Debian: backend SANE «{b}»)")).unwrap_or_default()
                 ), format!(
-                    "Scanner with a manufacturer protocol: install the driver on the main PC{}.",
+                    "Scanner with a manufacturer protocol: install the driver on the server{}.",
                     known.and_then(|k| k.sane_backend).map(|b| format!(" (su Debian: backend SANE «{b}»)")).unwrap_or_default()
                 )));
             }
-            (Mode::Physical, vec![], crate::tr!("nessun driver di scansione sul principale: USB fisico", "no scanning driver on the main PC: physical USB").into())
+            (Mode::Physical, vec![], crate::tr!("nessun driver di scansione sul server: USB fisico", "no scanning driver on the server: physical USB").into())
         }
-        DeviceKind::Webcam => (Mode::Physical, vec![ShareMethod::VideoStream], crate::tr!("webcam: USB fisico oggi; video a più postazioni con AutoShare quando disponibile", "webcam: physical USB today; video to several workstations with AutoShare when available").into()),
+        DeviceKind::Webcam => (Mode::Physical, vec![ShareMethod::VideoStream], crate::tr!("webcam: USB fisico oggi; video a più client con AutoShare quando disponibile", "webcam: physical USB today; video to several clients with AutoShare when available").into()),
         DeviceKind::StillCamera => (Mode::Physical, vec![ShareMethod::Tethering], crate::tr!("fotocamera: USB fisico; tethering condiviso con AutoShare", "camera: physical USB; shared tethering with AutoShare").into()),
         DeviceKind::Storage => (Mode::Physical, vec![ShareMethod::SharedFolder], crate::tr!("archiviazione: USB fisico o cartella di rete", "storage: physical USB or network folder").into()),
-        DeviceKind::Input => (Mode::Physical, vec![ShareMethod::InputBroadcast], crate::tr!("mouse/tastiera: USB fisico o trasmissione a tutte le postazioni", "mouse/keyboard: physical USB or broadcast to all workstations").into()),
+        DeviceKind::Input => (Mode::Physical, vec![ShareMethod::InputBroadcast], crate::tr!("mouse/tastiera: USB fisico o trasmissione a tutti i client", "mouse/keyboard: physical USB or broadcast to all clients").into()),
         DeviceKind::Audio | DeviceKind::Other => (Mode::Physical, vec![], crate::tr!("nessun servizio AutoShare per questo tipo: USB fisico", "no AutoShare service for this type: physical USB").into()),
     };
     if !installed_remote.is_empty() && !held {

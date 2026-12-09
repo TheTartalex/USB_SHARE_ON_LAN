@@ -11,36 +11,36 @@ limite di USB Redirector ("un PC alla volta, collega/scollega a mano").
 
 * **Due modalità per ogni dispositivo**, scelte dalle impostazioni sul PC a
   cui il dispositivo è collegato e memorizzate lì:
-  * **USB fisico**: il dispositivo passa intero a una postazione alla volta;
+  * **USB fisico**: il dispositivo passa intero a un client alla volta;
   * **AutoShare**: il server tiene il dispositivo e lo offre a più
-    postazioni insieme con un servizio studiato per ogni tipo (coda
+    client insieme con un servizio studiato per ogni tipo (coda
     scanner, coda di stampa, video, trasmissione input; vedi
-    [AUTOSHARE.md](AUTOSHARE.md)) oppure aprendo sulla postazione il
-    programma del produttore che gira sul principale
+    [AUTOSHARE.md](AUTOSHARE.md)) oppure aprendo sul client il
+    programma del produttore che gira sul server
     ([APP-REMOTA.md](APP-REMOTA.md)), con "prestito USB fisico" opzionale
     per manutenzione.
 * **Riconoscimento automatico** di come comunica ogni dispositivo (marca,
   modello, descrittori, driver installato, programmi installati) con
   modalità consigliata: [RICONOSCIMENTO.md](RICONOSCIMENTO.md).
 * **Passaggio automatico intelligente in entrambe le modalità**, non solo a
-  tempo. Segnali considerati: richieste in coda e priorità delle postazioni,
+  tempo. Segnali considerati: richieste in coda e priorità dei client,
   lavoro in corso (stampa, scansione, video attivo), traffico/uso reale del
   dispositivo, programmi aperti (es. Epson Scan 2), inattività, turni equi,
-  postazione spenta o fuori rete.
+  client spento o fuori rete.
 * **PC esistenti**: ogni PC può essere server, client o entrambi.
 * **Dispositivi da supportare subito**: DNP DS620 (software originale DNP),
   Epson SureLab SL-D800 (Epson SureLab Order Controller), Epson Perfection
   V700, webcam varie incluse le telecamere Futudent (Futudent Recording
   Software).
-* **Sistemi**: Windows 10 Pro e Windows 11 Pro sul principale e sulle
-  postazioni (niente Windows Server); Debian 13 e macOS come opzioni.
+* **Sistemi**: Windows 10 Pro e Windows 11 Pro sul server e sulle
+  client (niente Windows Server); Debian 13 e macOS come opzioni.
 * **Dispositivi futuri**: riconoscimento generico dalla classe USB
   (stampante, scanner, video, fotocamera PTP, archiviazione, altro) con
   impostazioni predefinite per tipo, modificabili; nessuna lista chiusa di
   modelli.
 * **Server anche su Debian 13** (USB/IP del kernel, systemd, CUPS).
 * **Video 4K con PC poco potenti**: valutazione automatica di chi codifica
-  e distribuisce (server o postazione più potente), vedi `PIANO.md` Fase 6.
+  e distribuisce (server o client più potente), vedi `PIANO.md` Fase 6.
 * **Schermi**: interfaccia fluida da sotto il Full HD al 4K, 15"–32",
   ultrawide.
 * **Firewall e antivirus**: vedi `PIANO.md` §4.
@@ -57,13 +57,13 @@ grezzo lo mandano in uno stato incoerente. Nessun prodotto (USB Redirector,
 VirtualHere, FlexiHub…) lo fa davvero: al massimo fanno passare il dispositivo
 da un PC all'altro più in fretta.
 
-Quindi l'"uso contemporaneo da più postazioni" si ottiene in due modi diversi,
+Quindi l'"uso contemporaneo da più client" si ottiene in due modi diversi,
 e LanUSB li offre entrambi:
 
 | Modalità | Come funziona | Contemporaneità | Per cosa |
 |---|---|---|---|
 | **A. Redirezione USB con lease** | Il dispositivo USB "grezzo" viene inoltrato via rete (protocollo USB/IP) a **un** PC alla volta, ma assegnazione, coda, passaggio e rilascio sono automatici | Turni rapidi e automatici (secondi) | Qualsiasi dispositivo; tool di manutenzione stampanti, tethering fotocamere, software che vuole il dispositivo "locale" |
-| **B. Condivisione a livello di classe** | Il server tiene il dispositivo e lo espone in rete con un protocollo *multi-client* (coda di stampa, stream video, scanner di rete) | Vera, N postazioni insieme | Stampa da più postazioni, webcam vista da più PC, scanner condiviso |
+| **B. Condivisione a livello di classe** | Il server tiene il dispositivo e lo espone in rete con un protocollo *multi-client* (coda di stampa, stream video, scanner di rete) | Vera, N client insieme | Stampa da più client, webcam vista da più PC, scanner condiviso |
 
 ---
 
@@ -76,7 +76,7 @@ e LanUSB li offre entrambi:
  Scanner     ──USB──┤                                                 │   [Fase 7] eSCL bridge (scanner)       │
                     └─────────────────────────────────────────────────┼───────────────────────────────────────┘
                                          TCP 3240 (USB/IP)   HTTP 7340 (controllo)
-                    ┌─────────────────────────────────────────────────┼─────── CLIENT (postazione) ───────────┐
+                    ┌─────────────────────────────────────────────────┼─────── CLIENT (client) ───────────┐
                     │ usbip-win2 (driver VHCI firmato) ◄── lanusb client (agente: acquisisce/rilascia, heartbeat)│
                     │ [Fase 6] Webcam virtuale MFCreateVirtualCamera (nessun driver kernel)                   │
                     └──────────────────────────────────────────────────────────────────────────────────────────┘
@@ -106,8 +106,8 @@ Scritto in Rust: libreria `lanusb-core` usata da servizio (Windows/macOS/Linux),
 
 * `lanusb server` — gira sul PC con le periferiche:
   * legge lo stato dei dispositivi (`usbipd state`, JSON);
-  * **lease**: assegna un dispositivo a una postazione con scadenza, rinnovata
-    da heartbeat; se la postazione si spegne o perde la rete, il dispositivo
+  * **lease**: assegna un dispositivo a un client con scadenza, rinnovata
+    da heartbeat; se il client si spegne o perde la rete, il dispositivo
     torna libero da solo (niente più "bloccato sul PC spento");
   * **coda FIFO**: chi chiede un dispositivo occupato viene messo in coda;
     al rilascio passa automaticamente al primo in coda;
@@ -115,9 +115,9 @@ Scritto in Rust: libreria `lanusb-core` usata da servizio (Windows/macOS/Linux),
     periodo di grazia per finire (es. stampa in corso), poi il server forza il
     distacco (`usbipd detach`);
   * **policy per dispositivo**: tempo massimo di possesso, grazia, rilascio
-    per inattività, postazioni ammesse;
+    per inattività, client ammessi;
   * API HTTP/JSON + dashboard web (`http://server:7340`).
-* `lanusb client` — gira su ogni postazione:
+* `lanusb client` — gira su ogni client:
   * `lanusb client use <dispositivo>`: chiede il lease, attende il turno,
     esegue `usbip attach`, mantiene l'heartbeat, e al termine/CTRL+C fa
     `usbip detach` e rilascia;
@@ -128,11 +128,11 @@ Scritto in Rust: libreria `lanusb-core` usata da servizio (Windows/macOS/Linux),
 
 * **Stampanti DNP e SL-D800** — la strada affidabile è: driver del produttore
   installato **solo sul server**, stampante condivisa via spooler Windows
-  (o IPP). Tutte le postazioni stampano *insieme*; lo spooler serializza i job.
+  (o IPP). Tutti i client stampano *insieme*; lo spooler serializza i job.
   La modalità A (lease) resta per gli strumenti che vogliono la USB diretta:
   utility di manutenzione SL-D800, firmware/stato DNP, ecc.
   Il coordinatore può **mettere in pausa la coda di stampa** mentre una
-  postazione ha la stampante in lease, e riattivarla al rilascio, così le due
+  client ha la stampante in lease, e riattivarla al rilascio, così le due
   modalità convivono senza conflitti.
 * **Webcam** (Fase 6) — `cam-bridge` sul server cattura con Media Foundation,
   codifica (H.264 hardware / MJPEG) e trasmette in LAN; ogni client registra
@@ -144,7 +144,7 @@ Scritto in Rust: libreria `lanusb-core` usata da servizio (Windows/macOS/Linux),
   nativamente gli scanner eSCL, quindi i client non installano nulla.
   Scansioni contemporanee → coda.
 * **Fotocamere (PTP)** — la sessione PTP è unica per natura. Due opzioni:
-  lease (tethering da una postazione alla volta, passaggio automatico) oppure
+  lease (tethering da un client alla volta, passaggio automatico) oppure
   "ingest" sul server che scarica gli scatti in una cartella condivisa / hot
   folder visibile a tutti.
 
@@ -189,7 +189,7 @@ collegarsi a un dispositivo *condiviso*. Mitigazioni:
 * il coordinatore tiene i dispositivi `bind` ma usbipd-win accetta il
   collegamento solo quando serve; `lanusb` forza il distacco di qualunque
   client non titolare del lease (rilevato da `ClientIPAddress` in `usbipd state`);
-* firewall: porta 3240 chiusa alla rete sul principale Windows;
-* dalla 0.3.5 le postazioni abbinate passano da un **tunnel cifrato** (porta
-  7343, Noise NN + firme ed25519 dell'abbinamento) che il principale apre
+* firewall: porta 3240 chiusa alla rete sul server Windows;
+* dalla 0.3.5 i client abbinati passano da un **tunnel cifrato** (porta
+  7343, Noise NN + firme ed25519 dell'abbinamento) che il server apre
   solo per il titolare del dispositivo: vedi [RETE.md](RETE.md).

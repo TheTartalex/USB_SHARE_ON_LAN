@@ -154,7 +154,7 @@ impl JobsService {
     #[allow(clippy::too_many_arguments)]
     pub fn print(&self, dev: &JobDevice, client: &str, priority: Priority, name: &str, settings: PrintSettings, data: &[u8], now: Millis) -> Result<JobView, JobsError> {
         if dev.printer_queue.is_none() {
-            return Err(JobsError::Invalid(lanusb_core::tr!("su questo principale manca la coda di stampa del dispositivo (impostazioni → coda di stampa)", "this main PC is missing the device's print queue (settings → print queue)").into()));
+            return Err(JobsError::Invalid(lanusb_core::tr!("su questo server manca la coda di stampa del dispositivo (impostazioni → coda di stampa)", "this server is missing the device's print queue (settings → print queue)").into()));
         }
         let resolved = settings.resolve(&dev.print_presets).map_err(JobsError::Invalid)?;
         resolved.validate().map_err(JobsError::Invalid)?;

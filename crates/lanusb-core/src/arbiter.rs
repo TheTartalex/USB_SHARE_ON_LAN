@@ -66,7 +66,7 @@ impl RevokeReason {
     pub fn label_it(self) -> &'static str {
         match self {
             RevokeReason::Released => "rilasciato",
-            RevokeReason::HeartbeatLost => crate::tr!("postazione non raggiungibile", "workstation unreachable"),
+            RevokeReason::HeartbeatLost => crate::tr!("client non raggiungibile", "client unreachable"),
             RevokeReason::IdleWithQueue => crate::tr!("inattivo con altri in attesa", "idle with others waiting"),
             RevokeReason::IdleAlone => crate::tr!("inattivo da tempo", "idle for a long time"),
             RevokeReason::GraceExpired => crate::tr!("tempo concesso scaduto", "time granted expired"),

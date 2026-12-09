@@ -81,7 +81,7 @@ fn hidden_session_runs_on_its_own_screen() {
     }
     // Sullo schermo del principale (DISPLAY) non c'è.
     let main_screen = std::process::Command::new("xdotool").args(["search", "--onlyvisible", "--class", "xterm"]).output().unwrap();
-    assert!(String::from_utf8_lossy(&main_screen.stdout).trim().is_empty(), "xterm visibile sul principale");
+    assert!(String::from_utf8_lossy(&main_screen.stdout).trim().is_empty(), "xterm visibile sul server");
     s.inject(&ViewerMsg::Down { b: 0, x: 0.5, y: 0.5 }).unwrap();
     s.inject(&ViewerMsg::Up { b: 0, x: 0.5, y: 0.5 }).unwrap();
     s.inject(&ViewerMsg::Text { text: "nascosto ok".into() }).unwrap();

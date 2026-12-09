@@ -90,7 +90,7 @@ pub fn check_import(first: &[u8], busid: &str) -> Result<(), String> {
     let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
     match std::str::from_utf8(&raw[..end]) {
         Ok(b) if b == busid => Ok(()),
-        Ok(b) => Err(format!("dispositivo {b} non assegnato a questa postazione")),
+        Ok(b) => Err(format!("dispositivo {b} non assegnato a questo client")),
         Err(_) => Err("bus id non valido".into()),
     }
 }
@@ -192,7 +192,7 @@ impl Channel {
         write_frame(&mut stream, &buf[..n]).await?;
         let mut frame = Vec::new();
         if !read_frame(&mut stream, &mut frame).await? {
-            return Err(bad("il principale ha chiuso la connessione"));
+            return Err(bad("il server ha chiuso la connessione"));
         }
         hs.read_message(&frame, &mut buf).map_err(bad)?;
         Self::new(stream, hs)
@@ -361,20 +361,20 @@ pub struct Peer {
 pub async fn connect(peer: &Peer, addr: &str, session: SessionId, busid: &str) -> anyhow::Result<Channel> {
     let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr))
         .await
-        .map_err(|_| anyhow!(lanusb_core::tr!(format!("{addr}: il principale non risponde sulla porta del tunnel"), format!("{addr}: the main PC does not answer on the tunnel port"))))?
+        .map_err(|_| anyhow!(lanusb_core::tr!(format!("{addr}: il server non risponde sulla porta del tunnel"), format!("{addr}: the server does not answer on the tunnel port"))))?
         .with_context(|| lanusb_core::tr!(format!("tunnel USB/IP verso {addr}"), format!("USB/IP tunnel to {addr}")))?;
     let _ = stream.set_nodelay(true);
     let mut ch = tokio::time::timeout(HANDSHAKE_TIMEOUT, Channel::initiator(stream)).await.map_err(|_| anyhow!("tunnel USB/IP: tempo scaduto"))??;
     let sp: ServerProof = tokio::time::timeout(HANDSHAKE_TIMEOUT, ch.recv_json()).await.map_err(|_| anyhow!("tunnel USB/IP: tempo scaduto"))??;
     if sp.id != peer.server_id || !identity::verify(&peer.server_key, &server_message(&sp.id, &ch.hash), &sp.sig) {
-        bail!(lanusb_core::tr!("tunnel USB/IP: il PC che risponde non è il principale abbinato", "USB/IP tunnel: the PC answering is not the paired main PC"));
+        bail!(lanusb_core::tr!("tunnel USB/IP: il PC che risponde non è il server abbinato", "USB/IP tunnel: the PC answering is not the paired server"));
     }
     let my_id = peer.identity.id();
     let sig = peer.identity.sign(&client_message(&peer.server_id, &my_id, &session, busid, &ch.hash));
     ch.send_json(&ClientProof { id: my_id, sig, session, busid: busid.to_string() }).await?;
     let v: Verdict = tokio::time::timeout(HANDSHAKE_TIMEOUT, ch.recv_json()).await.map_err(|_| anyhow!("tunnel USB/IP: tempo scaduto"))??;
     if !v.ok {
-        bail!(lanusb_core::tr!(format!("il principale rifiuta il tunnel: {}", v.error.unwrap_or_default()), format!("the main PC refuses the tunnel: {}", v.error.unwrap_or_default())));
+        bail!(lanusb_core::tr!(format!("il server rifiuta il tunnel: {}", v.error.unwrap_or_default()), format!("the server refuses the tunnel: {}", v.error.unwrap_or_default())));
     }
     Ok(ch)
 }

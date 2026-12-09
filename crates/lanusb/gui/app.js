@@ -99,7 +99,7 @@ async function loadState() {
   const st = await call('/api/state');
   S.me = st.me; S.local = st.local_server; S.current = st.current; S.known = st.known || []; S.version = st.version; S.os = st.os;
   document.body.classList.toggle('local', S.local);
-  $('#me').textContent = `· ${S.me.name}${S.local ? L(' (principale)', ' (main PC)') : ''}`;
+  $('#me').textContent = `· ${S.me.name}${S.local ? L(' (server)', ' (server)') : ''}`;
   paintConn();
   return st;
 }
@@ -111,7 +111,7 @@ function paintConn(err) {
     c.textContent = `${S.current.name} · ${S.current.addr}`;
   } else {
     c.className = 'pill conn ' + (err ? 'bad' : '');
-    c.textContent = err ? L('Principale non raggiungibile', 'Main PC unreachable') : L('Nessun principale', 'No main PC');
+    c.textContent = err ? L('Server non raggiungibile', 'Server unreachable') : L('Nessun server', 'No server');
   }
 }
 
@@ -137,9 +137,9 @@ async function ensureConnected(server) {
 
 function needServer(main) {
   // Il messaggio del servizio è pensato per la riga di comando: qui si abbina con i pulsanti.
-  const why = (S.lastError || L('Questa postazione non è ancora collegata a un PC principale.', 'This workstation is not connected to a main PC yet.')).replace(/\s*(Abbinala con|Pair it with):.*$/s, '').replace(/^./, (c) => c.toUpperCase());
-  main.innerHTML = `<div class="head"><div><h1>${L('Nessun principale', 'No main PC')}</h1><p class="sub">${esc(why)}</p></div></div>
-    <div class="actions"><a class="btn p" href="#/principali">${L('Cerca e abbina un principale', 'Find and pair a main PC')}</a><button class="btn" type="button" id="retry">${L('Riprova', 'Retry')}</button></div>`;
+  const why = (S.lastError || L('Questo client non è ancora collegato a un server.', 'This client is not connected to a server yet.')).replace(/\s*(Abbinal[ao] con|Pair it with):.*$/s, '').replace(/^./, (c) => c.toUpperCase());
+  main.innerHTML = `<div class="head"><div><h1>${L('Nessun server', 'No server')}</h1><p class="sub">${esc(why)}</p></div></div>
+    <div class="actions"><a class="btn p" href="#/principali">${L('Cerca e abbina un server', 'Find and pair a server')}</a><button class="btn" type="button" id="retry">${L('Riprova', 'Retry')}</button></div>`;
   $('#retry').onclick = () => route();
 }
 
@@ -208,7 +208,7 @@ async function pageDevices(main, _arg, alive) {
     const shown = devs.filter((d) => own || d.mode !== 'disabled');
     $('#dev-sub').textContent = L(`${shown.length} dispositivi su ${S.current.name}`, `${shown.length} devices on ${S.current.name}`) + (own ? L(' (questo PC)', ' (this PC)') : '');
     if (!shown.length) {
-      $('#devs').innerHTML = `<div class="empty">${L('Nessun dispositivo condiviso su questo principale.', 'No shared devices on this main PC.')}</div>`;
+      $('#devs').innerHTML = `<div class="empty">${L('Nessun dispositivo condiviso su questo server.', 'No shared devices on this server.')}</div>`;
       return;
     }
     $('#devs').innerHTML = shown.map((d) => deviceCard(d, own)).join('');
@@ -230,7 +230,7 @@ function deviceCard(d, own) {
   const pills = [`<span class="pill ${modeCls}">${esc(modeLabel)}</span>`];
   let text = '';
   const btn = [];
-  if (!d.online) pills.push(`<span class="pill bad">${L('Scollegato dal principale', 'Unplugged from the main PC')}</span>`);
+  if (!d.online) pills.push(`<span class="pill bad">${L('Scollegato dal server', 'Unplugged from the server')}</span>`);
   if (d.mode === 'physical') {
     if (holder) pills.push(`<span class="pill ${mine ? 'ok' : 'bad'}">${mine ? L('Collegato a questo PC', 'Attached to this PC') : L('In uso da ', 'In use by ') + esc(holder)}</span>`);
     else pills.push(`<span class="pill ok">${L('Libero', 'Free')}</span>`);
@@ -250,18 +250,18 @@ function deviceCard(d, own) {
       text = L('Scansioni dalla coda condivisa: ognuno al suo turno, senza prendere lo scanner.', 'Scans from the shared queue: everyone in turn, without taking the scanner.');
       btn.push(`<button class="btn p" type="button" data-act="scan" data-key="${esc(d.key)}">${L('Scansiona…', 'Scan…')}</button>`);
     } else if (d.kind === 'printer') {
-      text = L('Stampa dalla coda condivisa del principale.', 'Prints through the shared queue of the main PC.') + (d.printer_queue ? `<br><span class="meta">${L('Coda', 'Queue')}: ${esc(d.printer_queue)}</span>` : '');
+      text = L('Stampa dalla coda condivisa del server.', 'Prints through the shared queue of the server.') + (d.printer_queue ? `<br><span class="meta">${L('Coda', 'Queue')}: ${esc(d.printer_queue)}</span>` : '');
       btn.push(`<button class="btn p" type="button" data-act="print" data-key="${esc(d.key)}">${L('Stampa foto…', 'Print photo…')}</button>`);
     } else if (d.kind === 'webcam') {
       const vc = S.uses.find((u) => u.key === 'vcam:' + d.key && u.running);
-      text = L('Video condiviso: più postazioni possono guardarlo insieme.', 'Shared video: several workstations can watch it together.')
+      text = L('Video condiviso: più client possono guardarlo insieme.', 'Shared video: several clients can watch it together.')
         + (vc ? `<br><b>${L('Attiva come «LanUSB Webcam» su questo PC', 'Active as «LanUSB Webcam» on this PC')}</b>: ${L('sceglila in Zoom, Teams o nel programma di acquisizione.', 'pick it in Zoom, Teams or the capture program.')}` : '');
       btn.push(`<button class="btn p" type="button" data-act="watch" data-key="${esc(d.key)}">${L('Guarda', 'Watch')}</button>`);
       btn.push(vc ? `<button class="btn" type="button" data-act="vcam-stop" data-key="${esc(d.key)}">${L('Ferma webcam virtuale', 'Stop virtual webcam')}</button>`
         : `<button class="btn" type="button" data-act="vcam" data-key="${esc(d.key)}" title="${L('Appare ai programmi di questo PC come «LanUSB Webcam»', 'Shows up to the programs on this PC as «LanUSB Webcam»')}">${L('Usa come webcam di questo PC', 'Use as webcam on this PC')}</button>`);
       if (vc && vc.log && vc.log.length) text += `<div class="log">${esc(vc.log.slice(-1).join(''))}</div>`;
     } else if (d.kind === 'storage') {
-      text = L('File condivisi: tutte le postazioni vedono, scaricano e caricano i file insieme, senza staccare la chiavetta.', 'Shared files: all workstations see, download and upload files together, without unplugging the drive.');
+      text = L('File condivisi: tutti i client vedono, scaricano e caricano i file insieme, senza staccare la chiavetta.', 'Shared files: all clients see, download and upload files together, without unplugging the drive.');
       const dv = S.uses.find((u) => u.key === 'drive:' + d.key && u.running);
       if (dv) text += `<br><b>${L('Collegato come unità di rete su questo PC', 'Connected as a network drive on this PC')}</b>`;
       btn.push(`<button class="btn p" type="button" data-act="files" data-key="${esc(d.key)}">${L('Apri file', 'Open files')}</button>`);
@@ -269,7 +269,7 @@ function deviceCard(d, own) {
         : `<button class="btn" type="button" data-act="drive" data-key="${esc(d.key)}" title="${L('Il disco compare tra le unità di questo PC (Esplora file, Finder), come un’unità di rete', 'The disk shows up among the drives of this PC (File Explorer, Finder), like a network drive')}">${L('Collega come unità', 'Connect as drive')}</button>`);
       if (dv && dv.log && dv.log.length) text += `<div class="log">${esc(dv.log.slice(-1).join(''))}</div>`;
     } else {
-      text = L('Condiviso dal principale.', 'Shared by the main PC.');
+      text = L('Condiviso dal server.', 'Shared by the server.');
     }
     btn.push(`<button class="btn" type="button" data-act="borrow" data-key="${esc(d.key)}" title="${L('Prende il dispositivo intero in USB fisico (manutenzione)', 'Takes the whole device as physical USB (maintenance)')}">${L('Prestito USB', 'Borrow USB')}</button>`);
     if (using) btn.splice(0, btn.length, `<button class="btn" type="button" data-act="release" data-key="${esc(d.key)}">${L('Restituisci', 'Give back')}</button>`);
@@ -301,7 +301,7 @@ async function setMode(key, mode) {
 async function deviceAction(a, key) {
   const d = S.devices.find((x) => x.key === key) || { name: key };
   if (a === 'use' || a === 'urgent' || a === 'borrow') {
-    if (a === 'borrow' && !confirm(L(`Prendere ${d.name} intero su questo PC? Le altre postazioni non potranno usarlo finché non lo restituisci.`, `Take the whole ${d.name} on this PC? Other workstations cannot use it until you give it back.`))) return;
+    if (a === 'borrow' && !confirm(L(`Prendere ${d.name} intero su questo PC? Gli altri client non potranno usarlo finché non lo restituisci.`, `Take the whole ${d.name} on this PC? Other clients cannot use it until you give it back.`))) return;
     await act(() => call(`/api/use/${enc(key)}`, { method: 'POST', json: { name: d.name, urgent: a === 'urgent', borrow: a === 'borrow' } }), L(`Richiesta di ${d.name} inviata`, `Request for ${d.name} sent`));
   } else if (a === 'release') {
     await act(() => call(`/api/use/${enc(key)}`, { method: 'DELETE' }), L(`${d.name} rilasciato`, `${d.name} released`));
@@ -368,12 +368,12 @@ async function settingsDialog(d) {
         <label class="field">${L('Nome', 'Name')} <input name="ra-name" value="${esc(a.name || '')}" placeholder="Epson Scan"></label>
         <label class="field">${L('Programma', 'Program')} <input name="ra-exe" value="${esc(a.exe || '')}" placeholder="C:\\Program Files\\…\\app.exe"></label>
         <label class="field">${L('Argomenti', 'Arguments')} <input name="ra-args" value="${esc((a.args || []).join(' '))}"></label>
-        <label class="field">${L('Finestra', 'Window')} ${sel('ra-mode', [['mirror', L('Specchio (visibile sul principale)', 'Mirror (visible on the main PC)')], ['hidden', L('Nascosto (schermo virtuale)', 'Hidden (virtual screen)')]], a.mode || 'mirror')}</label>
+        <label class="field">${L('Finestra', 'Window')} ${sel('ra-mode', [['mirror', L('Specchio (visibile sul server)', 'Mirror (visible on the server)')], ['hidden', L('Nascosto (schermo virtuale)', 'Hidden (virtual screen)')]], a.mode || 'mirror')}</label>
         <label class="field">${L('Mouse e tastiera', 'Mouse and keyboard')} ${sel('ra-input', [['auto', L('Automatico', 'Automatic')], ['messages', L('Messaggi alla finestra', 'Window messages')], ['real_input', L('Input vero', 'Real input')]], a.input || 'auto')}</label>
-        <label class="field">${L('Solo per le postazioni (vuoto = tutte)', 'Only for workstations (empty = all)')} <input name="ra-allowed" value="${esc((a.allowed_clients || []).join(', '))}"></label>
+        <label class="field">${L('Solo per i client (vuoto = tutti)', 'Only for clients (empty = all)')} <input name="ra-allowed" value="${esc((a.allowed_clients || []).join(', '))}"></label>
       </div>
       <label class="check"><input type="checkbox" name="ra-attach" ${a.attach_if_running !== false ? 'checked' : ''}> ${L('Se è già aperto usa quello', 'If already open, use that one')}</label>
-      <label class="check"><input type="checkbox" name="ra-desktop" ${a.desktop_shortcut !== false ? 'checked' : ''}> ${L('Icona sul desktop delle postazioni', 'Desktop icon on the workstations')}</label>
+      <label class="check"><input type="checkbox" name="ra-desktop" ${a.desktop_shortcut !== false ? 'checked' : ''}> ${L('Icona sul desktop dei client', 'Desktop icon on the clients')}</label>
       <div class="actions"><button class="btn danger" type="button" data-ra-del>${L('Togli', 'Remove')}</button></div>
     </div>`;
   const v = await dialog(`<h3>${L('Impostazioni', 'Settings')} · ${esc(d.name)}</h3>
@@ -385,7 +385,7 @@ async function settingsDialog(d) {
       ${d.kind === 'scanner' ? `<label class="field">${L('Scanner (se non riconosciuto)', 'Scanner (if not recognised)')} <input name="scanner_id" value="${esc(st.scanner_id || '')}"></label>` : ''}
       ${d.kind === 'webcam' ? `<label class="field">${L('Videocamera (se non riconosciuta)', 'Camera (if not recognised)')} <input name="camera_id" value="${esc(st.camera_id || '')}"></label>` : ''}
     </div>
-    ${d.kind === 'storage' ? `<label class="check"><input type="checkbox" name="read_only" ${st.read_only ? 'checked' : ''}> ${L('AutoShare: le postazioni possono solo leggere e scaricare i file', 'AutoShare: workstations can only read and download files')}</label>` : ''}
+    ${d.kind === 'storage' ? `<label class="check"><input type="checkbox" name="read_only" ${st.read_only ? 'checked' : ''}> ${L('AutoShare: i client possono solo leggere e scaricare i file', 'AutoShare: clients can only read and download files')}</label>` : ''}
     <label class="field">${L('Programmi che indicano che è in uso (uno per riga)', 'Programs showing it is in use (one per line)')} <textarea name="busy" rows="2">${esc((st.busy_processes || []).join('\n'))}</textarea></label>
     <h4>${L('Passaggio automatico (secondi)', 'Automatic hand-over (seconds)')}</h4>
     <div class="fields">
@@ -395,11 +395,11 @@ async function settingsDialog(d) {
       ${num('busy_max_wait', p.busy_max_wait, L('Attesa massima per un lavoro in corso', 'Maximum wait for a job in progress'))}
     </div>
     <label class="check"><input type="checkbox" name="borrow" ${p.allow_exclusive_borrow ? 'checked' : ''}> ${L('AutoShare: permetti il prestito in USB fisico', 'AutoShare: allow borrowing as physical USB')}</label>
-    ${clients.length ? `<h4>${L('Postazioni', 'Workstations')}</h4><p class="meta">${L('Nessuna spuntata = tutte le postazioni abbinate.', 'None ticked = all paired workstations.')}</p>
+    ${clients.length ? `<h4>${L('Client', 'Clients')}</h4><p class="meta">${L('Nessuna spuntata = tutti i client abbinati.', 'None ticked = all paired clients.')}</p>
       <table><tbody>${clients.map((c) => `<tr><td><label class="check"><input type="checkbox" name="allow" value="${esc(c.name)}" ${(st.allowed_clients || []).includes(c.name) ? 'checked' : ''}> ${esc(c.name)}</label></td>
         <td>${L('Priorità', 'Priority')} ${sel('prio:' + c.name, PRIO, (st.client_priorities || {})[c.name] || 'normal')}</td></tr>`).join('')}</tbody></table>` : ''}
     <h4>${L('Programmi remoti', 'Remote programs')}</h4>
-    <p class="meta">${L('Programmi di questo PC che le postazioni aprono a distanza per usare il dispositivo.', 'Programs of this PC that the workstations open remotely to use the device.')}</p>
+    <p class="meta">${L('Programmi di questo PC che i client aprono a distanza per usare il dispositivo.', 'Programs of this PC that the clients open remotely to use the device.')}</p>
     <div id="ra-list">${(st.remote_apps || []).map(appRow).join('')}</div>
     <div class="actions"><button class="btn" type="button" id="ra-add">${L('Aggiungi programma', 'Add program')}</button></div>
     <div class="dlg-actions"><button class="btn" value="" formnovalidate>${L('Annulla', 'Cancel')}</button><button class="btn p" value="ok">${L('Salva', 'Save')}</button></div>`, {
@@ -453,8 +453,8 @@ async function webcamDialog(d) {
     wide: true,
     onOpen: () => {
       const img = $('#cam');
-      img.onload = () => ($('#cam-msg').textContent = L('Dal vivo dal principale', 'Live from the main PC'));
-      img.onerror = () => ($('#cam-msg').textContent = L('Video non disponibile: la webcam è collegata e libera sul principale?', 'Video not available: is the webcam plugged in and free on the main PC?'));
+      img.onload = () => ($('#cam-msg').textContent = L('Dal vivo dal server', 'Live from the server'));
+      img.onerror = () => ($('#cam-msg').textContent = L('Video non disponibile: la webcam è collegata e libera sul server?', 'Video not available: is the webcam plugged in and free on the server?'));
     },
   });
   // Chiudendo si smette di guardare (il principale ferma la cattura).
@@ -474,8 +474,8 @@ async function pageDisk(main, key, alive) {
   const d = devs.find((x) => x.key === key) || { key, name: key };
   const base = `/devices/${enc(key)}`;
   const cq = () => `client=${enc(S.me.name)}&vol=${vol}`;
-  main.innerHTML = `<div class="head"><div><h1>${esc(d.name)}</h1><p class="sub" id="dk-sub">${L('File condivisi dal principale', 'Files shared by the main PC')}</p></div>
-      <div class="actions"><a class="btn" href="#/dispositivi">${L('Dispositivi', 'Devices')}</a><button class="btn danger" type="button" id="dk-eject" title="${L('Dopo si può staccare il disco dal principale', 'Afterwards the disk can be unplugged from the main PC')}">${L('Rimozione sicura', 'Safe removal')}</button></div></div>
+  main.innerHTML = `<div class="head"><div><h1>${esc(d.name)}</h1><p class="sub" id="dk-sub">${L('File condivisi dal server', 'Files shared by the server')}</p></div>
+      <div class="actions"><a class="btn" href="#/dispositivi">${L('Dispositivi', 'Devices')}</a><button class="btn danger" type="button" id="dk-eject" title="${L('Dopo si può staccare il disco dal server', 'Afterwards the disk can be unplugged from the server')}">${L('Rimozione sicura', 'Safe removal')}</button></div></div>
     <div id="dk-vols"></div>
     <div class="card disk">
       <div class="row wrap"><nav class="crumbs" id="dk-crumbs"></nav><span style="flex:1"></span>
@@ -491,7 +491,7 @@ async function pageDisk(main, key, alive) {
     if (!alive()) return;
     if (vol >= info.volumes.length) vol = 0;
     main.querySelectorAll('.rw').forEach((x) => (x.hidden = info.read_only));
-    $('#dk-sub').innerHTML = esc(L('File condivisi dal principale', 'Files shared by the main PC')) + (info.read_only ? ` · <span class="pill">${L('Sola lettura', 'Read-only')}</span>` : '');
+    $('#dk-sub').innerHTML = esc(L('File condivisi dal server', 'Files shared by the server')) + (info.read_only ? ` · <span class="pill">${L('Sola lettura', 'Read-only')}</span>` : '');
     $('#dk-vols').innerHTML = `<div class="tiles">${info.volumes.map((v, i) => {
       const used = v.total ? Math.round(((v.total - v.free) / v.total) * 100) : 0;
       return `<button type="button" class="card tile vol ${i === vol ? 'sel' : ''}" data-vol="${i}"><div class="meta">${esc(v.label || L('Volume', 'Volume') + ' ' + (i + 1))} · ${esc(v.fs)}</div>
@@ -525,8 +525,8 @@ async function pageDisk(main, key, alive) {
     }));
     box.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
       const dir = !!b.dataset.dir;
-      if (!confirm(dir ? L(`Eliminare la cartella ${b.dataset.del} con tutto quello che contiene? Il disco è condiviso: sparisce per tutte le postazioni.`, `Delete the folder ${b.dataset.del} with everything in it? The disk is shared: it disappears for all workstations.`)
-        : L(`Eliminare ${b.dataset.del}? Il disco è condiviso: sparisce per tutte le postazioni.`, `Delete ${b.dataset.del}? The disk is shared: it disappears for all workstations.`))) return;
+      if (!confirm(dir ? L(`Eliminare la cartella ${b.dataset.del} con tutto quello che contiene? Il disco è condiviso: sparisce per tutti i client.`, `Delete the folder ${b.dataset.del} with everything in it? The disk is shared: it disappears for all clients.`)
+        : L(`Eliminare ${b.dataset.del}? Il disco è condiviso: sparisce per tutti i client.`, `Delete ${b.dataset.del}? The disk is shared: it disappears for all clients.`))) return;
       await act(() => srv(`${base}/file?${cq()}&path=${enc(join(b.dataset.del))}&recursive=${dir}`, { method: 'DELETE' }));
       draw(); drawVols();
     }));
@@ -553,9 +553,9 @@ async function pageDisk(main, key, alive) {
   };
   $('#dk-refresh').onclick = () => { drawVols(); draw(); };
   $('#dk-eject').onclick = async () => {
-    if (!confirm(L(`Rimozione sicura di ${d.name}: i dati vengono scritti e il disco smontato sul principale. Le postazioni non vedranno più i file finché non lo si ricollega. Continuare?`, `Safe removal of ${d.name}: data is written and the disk unmounted on the main PC. Workstations will not see the files until it is plugged in again. Continue?`))) return;
+    if (!confirm(L(`Rimozione sicura di ${d.name}: i dati vengono scritti e il disco smontato sul server. I client non vedranno più i file finché non lo si ricollega. Continuare?`, `Safe removal of ${d.name}: data is written and the disk unmounted on the server. Clients will not see the files until it is plugged in again. Continue?`))) return;
     const r = await act(() => srv(`${base}/eject?client=${enc(S.me.name)}`, { method: 'POST' }));
-    if (r) { toast(L(`${d.name}: si può staccare dal principale`, `${d.name}: it can be unplugged from the main PC`)); location.hash = '#/dispositivi'; }
+    if (r) { toast(L(`${d.name}: si può staccare dal server`, `${d.name}: it can be unplugged from the server`)); location.hash = '#/dispositivi'; }
   };
   await drawVols();
   await draw();
@@ -568,11 +568,11 @@ async function pageApps(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
   const apps = await srv(`/apps?client=${enc(S.me.name)}`);
   if (!alive()) return;
-  main.innerHTML = `<div class="head"><div><h1>${L('Programmi', 'Programs')}</h1><p class="sub">${L(`Programmi di ${esc(S.current.name)} da usare da qui: la finestra arriva su questo PC, mouse e tastiera tornano al principale.`, `Programs of ${esc(S.current.name)} to use from here: the window comes to this PC, mouse and keyboard go back to the main PC.`)}</p></div></div>
+  main.innerHTML = `<div class="head"><div><h1>${L('Programmi', 'Programs')}</h1><p class="sub">${L(`Programmi di ${esc(S.current.name)} da usare da qui: la finestra arriva su questo PC, mouse e tastiera tornano al server.`, `Programs of ${esc(S.current.name)} to use from here: the window comes to this PC, mouse and keyboard go back to the server.`)}</p></div></div>
     ${apps.length ? '<div class="grid">' + apps.map((a) => `<div class="card"><div class="row"><div class="ico">${a.has_icon ? `<img alt="" src="/api/p/s/apps/${enc(a.id)}/icon">` : icon('other')}</div>
       <div style="flex:1;min-width:0"><div class="name">${esc(a.name)}</div><div class="meta">${L('per', 'for')} ${esc(a.device_name)}</div></div></div>
       <div class="actions"><a class="btn p" href="#/app/${enc(a.id)}">${L('Apri', 'Open')}</a></div></div>`).join('') + '</div>'
-      : `<div class="empty">${L('Il principale non offre programmi a questa postazione. Si aggiungono nelle impostazioni del dispositivo sul principale.', 'The main PC offers no programs to this workstation. They are added in the device settings on the main PC.')}</div>`}`;
+      : `<div class="empty">${L('Il server non offre programmi a questo client. Si aggiungono nelle impostazioni del dispositivo sul server.', 'The server offers no programs to this client. They are added in the device settings on the server.')}</div>`}`;
 }
 
 // ------------------------------------------------------------ App remota dal vivo
@@ -586,7 +586,7 @@ async function pageViewer(main, id) {
       <button class="btn" type="button" id="v-full" title="${L('Schermo intero (Esc per uscire)', 'Full screen (Esc to leave)')}">${L('Schermo intero', 'Full screen')}</button>
       <a class="btn hide-fs" href="#/programmi">${L('Chiudi', 'Close')}</a></div>
     <div class="notice hide-fs" id="v-notice" hidden></div>
-    <div class="stage" id="v-stage" tabindex="0"><canvas id="v-canvas" width="640" height="400"></canvas><div class="msg" id="v-msg">${L('Collegamento al principale…', 'Connecting to the main PC…')}</div></div></div>`;
+    <div class="stage" id="v-stage" tabindex="0"><canvas id="v-canvas" width="640" height="400"></canvas><div class="msg" id="v-msg">${L('Collegamento al server…', 'Connecting to the server…')}</div></div></div>`;
   S.viewer = new Viewer(id);
   $('#v-files').onclick = () => filesDialog();
 }
@@ -607,13 +607,13 @@ async function filesDialog() {
       <td><div class="actions"><a class="btn p" href="/api/p/s${base}/${enc(f.name)}${q}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a><button class="btn danger" type="button" data-xdel="${esc(f.name)}">${L('Elimina', 'Delete')}</button></div></td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${L('Cartella vuota. Carica qui i file da aprire nel programma, oppure salva dal programma in questa cartella.', 'Empty folder. Upload here the files to open in the program, or save from the program into this folder.')}</div>`;
     box.querySelectorAll('[data-xdel]').forEach((b) => (b.onclick = async () => {
-      if (!confirm(L(`Eliminare ${b.dataset.xdel} dal principale?`, `Delete ${b.dataset.xdel} from the main PC?`))) return;
+      if (!confirm(L(`Eliminare ${b.dataset.xdel} dal server?`, `Delete ${b.dataset.xdel} from the server?`))) return;
       await act(() => srv(`${base}/${enc(b.dataset.xdel)}${q}`, { method: 'DELETE' }));
       draw();
     }));
   }
   const p = dialog(`<h3>${L('File con il programma', 'Files with the program')}</h3>
-    <p class="meta">${L('Nel programma apri e salva in questa cartella del principale:', 'In the program, open and save in this folder of the main PC:')}</p>
+    <p class="meta">${L('Nel programma apri e salva in questa cartella del server:', 'In the program, open and save in this folder of the server:')}</p>
     <div class="code small" id="xf-path">…</div>
     <div class="actions"><label class="btn p">${L('Carica file…', 'Upload files…')}<input type="file" id="xf-up" multiple hidden></label><button class="btn" type="button" id="xf-refresh">${L('Aggiorna', 'Refresh')}</button></div>
     <p class="meta" id="xf-msg"></p>
@@ -708,7 +708,7 @@ class Viewer {
     n.hidden = !m.notice;
     n.textContent = m.notice || '';
     if (m.host.state === 'failed') this.msg(m.host.msg);
-    else if (m.host.state === 'starting') this.msg(L('Apertura del programma sul principale…', 'Opening the program on the main PC…'));
+    else if (m.host.state === 'starting') this.msg(L('Apertura del programma sul server…', 'Opening the program on the server…'));
     else if (!m.you && m.controller) this.msg(L(`Comanda ${m.controller}: puoi prendere il comando quando smette di usarlo.`, `${m.controller} is in control: you can take over when they stop using it.`));
     else this.msg('');
   }
@@ -804,7 +804,7 @@ async function pageActivity(main, _arg, alive) {
       $('#jobs').innerHTML = `<div class="empty">${L('Nessun lavoro in coda. Le scansioni e le stampe chieste da qui compaiono in questa pagina.', 'No jobs in the queue. Scans and prints requested from here appear on this page.')}</div>`;
       return;
     }
-    $('#jobs').innerHTML = `<table><thead><tr><th>${L('Lavoro', 'Job')}</th><th>${L('Dispositivo', 'Device')}</th><th>${L('Postazione', 'Workstation')}</th><th>${L('Stato', 'State')}</th><th></th></tr></thead><tbody>${jobs
+    $('#jobs').innerHTML = `<table><thead><tr><th>${L('Lavoro', 'Job')}</th><th>${L('Dispositivo', 'Device')}</th><th>${L('Client', 'Client')}</th><th>${L('Stato', 'State')}</th><th></th></tr></thead><tbody>${jobs
       .map((j) => {
         const [l, c] = JOB_STATE[j.state] || [j.state, ''];
         const mine = j.client === S.me.name;
@@ -829,18 +829,18 @@ async function pageActivity(main, _arg, alive) {
 async function pageServers(main, _arg, alive) {
   await loadState();
   const known = S.known;
-  main.innerHTML = `<div class="head"><div><h1>${L('Principali', 'Main PCs')}</h1><p class="sub">${L('I PC che condividono i dispositivi. Questa postazione è', 'The PCs that share the devices. This workstation is')} <b>${esc(S.me.name)}</b> · ${L('identificativo', 'ID')} ${esc(S.me.id || '—')}</p></div>
+  main.innerHTML = `<div class="head"><div><h1>${L('Server', 'Servers')}</h1><p class="sub">${L('I PC che condividono i dispositivi. Questo client è', 'The PCs that share the devices. This client is')} <b>${esc(S.me.name)}</b> · ${L('identificativo', 'ID')} ${esc(S.me.id || '—')}</p></div>
       <button class="btn p" type="button" id="search">${L('Cerca in rete', 'Search the network')}</button></div>
     <h2>${L('Abbinati', 'Paired')}</h2>
     ${known.length ? `<table><thead><tr><th>${L('Nome', 'Name')}</th><th>${L('Identificativo', 'ID')}</th><th>${L('Ultimo indirizzo', 'Last address')}</th><th></th></tr></thead><tbody>${known
       .map((k) => `<tr><td><b>${esc(k.name)}</b>${S.current && S.current.id === k.id ? ` <span class="pill ok">${L('in uso', 'in use')}</span>` : ''}</td><td class="meta">${esc(k.id)}</td><td>${esc(k.last_addr)}</td>
         <td><div class="actions"><button class="btn" type="button" data-use="${esc(k.id)}">${L('Usa questo', 'Use this one')}</button><button class="btn danger" type="button" data-forget="${esc(k.id)}">${L('Dimentica', 'Forget')}</button></div></td></tr>`)
-      .join('')}</tbody></table>` : `<div class="empty">${L('Nessun principale abbinato. Cerca in rete e abbinane uno: il principale deve accettare questa postazione.', 'No main PC paired. Search the network and pair one: the main PC has to accept this workstation.')}</div>`}
+      .join('')}</tbody></table>` : `<div class="empty">${L('Nessun server abbinato. Cerca in rete e abbinane uno: il server deve accettare questo client.', 'No server paired. Search the network and pair one: the server has to accept this client.')}</div>`}
     <h2>${L('In rete', 'On the network')}</h2><div id="found"><p class="meta">${L('Premi «Cerca in rete».', 'Press “Search the network”.')}</p></div>`;
   main.querySelectorAll('[data-use]').forEach((b) => (b.onclick = async () => { if (await ensureConnected(b.dataset.use)) { toast(L(`Collegato a ${S.current.name}`, `Connected to ${S.current.name}`)); location.hash = '#/dispositivi'; } else toast(S.lastError, true); }));
   main.querySelectorAll('[data-forget]').forEach((b) => (b.onclick = async () => {
-    if (!confirm(L('Dimenticare questo principale? Per riusarlo servirà un nuovo abbinamento.', 'Forget this main PC? Using it again will need a new pairing.'))) return;
-    await act(() => call('/api/forget', { method: 'POST', json: { server: b.dataset.forget } }), L('Principale dimenticato', 'Main PC forgotten'));
+    if (!confirm(L('Dimenticare questo server? Per riusarlo servirà un nuovo abbinamento.', 'Forget this server? Using it again will need a new pairing.'))) return;
+    await act(() => call('/api/forget', { method: 'POST', json: { server: b.dataset.forget } }), L('Server dimenticato', 'Server forgotten'));
     S.current = null; route();
   }));
   $('#search').onclick = async () => {
@@ -850,11 +850,11 @@ async function pageServers(main, _arg, alive) {
     $('#found').innerHTML = found.length ? `<table><thead><tr><th>${L('Nome', 'Name')}</th><th>${L('Indirizzo', 'Address')}</th><th>${L('Versione', 'Version')}</th><th></th></tr></thead><tbody>${found
       .map((f) => `<tr><td><b>${esc(f.name)}</b><div class="meta">${esc(f.id)}</div></td><td>${esc(f.addr)}</td><td>${esc(f.version)}</td>
         <td><div class="actions">${f.known ? `<button class="btn" type="button" data-use="${esc(f.id)}">${L('Usa questo', 'Use this one')}</button>` : `<button class="btn p" type="button" data-pair="${esc(f.addr)}">${L('Abbina', 'Pair')}</button>`}</div></td></tr>`)
-      .join('')}</tbody></table>` : `<div class="empty">${L("Nessun principale risponde. Sono accesi e con LanUSB aperto? Se la rete blocca la ricerca, abbinalo con il nome o l'indirizzo:", 'No main PC answers. Are they on with LanUSB running? If the network blocks the search, pair it by name or address:')} <button class="btn" type="button" id="manual">${L('Indica a mano…', 'Enter by hand…')}</button></div>`;
+      .join('')}</tbody></table>` : `<div class="empty">${L("Nessun server risponde. Sono accesi e con LanUSB aperto? Se la rete blocca la ricerca, abbinalo con il nome o l'indirizzo:", 'No server answers. Are they on with LanUSB running? If the network blocks the search, pair it by name or address:')} <button class="btn" type="button" id="manual">${L('Indica a mano…', 'Enter by hand…')}</button></div>`;
     $('#found').querySelectorAll('[data-pair]').forEach((b) => (b.onclick = () => pairFlow(b.dataset.pair)));
     $('#found').querySelectorAll('[data-use]').forEach((b) => (b.onclick = async () => { if (await ensureConnected(b.dataset.use)) location.hash = '#/dispositivi'; }));
     const m = $('#manual');
-    if (m) m.onclick = () => { const a = prompt(L('Nome o indirizzo del principale (es. 192.168.1.20):', 'Name or address of the main PC (e.g. 192.168.1.20):')); if (a) pairFlow(a.trim()); };
+    if (m) m.onclick = () => { const a = prompt(L('Nome o indirizzo del server (es. 192.168.1.20):', 'Name or address of the server (e.g. 192.168.1.20):')); if (a) pairFlow(a.trim()); };
   };
 }
 
@@ -873,7 +873,7 @@ async function pairFlow(addr) {
   }
   let stop = false;
   const p = dialog(`<h3>${L('Abbinamento con', 'Pairing with')} ${esc(first.server_name)}</h3>
-    <p>${L(`Sul principale compare la richiesta di <b>${esc(first.name)}</b>. Controlla che il codice sia lo stesso e fai accettare:`, `The request from <b>${esc(first.name)}</b> appears on the main PC. Check that the code is the same and have it accepted:`)}</p>
+    <p>${L(`Sul server compare la richiesta di <b>${esc(first.name)}</b>. Controlla che il codice sia lo stesso e fai accettare:`, `The request from <b>${esc(first.name)}</b> appears on the server. Check that the code is the same and have it accepted:`)}</p>
     <div class="code">${esc(first.code)}</div>
     <p class="meta" id="pair-state">${L('In attesa di approvazione…', 'Waiting for approval…')}</p>
     <div class="dlg-actions"><button class="btn" value="">${L('Chiudi', 'Close')}</button></div>`);
@@ -886,7 +886,7 @@ async function pairFlow(addr) {
     try { r = await call('/api/pair', { method: 'POST', json: { addr } }); } catch (e) { const s = $('#pair-state'); if (s) s.textContent = e.message; continue; }
     if (r.status === 'approved') {
       closeDialog();
-      toast(L(`${r.server_name} ha accettato questa postazione`, `${r.server_name} accepted this workstation`));
+      toast(L(`${r.server_name} ha accettato questo client`, `${r.server_name} accepted this client`));
       await ensureConnected(r.server_id);
       location.hash = '#/dispositivi';
       route();
@@ -894,7 +894,7 @@ async function pairFlow(addr) {
     }
     if (r.status === 'rejected') {
       const s = $('#pair-state');
-      if (s) s.textContent = L('Il principale ha rifiutato questa postazione.', 'The main PC refused this workstation.');
+      if (s) s.textContent = L('Il server ha rifiutato questo client.', 'The server refused this client.');
       return;
     }
   }
@@ -905,7 +905,7 @@ async function pairFlow(addr) {
 const CLIENT_STATE = { pending: [L('In attesa', 'Waiting'), 'warn'], approved: [L('Accettata', 'Accepted'), 'ok'], rejected: [L('Rifiutata', 'Refused'), 'bad'] };
 
 async function pageClients(main, _arg, alive) {
-  main.innerHTML = `<div class="head"><div><h1>${L('Postazioni', 'Workstations')}</h1><p class="sub">${L('I PC che possono usare i dispositivi di questo principale. Accetta solo quelli che riconosci (stesso codice sulla postazione).', 'The PCs that can use the devices of this main PC. Only accept the ones you recognise (same code on the workstation).')}</p></div></div><div id="clients"></div>`;
+  main.innerHTML = `<div class="head"><div><h1>${L('Client', 'Clients')}</h1><p class="sub">${L('I PC che possono usare i dispositivi di questo server. Accetta solo quelli che riconosci (stesso codice sul client).', 'The PCs that can use the devices of this server. Only accept the ones you recognise (same code on the client).')}</p></div></div><div id="clients"></div>`;
   async function draw() {
     const list = await loc('/clients');
     if (!alive()) return;
@@ -913,7 +913,7 @@ async function pageClients(main, _arg, alive) {
     list.sort((a, b) => order[a.status] - order[b.status] || a.name.localeCompare(b.name));
     const pend = list.filter((c) => c.status === 'pending').length;
     const badge = $('#pending-badge'); badge.hidden = !pend; badge.textContent = pend;
-    $('#clients').innerHTML = list.length ? `<table><thead><tr><th>${L('Postazione', 'Workstation')}</th><th>${L('Codice', 'Code')}</th><th>${L('Stato', 'State')}</th><th>${L('Ultimo contatto', 'Last seen')}</th><th></th></tr></thead><tbody>${list
+    $('#clients').innerHTML = list.length ? `<table><thead><tr><th>${L('Client', 'Client')}</th><th>${L('Codice', 'Code')}</th><th>${L('Stato', 'State')}</th><th>${L('Ultimo contatto', 'Last seen')}</th><th></th></tr></thead><tbody>${list
       .map((c) => {
         const [l, cls] = CLIENT_STATE[c.status] || [c.status, ''];
         const a = [];
@@ -922,13 +922,13 @@ async function pageClients(main, _arg, alive) {
         a.push(`<button class="btn" type="button" data-do="rename" data-id="${esc(c.id)}">${L('Rinomina', 'Rename')}</button><button class="btn danger" type="button" data-do="remove" data-id="${esc(c.id)}">${L('Rimuovi', 'Remove')}</button>`);
         return `<tr><td><b>${esc(c.name)}</b><div class="meta">${esc(c.id)} · ${esc(c.last_ip)}</div></td><td><b>${esc(c.code)}</b></td><td><span class="pill ${cls}">${l}</span></td><td class="meta">${esc((c.last_seen || '').replace('T', ' ').slice(0, 16))}</td><td><div class="actions">${a.join('')}</div></td></tr>`;
       })
-      .join('')}</tbody></table>` : `<div class="empty">${L('Nessuna postazione ha ancora chiesto di collegarsi.', 'No workstation has asked to connect yet.')}</div>`;
+      .join('')}</tbody></table>` : `<div class="empty">${L('Nessun client ha ancora chiesto di collegarsi.', 'No client has asked to connect yet.')}</div>`;
     $('#clients').querySelectorAll('[data-do]').forEach((b) => (b.onclick = async () => {
       const id = enc(b.dataset.id);
-      if (b.dataset.do === 'approve') await act(() => loc(`/clients/${id}/approve`, { method: 'POST' }), L('Postazione accettata', 'Workstation accepted'));
-      if (b.dataset.do === 'reject') await act(() => loc(`/clients/${id}/reject`, { method: 'POST' }), L('Postazione rifiutata', 'Workstation refused'));
-      if (b.dataset.do === 'remove' && confirm(L("Rimuovere la postazione? Dovrà chiedere di nuovo l'abbinamento.", 'Remove the workstation? It will have to ask for pairing again.'))) await act(() => loc(`/clients/${id}`, { method: 'DELETE' }), L('Postazione rimossa', 'Workstation removed'));
-      if (b.dataset.do === 'rename') { const n = prompt(L('Nuovo nome della postazione:', 'New name of the workstation:')); if (n) await act(() => loc(`/clients/${id}/rename`, { method: 'POST', json: { name: n } }), L('Nome cambiato', 'Name changed')); }
+      if (b.dataset.do === 'approve') await act(() => loc(`/clients/${id}/approve`, { method: 'POST' }), L('Client accettato', 'Client accepted'));
+      if (b.dataset.do === 'reject') await act(() => loc(`/clients/${id}/reject`, { method: 'POST' }), L('Client rifiutato', 'Client refused'));
+      if (b.dataset.do === 'remove' && confirm(L("Rimuovere il client? Dovrà chiedere di nuovo l'abbinamento.", 'Remove the client? It will have to ask for pairing again.'))) await act(() => loc(`/clients/${id}`, { method: 'DELETE' }), L('Client rimosso', 'Client removed'));
+      if (b.dataset.do === 'rename') { const n = prompt(L('Nuovo nome del client:', 'New name of the client:')); if (n) await act(() => loc(`/clients/${id}/rename`, { method: 'POST', json: { name: n } }), L('Nome cambiato', 'Name changed')); }
       draw();
     }));
   }
@@ -945,7 +945,7 @@ async function pageUpdates(main, _arg, alive) {
     if (!alive()) return;
     const v = (x) => (x ? (typeof x === 'string' ? x : x.join ? x.join('.') : `${x.major}.${x.minor}.${x.patch}`) : '—');
     const newer = st.latest && v(st.latest) !== v(st.current);
-    main.innerHTML = `<div class="head"><div><h1>${L('Aggiornamenti', 'Updates')}</h1><p class="sub">${L('Le versioni arrivano da GitHub sul principale; le postazioni si allineano da sole.', 'New versions come from GitHub to the main PC; workstations follow on their own.')}</p></div></div>
+    main.innerHTML = `<div class="head"><div><h1>${L('Aggiornamenti', 'Updates')}</h1><p class="sub">${L('Le versioni arrivano da GitHub sul server; i client si allineano da sole.', 'New versions come from GitHub to the server; clients follow on their own.')}</p></div></div>
       <div class="card"><div class="row"><div style="flex:1"><div class="name">LanUSB ${esc(v(st.current))}</div>
         <div class="meta">${st.last_check ? L('Ultimo controllo: ', 'Last check: ') + esc(st.last_check.replace('T', ' ').slice(0, 16)) : L('Mai controllato', 'Never checked')}</div></div>
         <span class="pill ${newer ? 'warn' : 'ok'}">${newer ? L('Disponibile ', 'Available ') + esc(v(st.latest)) : L('Aggiornato', 'Up to date')}</span></div>
@@ -954,7 +954,7 @@ async function pageUpdates(main, _arg, alive) {
         <div class="actions"><button class="btn" type="button" id="u-check">${L('Controlla ora', 'Check now')}</button>${newer ? `<button class="btn p" type="button" id="u-install" ${st.installing ? 'disabled' : ''}>${st.installing ? L('Installazione…', 'Installing…') : L('Aggiorna ora', 'Update now')}</button>` : ''}</div></div>`;
     $('#u-check').onclick = async () => { await act(() => loc('/update/check', { method: 'POST' }), L('Controllo fatto', 'Checked')); draw(); };
     const i = $('#u-install');
-    if (i) i.onclick = async () => { if (confirm(L('Aggiornare ora? Il servizio si riavvia: le postazioni collegate aspettano qualche secondo.', 'Update now? The service restarts: connected workstations wait a few seconds.'))) { await act(() => loc('/update/install', { method: 'POST' }), L('Aggiornamento avviato', 'Update started')); draw(); } };
+    if (i) i.onclick = async () => { if (confirm(L('Aggiornare ora? Il servizio si riavvia: i client collegati aspettano qualche secondo.', 'Update now? The service restarts: connected clients wait a few seconds.'))) { await act(() => loc('/update/install', { method: 'POST' }), L('Aggiornamento avviato', 'Update started')); draw(); } };
   }
   await draw();
 }
@@ -972,14 +972,14 @@ async function pageSettings(main, _arg, alive) {
   const cur = (st.autostart.client ? 'c' : '') + (st.autostart.server ? 's' : '');
   main.innerHTML = `<div class="head"><div><h1>${L('Impostazioni', 'Settings')}</h1><p class="sub">${L('Impostazioni di questo PC', 'Settings of this PC')} · LanUSB ${esc(S.version || '')}</p></div></div>
     <div class="card"><div class="name">${L('Avvio automatico', 'Start automatically')}</div>
-      ${st.installed ? `<p class="meta">${L('Ruolo di questo PC', 'Role of this PC')}: <b>${{ server: L('principale', 'main PC'), client: L('postazione', 'workstation'), both: L('principale e postazione', 'main PC and workstation') }[role] || esc(role)}</b>. ${admin}</p>
+      ${st.installed ? `<p class="meta">${L('Ruolo di questo PC', 'Role of this PC')}: <b>${{ server: L('server', 'server'), client: L('client', 'client'), both: L('server e client', 'server and client') }[role] || esc(role)}</b>. ${admin}</p>
       <div class="choices" id="as">
-        ${opt('cs', L('Postazione e principale', 'Workstation and main PC'), L("Condivisione dei dispositivi all'accensione, icone e avvisi all'accesso.", 'Device sharing at start-up, icons and notices at sign-in.'), !(hasClient && hasServer))}
-        ${opt('c', L('Solo postazione', 'Workstation only'), L("All'accesso: icone dei programmi remoti, avvisi, dispositivi pronti da usare.", 'At sign-in: remote program icons, notices, devices ready to use.'), !hasClient)}
-        ${opt('s', L('Solo principale', 'Main PC only'), L("All'accensione, anche senza accesso: dispositivi condivisi con le postazioni.", 'At start-up, even before sign-in: devices shared with the workstations.'), !hasServer)}
+        ${opt('cs', L('Client e server', 'Client and server'), L("Condivisione dei dispositivi all'accensione, icone e avvisi all'accesso.", 'Device sharing at start-up, icons and notices at sign-in.'), !(hasClient && hasServer))}
+        ${opt('c', L('Solo client', 'Client only'), L("All'accesso: icone dei programmi remoti, avvisi, dispositivi pronti da usare.", 'At sign-in: remote program icons, notices, devices ready to use.'), !hasClient)}
+        ${opt('s', L('Solo server', 'Server only'), L("All'accensione, anche senza accesso: dispositivi condivisi con i client.", 'At start-up, even before sign-in: devices shared with the clients.'), !hasServer)}
         ${opt('', L('Nessuno', 'None'), L('LanUSB parte solo quando lo apri.', 'LanUSB only starts when you open it.'), false)}
       </div>
-      <p class="meta">${L('Il principale riacceso parte subito; quello spento si ferma al prossimo riavvio del PC.', 'A main PC switched on starts right away; one switched off stops at the next restart of the PC.')}</p>
+      <p class="meta">${L('Il server riacceso parte subito; quello spento si ferma al prossimo riavvio del PC.', 'A server switched on starts right away; one switched off stops at the next restart of the PC.')}</p>
       <div class="actions"><button class="btn p" type="button" id="as-save" disabled>${L('Salva', 'Save')}</button></div>`
       : `<p class="meta">${L("LanUSB non è installato su questo PC (avviato dalla riga di comando): l'avvio automatico si sceglie dopo l'installazione.", 'LanUSB is not installed on this PC (started from the command line): automatic start can be chosen after installation.')}</p>`}
     </div>
@@ -1029,7 +1029,7 @@ function paintDoctor(list, secs) {
   const tile = (title, big, small, cls) => `<div class="card tile"><div class="meta">${esc(title)}</div><div class="big ${cls || ''}">${esc(big)}</div><div class="meta">${esc(small)}</div></div>`;
   const tiles = [
     tile(L('Stato generale', 'Overall status'), bad ? L(`${bad} problemi`, `${bad} problems`) : warn ? L(`${warn} avvisi`, `${warn} warnings`) : L('Tutto a posto', 'All good'), L(`${ok} controlli ok, ${bad} errori, ${warn} avvisi`, `${ok} checks ok, ${bad} errors, ${warn} warnings`), bad ? 'bad' : warn ? 'warn' : 'ok'),
-    server ? tile(L('Rete verso il principale', 'Network to the main PC'), server.detail.split(' · ').pop(), server.name, server.status) : '',
+    server ? tile(L('Rete verso il server', 'Network to the server'), server.detail.split(' · ').pop(), server.name, server.status) : '',
     inst ? tile(L('Versione LanUSB', 'LanUSB version'), inst.detail.split(' · ')[0].replace('LanUSB ', ''), inst.detail.split(' · ').slice(1).join(' · '), '') : '',
   ].join('');
   const fixAll = $('#doc-fixall');

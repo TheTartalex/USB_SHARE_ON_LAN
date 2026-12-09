@@ -59,7 +59,7 @@ pub struct Job<S> {
 pub enum JobError {
     #[error("lavoro sconosciuto")]
     Unknown,
-    #[error("il lavoro è di un'altra postazione")]
+    #[error("il lavoro è di un altro client")]
     NotOwner,
     #[error("il lavoro non è più annullabile")]
     NotCancellable,

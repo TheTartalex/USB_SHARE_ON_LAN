@@ -30,7 +30,7 @@ Da riga di comando: `lanusb identify "V700" --server pc-lab`.
    | Descrittore | Significato | Condivisione |
    |---|---|---|
    | 07/01/04 | stampante **IPP-over-USB** | stampa senza driver (AutoShare) |
-   | 07/xx/xx | stampante con lingua del produttore | serve il driver sul principale |
+   | 07/xx/xx | stampante con lingua del produttore | serve il driver sul server |
    | 0E | webcam UVC | video (AutoShare) |
    | 06/01/01 | fotocamera PTP/MTP | tethering |
    | 08 | archiviazione | cartella di rete |
@@ -50,7 +50,7 @@ Per ogni dispositivo: marca, modello, tipo e motivo, protocolli, driver,
 "il sistema lo usa tramite…", **modalità consigliata e perché**, modi
 AutoShare possibili (coda scanner, coda di stampa, video, input, cartella,
 tethering, **App remota**), programmi del catalogo installati sul
-principale, avvisi pratici. Esempi:
+server, avvisi pratici. Esempi:
 
 * **V700 su Windows con Epson Scan**: classe *Image*, servizio `usbscan`,
   WIA presente → consigliato **AutoShare** (coda scanner); App remota
@@ -60,10 +60,10 @@ principale, avvisi pratici. Esempi:
   epson2".
 * **DNP DS620 con coda CUPS o Windows**: coda trovata (dal nome del
   driver o dal numero di serie nell'URI) → **AutoShare** (coda di stampa).
-  Senza coda: USB fisico + "installa il driver DNP sul principale".
+  Senza coda: USB fisico + "installa il driver DNP sul server".
 * **Stampante IPP-over-USB**: AutoShare anche senza driver.
 * **Webcam UVC (Futudent, Logitech...)**: USB fisico oggi, video a più
-  postazioni con AutoShare; App remota per il programma di registrazione.
+  client con AutoShare; App remota per il programma di registrazione.
 
 Quando il dispositivo è condiviso in USB/IP i driver locali spariscono:
 LanUSB ricorda l'ultimo profilo visto e lo usa nel frattempo.
@@ -73,7 +73,7 @@ LanUSB ricorda l'ultimo profilo visto e lo usa nel frattempo.
 Ogni voce del catalogo ha: tipo di dispositivo, marca, **ruolo** e nomi
 dei processi.
 
-* **Principale** (Epson Scan, Hot Folder DNP, Order Controller, Futudent
+* **Server** (Epson Scan, Hot Folder DNP, Order Controller, Futudent
   Recording Software...): se è aperto, il dispositivo è "in uso" (il
   passaggio automatico aspetta).
 * **Manutenzione** (SureLab Maintenance Tool): in uso mentre è aperto.
@@ -85,7 +85,7 @@ dei processi.
 
 I nomi esatti degli eseguibili cambiano tra versioni: per questo LanUSB
 legge anche i **programmi installati** (Windows: registro "Programmi e
-funzionalità", con l'eseguibile principale; Debian: `dpkg`; macOS:
+funzionalità", con l'eseguibile server; Debian: `dpkg`; macOS:
 /Applications) e prende l'eseguibile vero dal sistema. Le voci segnate
 "da verificare" nel codice si confermano in Fase 0 sui PC del laboratorio.
 

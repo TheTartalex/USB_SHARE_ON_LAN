@@ -230,7 +230,7 @@ impl WinSurface {
             self.virtual_mon = place_virtual_monitor();
             self.hidden = self.virtual_mon.is_some();
             if !self.hidden {
-                self.notice = Some(lanusb_core::tr!("schermo virtuale non installato sul principale: il programma resta visibile sul suo schermo (Specchio). Si installa con «lanusb system virtual-display».", "virtual screen not installed on the main PC: the program stays visible on its screen (Mirror). Install it with «lanusb system virtual-display».").into());
+                self.notice = Some(lanusb_core::tr!("schermo virtuale non installato sul server: il programma resta visibile sul suo schermo (Specchio). Si installa con «lanusb system virtual-display».", "virtual screen not installed on the server: the program stays visible on its screen (Mirror). Install it with «lanusb system virtual-display».").into());
             }
         }
         self
@@ -420,7 +420,7 @@ impl WinSurface {
                     self.post(t, WM_CHAR, u as usize, 1);
                 }
             }
-            ViewerMsg::Take | ViewerMsg::Release => {}
+            ViewerMsg::Take | ViewerMsg::Release | ViewerMsg::Close => {}
         }
     }
 
@@ -494,7 +494,7 @@ impl WinSurface {
                 }
                 self.send(&v);
             }
-            ViewerMsg::Take | ViewerMsg::Release => {}
+            ViewerMsg::Take | ViewerMsg::Release | ViewerMsg::Close => {}
         }
     }
 }
@@ -585,7 +585,7 @@ impl Surface for WinSurface {
                 }
                 InputRoute::WaitLocalIdle { wait_ms } => {
                     if Instant::now() >= deadline {
-                        return Err(lanusb_core::tr!("chi è al principale sta usando mouse e tastiera: comando saltato", "whoever sits at the main PC is using mouse and keyboard: command skipped").into());
+                        return Err(lanusb_core::tr!("chi è al server sta usando mouse e tastiera: comando saltato", "whoever sits at the server is using mouse and keyboard: command skipped").into());
                     }
                     std::thread::sleep(Duration::from_millis(wait_ms.min(500)));
                 }

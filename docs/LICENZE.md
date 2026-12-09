@@ -14,15 +14,15 @@ verifica con un legale, soprattutto per le voci GPL.
 
 | Componente | A cosa serve | Licenza | Come lo usiamo | Permesso? |
 |---|---|---|---|---|
-| [usbipd-win](https://github.com/dorssel/usbipd-win) | USB fisico, principale Windows | GPL-3.0 | installato da winget dalla fonte ufficiale, comandato da riga di comando | No. Se un giorno lo includessimo nell'installer: va bene, basta indicare dove si trova il sorgente |
-| [usbip-win2](https://github.com/vadimgrn/usbip-win2) | USB fisico, postazioni Windows | BSD-2-Clause (dalla 0.9.7.0), driver firmati Microsoft | installato da winget | No. ⚠️ Il progetto si dichiara "non pronto per la produzione": va provato bene sul campo |
+| [usbipd-win](https://github.com/dorssel/usbipd-win) | USB fisico, server Windows | GPL-3.0 | installato da winget dalla fonte ufficiale, comandato da riga di comando | No. Se un giorno lo includessimo nell'installer: va bene, basta indicare dove si trova il sorgente |
+| [usbip-win2](https://github.com/vadimgrn/usbip-win2) | USB fisico, client Windows | BSD-2-Clause (dalla 0.9.7.0), driver firmati Microsoft | installato da winget | No. ⚠️ Il progetto si dichiara "non pronto per la produzione": va provato bene sul campo |
 | usbip del kernel Linux | USB fisico su Debian | GPL-2.0 | pacchetto Debian `usbip` | No |
 | [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) | schermo virtuale (App remota nascosta su Windows) | MIT, firmato tramite SignPath Foundation; derivato dall'esempio Microsoft (MS-PL) | scaricato dal rilascio ufficiale solo se si attiva "Nascosto" | No (va riportato l'avviso di licenza) |
 | [NefCon](https://github.com/nefarius/nefcon) | crea il dispositivo dello schermo virtuale | BSD-3-Clause (da confermare) | strumento separato | No; in alternativa lo facciamo noi con le API di Windows |
 | [softcam](https://github.com/tshino/softcam) | webcam virtuale su Windows 10 (DirectShow) | MIT | libreria inclusa | No (avviso di licenza) |
 | Webcam virtuale Windows 11 (`MFCreateVirtualCamera`), cattura finestre (Windows Graphics Capture), codifica H.264/HEVC (Media Foundation) | video e App remota | parte di Windows | API del sistema | No: brevetti H.264/HEVC coperti dalla licenza di Windows |
 | Codifica video su Debian | video | GStreamer/FFmpeg in versione **LGPL**, codificatori hardware VA-API | librerie di sistema, collegate dinamicamente | No. Da evitare x264 e le build "GPL" di FFmpeg |
-| [Xpra](https://xpra.org) | App remota nascosta su principale Debian | GPL-2.0+ | programma separato installato con apt sul principale | No. Il visore sulle postazioni lo scriviamo noi (stesso protocollo delle finestre Windows), così non serve distribuire Xpra |
+| [Xpra](https://xpra.org) | App remota nascosta su server Debian | GPL-2.0+ | programma separato installato con apt sul server | No. Il visore sui client lo scriviamo noi (stesso protocollo delle finestre Windows), così non serve distribuire Xpra |
 | SANE (`scanimage`) | scanner su Debian/macOS | GPL con eccezione | programma separato | No |
 | Epson Scan 2 per Linux (`epsonscan2`) | backend scanner Epson su Debian | licenza Epson (gratuito) | installato dall'utente dal sito Epson | No |
 | CUPS | stampa su Debian/macOS | Apache-2.0 | sistema | No |
@@ -41,7 +41,7 @@ scelte sono equivalenti.
 ## Da verificare (qui il permesso o la conferma serve davvero)
 
 1. **Programmi dei produttori usati come App remota** (un'installazione sul
-   principale, usata da più postazioni a turno):
+   server, usata da più client a turno):
    * Epson Scan / Epson Scan 2, Epson SureLab Order Controller → Epson;
    * Futudent Recording Software → Futudent;
    * Hot Folder Print / software DNP → DNP;
@@ -52,10 +52,10 @@ scelte sono equivalenti.
    del PC su cui è installato?". Per la maggior parte dei programmi
    gratuiti forniti con l'hardware è normale; per quelli a pagamento
    (Order Controller, SilverFast) è la domanda giusta.
-2. **Windows 10/11 Pro**: un utente al principale e un altro che usa un
-   programma dalla postazione nella stessa sessione (Specchio o schermo
+2. **Windows 10/11 Pro**: un utente al server e un altro che usa un
+   programma dal client nella stessa sessione (Specchio o schermo
    virtuale) è simile all'assistenza remota, permessa dalla licenza; da
-   confermare con il rivenditore Microsoft. Ogni postazione ha già la sua
+   confermare con il rivenditore Microsoft. Ogni client ha già la sua
    licenza di Windows.
 3. **Licenza di LanUSB stesso**: il repository diventerà pubblico; va
    scelto se pubblicare il codice con una licenza aperta (es. MIT o

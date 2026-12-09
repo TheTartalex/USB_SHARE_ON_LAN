@@ -69,7 +69,7 @@ fn in_path(name: &str) -> bool {
 
 impl X11Surface {
     pub fn new(app: &RemoteAppConfig, pid: Option<u32>, fps: u32) -> Result<Self, String> {
-        let display = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty()).ok_or(lanusb_core::tr!("nessuno schermo sul principale: serve una sessione grafica (DISPLAY)", "no screen on the main PC: a graphical session is needed (DISPLAY)"))?;
+        let display = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty()).ok_or(lanusb_core::tr!("nessuno schermo sul server: serve una sessione grafica (DISPLAY)", "no screen on the server: a graphical session is needed (DISPLAY)"))?;
         Self::with_display(app, pid, fps, &display)
     }
 
@@ -77,7 +77,7 @@ impl X11Surface {
     /// (Xvfb), che chi è al principale non vede; ogni apertura ha il suo.
     pub fn hidden(app: &RemoteAppConfig, fps: u32) -> Result<Self, String> {
         if !in_path("Xvfb") {
-            return Err(lanusb_core::tr!("manca Xvfb sul principale (apt install xvfb)", "Xvfb is missing on the main PC (apt install xvfb)").into());
+            return Err(lanusb_core::tr!("manca Xvfb sul server (apt install xvfb)", "Xvfb is missing on the server (apt install xvfb)").into());
         }
         let n = (90..400)
             .find(|n| !std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists() && !std::path::Path::new(&format!("/tmp/.X{n}-lock")).exists())
@@ -110,7 +110,7 @@ impl X11Surface {
             Err(e) => {
                 let _ = xvfb.kill();
                 let _ = xvfb.wait();
-                return Err(lanusb_core::tr!(format!("il programma non si apre sul principale: {e}"), format!("the program does not open on the main PC: {e}")));
+                return Err(lanusb_core::tr!(format!("il programma non si apre sul server: {e}"), format!("the program does not open on the server: {e}")));
             }
         };
         let pid = child.id();
@@ -133,9 +133,9 @@ impl X11Surface {
     fn with_display(app: &RemoteAppConfig, pid: Option<u32>, fps: u32, display: &str) -> Result<Self, String> {
         let xdotool = PathBuf::from("xdotool");
         if Command::new(&xdotool).arg("version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
-            return Err(lanusb_core::tr!("manca xdotool sul principale (apt install xdotool)", "xdotool is missing on the main PC (apt install xdotool)").into());
+            return Err(lanusb_core::tr!("manca xdotool sul server (apt install xdotool)", "xdotool is missing on the server (apt install xdotool)").into());
         }
-        let ffmpeg = crate::video::find_ffmpeg().ok_or(lanusb_core::tr!("manca ffmpeg sul principale (apt install ffmpeg)", "ffmpeg is missing on the main PC (apt install ffmpeg)"))?;
+        let ffmpeg = crate::video::find_ffmpeg().ok_or(lanusb_core::tr!("manca ffmpeg sul server (apt install ffmpeg)", "ffmpeg is missing on the server (apt install ffmpeg)"))?;
         Ok(Self { exe: app.exe.clone(), pid, fps, display: display.to_string(), xdotool, ffmpeg, win: None, capture: None, hidden: None })
     }
 
@@ -290,7 +290,7 @@ impl Surface for X11Surface {
                 vec![if *down { "keydown" } else { "keyup" }.into(), sym]
             }
             ViewerMsg::Text { text } => vec!["type".into(), "--delay".into(), "0".into(), "--".into(), text.clone()],
-            ViewerMsg::Take | ViewerMsg::Release => return Ok(()),
+            ViewerMsg::Take | ViewerMsg::Release | ViewerMsg::Close => return Ok(()),
         };
         self.xdo(&args).map(|_| ())
     }

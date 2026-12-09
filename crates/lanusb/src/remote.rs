@@ -51,6 +51,8 @@ pub enum ViewerMsg {
     Take,
     /// Lascia il comando.
     Release,
+    /// Chiude la finestra (la X della finestra flottante sulla postazione).
+    Close,
 }
 
 impl ViewerMsg {
@@ -59,11 +61,68 @@ impl ViewerMsg {
     }
 }
 
+/// Messaggio della postazione con la finestra a cui è diretto (None = la
+/// finestra principale, come nelle versioni con una finestra sola).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Input {
+    #[serde(flatten)]
+    pub msg: ViewerMsg,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub win: Option<u64>,
+}
+
+impl From<ViewerMsg> for Input {
+    fn from(msg: ViewerMsg) -> Self {
+        Self { msg, win: None }
+    }
+}
+
+/// Una finestra del programma sul principale. Le finestre con la barra del
+/// titolo diventano finestre flottanti sulla postazione; menu, tendine e
+/// suggerimenti (`overlay`) si disegnano sopra la finestra `parent`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteWindow {
+    pub id: u64,
+    pub title: String,
+    /// Posizione sullo schermo del principale (pixel veri).
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    #[serde(default)]
+    pub overlay: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<u64>,
+}
+
+/// Immagine di una finestra: con più finestre i primi 8 byte sono il suo
+/// numero (big endian); un JPEG puro (FF D8...) è la finestra principale.
+pub fn tag_frame(id: u64, jpeg: &[u8]) -> Bytes {
+    if id == 0 {
+        return Bytes::copy_from_slice(jpeg);
+    }
+    let mut v = Vec::with_capacity(8 + jpeg.len());
+    v.extend_from_slice(&id.to_be_bytes());
+    v.extend_from_slice(jpeg);
+    Bytes::from(v)
+}
+
+/// Numero della finestra di un'immagine (0 = principale) e JPEG.
+pub fn split_frame(b: &[u8]) -> (u64, &[u8]) {
+    if b.len() >= 8 && !(b[0] == 0xFF && b[1] == 0xD8) {
+        (u64::from_be_bytes(b[..8].try_into().unwrap()), &b[8..])
+    } else {
+        (0, b)
+    }
+}
+
 /// Dall'agente al servizio (oltre alle immagini, mandate come binario).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum HostMsg {
     Window { title: String, w: u32, h: u32 },
+    /// Tutte le finestre del programma (la prima è quella in primo piano).
+    Windows { list: Vec<RemoteWindow> },
     Error { msg: String },
     /// Avviso che non ferma la trasmissione (es. "schermo virtuale non
     /// installato: il programma resta visibile sul principale").
@@ -95,6 +154,9 @@ pub enum ServerMsg {
         host: HostStatus,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         notice: Option<String>,
+        /// Finestre del programma (vuoto = una sola, quella principale).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        windows: Vec<RemoteWindow>,
     },
 }
 
@@ -139,7 +201,8 @@ struct HubState {
     h: u32,
     host: HostStatus,
     notice: Option<String>,
-    input: Option<mpsc::UnboundedSender<ViewerMsg>>,
+    windows: Vec<RemoteWindow>,
+    input: Option<mpsc::UnboundedSender<Input>>,
     /// Aumenta a ogni avvio della cattura: una cattura vecchia non tocca
     /// quella nuova.
     host_gen: u64,
@@ -150,7 +213,8 @@ pub struct RemoteHub {
     pub id: String,
     pub app: RemoteAppConfig,
     frames: broadcast::Sender<Bytes>,
-    last: Mutex<Option<Bytes>>,
+    /// Ultima immagine di ogni finestra (per chi arriva dopo).
+    last: Mutex<HashMap<u64, Bytes>>,
     st: Mutex<HubState>,
     changed: watch::Sender<u64>,
     /// Input ricevuto dalla cattura finta (prove).
@@ -160,19 +224,20 @@ pub struct RemoteHub {
 /// Iscrizione di chi guarda.
 pub struct Subscription {
     pub frames: broadcast::Receiver<Bytes>,
-    pub first: Option<Bytes>,
+    /// Ultime immagini delle finestre già aperte.
+    pub first: Vec<Bytes>,
     pub changed: watch::Receiver<u64>,
 }
 
 impl RemoteHub {
     fn new(id: &str, app: RemoteAppConfig) -> Self {
-        let (frames, _) = broadcast::channel(2);
+        let (frames, _) = broadcast::channel(8);
         let (changed, _) = watch::channel(0);
         Self {
             id: id.into(),
             app,
             frames,
-            last: Mutex::new(None),
+            last: Mutex::new(HashMap::new()),
             st: Mutex::new(HubState {
                 viewers: Vec::new(),
                 controller: None,
@@ -182,6 +247,7 @@ impl RemoteHub {
                 h: 0,
                 host: HostStatus::Starting,
                 notice: None,
+                windows: Vec::new(),
                 input: None,
                 host_gen: 0,
             }),
@@ -197,7 +263,7 @@ impl RemoteHub {
     /// Una postazione inizia a guardare; la prima prende il comando.
     pub fn join(&self, name: &str) -> (u64, Subscription) {
         let id = NEXT_VIEWER.fetch_add(1, Ordering::Relaxed);
-        let sub = Subscription { frames: self.frames.subscribe(), first: self.last.lock().unwrap().clone(), changed: self.changed.subscribe() };
+        let sub = Subscription { frames: self.frames.subscribe(), first: self.last.lock().unwrap().values().cloned().collect(), changed: self.changed.subscribe() };
         {
             let mut st = self.st.lock().unwrap();
             st.viewers.push((id, name.to_string()));
@@ -232,7 +298,9 @@ impl RemoteHub {
 
     /// Messaggio di una postazione. Restituisce se l'input è passato al
     /// programma (chi non comanda è ignorato).
-    pub fn input(&self, viewer: u64, msg: ViewerMsg) -> bool {
+    pub fn input(&self, viewer: u64, input: impl Into<Input>) -> bool {
+        let input = input.into();
+        let msg = input.msg.clone();
         let mut changed = false;
         let mut forward = None;
         {
@@ -269,7 +337,7 @@ impl RemoteHub {
             self.bump();
         }
         match forward {
-            Some(tx) if msg.is_input() => tx.send(msg).is_ok(),
+            Some(tx) if msg.is_input() => tx.send(input).is_ok(),
             _ => false,
         }
     }
@@ -287,6 +355,7 @@ impl RemoteHub {
             h: st.h,
             host: st.host.clone(),
             notice: st.notice.clone(),
+            windows: st.windows.clone(),
         }
     }
 
@@ -309,7 +378,7 @@ impl RemoteHub {
     }
 
     /// La cattura `gen` è pronta a ricevere l'input.
-    pub fn attach_host(&self, gen: u64) -> Option<mpsc::UnboundedReceiver<ViewerMsg>> {
+    pub fn attach_host(&self, gen: u64) -> Option<mpsc::UnboundedReceiver<Input>> {
         let mut st = self.st.lock().unwrap();
         if st.host_gen != gen {
             return None;
@@ -330,7 +399,7 @@ impl RemoteHub {
             st.input = None;
             match why {
                 Some(msg) => st.host = HostStatus::Failed { msg },
-                None if !matches!(st.host, HostStatus::Failed { .. }) => st.host = HostStatus::Failed { msg: lanusb_core::tr!("la trasmissione dal principale si è fermata", "the stream from the main PC stopped").into() },
+                None if !matches!(st.host, HostStatus::Failed { .. }) => st.host = HostStatus::Failed { msg: lanusb_core::tr!("la trasmissione dal server si è fermata", "the stream from the server stopped").into() },
                 None => {}
             }
         }
@@ -382,6 +451,14 @@ impl RemoteHub {
                     st.host = HostStatus::Running;
                     changed = true;
                 }
+                HostOut::Msg(HostMsg::Windows { list }) => {
+                    st.windows = list.clone();
+                    // Le immagini delle finestre chiuse non servono più.
+                    let keep: Vec<u64> = list.iter().map(|w| w.id).collect();
+                    self.last.lock().unwrap().retain(|id, _| *id == 0 || keep.contains(id));
+                    st.host = HostStatus::Running;
+                    changed = true;
+                }
                 HostOut::Msg(HostMsg::Error { msg }) => {
                     st.host = HostStatus::Failed { msg: msg.clone() };
                     changed = true;
@@ -393,7 +470,8 @@ impl RemoteHub {
             }
         }
         if let HostOut::Frame(f) = out {
-            *self.last.lock().unwrap() = Some(f.clone());
+            let (id, _) = split_frame(&f);
+            self.last.lock().unwrap().insert(id, f.clone());
             let _ = self.frames.send(f);
         }
         if changed {
@@ -462,6 +540,18 @@ pub trait Surface: Send {
     /// Nuova immagine JPEG (None = nulla di nuovo).
     fn grab(&mut self) -> Result<Option<Bytes>, String>;
     fn inject(&mut self, m: &ViewerMsg) -> Result<(), String>;
+    /// Tutte le finestre del programma. Di base una sola, numero 0.
+    fn list(&mut self) -> Result<Vec<RemoteWindow>, String> {
+        Ok(self.locate()?.map(|w| vec![RemoteWindow { id: 0, title: w.title, x: 0, y: 0, w: w.w, h: w.h, overlay: false, parent: None }]).unwrap_or_default())
+    }
+    /// Immagine della finestra `id` (come [`Surface::grab`] con una sola).
+    fn grab_window(&mut self, _id: u64) -> Result<Option<Bytes>, String> {
+        self.grab()
+    }
+    /// Input alla finestra `id` (None = la principale).
+    fn inject_window(&mut self, _id: Option<u64>, m: &ViewerMsg) -> Result<(), String> {
+        self.inject(m)
+    }
     /// Avviso da mostrare alle postazioni (una volta).
     fn notice(&mut self) -> Option<String> {
         None
@@ -525,7 +615,7 @@ pub fn open_surface(app: &RemoteAppConfig, fps: u32) -> Result<Box<dyn Surface>,
             Err(e) if e.contains("apt install xvfb") => {
                 // Si ripiega su Specchio, dicendolo.
                 let inner = launch_mirror(app, fps)?;
-                return Ok(Box::new(WithNotice { inner, notice: Some(lanusb_core::tr!(format!("{e}: il programma è aperto sullo schermo del principale"), format!("{e}: the program is open on the main PC's screen"))) }));
+                return Ok(Box::new(WithNotice { inner, notice: Some(lanusb_core::tr!(format!("{e}: il programma è aperto sullo schermo del server"), format!("{e}: the program is open on the server's screen"))) }));
             }
             Err(e) => return Err(e),
         }
@@ -536,7 +626,7 @@ pub fn open_surface(app: &RemoteAppConfig, fps: u32) -> Result<Box<dyn Surface>,
 }
 
 fn launch_mirror(app: &RemoteAppConfig, fps: u32) -> Result<Box<dyn Surface>, String> {
-    let o = lanusb_core::apphost::launch(app).map_err(|e| lanusb_core::tr!(format!("il programma non si apre sul principale: {e}"), format!("the program does not open on the main PC: {e}")))?;
+    let o = lanusb_core::apphost::launch(app).map_err(|e| lanusb_core::tr!(format!("il programma non si apre sul server: {e}"), format!("the program does not open on the server: {e}")))?;
     surface_for(app, Some(o.pid()), fps)
 }
 
@@ -572,13 +662,14 @@ const WINDOW_GONE: Duration = Duration::from_secs(8);
 
 /// Ciclo di cattura: gira su un thread suo finché `input` resta aperto e
 /// `out` accetta (false = nessuno vuole più le immagini).
-pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<ViewerMsg>, out: &dyn Fn(HostOut) -> bool, fps: u32) {
+pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<Input>, out: &dyn Fn(HostOut) -> bool, fps: u32) {
     use std::sync::mpsc::RecvTimeoutError;
     let period = Duration::from_millis(1000 / fps.clamp(1, 30) as u64);
     let started = Instant::now();
     let mut next_frame = Instant::now();
     let mut next_locate = Instant::now();
     let mut win: Option<WindowInfo> = None;
+    let mut windows: Vec<RemoteWindow> = Vec::new();
     let mut missing_since: Option<Instant> = None;
     let mut last_inject_error = String::new();
     if let Some(msg) = s.notice() {
@@ -589,22 +680,36 @@ pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<Viewer
     loop {
         let now = Instant::now();
         if now >= next_locate {
-            next_locate = now + Duration::from_secs(1);
-            match s.locate() {
-                Ok(Some(w)) => {
+            // Con più finestre si controlla più spesso: un menu o una
+            // finestra di dialogo devono comparire subito.
+            next_locate = now + if windows.len() > 1 { Duration::from_millis(250) } else { Duration::from_millis(500) };
+            match s.list() {
+                Ok(list) if !list.is_empty() => {
                     missing_since = None;
+                    let main = list.iter().find(|w| !w.overlay).unwrap_or(&list[0]);
+                    let w = WindowInfo { title: main.title.clone(), w: main.w, h: main.h };
                     if win.as_ref() != Some(&w) {
                         if !out(HostOut::Msg(HostMsg::Window { title: w.title.clone(), w: w.w, h: w.h })) {
                             return;
                         }
                         win = Some(w);
                     }
+                    if list != windows {
+                        // Una sola finestra numero 0: è il modo di prima, niente elenco.
+                        let multi = !(list.len() == 1 && list[0].id == 0);
+                        if multi && !out(HostOut::Msg(HostMsg::Windows { list: list.clone() })) {
+                            return;
+                        }
+                        // Le finestre nuove si mandano subito.
+                        next_frame = Instant::now();
+                        windows = list;
+                    }
                 }
-                Ok(None) => {
+                Ok(_) => {
                     let since = *missing_since.get_or_insert(now);
                     let gone = if win.is_some() { since.elapsed() >= WINDOW_GONE } else { started.elapsed() >= FIRST_WINDOW_WAIT };
                     if gone {
-                        let msg = if win.is_some() { lanusb_core::tr!("il programma è stato chiuso sul principale", "the program was closed on the main PC") } else { lanusb_core::tr!("il programma non ha aperto finestre sul principale", "the program did not open any window on the main PC") };
+                        let msg = if win.is_some() { lanusb_core::tr!("il programma è stato chiuso sul server", "the program was closed on the server") } else { lanusb_core::tr!("il programma non ha aperto finestre sul server", "the program did not open any window on the server") };
                         out(HostOut::Msg(HostMsg::Error { msg: msg.into() }));
                         return;
                     }
@@ -617,10 +722,10 @@ pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<Viewer
         }
         if now >= next_frame {
             next_frame = now + period;
-            if win.is_some() {
-                match s.grab() {
+            for w in windows.clone() {
+                match s.grab_window(w.id) {
                     Ok(Some(f)) => {
-                        if !out(HostOut::Frame(f)) {
+                        if !out(HostOut::Frame(tag_frame(w.id, &f))) {
                             return;
                         }
                     }
@@ -636,20 +741,25 @@ pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<Viewer
             Err(RecvTimeoutError::Disconnected) => return,
         };
         // Si prende tutto quello che è arrivato e si saltano i movimenti
-        // superati da altri movimenti.
+        // superati da altri movimenti nella stessa finestra.
         let mut batch = vec![first];
         while let Ok(m) = input.try_recv() {
             batch.push(m);
         }
         let mut i = 0;
         while i < batch.len() {
-            let skip = matches!(batch[i], ViewerMsg::Move { .. }) && matches!(batch.get(i + 1), Some(ViewerMsg::Move { .. }));
+            let skip = matches!(batch[i].msg, ViewerMsg::Move { .. }) && batch.get(i + 1).is_some_and(|n| matches!(n.msg, ViewerMsg::Move { .. }) && n.win == batch[i].win);
             if !skip {
-                if let Err(e) = s.inject(&batch[i]) {
+                if let Err(e) = s.inject_window(batch[i].win, &batch[i].msg) {
                     if e != last_inject_error {
                         tracing::warn!("input al programma: {e}");
                         last_inject_error = e;
                     }
+                }
+                // Dopo un clic o un tasto può aprirsi un menu: si guarda presto.
+                if matches!(batch[i].msg, ViewerMsg::Down { .. } | ViewerMsg::Up { .. } | ViewerMsg::Key { .. } | ViewerMsg::Close) {
+                    next_locate = next_locate.min(Instant::now() + Duration::from_millis(80));
+                    next_frame = next_frame.min(Instant::now() + Duration::from_millis(80));
                 }
             }
             i += 1;
@@ -706,7 +816,7 @@ where
     use tokio_tungstenite::tungstenite::Message;
     let (mut sink, mut stream) = ws.split();
     let (out_tx, mut out_rx) = mpsc::channel::<HostOut>(4);
-    let (stx, srx) = std::sync::mpsc::channel::<ViewerMsg>();
+    let (stx, srx) = std::sync::mpsc::channel::<Input>();
     let host = tokio::task::spawn_blocking(move || match make() {
         Ok(s) => run_host(
             s,
@@ -737,7 +847,7 @@ where
     while let Some(Ok(m)) = stream.next().await {
         match m {
             Message::Text(t) => {
-                if let Ok(v) = serde_json::from_str::<ViewerMsg>(&t) {
+                if let Ok(v) = serde_json::from_str::<Input>(&t) {
                     if stx.send(v).is_err() {
                         break;
                     }
@@ -941,8 +1051,8 @@ mod tests {
         hub.input(a, ViewerMsg::Release);
         assert!(matches!(hub.state_for(b), ServerMsg::State { you: true, .. }));
         assert!(hub.input(b, ViewerMsg::Text { text: "ciao".into() }));
-        assert_eq!(rx.try_recv().unwrap(), ViewerMsg::Move { x: 0.1, y: 0.1 });
-        assert_eq!(rx.try_recv().unwrap(), ViewerMsg::Text { text: "ciao".into() });
+        assert_eq!(rx.try_recv().unwrap().msg, ViewerMsg::Move { x: 0.1, y: 0.1 });
+        assert_eq!(rx.try_recv().unwrap().msg, ViewerMsg::Text { text: "ciao".into() });
         // La seconda chiude: torna alla prima.
         hub.leave(b);
         assert!(matches!(hub.state_for(a), ServerMsg::State { you: true, .. }));

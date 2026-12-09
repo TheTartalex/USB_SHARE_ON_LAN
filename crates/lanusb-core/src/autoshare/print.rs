@@ -47,7 +47,7 @@ impl PrintSettings {
     /// quanto indicato dalla postazione.
     pub fn resolve(&self, presets: &BTreeMap<String, PrintSettings>) -> std::result::Result<PrintSettings, String> {
         let Some(name) = &self.preset else { return Ok(self.clone()) };
-        let base = presets.get(name).ok_or_else(|| crate::tr!(format!("preset «{name}» non definito sul principale"), format!("preset «{name}» not defined on the main PC")))?;
+        let base = presets.get(name).ok_or_else(|| crate::tr!(format!("preset «{name}» non definito sul server"), format!("preset «{name}» not defined on the server")))?;
         let mut out = base.clone();
         out.preset = Some(name.clone());
         if self.copies != 1 {
@@ -214,7 +214,7 @@ impl PrintSink for WindowsPrintSink {
             return Err(BackendError::Failed {
                 cmd: crate::tr!("stampa AutoShare", "AutoShare print").into(),
                 code: None,
-                stderr: crate::tr!("su un principale Windows AutoShare stampa immagini (JPEG, PNG, TIFF, BMP); per PDF e documenti si usa la stampante condivisa dal programma", "on a Windows main PC AutoShare prints images (JPEG, PNG, TIFF, BMP); for PDFs and documents use the printer shared by the program").into(),
+                stderr: crate::tr!("su un server Windows AutoShare stampa immagini (JPEG, PNG, TIFF, BMP); per PDF e documenti si usa la stampante condivisa dal programma", "on a Windows server AutoShare prints images (JPEG, PNG, TIFF, BMP); for PDFs and documents use the printer shared by the program").into(),
             });
         }
         if !s.options.is_empty() {

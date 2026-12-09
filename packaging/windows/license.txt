@@ -1,7 +1,7 @@
-LanUSB - condizioni d'uso
+﻿LanUSB - condizioni d'uso
 
 LanUSB condivide in rete locale dispositivi USB (scanner, stampanti,
-webcam, telecamere e altro) tra un PC principale e le postazioni.
+webcam, telecamere e altro) tra un server e i client.
 
 Il software è fornito "così com'è", senza garanzie di alcun tipo. Gli
 autori non sono responsabili di danni derivanti dal suo uso.

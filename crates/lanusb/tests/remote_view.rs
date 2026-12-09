@@ -127,13 +127,13 @@ async fn two_viewers_one_controller() {
 
     // Postazione non ammessa: rifiutata prima di aprire la finestra.
     let e = api.view_app(&id, "Banco-9").await.unwrap_err();
-    assert!(e.to_string().contains("non è ammessa"), "{e}");
+    assert!(e.to_string().contains("non è ammesso"), "{e}");
 
     let mut a = api.view_app(&id, "Banco-1").await.unwrap();
     let st = state_until(&mut a, |m| matches!(m, ServerMsg::State { host: HostStatus::Running, w: 640, .. })).await;
     let ServerMsg::State { title, you, .. } = st;
     assert!(title.contains("Epson Scan"), "{title}");
-    assert!(you, "la prima postazione comanda");
+    assert!(you, "il primo client comanda");
     let f = frame(&mut a).await;
     assert_eq!(&f[..2], &[0xFF, 0xD8], "JPEG");
 

@@ -50,9 +50,9 @@ enum BackendChoice {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum ModeArg {
-    /// USB fisico: una postazione alla volta, passaggio automatico.
+    /// USB fisico: un client alla volta, passaggio automatico.
     Physical,
-    /// AutoShare: più postazioni insieme.
+    /// AutoShare: più client insieme.
     AutoShare,
     Disabled,
 }
@@ -63,7 +63,7 @@ enum Cmd {
     Server {
         #[arg(long, default_value = "0.0.0.0:7340")]
         bind: String,
-        /// Nome mostrato alle postazioni (predefinito: nome del PC).
+        /// Nome mostrato ai client (predefinito: nome del PC).
         #[arg(long)]
         name: Option<String>,
         #[arg(long)]
@@ -73,7 +73,7 @@ enum Cmd {
     },
     /// Elenca i dispositivi di un server e il loro stato.
     Devices {
-        /// Principale: nome, identificativo o indirizzo (predefinito:
+        /// Server: nome, identificativo o indirizzo (predefinito:
         /// quello usato per ultimo, o l'unico abbinato).
         #[arg(long)]
         server: Option<String>,
@@ -82,7 +82,7 @@ enum Cmd {
     /// installati e modalità consigliata.
     Identify {
         device: String,
-        /// Principale: nome, identificativo o indirizzo (predefinito:
+        /// Server: nome, identificativo o indirizzo (predefinito:
         /// quello usato per ultimo, o l'unico abbinato).
         #[arg(long)]
         server: Option<String>,
@@ -90,16 +90,16 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Usa un dispositivo da questa postazione (attende il turno, collega,
+    /// Usa un dispositivo da questo client (attende il turno, collega,
     /// segnala il lavoro in corso, cede quando serve). CTRL+C per rilasciarlo.
     Use {
         /// Nome, parte del nome, chiave o busid del dispositivo.
         device: String,
-        /// Principale: nome, identificativo o indirizzo (predefinito:
+        /// Server: nome, identificativo o indirizzo (predefinito:
         /// quello usato per ultimo, o l'unico abbinato).
         #[arg(long)]
         server: Option<String>,
-        /// Nome di questa postazione (predefinito: nome del PC).
+        /// Nome di questo client (predefinito: nome del PC).
         #[arg(long)]
         name: Option<String>,
         /// Richiesta urgente: chi lo usa ha metà del tempo per cederlo.
@@ -157,7 +157,7 @@ enum Cmd {
         /// Secondi massimi di attesa per un lavoro in corso.
         #[arg(long)]
         busy_max: Option<f64>,
-        /// Priorità di una postazione: NOME=low|normal|high (ripetibile).
+        /// Priorità di un client: NOME=low|normal|high (ripetibile).
         #[arg(long = "priority", value_parser = parse_priority)]
         priorities: Vec<(String, Priority)>,
     },
@@ -166,19 +166,19 @@ enum Cmd {
         #[arg(long, default_value = "localhost")]
         server: String,
     },
-    /// App remote offerte a questa postazione da un principale.
+    /// App remote offerte a questo client da un server.
     Apps {
-        /// Principale: nome, identificativo o indirizzo (predefinito:
+        /// Server: nome, identificativo o indirizzo (predefinito:
         /// quello usato per ultimo, o l'unico abbinato).
         #[arg(long)]
         server: Option<String>,
-        /// Nome di questa postazione (predefinito: nome del PC).
+        /// Nome di questo client (predefinito: nome del PC).
         #[arg(long)]
         name: Option<String>,
     },
     /// Crea, aggiorna o toglie le icone delle App remote (menu e desktop).
     Shortcuts {
-        /// Principali da cui prendere i programmi (ripetibile; vuoto = quelli già usati).
+        /// Server da cui prendere i programmi (ripetibile; vuoto = quelli già usati).
         #[arg(long = "server")]
         servers: Vec<String>,
         #[arg(long)]
@@ -190,14 +190,14 @@ enum Cmd {
         #[arg(long)]
         remove_all: bool,
     },
-    /// AutoShare: scansione dallo scanner del principale (in coda con le
-    /// altre postazioni). Il file arriva su questo PC.
+    /// AutoShare: scansione dallo scanner del server (in coda con le
+    /// altri client). Il file arriva su questo PC.
     Scan {
         device: String,
-        /// Principale (predefinito: quello usato per ultimo).
+        /// Server (predefinito: quello usato per ultimo).
         #[arg(long)]
         server: Option<String>,
-        /// File da salvare (predefinito: nella cartella attuale, nome dal principale).
+        /// File da salvare (predefinito: nella cartella attuale, nome dal server).
         #[arg(long, short)]
         out: Option<PathBuf>,
         #[arg(long, default_value_t = 300)]
@@ -220,16 +220,16 @@ enum Cmd {
         #[arg(long)]
         name: Option<String>,
     },
-    /// AutoShare: stampa un file sulla stampante del principale.
+    /// AutoShare: stampa un file sulla stampante del server.
     Print {
         device: String,
         file: PathBuf,
-        /// Principale (predefinito: quello usato per ultimo).
+        /// Server (predefinito: quello usato per ultimo).
         #[arg(long)]
         server: Option<String>,
         #[arg(long, default_value_t = 1)]
         copies: u32,
-        /// Preset del principale (es. "15x20 opaco").
+        /// Preset del server (es. "15x20 opaco").
         #[arg(long)]
         preset: Option<String>,
         /// Formato carta (nome del driver).
@@ -247,10 +247,10 @@ enum Cmd {
         #[arg(long)]
         name: Option<String>,
     },
-    /// AutoShare: webcam del principale su questa postazione.
+    /// AutoShare: webcam del server su questo client.
     Webcam {
         device: String,
-        /// Principale (predefinito: quello usato per ultimo).
+        /// Server (predefinito: quello usato per ultimo).
         #[arg(long)]
         server: Option<String>,
         /// Salva un'immagine e termina.
@@ -260,7 +260,7 @@ enum Cmd {
         #[arg(long)]
         record: Option<PathBuf>,
         /// Manda il video alla webcam virtuale «LanUSB Webcam», che i
-        /// programmi della postazione vedono come una webcam vera: virtual
+        /// programmi del client vedono come una webcam vera: virtual
         /// (virtual2 per la seconda) o, su Linux, /dev/videoN.
         #[arg(long)]
         to: Option<PathBuf>,
@@ -271,10 +271,10 @@ enum Cmd {
         name: Option<String>,
     },
     /// AutoShare: file di una chiavetta o di un disco collegato al
-    /// principale. Senza opzioni elenca la cartella indicata.
+    /// server. Senza opzioni elenca la cartella indicata.
     Files {
         device: String,
-        /// Cartella sul disco (vuoto = principale); con --put è la
+        /// Cartella sul disco (vuoto = server); con --put è la
         /// cartella dove caricare.
         path: Option<String>,
         /// Scarica un file del disco.
@@ -283,7 +283,7 @@ enum Cmd {
         /// Dove salvare il file scaricato (predefinito: cartella attuale).
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Carica file di questa postazione sul disco.
+        /// Carica file di questo client sul disco.
         #[arg(long, num_args = 1.., value_name = "FILE")]
         put: Vec<PathBuf>,
         /// Elimina un file o una cartella vuota del disco.
@@ -301,20 +301,20 @@ enum Cmd {
         /// Nuovo percorso per --rename.
         #[arg(long)]
         to: Option<String>,
-        /// Rimozione sicura: dopo il disco si può staccare dal principale.
+        /// Rimozione sicura: dopo il disco si può staccare dal server.
         #[arg(long)]
         eject: bool,
         /// Volume (partizione) del disco: 1 = il primo.
         #[arg(long, default_value_t = 1)]
         vol: usize,
-        /// Principale (predefinito: quello usato per ultimo).
+        /// Server (predefinito: quello usato per ultimo).
         #[arg(long)]
         server: Option<String>,
         #[arg(long)]
         name: Option<String>,
     },
-    /// AutoShare: collega una chiavetta o un disco del principale come
-    /// unità di rete di questa postazione (lettera di unità su Windows).
+    /// AutoShare: collega una chiavetta o un disco del server come
+    /// unità di rete di questo client (lettera di unità su Windows).
     /// Resta collegato finché il comando è attivo.
     Drive {
         device: String,
@@ -324,7 +324,7 @@ enum Cmd {
         /// Lettera di unità su Windows (predefinita: la prima libera da Z).
         #[arg(long)]
         letter: Option<char>,
-        /// Principale (predefinito: quello usato per ultimo).
+        /// Server (predefinito: quello usato per ultimo).
         #[arg(long)]
         server: Option<String>,
         #[arg(long)]
@@ -336,29 +336,29 @@ enum Cmd {
     /// AutoShare: lavori in coda e recenti di un dispositivo.
     Jobs {
         device: String,
-        /// Principale (predefinito: quello usato per ultimo).
+        /// Server (predefinito: quello usato per ultimo).
         #[arg(long)]
         server: Option<String>,
     },
-    /// Cerca i principali LanUSB nella rete.
+    /// Cerca i server LanUSB nella rete.
     Discover,
-    /// Abbina questa postazione a un principale: il principale deve
+    /// Abbina questo client a un server: il server deve
     /// approvarla (stesso codice a 6 cifre sui due PC).
     Pair {
         /// Nome, identificativo o indirizzo (vuoto = l'unico trovato in rete).
         server: Option<String>,
-        /// Nome di questa postazione (predefinito: nome del PC).
+        /// Nome di questo client (predefinito: nome del PC).
         #[arg(long)]
         name: Option<String>,
         /// Minuti di attesa dell'approvazione.
         #[arg(long, default_value_t = 10)]
         wait: u64,
     },
-    /// Principali abbinati a questa postazione.
+    /// Server abbinati a questo client.
     Servers,
-    /// Dimentica un principale abbinato.
+    /// Dimentica un server abbinato.
     Forget { server: String },
-    /// Postazioni che hanno chiesto di collegarsi (sul principale):
+    /// Client che hanno chiesto di collegarsi (sul server):
     /// elenco, approvazione, rifiuto.
     Clients {
         #[command(subcommand)]
@@ -370,7 +370,7 @@ enum Cmd {
     #[command(hide = true)]
     Service,
     /// Agente nella sessione dell'utente: icone delle App remote, apertura
-    /// dei programmi sul principale, avvisi di aggiornamento.
+    /// dei programmi sul server, avvisi di aggiornamento.
     #[command(hide = true)]
     Agent,
     /// Installazione e disinstallazione: modifiche al sistema (le usa
@@ -379,7 +379,7 @@ enum Cmd {
         #[command(subcommand)]
         action: SystemAction,
     },
-    /// Aggiornamenti (sul PC principale).
+    /// Aggiornamenti (sul server).
     Update {
         #[command(subcommand)]
         action: UpdateAction,
@@ -391,13 +391,13 @@ enum Cmd {
     OpenApp {
         /// Identificativo o nome del programma.
         app: String,
-        /// Principale: nome, identificativo o indirizzo (predefinito:
+        /// Server: nome, identificativo o indirizzo (predefinito:
         /// quello usato per ultimo, o l'unico abbinato).
         #[arg(long)]
         server: Option<String>,
         #[arg(long)]
         name: Option<String>,
-        /// Apri il programma sullo schermo del principale invece di
+        /// Apri il programma sullo schermo del server invece di
         /// trasmetterlo qui.
         #[arg(long)]
         on_server: bool,
@@ -414,11 +414,11 @@ enum Cmd {
     },
     /// Interfaccia grafica (finestra di LanUSB).
     Gui {
-        /// Pagina da aprire: dispositivi, programmi, attivita, principali,
-        /// postazioni, aggiornamenti, impostazioni, diagnostica, app/ID.
+        /// Pagina da aprire: dispositivi, programmi, attivita, server,
+        /// client, aggiornamenti, impostazioni, diagnostica, app/ID.
         #[arg(long)]
         page: Option<String>,
-        /// Principale da usare.
+        /// Server da usare.
         #[arg(long)]
         server: Option<String>,
         /// Non aprire la finestra: stampa l'indirizzo.
@@ -453,13 +453,13 @@ enum SourceArg {
 enum ClientsAction {
     /// Elenco (predefinito).
     List,
-    /// Approva una postazione (identificativo, inizio dell'identificativo o nome).
+    /// Approva un client (identificativo, inizio dell'identificativo o nome).
     Accept { client: String },
-    /// Rifiuta una postazione: non potrà collegarsi.
+    /// Rifiuta un client: non potrà collegarsi.
     Reject { client: String },
-    /// Dimentica una postazione (dovrà chiedere di nuovo).
+    /// Dimentica un client (dovrà chiedere di nuovo).
     Remove { client: String },
-    /// Cambia il nome con cui la postazione compare nelle regole.
+    /// Cambia il nome con cui il client compare nelle regole.
     Rename { client: String, name: String },
 }
 
@@ -470,10 +470,10 @@ enum SystemAction {
         /// Senza ruolo: quello salvato all'installazione (aggiornamenti).
         #[arg(long, value_enum)]
         role: Option<RoleArg>,
-        /// Principale a cui collegare questa postazione (ripetibile).
+        /// Server a cui collegare questo client (ripetibile).
         #[arg(long = "server")]
         servers: Vec<String>,
-        /// Principale: niente sospensione con l'alimentazione collegata.
+        /// Server: niente sospensione con l'alimentazione collegata.
         #[arg(long)]
         keep_awake: bool,
         /// Cartella dell'installazione (predefinita: quella di questo programma).
@@ -489,7 +489,7 @@ enum SystemAction {
     },
     /// Elenca le modifiche fatte al sistema.
     Changes,
-    /// Avvio automatico: postazione (all'accesso), principale (all'accensione),
+    /// Avvio automatico: client (all'accesso), server (all'accensione),
     /// entrambi o nessuno. Senza valore mostra la scelta attuale.
     Autostart {
         #[arg(value_enum)]
@@ -603,29 +603,29 @@ mod cli_en {
 
     const EN: &[(&str, &str)] = &[
         ("Condivisione di dispositivi USB in rete locale", "Sharing USB devices over the local network"),
-        ("AutoShare: collega una chiavetta o un disco del principale come unità di rete di questa postazione (lettera di unità su Windows). Resta collegato finché il comando è attivo", "AutoShare: connect a USB drive or disk of the main PC as a network drive of this workstation (drive letter on Windows). It stays connected while the command runs"),
+        ("AutoShare: collega una chiavetta o un disco del server come unità di rete di questo client (lettera di unità su Windows). Resta collegato finché il comando è attivo", "AutoShare: connect a USB drive or disk of the server as a network drive of this client (drive letter on Windows). It stays connected while the command runs"),
         ("Lettera di unità su Windows (predefinita: la prima libera da Z)", "Drive letter on Windows (default: the first free one from Z)"),
-        ("AutoShare: file di una chiavetta o di un disco collegato al principale. Senza opzioni elenca la cartella indicata", "AutoShare: files on a USB drive or disk plugged into the main PC. Without options it lists the given folder"),
-        ("Cartella sul disco (vuoto = principale); con --put è la cartella dove caricare", "Folder on the disk (empty = top folder); with --put it is the folder to upload into"),
+        ("AutoShare: file di una chiavetta o di un disco collegato al server. Senza opzioni elenca la cartella indicata", "AutoShare: files on a USB drive or disk plugged into the server. Without options it lists the given folder"),
+        ("Cartella sul disco (vuoto = server); con --put è la cartella dove caricare", "Folder on the disk (empty = top folder); with --put it is the folder to upload into"),
         ("Scarica un file del disco", "Downloads a file from the disk"),
         ("Dove salvare il file scaricato (predefinito: cartella attuale)", "Where to save the downloaded file (default: current folder)"),
-        ("Carica file di questa postazione sul disco", "Uploads files from this workstation to the disk"),
+        ("Carica file di questo client sul disco", "Uploads files from this client to the disk"),
         ("Elimina un file o una cartella vuota del disco", "Deletes a file or an empty folder on the disk"),
         ("Con --rm: elimina anche una cartella piena", "With --rm: also deletes a folder that is not empty"),
         ("Crea una cartella sul disco", "Creates a folder on the disk"),
         ("Rinomina o sposta (con --to)", "Renames or moves (with --to)"),
         ("Nuovo percorso per --rename", "New path for --rename"),
-        ("Rimozione sicura: dopo il disco si può staccare dal principale", "Safe removal: afterwards the disk can be unplugged from the main PC"),
+        ("Rimozione sicura: dopo il disco si può staccare dal server", "Safe removal: afterwards the disk can be unplugged from the server"),
         ("Volume (partizione) del disco: 1 = il primo", "Volume (partition) of the disk: 1 = the first"),
         ("Avvia il servizio sul PC a cui sono collegati i dispositivi", "Starts the service on the PC the devices are plugged into"),
-        ("Nome mostrato alle postazioni (predefinito: nome del PC)", "Name shown to the workstations (default: PC name)"),
+        ("Nome mostrato ai client (predefinito: nome del PC)", "Name shown to the clients (default: PC name)"),
         ("Elenca i dispositivi di un server e il loro stato", "Lists the devices of a server and their state"),
-        ("Principale: nome, identificativo o indirizzo (predefinito: quello usato per ultimo, o l'unico abbinato)", "Main PC: name, ID or address (default: the one used last, or the only paired one)"),
+        ("Server: nome, identificativo o indirizzo (predefinito: quello usato per ultimo, o l'unico abbinato)", "Server: name, ID or address (default: the one used last, or the only paired one)"),
         ("Riconoscimento: come comunica il dispositivo, driver, programmi installati e modalità consigliata", "Recognition: how the device communicates, drivers, installed programs and recommended mode"),
         ("Stampa il profilo completo in JSON", "Prints the full profile as JSON"),
-        ("Usa un dispositivo da questa postazione (attende il turno, collega, segnala il lavoro in corso, cede quando serve). CTRL+C per rilasciarlo", "Uses a device from this workstation (waits for its turn, attaches, reports work in progress, hands over when needed). CTRL+C to release it"),
+        ("Usa un dispositivo da questo client (attende il turno, collega, segnala il lavoro in corso, cede quando serve). CTRL+C per rilasciarlo", "Uses a device from this client (waits for its turn, attaches, reports work in progress, hands over when needed). CTRL+C to release it"),
         ("Nome, parte del nome, chiave o busid del dispositivo", "Name, part of the name, key or busid of the device"),
-        ("Nome di questa postazione (predefinito: nome del PC)", "Name of this workstation (default: PC name)"),
+        ("Nome di questo client (predefinito: nome del PC)", "Name of this client (default: PC name)"),
         ("Richiesta urgente: chi lo usa ha metà del tempo per cederlo", "Urgent request: whoever uses it gets half the time to hand it over"),
         ("Dispositivo in AutoShare: prendilo comunque in USB fisico (prestito per manutenzione)", "Device in AutoShare: take it as physical USB anyway (loan for maintenance)"),
         ("Programmi che indicano che il dispositivo è in uso (oltre a quelli configurati sul server)", "Programs that show the device is in use (besides those configured on the server)"),
@@ -642,63 +642,63 @@ mod cli_en {
         ("Secondi di inattività dopo cui passa a chi aspetta", "Seconds of inactivity after which it passes to whoever is waiting"),
         ("Secondi di inattività senza coda dopo cui si libera (0 = mai)", "Seconds of inactivity with no queue after which it is freed (0 = never)"),
         ("Secondi massimi di attesa per un lavoro in corso", "Maximum seconds of waiting for a job in progress"),
-        ("Priorità di una postazione: NOME=low|normal|high (ripetibile)", "Priority of a workstation: NAME=low|normal|high (repeatable)"),
+        ("Priorità di un client: NOME=low|normal|high (ripetibile)", "Priority of a client: NAME=low|normal|high (repeatable)"),
         ("Code di stampa disponibili sul PC server", "Print queues available on the server PC"),
-        ("App remote offerte a questa postazione da un principale", "Remote apps offered to this workstation by a main PC"),
+        ("App remote offerte a questo client da un server", "Remote apps offered to this client by a server"),
         ("Crea, aggiorna o toglie le icone delle App remote (menu e desktop)", "Creates, updates or removes the icons of the remote apps (menu and desktop)"),
-        ("Principali da cui prendere i programmi (ripetibile; vuoto = quelli già usati)", "Main PCs to take the programs from (repeatable; empty = those already used)"),
+        ("Server da cui prendere i programmi (ripetibile; vuoto = quelli già usati)", "Servers to take the programs from (repeatable; empty = those already used)"),
         ("Ripeti ogni N secondi (per tenerle aggiornate)", "Repeat every N seconds (to keep them up to date)"),
         ("Togli tutte le icone create da LanUSB", "Remove all icons created by LanUSB"),
-        ("AutoShare: scansione dallo scanner del principale (in coda con le altre postazioni). Il file arriva su questo PC", "AutoShare: scan from the main PC's scanner (queued with the other workstations). The file arrives on this PC"),
-        ("Principale (predefinito: quello usato per ultimo)", "Main PC (default: the one used last)"),
-        ("File da salvare (predefinito: nella cartella attuale, nome dal principale)", "File to save (default: in the current folder, name from the main PC)"),
+        ("AutoShare: scansione dallo scanner del server (in coda con gli altri client). Il file arriva su questo PC", "AutoShare: scan from the server's scanner (queued with the other clients). The file arrives on this PC"),
+        ("Server (predefinito: quello usato per ultimo)", "Server (default: the one used last)"),
+        ("File da salvare (predefinito: nella cartella attuale, nome dal server)", "File to save (default: in the current folder, name from the server)"),
         ("16 bit per canale (TIFF/PNG)", "16 bit per channel (TIFF/PNG)"),
         ("Anteprima veloce (75 dpi, passa davanti)", "Quick preview (75 dpi, jumps the queue)"),
         ("Non chiedere di posizionare l'originale (è già sul vetro)", "Do not ask to place the original (it is already on the glass)"),
-        ("AutoShare: stampa un file sulla stampante del principale", "AutoShare: prints a file on the main PC's printer"),
-        ("Preset del principale (es. \"15x20 opaco\")", "Preset of the main PC (e.g. \"15x20 matte\")"),
+        ("AutoShare: stampa un file sulla stampante del server", "AutoShare: prints a file on the server's printer"),
+        ("Preset del server (es. \"15x20 opaco\")", "Preset of the server (e.g. \"15x20 matte\")"),
         ("Formato carta (nome del driver)", "Paper size (driver name)"),
         ("Adatta senza ritagliare (predefinito: riempi)", "Fit without cropping (default: fill)"),
         ("Opzione del driver CHIAVE=VALORE (ripetibile)", "Driver option KEY=VALUE (repeatable)"),
         ("Non aspettare la fine della stampa", "Do not wait for the print to finish"),
-        ("AutoShare: webcam del principale su questa postazione", "AutoShare: webcam of the main PC on this workstation"),
+        ("AutoShare: webcam del server su questo client", "AutoShare: webcam of the server on this client"),
         ("Salva un'immagine e termina", "Save one image and exit"),
         ("Registra il video (MJPEG) finché non si preme CTRL+C", "Record the video (MJPEG) until CTRL+C is pressed"),
-        ("Manda il video alla webcam virtuale «LanUSB Webcam», che i programmi della postazione vedono come una webcam vera: virtual (virtual2 per la seconda) o, su Linux, /dev/videoN", "Sends the video to the virtual webcam «LanUSB Webcam», which the workstation's programs see as a real webcam: virtual (virtual2 for the second one) or, on Linux, /dev/videoN"),
+        ("Manda il video alla webcam virtuale «LanUSB Webcam», che i programmi del client vedono come una webcam vera: virtual (virtual2 per la seconda) o, su Linux, /dev/videoN", "Sends the video to the virtual webcam «LanUSB Webcam», which the client's programs see as a real webcam: virtual (virtual2 for the second one) or, on Linux, /dev/videoN"),
         ("Immagini al secondo massime (rete lenta)", "Maximum frames per second (slow network)"),
         ("AutoShare: lavori in coda e recenti di un dispositivo", "AutoShare: queued and recent jobs of a device"),
-        ("Cerca i principali LanUSB nella rete", "Searches the network for LanUSB main PCs"),
-        ("Abbina questa postazione a un principale: il principale deve approvarla (stesso codice a 6 cifre sui due PC)", "Pairs this workstation with a main PC: the main PC has to approve it (same 6-digit code on both PCs)"),
+        ("Cerca i server LanUSB nella rete", "Searches the network for LanUSB servers"),
+        ("Abbina questo client a un server: il server deve approvarlo (stesso codice a 6 cifre sui due PC)", "Pairs this client with a server: the server has to approve it (same 6-digit code on both PCs)"),
         ("Nome, identificativo o indirizzo (vuoto = l'unico trovato in rete)", "Name, ID or address (empty = the only one found on the network)"),
         ("Minuti di attesa dell'approvazione", "Minutes to wait for approval"),
-        ("Principali abbinati a questa postazione", "Main PCs paired with this workstation"),
-        ("Dimentica un principale abbinato", "Forgets a paired main PC"),
-        ("Postazioni che hanno chiesto di collegarsi (sul principale): elenco, approvazione, rifiuto", "Workstations that asked to connect (on the main PC): list, approval, refusal"),
+        ("Server abbinati a questo client", "Servers paired with this client"),
+        ("Dimentica un server abbinato", "Forgets a paired server"),
+        ("Client che hanno chiesto di collegarsi (sul server): elenco, approvazione, rifiuto", "Clients that asked to connect (on the server): list, approval, refusal"),
         ("Elenco (predefinito)", "List (default)"),
-        ("Approva una postazione (identificativo, inizio dell'identificativo o nome)", "Approves a workstation (ID, start of the ID or name)"),
-        ("Rifiuta una postazione: non potrà collegarsi", "Refuses a workstation: it will not be able to connect"),
-        ("Dimentica una postazione (dovrà chiedere di nuovo)", "Forgets a workstation (it will have to ask again)"),
-        ("Cambia il nome con cui la postazione compare nelle regole", "Changes the name the workstation has in the rules"),
+        ("Approva un client (identificativo, inizio dell'identificativo o nome)", "Approves a client (ID, start of the ID or name)"),
+        ("Rifiuta un client: non potrà collegarsi", "Refuses a client: it will not be able to connect"),
+        ("Dimentica un client (dovrà chiedere di nuovo)", "Forgets a client (it will have to ask again)"),
+        ("Cambia il nome con cui il client compare nelle regole", "Changes the name the client has in the rules"),
         ("Identificativo di questo PC", "ID of this PC"),
         ("Servizio di sistema (avviato all'accensione dall'installazione)", "System service (started at boot by the installation)"),
-        ("Agente nella sessione dell'utente: icone delle App remote, apertura dei programmi sul principale, avvisi di aggiornamento", "Agent in the user's session: remote app icons, opening programs on the main PC, update notices"),
+        ("Agente nella sessione dell'utente: icone delle App remote, apertura dei programmi sul server, avvisi di aggiornamento", "Agent in the user's session: remote app icons, opening programs on the server, update notices"),
         ("Installazione e disinstallazione: modifiche al sistema (le usa l'installer)", "Installation and uninstallation: changes to the system (used by the installer)"),
         ("Configura il sistema dopo la copia dei file, annotando ogni modifica", "Configures the system after the files are copied, recording every change"),
-        ("Principale a cui collegare questa postazione (ripetibile)", "Main PC to connect this workstation to (repeatable)"),
+        ("Server a cui collegare questo client (ripetibile)", "Server to connect this client to (repeatable)"),
         ("Senza ruolo: quello salvato all'installazione (aggiornamenti)", "Without a role: the one saved at installation (updates)"),
-        ("Principale: niente sospensione con l'alimentazione collegata", "Main PC: no sleep while on mains power"),
+        ("Server: niente sospensione con l'alimentazione collegata", "Server: no sleep while on mains power"),
         ("Cartella dell'installazione (predefinita: quella di questo programma)", "Installation folder (default: the folder of this program)"),
         ("Rimette il sistema com'era prima dell'installazione", "Puts the system back as it was before the installation"),
         ("Toglie anche dati, impostazioni, icone e registri di tutti gli utenti (disinstallazione completa)", "Also removes data, settings, icons and logs of all users (complete uninstallation)"),
         ("Elenca le modifiche fatte al sistema", "Lists the changes made to the system"),
-        ("Avvio automatico: postazione (all'accesso), principale (all'accensione), entrambi o nessuno. Senza valore mostra la scelta attuale", "Automatic start: workstation (at sign-in), main PC (at start-up), both or none. Without a value shows the current choice"),
+        ("Avvio automatico: client (all'accesso), server (all'accensione), entrambi o nessuno. Senza valore mostra la scelta attuale", "Automatic start: client (at sign-in), server (at start-up), both or none. Without a value shows the current choice"),
         ("Installa il driver dello schermo virtuale (Windows, modalità Nascosto)", "Installs the virtual screen driver (Windows, Hidden mode)"),
         ("Installa un pacchetto come fa l'aggiornamento automatico (staccato da questo processo)", "Installs a package like the automatic update does (detached from this process)"),
         ("Pacchetto (.exe, .deb o .pkg)", "Package (.exe, .deb or .pkg)"),
         ("Resta aperto per questi secondi dopo l'avvio (prove)", "Stays open for these seconds after starting it (tests)"),
         ("File .inf del pacchetto firmato", ".inf file of the signed package"),
         ("Strumento per creare il dispositivo (nefconc.exe)", "Tool to create the device (nefconc.exe)"),
-        ("Aggiornamenti (sul PC principale)", "Updates (on the main PC)"),
+        ("Aggiornamenti (sul server)", "Updates (on the server)"),
         ("Versione attuale, ultima disponibile, pacchetti pronti", "Current version, latest available, packages ready"),
         ("Controlla adesso", "Check now"),
         ("Installa adesso la versione scaricata", "Install the downloaded version now"),
@@ -708,13 +708,13 @@ mod cli_en {
         ("Installa anche mentre i dispositivi sono in uso", "Install even while devices are in use"),
         ("Apre un'App remota (è il comando delle icone sul desktop): la finestra del programma arriva su questo PC", "Opens a remote app (it is the command of the desktop icons): the program's window comes to this PC"),
         ("Identificativo o nome del programma", "ID or name of the program"),
-        ("Apri il programma sullo schermo del principale invece di trasmetterlo qui", "Open the program on the main PC's screen instead of streaming it here"),
+        ("Apri il programma sullo schermo del server invece di trasmetterlo qui", "Open the program on the server's screen instead of streaming it here"),
         ("Diagnostica: controlla quello che serve a LanUSB su questo PC e dice cosa fare", "Diagnostics: checks what LanUSB needs on this PC and says what to do"),
         ("Risultato in JSON", "Result as JSON"),
         ("Ripara i problemi trovati (tutti, o quelli indicati separati da virgole, es. service,pkg:ffmpeg). Serve l'amministratore", "Repairs the problems found (all of them, or the ones given separated by commas, e.g. service,pkg:ffmpeg). Needs administrator rights"),
         ("Interfaccia grafica (finestra di LanUSB)", "Graphical interface (LanUSB window)"),
         ("Pagina da aprire: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, diagnostica, app/ID", "Page to open: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, diagnostica, app/ID"),
-        ("Principale da usare", "Main PC to use"),
+        ("Server da usare", "Server to use"),
         ("Non aprire la finestra: stampa l'indirizzo", "Do not open the window: print the address"),
     ];
 }
@@ -747,7 +747,7 @@ fn host_backend(choice: BackendChoice) -> anyhow::Result<(Arc<dyn HostBackend>, 
         BackendChoice::Mock => (Arc::new(MockBackend::sample_lab()), true),
         BackendChoice::Auto if cfg!(windows) => (Arc::new(UsbipdBackend::default()), true),
         BackendChoice::Auto if cfg!(target_os = "linux") => (Arc::new(LinuxHostBackend::default()), false),
-        BackendChoice::Auto => lanusb_core::tr!(bail!("su questo sistema LanUSB funziona solo come postazione (client)"), bail!("on this system LanUSB only works as a workstation (client)")),
+        BackendChoice::Auto => lanusb_core::tr!(bail!("su questo sistema LanUSB funziona solo come client (client)"), bail!("on this system LanUSB only works as a client (client)")),
     })
 }
 
@@ -768,7 +768,7 @@ async fn ctrl_c() {
 }
 
 /// Il programma gira in un thread con una pila ampia: su Windows quella
-/// del thread principale è di 1 MB e i comandi più ricchi la superano.
+/// del thread server è di 1 MB e i comandi più ricchi la superano.
 pub fn main() -> anyhow::Result<()> {
     const STACK: usize = 16 << 20;
     std::thread::Builder::new()
@@ -810,7 +810,7 @@ async fn run() -> anyhow::Result<()> {
                 if cfg.role.is_some() && !cfg.starts_server() {
                     // Avvio automatico del principale spento: parte quando
                     // lo si riaccende dalle impostazioni.
-                    tracing::info!("avvio automatico del principale spento: in attesa");
+                    tracing::info!("avvio automatico del server spento: in attesa");
                     let wait = async {
                         while !lanusb::config::InstallConfig::load().starts_server() {
                             tokio::time::sleep(Duration::from_secs(5)).await;
@@ -1024,7 +1024,7 @@ async fn run() -> anyhow::Result<()> {
             let join = |dir: &str, name: &str| if dir.trim_matches('/').is_empty() { name.to_string() } else { format!("{}/{name}", dir.trim_end_matches('/')) };
             if eject {
                 api.eject(key, &me).await?;
-                lanusb_core::tr!(println!("✓ {}: si può staccare dal principale.", d.name), println!("✓ {}: it can be unplugged from the main PC.", d.name));
+                lanusb_core::tr!(println!("✓ {}: si può staccare dal server.", d.name), println!("✓ {}: it can be unplugged from the server.", d.name));
             } else if let Some(p) = get {
                 let file = p.rsplit('/').next().unwrap_or(&p).to_string();
                 let dest = match out {
@@ -1094,7 +1094,7 @@ async fn run() -> anyhow::Result<()> {
             let known = c.known();
             let found = c.search().await;
             if found.is_empty() {
-                lanusb_core::tr!(println!("Nessun principale LanUSB trovato in rete."), println!("No LanUSB main PC found on the network."));
+                lanusb_core::tr!(println!("Nessun server LanUSB trovato in rete."), println!("No LanUSB server found on the network."));
             }
             for f in &found {
                 let state = match known.get(&f.reply.id) {
@@ -1114,11 +1114,11 @@ async fn run() -> anyhow::Result<()> {
             let me = lanusb_core::identity::Identity::load_or_create(&c.data_dir)?;
             let h = c
                 .pair(server.as_deref(), Duration::from_secs(wait * 60), |h, r| {
-                    lanusb_core::tr!(println!("Principale: {} · {}", h.name, h.id), println!("Main PC: {} · {}", h.name, h.id));
-                    lanusb_core::tr!(println!("Questa postazione: {} · {}", r.name, me.id()), println!("This workstation: {} · {}", r.name, me.id()));
+                    lanusb_core::tr!(println!("Server: {} · {}", h.name, h.id), println!("Server: {} · {}", h.name, h.id));
+                    lanusb_core::tr!(println!("Questo client: {} · {}", r.name, me.id()), println!("This client: {} · {}", r.name, me.id()));
                     lanusb_core::tr!(println!("Codice di abbinamento: {}", r.code), println!("Pairing code: {}", r.code));
                     if r.status == lanusb_core::identity::ClientStatus::Pending {
-                        lanusb_core::tr!(println!("\nIn attesa di approvazione sul principale (deve mostrare lo stesso codice)..."), println!("\nWaiting for approval on the main PC (it must show the same code)..."));
+                        lanusb_core::tr!(println!("\nIn attesa di approvazione sul server (deve mostrare lo stesso codice)..."), println!("\nWaiting for approval on the server (it must show the same code)..."));
                     }
                 })
                 .await?;
@@ -1128,7 +1128,7 @@ async fn run() -> anyhow::Result<()> {
         Cmd::Servers => {
             let known = lanusb::net::Connector::system().known();
             if known.servers.is_empty() {
-                lanusb_core::tr!(println!("Nessun principale abbinato. Cerca con «lanusb discover», abbina con «lanusb pair <nome>»."), println!("No main PC paired. Search with «lanusb discover», pair with «lanusb pair <name>»."));
+                lanusb_core::tr!(println!("Nessun server abbinato. Cerca con «lanusb discover», abbina con «lanusb pair <nome>»."), println!("No server paired. Search with «lanusb discover», pair with «lanusb pair <name>»."));
             }
             for k in &known.servers {
                 let star = if known.last_used.as_deref() == Some(&k.id) { lanusb_core::tr!("  (predefinito)", "  (default)") } else { "" };
@@ -1138,7 +1138,7 @@ async fn run() -> anyhow::Result<()> {
 
         Cmd::Forget { server } => {
             let k = lanusb::net::Connector::system().forget(&server)?;
-            lanusb_core::tr!(println!("Principale «{}» dimenticato.", k.name), println!("Main PC «{}» forgotten.", k.name));
+            lanusb_core::tr!(println!("Server «{}» dimenticato.", k.name), println!("Server «{}» forgotten.", k.name));
         }
 
         Cmd::Clients { action } => {
@@ -1147,7 +1147,7 @@ async fn run() -> anyhow::Result<()> {
                 ClientsAction::List => {
                     let list = api.clients().await.context(lanusb_core::tr!("il servizio LanUSB di questo PC non risponde", "the LanUSB service of this PC does not answer"))?;
                     if list.is_empty() {
-                        lanusb_core::tr!(println!("Nessuna postazione ha chiesto di collegarsi."), println!("No workstation has asked to connect."));
+                        lanusb_core::tr!(println!("Nessun client ha chiesto di collegarsi."), println!("No client has asked to connect."));
                     }
                     for c in list {
                         lanusb_core::tr!(println!("{}  ·  {}  ·  {}  ·  codice {}  ·  ultimo contatto {} da {}", c.name, c.id, c.status.label_it(), c.code, c.last_seen, c.last_ip), println!("{}  ·  {}  ·  {}  ·  code {}  ·  last seen {} from {}", c.name, c.id, c.status.label_it(), c.code, c.last_seen, c.last_ip));
@@ -1155,17 +1155,17 @@ async fn run() -> anyhow::Result<()> {
                 }
                 ClientsAction::Accept { client } => {
                     for r in api.approve_client(&client).await? {
-                        lanusb_core::tr!(println!("Sostituisce la vecchia postazione con lo stesso nome ({}).", r.id), println!("Replaces the old workstation with the same name ({}).", r.id));
+                        lanusb_core::tr!(println!("Sostituisce il vecchio client con lo stesso nome ({}).", r.id), println!("Replaces the old client with the same name ({}).", r.id));
                     }
-                    lanusb_core::tr!(println!("Postazione approvata."), println!("Workstation approved."));
+                    lanusb_core::tr!(println!("Client approvato."), println!("Client approved."));
                 }
                 ClientsAction::Reject { client } => {
                     api.reject_client(&client).await?;
-                    lanusb_core::tr!(println!("Postazione rifiutata."), println!("Workstation refused."));
+                    lanusb_core::tr!(println!("Client rifiutato."), println!("Client refused."));
                 }
                 ClientsAction::Remove { client } => {
                     api.remove_client(&client).await?;
-                    lanusb_core::tr!(println!("Postazione dimenticata."), println!("Workstation forgotten."));
+                    lanusb_core::tr!(println!("Client dimenticato."), println!("Client forgotten."));
                 }
                 ClientsAction::Rename { client, name } => {
                     api.rename_client(&client, &name).await?;
@@ -1591,13 +1591,13 @@ async fn run_agent() -> anyhow::Result<()> {
                             }
                             asked.insert(c.id.clone(), std::time::Instant::now());
                             let text = lanusb_core::tr!(format!(
-                                "La postazione «{}» chiede di collegarsi a questo PC.\n\nIdentificativo: {}\nIndirizzo: {}\nCodice di abbinamento: {}\n\nAccettarla? Il codice deve essere lo stesso mostrato sulla postazione.\n(No = rifiutata: non potrà usare i dispositivi)",
+                                "Il client «{}» chiede di collegarsi a questo PC.\n\nIdentificativo: {}\nIndirizzo: {}\nCodice di abbinamento: {}\n\nAccettarlo? Il codice deve essere lo stesso mostrato sul client.\n(No = rifiutato: non potrà usare i dispositivi)",
                                 c.name, c.id, c.last_ip, c.code
                             ), format!(
-                                "The workstation «{}» asks to connect to this PC.\n\nID: {}\nAddress: {}\nPairing code: {}\n\nAccept it? The code must be the same as the one shown on the workstation.\n(No = refused: it will not be able to use the devices)",
+                                "The client «{}» asks to connect to this PC.\n\nID: {}\nAddress: {}\nPairing code: {}\n\nAccept it? The code must be the same as the one shown on the client.\n(No = refused: it will not be able to use the devices)",
                                 c.name, c.id, c.last_ip, c.code
                             ));
-                            let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask(lanusb_core::tr!("LanUSB · nuova postazione", "LanUSB · new workstation"), &text, "Accetta", "Rifiuta")).await.ok().flatten();
+                            let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask(lanusb_core::tr!("LanUSB · nuovo client", "LanUSB · new client"), &text, "Accetta", "Rifiuta")).await.ok().flatten();
                             let r = match answer {
                                 Some(true) => api.approve_client(&c.id).await.map(|_| ()),
                                 Some(false) => api.reject_client(&c.id).await,
@@ -1605,7 +1605,7 @@ async fn run_agent() -> anyhow::Result<()> {
                                 None => Ok(()),
                             };
                             if let Err(e) = r {
-                                tracing::warn!("postazione {}: {e:#}", c.id);
+                                tracing::warn!("client {}: {e:#}", c.id);
                             }
                         }
                     }
@@ -1645,7 +1645,7 @@ async fn run_agent() -> anyhow::Result<()> {
                         asked_for = Some(v);
                         let yes = lanusb::shortcuts_sync::ask_user(
                             lanusb_core::tr!("LanUSB · aggiornamento disponibile", "LanUSB · update available"),
-                            &lanusb_core::tr!(format!("È disponibile LanUSB {v} (questo PC ha la {}).\n\nAggiornare adesso? Le postazioni si aggiorneranno subito dopo.", lanusb_core::update::Version::current()), format!("LanUSB {v} is available (this PC has {}).\n\nUpdate now? The workstations will update right after.", lanusb_core::update::Version::current())),
+                            &lanusb_core::tr!(format!("È disponibile LanUSB {v} (questo PC ha la {}).\n\nAggiornare adesso? I client si aggiorneranno subito dopo.", lanusb_core::update::Version::current()), format!("LanUSB {v} is available (this PC has {}).\n\nUpdate now? The clients will update right after.", lanusb_core::update::Version::current())),
                         );
                         if yes {
                             let _ = api.update_install().await;
@@ -1661,8 +1661,8 @@ async fn run_agent() -> anyhow::Result<()> {
     }
 }
 
-/// Segue gli avvenimenti dei principali abbinati e mostra le notifiche
-/// che riguardano questa postazione.
+/// Segue gli avvenimenti dei server abbinati e mostra le notifiche
+/// che riguardano questo client.
 async fn watch_events() {
     let mut running: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
     loop {
@@ -1777,8 +1777,8 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
                 cfg.save().context(lanusb_core::tr!("impostazione non salvata (serve l'amministratore)", "setting not saved (administrator rights needed)"))?;
             }
             let on = |b: bool| if b { lanusb_core::tr!("sì", "yes") } else { lanusb_core::tr!("no", "no") };
-            println!("{}: {}", lanusb_core::tr!("Postazione all'accesso", "Workstation at sign-in"), on(cfg.starts_client()));
-            println!("{}: {}", lanusb_core::tr!("Principale all'accensione", "Main PC at start-up"), on(cfg.starts_server()));
+            println!("{}: {}", lanusb_core::tr!("Client all'accesso", "Client at sign-in"), on(cfg.starts_client()));
+            println!("{}: {}", lanusb_core::tr!("Server all'accensione", "Server at start-up"), on(cfg.starts_server()));
         }
         SystemAction::VirtualDisplay { inf, nefcon } => {
             let mut journal = Journal::load(&data);
@@ -1826,7 +1826,7 @@ fn purge_everything(data: &std::path::Path) {
 }
 
 async fn open_app(app: &str, server: Option<&str>, client_name: &str, on_server: bool) -> anyhow::Result<()> {
-    let label = server.unwrap_or("principale");
+    let label = server.unwrap_or("server");
     let api = lanusb::net::Connector::system().connect(server).await.with_context(|| lanusb_core::tr!(format!("il PC {label} non risponde: è acceso e con LanUSB aperto?"), format!("the PC {label} does not answer: is it on with LanUSB running?")))?;
     let offers = api.apps(client_name).await.with_context(|| lanusb_core::tr!(format!("il PC {label} non risponde: è acceso e con LanUSB aperto?"), format!("the PC {label} does not answer: is it on with LanUSB running?")))?;
     let offer = lanusb_core::shortcuts::find_offer(&offers, app).with_context(|| lanusb_core::tr!(format!("«{app}» non è più offerto a {client_name} dal PC {label}"), format!("«{app}» is no longer offered to {client_name} by the PC {label}")))?;
@@ -1839,7 +1839,7 @@ async fn open_app(app: &str, server: Option<&str>, client_name: &str, on_server:
         lanusb_core::apphost::LaunchOutcome::Attached { .. } => lanusb_core::tr!("era già aperto", "was already open"),
         lanusb_core::apphost::LaunchOutcome::Started { .. } => lanusb_core::tr!("aperto ora", "opened now"),
     };
-    lanusb_core::tr!(println!("{} · {} sul principale: {how}.", offer.name, offer.device_name), println!("{} · {} on the main PC: {how}.", offer.name, offer.device_name));
+    lanusb_core::tr!(println!("{} · {} sul server: {how}.", offer.name, offer.device_name), println!("{} · {} on the server: {how}.", offer.name, offer.device_name));
     Ok(())
 }
 
@@ -1893,13 +1893,13 @@ impl UseNotifier {
         match end {
             UseEnd::Released | UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::Released) => {}
             UseEnd::Revoked(r) => show_now(Note {
-                title: tr!(format!("{d} è passato a un'altra postazione"), format!("{d} went to another workstation")),
+                title: tr!(format!("{d} è passato a un altro client"), format!("{d} went to another client")),
                 body: tr!(format!("Motivo: {}. Puoi richiederlo da LanUSB.", r.label_it()), format!("Reason: {}. You can request it again from LanUSB.", r.label_it())),
                 actions: vec![],
             }),
             UseEnd::Lost => show_now(Note {
                 title: tr!(format!("{d}: collegamento perso"), format!("{d}: connection lost")),
-                body: tr!("Il principale non riconosce più l'uso del dispositivo (riavviato o fuori rete).", "The main PC no longer recognises the use of the device (restarted or off the network).").into(),
+                body: tr!("Il server non riconosce più l'uso del dispositivo (riavviato o fuori rete).", "The server no longer recognises the use of the device (restarted or off the network).").into(),
                 actions: vec![],
             }),
         }

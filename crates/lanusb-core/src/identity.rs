@@ -263,9 +263,9 @@ pub enum PairError {
     BadId,
     #[error("firma non valida")]
     BadSignature,
-    #[error("nome della postazione mancante o troppo lungo")]
+    #[error("nome del client mancante o troppo lungo")]
     BadName,
-    #[error("troppe postazioni in attesa: approvare o rifiutare quelle presenti")]
+    #[error("troppi client in attesa: approvare o rifiutare quelli presenti")]
     TooManyPending,
 }
 

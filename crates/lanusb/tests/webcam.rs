@@ -73,7 +73,7 @@ async fn webcam_is_shared_with_all_clients() {
 
     let jpg = api.snapshot(&cam, "LAB-1").await.unwrap();
     assert!(jpg.starts_with(&[0xFF, 0xD8]) && jpg.ends_with(&[0xFF, 0xD9]));
-    assert!(api.snapshot(&cam, "LAB-9").await.unwrap_err().to_string().contains("non è ammessa"));
+    assert!(api.snapshot(&cam, "LAB-9").await.unwrap_err().to_string().contains("non è ammesso"));
 
     // Due postazioni guardano insieme: un solo flusso sul principale.
     let mut a = api.video(&cam, "LAB-1", None).await.unwrap();
@@ -96,5 +96,5 @@ async fn webcam_is_shared_with_all_clients() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    panic!("il principale conta ancora le postazioni: {:?}", srv.video_viewers());
+    panic!("il server conta ancora i client: {:?}", srv.video_viewers());
 }

@@ -1,31 +1,31 @@
 # LanUSB
 
 Condivisione in rete locale di dispositivi USB (stampanti DNP / Epson SL-D800,
-webcam, scanner, fotocamere) tra PC principale e postazioni Windows 10/11,
+webcam, scanner, fotocamere) tra server e client Windows 10/11,
 Debian 13 e Mac, con passaggio
-automatico tra postazioni e uso contemporaneo dove il tipo di dispositivo lo
+automatico tra client e uso contemporaneo dove il tipo di dispositivo lo
 consente.
 
 - [Architettura](docs/ARCHITETTURA.md)
 - [Piano di avanzamento, verifiche e test](docs/PIANO.md)
 - [AutoShare per tipo di dispositivo](docs/AUTOSHARE.md)
-- [App remota: programmi del produttore aperti dalle postazioni](docs/APP-REMOTA.md)
+- [App remota: programmi del produttore aperti dai client](docs/APP-REMOTA.md)
 - [Riconoscimento automatico di dispositivi e programmi](docs/RICONOSCIMENTO.md)
 - [Installazione, disinstallazione e aggiornamenti automatici](docs/INSTALLAZIONE.md)
-- [Rete: ricerca dei principali, identità dei PC, abbinamento e approvazione](docs/RETE.md)
+- [Rete: ricerca dei server, identità dei PC, abbinamento e approvazione](docs/RETE.md)
 - [Licenze dei componenti e permessi](docs/LICENZE.md)
 
 Due modalità per dispositivo, scelte sul PC a cui è collegato:
-**USB fisico** (una postazione alla volta, passaggio automatico) e
-**AutoShare** (più postazioni insieme).
+**USB fisico** (un client alla volta, passaggio automatico) e
+**AutoShare** (più client insieme).
 
 Stato: servizio, riga di comando, **interfaccia grafica** (`lanusb gui`,
 collegamento «LanUSB»), installer/disinstallatori e aggiornamenti automatici
 pronti. Funzionano: USB fisico con passaggio automatico, ricerca dei
-principali e abbinamento con approvazione, AutoShare con coda di scansioni e
-stampe, webcam condivisa (video MJPEG a più postazioni), **App remota dal
-vivo** (finestra del programma sulla postazione, con mouse e tastiera; una
-postazione alla volta comanda). Provato con dispositivi simulati e, per la
+server e abbinamento con approvazione, AutoShare con coda di scansioni e
+stampe, webcam condivisa (video MJPEG a più client), **App remota dal
+vivo** (finestra del programma sul client, con mouse e tastiera; una
+client alla volta comanda). Provato con dispositivi simulati e, per la
 cattura delle finestre, su X11 vero; le parti solo Windows sono compilate e
 controllate ma vanno provate su un PC Windows. Cosa manca: vedi
 `docs/PIANO.md`.
@@ -36,7 +36,7 @@ lingue (programma, interfaccia, aiuto della riga di comando, installer).
 
 Avvio automatico: nelle **Impostazioni** dell'interfaccia (o con
 `lanusb system autostart none|client|server|both`) si sceglie se all'avvio
-partono la postazione, il principale, entrambi o nessuno.
+partono il client, il server, entrambi o nessuno.
 
 ## Struttura
 

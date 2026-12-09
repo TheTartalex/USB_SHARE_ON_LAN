@@ -16,7 +16,7 @@ Legenda: 🔍 controllo online · ✅ verifica · 🧪 prova/test · 🩺 diagno
 | Linguaggio | **Rust** per tutto: core, servizio, CLI, app grafica | Un solo stack, eseguibili piccoli, sicuro sulla memoria, ottimo su Windows (windows-rs) e macOS |
 | Interfaccia grafica | ~~Tauri 2~~ → **pagina web locale in finestra app** (Edge/Chromium; vedi Fase 3) | Nativo su Windows 11 (WebView2) e macOS (WebKit), icona nella tray/barra menu, aggiornamento automatico integrato, ~10 MB |
 | Installer Windows | Installer unico con scelta **Server / Client / Server + Client** | Richiesta esplicita; installa anche i prerequisiti in automatico |
-| PC del laboratorio | **Windows 10 Pro e Windows 11 Pro** (principale e postazioni) | Confermato. Windows 10 non riceve più aggiornamenti di sicurezza senza ESU: per il PC principale consigliato Windows 11 Pro o ESU. Su Windows 10 la webcam virtuale usa la via DirectShow (vedi Fase 6). Niente Windows Server né macchine virtuali (spazio e prestazioni): su Windows l'App remota è in Specchio oppure Nascosta su uno **schermo virtuale** (driver Indirect Display già firmato, MIT) |
+| PC del laboratorio | **Windows 10 Pro e Windows 11 Pro** (server e client) | Confermato. Windows 10 non riceve più aggiornamenti di sicurezza senza ESU: per il server consigliato Windows 11 Pro o ESU. Su Windows 10 la webcam virtuale usa la via DirectShow (vedi Fase 6). Niente Windows Server né macchine virtuali (spazio e prestazioni): su Windows l'App remota è in Specchio oppure Nascosta su uno **schermo virtuale** (driver Indirect Display già firmato, MIT) |
 | Server Linux | **Debian 13** come alternativa a Windows per il PC server: USB/IP del kernel (`apt install usbip`), servizio systemd, CUPS per le code di stampa |
 | Schermi | Interfaccia fluida da sotto il Full HD (1366×768) fino al 4K, da 15" a 32", ultrawide 21:9 e 32:9: niente testi tagliati o grafica deformata |
 | Prova sul campo | **1–2 giorni in laboratorio con l'applicazione completa** (scelta del cliente), al posto delle prove separate con strumenti esistenti: la Fase 0 diventa la lista di controllo di quella prova | Si prova tutto insieme sui PC veri |
@@ -42,11 +42,11 @@ richiedono la condivisione per classe.
   Visualizzatore eventi → `Microsoft-Windows-CodeIntegrity/Operational`
   (eventi di audit della nuova policy), `usbipd state`, `usbip port`.
 - 🧪 Collegamento manuale di ogni dispositivo da un client: test T-01…T-08.
-- 🧪 Schermo virtuale sul principale (Windows 10 Pro e 11 Pro): installazione
+- 🧪 Schermo virtuale sul server (Windows 10 Pro e 11 Pro): installazione
   del driver firmato senza avvisi, posizione in diagonale (il mouse non ci
   finisce), Epson Scan, Order Controller, Hot Folder DNP e Futudent
   comandati con i messaggi alle finestre: T-98, T-99.
-- 🧪 Icone delle App remote sulle postazioni: T-100.
+- 🧪 Icone delle App remote sui client: T-100.
 - 🧪 Misure: tempo collega→pronto, tempo di stampa di 10 foto 15×20
   (locale vs rete), fps webcam 1080p, tempo scansione A4 600 dpi.
 
@@ -62,12 +62,12 @@ fissate.
 - Backend: usbipd-win (server Windows), usbip-win2 (client Windows),
   usbip Linux (server alternativo).
 - API HTTP/JSON locale + eventi in tempo reale (WebSocket) per la GUI.
-- ✅ Ricerca automatica dei principali in rete (broadcast UDP 7341 con
+- ✅ Ricerca automatica dei server in rete (broadcast UDP 7341 con
   risposte firmate: più semplice di mDNS e senza servizi in più su
   Windows), identificativo fisso per PC, riconnessione all'ultimo
-  principale anche dopo un cambio di IP. Vedi [RETE.md](RETE.md).
-- ✅ Abbinamento postazione↔principale con codice a 6 cifre e
-  approvazione/rifiuto sul principale; presentazione reciproca firmata e
+  server anche dopo un cambio di IP. Vedi [RETE.md](RETE.md).
+- ✅ Abbinamento client↔server con codice a 6 cifre e
+  approvazione/rifiuto sul server; presentazione reciproca firmata e
   accesso temporaneo. Da valutare: cifratura (TLS) del traffico.
 - 🧪 Test unitari sulla logica dei lease (tempo simulato).
 - 🧪 Test di integrazione automatici in CI su Linux con **dispositivi USB
@@ -99,7 +99,7 @@ fissate.
 - **Firewall e antivirus** (vedi §4): regole create dall'installer e
   verificate da `doctor`; rilevamento degli antivirus/firewall di terze
   parti installati con guida passo-passo per l'eccezione; prova reale di
-  raggiungibilità delle porte dalla postazione.
+  raggiungibilità delle porte dal client.
 
 **Cancello F2** ✅ ogni guasto simulato (servizio fermo, firewall chiuso,
 driver mancante, server spento, cavo staccato) viene rilevato da `doctor`
@@ -124,8 +124,8 @@ inglese.
      "Chiedi il passaggio".
    - **Coda e attività**: chi usa cosa, chi aspetta, cronologia.
    - **Server** (solo installazione server): dispositivi da condividere
-     (interruttore), policy per dispositivo (tempo massimo, grazia, postazioni
-     ammesse), postazioni abbinate.
+     (interruttore), policy per dispositivo (tempo massimo, grazia, client
+     ammessi), client abbinati.
    - **Diagnostica**: semaforo verde/giallo/rosso per ogni controllo,
      "Ripara" dove possibile (es. ricrea regola firewall), esporta pacchetto.
    - **Impostazioni**: avvio automatico, notifiche, aggiornamenti, lingua.
@@ -149,15 +149,15 @@ inglese.
   Scansiona, Stampa foto, Guarda webcam, Prestito USB, modalità sul
   principale), **Programmi** e finestra dell'**App remota** dal vivo,
   **Attività e code** (conferma "originale posizionato", annulla, scarica),
-  **Principali** (cerca in rete, abbina con codice, usa, dimentica),
-  **Postazioni** e **Aggiornamenti** sul principale. Tema chiaro/scuro
+  **Server** (cerca in rete, abbina con codice, usa, dimentica),
+  **Client** e **Aggiornamenti** sul server. Tema chiaro/scuro
   automatico; provata a 800×700, 1366×768 e 2560×1440.
 - ✅ Fatto anche: pagina **Diagnostica** (`lanusb doctor`, semaforo per ogni
   controllo con suggerimento), pagina **Impostazioni** (avvio automatico di
   client, server o entrambi; lingua), impostazioni complete dei dispositivi
-  dalla GUI (nome, tipo, modalità, coda di stampa, postazioni ammesse e
+  dalla GUI (nome, tipo, modalità, coda di stampa, client ammessi e
   priorità, tempi, programmi remoti), **cartelle di scambio** file tra
-  postazione e programma remoto, icona nell'area di notifica su Windows
+  client e programma remoto, icona nell'area di notifica su Windows
   (Apri / Diagnostica / Impostazioni). Lingua: italiano se il sistema è in
   italiano, altrimenti inglese (GUI, CLI, installer, pacchetto Debian).
 - Da fare: icona nella barra menu del Mac e in Linux, menu rapido e notifiche
@@ -176,7 +176,7 @@ si sceglie, si rifinisce.
 
 **Installer e disinstallatori** (dettagli in [INSTALLAZIONE.md](INSTALLAZIONE.md)):
 - ✅ Windows: `LanUSB-Setup-<versione>-x64.exe` (NSIS) con scelta
-  Postazione / PC principale / Entrambi, nome del principale,
+  Client / server / Entrambi, nome del server,
   installazione silenziosa (`/S /ROLE=client /SERVER=pc-lab`), voce in
   "App installate" con disinstallatore incluso, aggiornamento sul posto.
 - ✅ Debian 13: `.deb` con domande debconf; `apt purge` rimuove tutto
@@ -186,12 +186,12 @@ si sceglie, si rifinisce.
   eccezioni Defender, attività, risparmio energetico, registro, programmi e
   driver) è annotata con lo stato di prima e annullata alla
   disinstallazione; SmartScreen mai toccato.
-- ✅ **Risparmio energetico**: durante la condivisione il principale non
+- ✅ **Risparmio energetico**: durante la condivisione il server non
   va in sospensione; USB e rete non si spengono per risparmio.
-- ✅ **Aggiornamenti automatici** da GitHub (`main` → release), principale
-  automatico o "chiedi", postazioni allineate dal principale.
+- ✅ **Aggiornamenti automatici** da GitHub (`main` → release), server
+  automatico o "chiedi", client allineati dal server.
 - ✅ Abbinamento guidato nella app (pagina Principali, codice a 6 cifre;
-  sul principale pagina Postazioni oltre alla finestra Accetta/Rifiuta).
+  sul server pagina Client oltre alla finestra Accetta/Rifiuta).
 - ✅ **Installazione senza Internet**: l'installer di Windows include
   usbipd-win, usbip-win2, ffmpeg (LGPL), webcam virtuale e schermo
   virtuale; per Debian 13 c'è `lanusb-offline-debian13_*.tar.gz` con tutte
@@ -209,39 +209,39 @@ si sceglie, si rifinisce.
 **Cancello F4** ✅ installazione da zero a "dispositivo in uso" in meno di
 5 minuti su un PC nuovo, senza aprire la riga di comando.
 
-### Fase 5 — Stampanti DNP / SL-D800 da più postazioni contemporaneamente
+### Fase 5 — Stampanti DNP / SL-D800 da più client contemporaneamente
 
-- **SL-D800 + Epson SureLab Order Controller** sul principale: Order
-  Controller resta il punto di arrivo degli ordini; le postazioni lo usano
+- **SL-D800 + Epson SureLab Order Controller** sul server: Order
+  Controller resta il punto di arrivo degli ordini; i client lo usano
   come App remota (Specchio) oppure mandano le foto nelle sue cartelle di
   ingresso, se le offre (da verificare in Fase 0). Order Controller aperto
   tutto il giorno non conta come "in uso": conta la coda di stampa.
 - Driver del produttore **solo sul server**; LanUSB pubblica la stampante in
   rete come **stampante IPP** (compatibile AirPrint): Windows e Mac stampano
   in contemporanea, il server mette in coda.
-- Integrazione con la modalità lease: quando una postazione prende la
+- Integrazione con la modalità lease: quando un client prende la
   stampante in USB diretta (manutenzione, firmware, utility Epson/DNP), la coda
   di stampa va in pausa e riparte al rilascio.
 - Stato stampante (carta/nastro rimanente, errori) mostrato nella GUI, dove
   i driver lo espongono.
-- 🧪 T-50…T-54: 3 postazioni inviano 20 stampe ciascuna insieme; nessuna
+- 🧪 T-50…T-54: 3 client inviano 20 stampe ciascuno insieme; nessuna
   persa, ordine rispettato, nessun conflitto con un lease aperto.
 
-### Fase 6 — Webcam su più postazioni insieme (anche 4K, anche con server poco potente)
+### Fase 6 — Webcam su più client insieme (anche 4K, anche con server poco potente)
 
 - **Valutazione automatica del carico** (già nel nucleo: `media::plan_stream`):
   ogni PC misura codificatori hardware (NVENC, Quick Sync, AMF, VAAPI), CPU,
   carico e rete; per ogni flusso si sceglie la strategia più leggera per il
   server:
   1. *inoltro diretto*: la webcam produce già MJPEG/H.264, il server lo
-     inoltra senza ricodificare e ogni postazione decodifica;
-  2. *ripetitore su postazione*: se la rete del server non basta, il server
-     manda un solo flusso alla postazione più potente, che lo ricodifica
+     inoltra senza ricodificare e ogni client decodifica;
+  2. *ripetitore su client*: se la rete del server non basta, il server
+     manda un solo flusso al client più potente, che lo ricodifica
      (scheda video) e lo ridistribuisce alle altre;
   3. *ricodifica sul server*: solo se ha hardware libero;
   4. *riduzione proposta* (es. 1080p) se nessuna combinazione regge, invece
      di un video a scatti.
-  Il piano si ricalcola quando cambia il carico o si aggiunge una postazione.
+  Il piano si ricalcola quando cambia il carico o si aggiunge un client.
 - Server: cattura (Media Foundation su Windows, V4L2 su Debian).
 - Windows client: **webcam virtuale** con `MFCreateVirtualCamera`
   (API ufficiale Windows 11, senza driver kernel). Su **Windows 10** quella
@@ -251,10 +251,10 @@ si sceglie, si rifinisce.
   Fotocamera di Windows). Da verificare in Fase 0 con il Futudent
   Recording Software.
 - ✅ **Fatto (Windows 10 e 11)**: «LanUSB Webcam» con il filtro DirectShow
-  Unity Capture (MIT) incluso e registrato dall'installer sulle postazioni;
+  Unity Capture (MIT) incluso e registrato dall'installer sui client;
   pulsante «Usa come webcam di questo PC» e `lanusb webcam X --to virtual`.
   **Provato in CI** su Windows: ffmpeg legge «LanUSB Webcam» come una
-  webcam qualsiasi e riceve le immagini del principale. Linux: v4l2loopback
+  webcam qualsiasi e riceve le immagini del server. Linux: v4l2loopback
   (Diagnostica → Ripara), provato in CI. Da verificare sul campo con il
   Futudent Recording Software.
 - macOS client: **Camera Extension** (CoreMediaIO, API ufficiale Apple):
@@ -266,7 +266,7 @@ si sceglie, si rifinisce.
 
 - Scanner: il server lo espone come **scanner di rete eSCL** (supportato
   nativamente da Windows 11 e macOS: nessuna installazione sui client).
-- Fotocamere: lease per il tethering (una postazione alla volta, passaggio
+- Fotocamere: lease per il tethering (un client alla volta, passaggio
   automatico) + modalità "ingest" (scatti scaricati in cartella condivisa).
 - Scanner AutoShare: coda WIA/SANE con anteprima e conferma "originale
   posizionato" (dettagli in [AUTOSHARE.md](AUTOSHARE.md)).
@@ -274,38 +274,38 @@ si sceglie, si rifinisce.
 
 ### Fase 7a — Chiavette e dischi USB ✅
 
-- USB fisico: prima di passare il disco il principale scrive i dati e lo
-  smonta; la postazione fa la rimozione sicura prima di scollegarlo.
-- AutoShare: file del disco visibili a tutte le postazioni insieme
+- USB fisico: prima di passare il disco il server scrive i dati e lo
+  smonta; il client fa la rimozione sicura prima di scollegarlo.
+- AutoShare: file del disco visibili a tutti i client insieme
   (finestra «Apri file» e `lanusb files`): scarica, carica, cartelle,
-  rinomina, elimina, sola lettura, rimozione sicura dal principale.
+  rinomina, elimina, sola lettura, rimozione sicura dal server.
 - «Collega come unità» (`lanusb drive`): il disco come unità di rete
-  mappata sulla postazione (WebDAV del principale + inoltro locale).
+  mappata sul client (WebDAV del server + inoltro locale).
 - Da provare sul campo: «Collega come unità» su Windows 10/11 e macOS; chiavette FAT32/exFAT/NTFS e dischi esterni su
-  principale Windows e Debian.
+  server Windows e Debian.
 
-### Fase 7b — App remota (programmi del produttore aperti dalle postazioni)
+### Fase 7b — App remota (programmi del produttore aperti dai client)
 
 - Epson Scan, Hot Folder DNP, Order Controller, Futudent... girano sul
-  principale e la loro finestra si apre sulla postazione: Specchio (tutti
+  server e la loro finestra si apre sul client: Specchio (tutti
   vedono, uno comanda), poi Nascosto (schermo virtuale su Windows, sessioni
   senza schermo su Debian), poi trascinamento. Icone sul desktop e nel menu
-  delle postazioni, aggiornate da sole. Cartelle
-  della postazione nelle finestre Apri/Salva e salvataggio sulla
-  postazione. Dettagli e limiti in [APP-REMOTA.md](APP-REMOTA.md).
+  dei client, aggiornate da sole. Cartelle
+  del client nelle finestre Apri/Salva e salvataggio sulla
+  client. Dettagli e limiti in [APP-REMOTA.md](APP-REMOTA.md).
 - ✅ **Specchio dal vivo** (dicembre 2026): la finestra del programma arriva
-  alla postazione (JPEG su WebSocket, ~10 immagini/s, solo quando cambia),
-  mouse, rotella e tastiera tornano al programma; più postazioni guardano,
+  al client (JPEG su WebSocket, ~10 immagini/s, solo quando cambia),
+  mouse, rotella e tastiera tornano al programma; più client guardano,
   una comanda (passa a chi lo chiede dopo 3 s di inattività o quando chi
   comanda lo lascia). Windows: cattura `PrintWindow` (anche finestre
   coperte, dialoghi compresi) e input con messaggi alle finestre o input
   vero, nell'agente della sessione utente. Debian: `xdotool` + `ffmpeg
   x11grab` (provato con una finestra vera su X11). Le icone delle
-  postazioni aprono la finestra in LanUSB (`open-app --on-server` per il
+  client aprono la finestra in LanUSB (`open-app --on-server` per il
   vecchio comportamento).
 - Da fare: modalità Nascosto (schermo virtuale: posizionare la finestra sul
-  monitor simulato), cartelle della postazione in Apri/Salva,
-  trascinamento di file, macOS come principale, prova su Windows reale.
+  monitor simulato), cartelle del client in Apri/Salva,
+  trascinamento di file, macOS come server, prova su Windows reale.
 - Riconoscimento automatico e catalogo programmi
   ([RICONOSCIMENTO.md](RICONOSCIMENTO.md)) propongono le App remote.
 - 🧪 T-90…T-100 (in APP-REMOTA.md).
@@ -325,7 +325,7 @@ si sceglie, si rifinisce.
 
 ### Fase 9 — Pilota e rilascio 1.0
 
-- Una settimana d'uso reale in laboratorio con le vere postazioni.
+- Una settimana d'uso reale in laboratorio con le vere client.
 - 🩺 Raccolta log e pacchetti diagnostici, correzione problemi.
 - Rilascio 1.0 + guida rapida in PDF (installazione, uso, risoluzione
   problemi).
@@ -354,9 +354,9 @@ si sceglie, si rifinisce.
 | T-47 | Installazione e uso con Defender, Kaspersky, ESET, Bitdefender attivi | Nessun rilevamento; guida eccezioni corretta se un firewall blocca |
 | T-48 | Server Debian 13: installazione pacchetto, servizio, stampa CUPS, passaggi | Come su Windows |
 | T-49 | Interfaccia a 1366×768, 1080p, 1440p, 3440×1440, 4K, 5120×1440, scala 100–300 % | Nessun testo tagliato o sovrapposto |
-| T-50…T-54 | Stampa contemporanea da 3 postazioni (Win + Mac) | Nessuna stampa persa |
+| T-50…T-54 | Stampa contemporanea da 3 client (Win + Mac) | Nessuna stampa persa |
 | T-60…T-63 | Webcam su 3 client insieme | Latenza < 150 ms, stabile 1 h |
-| T-64 | Webcam 4K con server poco potente e 5 postazioni | Il piano sposta la ricodifica sulla postazione più potente; CPU server < 30 % |
+| T-64 | Webcam 4K con server poco potente e 5 client | Il piano sposta la ricodifica sul client più potente; CPU server < 30 % |
 | T-70…T-74 | Scanner eSCL e fotocamere | Funzionano da Win e Mac |
 | T-80…T-84 | Mac M3/M4: app, stampa, scanner, webcam, diagnostica | Tutto ok |
 
@@ -372,7 +372,7 @@ si sceglie, si rifinisce.
   cambiarla. "Ripara" ricrea le regole.
 - *Debian 13*: se è attivo `ufw` o `firewalld`, il pacchetto apre 7340/3240
   solo dalla sottorete locale; con `nftables` puro si fornisce la regola.
-- *macOS*: il Mac è solo postazione (connessioni in uscita): app firmata e
+- *macOS*: il Mac è solo client (connessioni in uscita): app firmata e
   notarizzata, nessuna richiesta del firewall.
 
 **Firewall e antivirus di terze parti** (Kaspersky, ESET, Bitdefender,
@@ -381,7 +381,7 @@ supportato per aggiungere eccezioni da un altro programma (e un programma che
 lo facesse di nascosto verrebbe giustamente trattato come malevolo). Quindi:
 - la diagnostica rileva i prodotti installati tramite Centro sicurezza di
   Windows (`root\SecurityCenter2`: AntiVirusProduct, FirewallProduct);
-- fa una **prova reale** di connessione postazione→server su 7340 e 3240:
+- fa una **prova reale** di connessione client→server su 7340 e 3240:
   se fallisce con un firewall di terze parti attivo, mostra la guida
   specifica per quel prodotto (dove cliccare per consentire LanUSB);
 - in azienda: eccezioni distribuite dalla console centrale dell'antivirus.
@@ -397,7 +397,7 @@ lo facesse di nascosto verrebbe giustamente trattato come malevolo). Quindi:
 - A ogni rilascio: controllo automatico su VirusTotal nella pipeline e, se
   serve, **invio preventivo** dei file ai produttori come software legittimo
   (Microsoft Defender, Kaspersky, ESET, Bitdefender, Avast/AVG, Norton).
-- Prova di installazione su VM con i principali antivirus (test T-47).
+- Prova di installazione su VM con i server antivirus (test T-47).
 
 ## 5. Cosa serve (costi esterni)
 

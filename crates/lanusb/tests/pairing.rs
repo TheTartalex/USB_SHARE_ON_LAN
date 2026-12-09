@@ -95,7 +95,7 @@ async fn discover_pair_approve_reconnect_reject() {
     let e = c.connect(Some(&addr)).await.unwrap_err().to_string();
     assert!(e.contains("non è ancora abbinato"), "{e}");
     let e = c.connect(None).await.unwrap_err().to_string();
-    assert!(e.contains("PC-Stampa"), "elenca i principali trovati: {e}");
+    assert!(e.contains("PC-Stampa"), "elenca i server trovati: {e}");
 
     // Richiesta di abbinamento: in attesa, stesso codice sui due lati.
     let (hello, r) = c.request_pairing(&addr).await.unwrap();
@@ -152,5 +152,5 @@ async fn discover_pair_approve_reconnect_reject() {
     assert!(srv.reject_client("LAB-1"));
     assert!(api.devices().await.is_err());
     let e = format!("{:#}", c.connect(None).await.unwrap_err());
-    assert!(e.contains("rifiutata"), "{e}");
+    assert!(e.contains("rifiutato"), "{e}");
 }

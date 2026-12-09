@@ -301,11 +301,11 @@ pub async fn follow_servers(data_dir: PathBuf, stop: impl std::future::Future<Ou
         // cambiato indirizzo.
         match crate::net::Connector::system().connect(None).await {
             Ok(api) => match follow_once(&api, &data_dir, &mut attempted, &mut failed).await {
-                Ok(Some(v)) => tracing::info!("allineamento al principale: installo la versione {v}"),
+                Ok(Some(v)) => tracing::info!("allineamento al server: installo la versione {v}"),
                 Ok(None) => {}
-                Err(e) => tracing::debug!("allineamento al principale: {e:#}"),
+                Err(e) => tracing::debug!("allineamento al server: {e:#}"),
             },
-            Err(e) => tracing::debug!("allineamento: nessun principale ({e:#})"),
+            Err(e) => tracing::debug!("allineamento: nessun server ({e:#})"),
         }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(60)) => {}
@@ -316,7 +316,7 @@ pub async fn follow_servers(data_dir: PathBuf, stop: impl std::future::Future<Ou
 
 async fn follow_once(api: &ApiClient, data_dir: &Path, attempted: &mut Option<(Version, std::time::Instant)>, failed: &mut Option<(Version, std::time::Instant)>) -> anyhow::Result<Option<Version>> {
     let info = api.info().await?;
-    let server_v = Version::parse(&info.version).ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("versione del principale illeggibile"), anyhow::anyhow!("unreadable main PC version")))?;
+    let server_v = Version::parse(&info.version).ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("versione del server illeggibile"), anyhow::anyhow!("unreadable server version")))?;
     let own = Version::current();
     // Tentativo fatto da più di 15 minuti e versione ancora diversa: fallito.
     if let Some((v, t)) = *attempted {
@@ -334,10 +334,10 @@ async fn follow_once(api: &ApiClient, data_dir: &Path, attempted: &mut Option<(V
     }
     let target = PackageTarget::current().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("sistema non supportato"), anyhow::anyhow!("unsupported system")))?;
     let status = api.update_status().await?;
-    let (_, sha) = status.packages.get(&target).cloned().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("il principale non ha il pacchetto per questo sistema"), anyhow::anyhow!("the main PC does not have the package for this system")))?;
+    let (_, sha) = status.packages.get(&target).cloned().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("il server non ha il pacchetto per questo sistema"), anyhow::anyhow!("the server does not have the package for this system")))?;
     let bytes = api.update_package(target).await?;
     if update::sha256_hex(&bytes) != sha {
-        lanusb_core::tr!(anyhow::bail!("pacchetto ricevuto dal principale con impronta diversa: scartato"), anyhow::bail!("package received from the main PC with a different checksum: discarded"));
+        lanusb_core::tr!(anyhow::bail!("pacchetto ricevuto dal server con impronta diversa: scartato"), anyhow::bail!("package received from the server with a different checksum: discarded"));
     }
     let dir = data_dir.join("updates");
     std::fs::create_dir_all(&dir)?;
