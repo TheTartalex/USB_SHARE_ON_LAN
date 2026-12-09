@@ -25,10 +25,253 @@ pub struct Check {
     pub detail: String,
     /// Cosa fare (se c'è da fare qualcosa).
     pub hint: Option<String>,
+    /// Riparazione con un clic (pulsante "Ripara", `lanusb doctor --fix`).
+    pub fix: Option<Fix>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Fix {
+    pub id: String,
+    pub label: String,
+    /// Servono i permessi di amministratore.
+    pub admin: bool,
 }
 
 fn check(area: &str, name: &str, status: Status, detail: impl Into<String>, hint: Option<String>) -> Check {
-    Check { area: area.into(), name: name.into(), status, detail: detail.into(), hint }
+    Check { area: area.into(), name: name.into(), status, detail: detail.into(), hint, fix: None }
+}
+
+impl Check {
+    /// Aggiunge la riparazione, solo se il controllo non è a posto.
+    fn fix(mut self, id: &str) -> Self {
+        if self.status != Status::Ok {
+            self.fix = fix_info(id);
+        }
+        self
+    }
+}
+
+/// Riparazioni disponibili su questo sistema operativo.
+/// * `setup`: ripete la configurazione dell'installazione (prerequisiti,
+///   firewall, servizi), annotando le modifiche per la disinstallazione;
+/// * `service`, `usbipd`: avvia il servizio;
+/// * `module:NOME`: carica il modulo del kernel (Linux);
+/// * `pkg:NOME`: installa il programma con il gestore del sistema
+///   (winget su Windows, apt su Debian, Homebrew su macOS);
+/// * `autostart`: riaccende l'avvio automatico del principale;
+/// * `clock`: sincronizza l'orologio;
+/// * `virtual-display`: driver dello schermo virtuale (Windows);
+/// * `page:NOME`: solo nell'interfaccia, apre la pagina indicata.
+pub fn fix_info(id: &str) -> Option<Fix> {
+    let mac = cfg!(target_os = "macos");
+    let win = cfg!(windows);
+    let (label, admin) = match id {
+        "setup" => (tr!("Ripara l'installazione", "Repair the installation"), true),
+        "service" | "usbipd" => (tr!("Avvia", "Start"), true),
+        "autostart" => (tr!("Riaccendi", "Switch on"), true),
+        "clock" => (tr!("Sincronizza", "Synchronise"), true),
+        "virtual-display" if win && virtual_display_files().is_some() => (tr!("Installa", "Install"), true),
+        "page:principali" => (tr!("Cerca in rete", "Search the network"), false),
+        _ if id.starts_with("module:") && cfg!(target_os = "linux") => (tr!("Carica", "Load"), true),
+        // Homebrew non si usa come amministratore.
+        _ if id.starts_with("pkg:") && package_for(&id[4..]).is_some() => (tr!("Installa", "Install"), !mac),
+        _ => return None,
+    };
+    Some(Fix { id: id.into(), label: label.into(), admin })
+}
+
+/// Nome del pacchetto per il gestore del sistema.
+fn package_for(tool: &str) -> Option<&'static str> {
+    use lanusb_core::system_changes::{FFMPEG, USBIPD_WIN, USBIP_WIN2};
+    if cfg!(windows) {
+        return match tool {
+            "usbipd" => Some(USBIPD_WIN.winget_id),
+            "usbip-win2" => Some(USBIP_WIN2.winget_id),
+            "ffmpeg" => Some(FFMPEG.winget_id),
+            "browser" => Some("Microsoft.Edge"),
+            _ => None,
+        };
+    }
+    if cfg!(target_os = "macos") {
+        return match tool {
+            "ffmpeg" => Some("ffmpeg"),
+            _ => None,
+        }
+        .filter(|_| find_tool("brew", &["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]).is_some());
+    }
+    // Ubuntu: usbip sta negli strumenti del kernel.
+    let ubuntu = std::fs::read_to_string("/etc/os-release").is_ok_and(|o| o.lines().any(|l| l == "ID=ubuntu"));
+    match tool {
+        "usbip" if ubuntu => Some("linux-tools-generic"),
+        "usbip" => Some("usbip"),
+        "ffmpeg" => Some("ffmpeg"),
+        "xdotool" => Some("xdotool"),
+        "xvfb" => Some("xvfb"),
+        "browser" => Some("chromium"),
+        "notify" => Some("libnotify-bin"),
+        _ => None,
+    }
+}
+
+/// Driver dello schermo virtuale accanto al programma (cartella `vdd`).
+fn virtual_display_files() -> Option<(PathBuf, PathBuf)> {
+    let dir = std::env::current_exe().ok()?.parent()?.join("vdd");
+    let inf = std::fs::read_dir(&dir).ok()?.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("inf")))?;
+    let nefcon = dir.join("nefconc.exe");
+    nefcon.is_file().then_some((inf, nefcon))
+}
+
+/// Comando eseguito da una riparazione: errore con l'uscita se non riesce.
+fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
+    let mut c = std::process::Command::new(cmd);
+    c.args(args);
+    if cfg!(target_os = "linux") && cmd == "apt-get" {
+        c.env("DEBIAN_FRONTEND", "noninteractive");
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    let o = c.output().map_err(|e| format!("{cmd}: {e}"))?;
+    let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).trim().to_string();
+    if o.status.success() {
+        Ok(text)
+    } else {
+        Err(format!("{cmd} {}: {}", args.join(" "), text.lines().last().unwrap_or_default()))
+    }
+}
+
+/// Esegue una riparazione. Restituisce cosa è stato fatto.
+pub fn apply_fix(id: &str) -> Result<String, String> {
+    use lanusb_core::system_changes::{self as sc, Journal, RealSys};
+    if fix_info(id).is_none() {
+        return Err(tr!(format!("riparazione «{id}» non disponibile su questo PC"), format!("repair «{id}» not available on this PC")));
+    }
+    let cfg = InstallConfig::load();
+    let data = crate::net::Connector::system().data_dir;
+    match id {
+        "setup" => {
+            let role = cfg.role.clone().ok_or_else(|| tr!("LanUSB non è installato", "LanUSB is not installed").to_string())?;
+            let mut journal = Journal::load(&data);
+            let log = if cfg!(windows) {
+                let dir = std::env::current_exe().map_err(|e| e.to_string())?.parent().map(PathBuf::from).unwrap_or_default();
+                sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake: cfg.keep_awake }, &mut journal)
+            } else if cfg!(target_os = "linux") {
+                sc::linux_setup(&RealSys, &role, &mut journal)
+            } else {
+                // macOS: i servizi li installa il pacchetto; si ricaricano.
+                let _ = run("launchctl", &["bootstrap", "system", "/Library/LaunchDaemons/local.lanusb.service.plist"]);
+                vec![run("launchctl", &["kickstart", "-k", "system/local.lanusb.service"])?]
+            };
+            let failed: Vec<&String> = log.iter().filter(|l| l.starts_with('✗')).collect();
+            if failed.is_empty() {
+                Ok(log.join("\n"))
+            } else {
+                Err(failed.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n"))
+            }
+        }
+        "service" => {
+            if cfg!(windows) {
+                run("schtasks", &["/Run", "/TN", "\\LanUSB\\Servizio"])
+            } else if cfg!(target_os = "macos") {
+                run("launchctl", &["kickstart", "-k", "system/local.lanusb.service"])
+            } else {
+                run("systemctl", &["restart", "lanusb.service"])
+            }
+        }
+        "usbipd" => {
+            if cfg!(windows) {
+                let _ = run("sc", &["config", "usbipd", "start=", "auto"]);
+                run("sc", &["start", "usbipd"])
+            } else {
+                let _ = run("modprobe", &["usbip-host"]);
+                run("systemctl", &["restart", "lanusb-usbipd.service"])
+            }
+        }
+        "autostart" => {
+            let mut c = cfg.clone();
+            let role = c.role.clone().ok_or_else(|| tr!("LanUSB non è installato", "LanUSB is not installed").to_string())?;
+            c.autostart = Some(if role.client() { crate::config::AutoStart::Both } else { crate::config::AutoStart::Server });
+            c.save().map_err(|e| e.to_string())?;
+            Ok(tr!("avvio automatico del principale acceso", "automatic start of the main PC switched on").into())
+        }
+        "clock" => {
+            if cfg!(windows) {
+                let _ = run("sc", &["config", "w32time", "start=", "auto"]);
+                let _ = run("net", &["start", "w32time"]);
+                run("w32tm", &["/resync", "/force"])
+            } else if cfg!(target_os = "macos") {
+                run("sntp", &["-sS", "time.apple.com"])
+            } else {
+                run("timedatectl", &["set-ntp", "true"])
+            }
+        }
+        "virtual-display" => {
+            let (inf, nefcon) = virtual_display_files().ok_or("vdd")?;
+            let mut journal = Journal::load(&data);
+            let r = sc::install_virtual_display(&RealSys, &mut journal, &inf, &nefcon).map_err(|e| e.to_string());
+            r.map(|_| tr!("schermo virtuale installato", "virtual screen installed").into())
+        }
+        _ if id.starts_with("module:") => {
+            let m = &id[7..];
+            run("modprobe", &[m])?;
+            // Anche ai prossimi avvii.
+            let conf = std::path::Path::new("/etc/modules-load.d/lanusb.conf");
+            let mut mods: Vec<String> = std::fs::read_to_string(conf).unwrap_or_default().lines().map(str::to_string).collect();
+            if !mods.iter().any(|l| l.trim() == m) {
+                mods.push(m.to_string());
+                let _ = std::fs::write(conf, mods.join("\n") + "\n");
+            }
+            Ok(tr!(format!("modulo {m} caricato"), format!("module {m} loaded")))
+        }
+        _ if id.starts_with("pkg:") => {
+            let pkg = package_for(&id[4..]).ok_or("pkg")?;
+            if cfg!(windows) {
+                let mut args = vec!["install", "--id", pkg, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"];
+                if pkg == lanusb_core::system_changes::FFMPEG.winget_id {
+                    args.extend(["--scope", "machine"]);
+                }
+                let out = run("winget", &args)?;
+                // Installato da LanUSB: lo toglie la disinstallazione.
+                if pkg != "Microsoft.Edge" {
+                    let mut journal = Journal::load(&data);
+                    journal.record(sc::Change::WingetPackage { id: pkg.into() });
+                        }
+                Ok(out)
+            } else if cfg!(target_os = "macos") {
+                let brew = find_tool("brew", &["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]).ok_or("brew")?;
+                run(&brew.to_string_lossy(), &["install", pkg])
+            } else {
+                let _ = run("apt-get", &["update"]);
+                run("apt-get", &["install", "-y", pkg])
+            }
+        }
+        other => Err(tr!(format!("riparazione «{other}» non disponibile"), format!("repair «{other}» not available"))),
+    }
+}
+
+/// Riparazioni da fare: quelle dei controlli non a posto (senza le pagine).
+pub fn pending_fixes(checks: &[Check]) -> Vec<Fix> {
+    let mut v: Vec<Fix> = Vec::new();
+    for f in checks.iter().filter(|c| c.status != Status::Ok).filter_map(|c| c.fix.clone()) {
+        if !f.id.starts_with("page:") && !v.iter().any(|x| x.id == f.id) {
+            v.push(f);
+        }
+    }
+    v
+}
+
+/// Questo programma gira come amministratore (root).
+pub fn is_admin() -> bool {
+    #[cfg(windows)]
+    {
+        unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("id").arg("-u").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+    }
 }
 
 /// Programma nel PATH o in una delle cartelle indicate.
@@ -118,7 +361,8 @@ pub async fn run_all() -> Vec<Check> {
             Status::Warn,
             tr!("né Edge né Chrome/Chromium: si apre nel browser predefinito", "neither Edge nor Chrome/Chromium: it opens in the default browser"),
             Some(if cfg!(target_os = "linux") { "apt install chromium".into() } else { tr!("installa Microsoft Edge o Google Chrome", "install Microsoft Edge or Google Chrome").into() }),
-        ),
+        )
+        .fix("pkg:browser"),
     });
 
     // ---------------------------------------------------------- principale
@@ -130,7 +374,8 @@ pub async fn run_all() -> Vec<Check> {
                 Status::Warn,
                 tr!("spento: il principale non condivide i dispositivi", "off: the main PC does not share the devices"),
                 Some(tr!("riaccendilo in Impostazioni → Avvio automatico", "switch it on in Settings → Automatic start").into()),
-            ));
+            )
+            .fix("autostart"));
         }
         let info = async {
             let api = crate::client::ApiClient::new("127.0.0.1").ok()?;
@@ -151,7 +396,8 @@ pub async fn run_all() -> Vec<Check> {
                 } else {
                     "sudo systemctl restart lanusb".into()
                 }),
-            ),
+            )
+            .fix("service"),
         });
         if cfg!(windows) {
             out.push(tool(
@@ -160,13 +406,14 @@ pub async fn run_all() -> Vec<Check> {
                 find_tool("usbipd", &[r"C:\Program Files\usbipd-win\usbipd.exe"]),
                 tr!("condividere i dispositivi in USB fisico", "sharing devices as physical USB"),
                 "winget install dorssel.usbipd-win".into(),
-            ));
+            )
+            .fix("pkg:usbipd"));
         } else if cfg!(target_os = "linux") {
-            out.push(tool(srv, "usbip", find_tool("usbip", &["/usr/sbin/usbip"]), tr!("condividere i dispositivi in USB fisico", "sharing devices as physical USB"), "sudo apt install usbip".into()));
+            out.push(tool(srv, "usbip", find_tool("usbip", &["/usr/sbin/usbip"]), tr!("condividere i dispositivi in USB fisico", "sharing devices as physical USB"), "sudo apt install usbip".into()).fix("pkg:usbip"));
             out.push(if module_loaded("usbip_host") {
                 check(srv, "usbip-host", Status::Ok, tr!("modulo del kernel caricato", "kernel module loaded"), None)
             } else {
-                check(srv, "usbip-host", Status::Fail, tr!("modulo del kernel non caricato", "kernel module not loaded"), Some("sudo modprobe usbip-host".into()))
+                check(srv, "usbip-host", Status::Fail, tr!("modulo del kernel non caricato", "kernel module not loaded"), Some("sudo modprobe usbip-host".into())).fix("module:usbip-host")
             });
         }
         if !cfg!(target_os = "macos") {
@@ -180,6 +427,7 @@ pub async fn run_all() -> Vec<Check> {
                     tr!("porta 3240 chiusa: le postazioni non possono collegare i dispositivi in USB fisico", "port 3240 closed: workstations cannot attach devices as physical USB"),
                     Some(if cfg!(windows) { tr!("servizio «usbipd» di Windows avviato?", "is the Windows «usbipd» service running?").into() } else { "sudo systemctl restart lanusb-usbipd".into() }),
                 )
+                .fix("usbipd")
             });
         }
         out.push(tool(
@@ -187,15 +435,22 @@ pub async fn run_all() -> Vec<Check> {
             "ffmpeg",
             crate::video::find_ffmpeg(),
             tr!("webcam condivise e App remote", "shared webcams and remote apps"),
-            if cfg!(windows) { "winget install Gyan.FFmpeg".into() } else { "sudo apt install ffmpeg".into() },
-        ));
+            if cfg!(windows) {
+                "winget install Gyan.FFmpeg".into()
+            } else if cfg!(target_os = "macos") {
+                "brew install ffmpeg".into()
+            } else {
+                "sudo apt install ffmpeg".into()
+            },
+        )
+        .fix("pkg:ffmpeg"));
         #[cfg(target_os = "linux")]
         {
-            out.push(tool(srv, "xdotool", find_tool("xdotool", &[]), tr!("mouse e tastiera delle App remote", "mouse and keyboard of remote apps"), "sudo apt install xdotool".into()));
+            out.push(tool(srv, "xdotool", find_tool("xdotool", &[]), tr!("mouse e tastiera delle App remote", "mouse and keyboard of remote apps"), "sudo apt install xdotool".into()).fix("pkg:xdotool"));
             let x = find_tool("Xvfb", &[]);
             out.push(match x {
                 Some(p) => check(srv, "Xvfb", Status::Ok, p.display().to_string(), None),
-                None => check(srv, "Xvfb", Status::Warn, tr!("manca: le App remote in modalità Nascosto restano visibili (Specchio)", "missing: remote apps in Hidden mode stay visible (Mirror)"), Some("sudo apt install xvfb".into())),
+                None => check(srv, "Xvfb", Status::Warn, tr!("manca: le App remote in modalità Nascosto restano visibili (Specchio)", "missing: remote apps in Hidden mode stay visible (Mirror)"), Some("sudo apt install xvfb".into())).fix("pkg:xvfb"),
             });
         }
         #[cfg(windows)]
@@ -209,6 +464,7 @@ pub async fn run_all() -> Vec<Check> {
                 tr!("assente: le App remote in modalità Nascosto restano visibili (Specchio)", "missing: remote apps in Hidden mode stay visible (Mirror)"),
                 Some("lanusb system virtual-display".into()),
             )
+            .fix("virtual-display")
         });
     }
 
@@ -221,13 +477,14 @@ pub async fn run_all() -> Vec<Check> {
                 find_tool("usbip", &[r"C:\Program Files\USBip\usbip.exe"]),
                 tr!("usare i dispositivi in USB fisico", "using devices as physical USB"),
                 tr!("si installa con LanUSB (programma usbip-win2, firmato)", "installed with LanUSB (usbip-win2, signed)").into(),
-            ));
+            )
+            .fix("pkg:usbip-win2"));
         } else if cfg!(target_os = "linux") {
-            out.push(tool(cli, "usbip", find_tool("usbip", &["/usr/sbin/usbip"]), tr!("usare i dispositivi in USB fisico", "using devices as physical USB"), "sudo apt install usbip".into()));
+            out.push(tool(cli, "usbip", find_tool("usbip", &["/usr/sbin/usbip"]), tr!("usare i dispositivi in USB fisico", "using devices as physical USB"), "sudo apt install usbip".into()).fix("pkg:usbip"));
             out.push(if module_loaded("vhci_hcd") {
                 check(cli, "vhci-hcd", Status::Ok, tr!("modulo del kernel caricato", "kernel module loaded"), None)
             } else {
-                check(cli, "vhci-hcd", Status::Warn, tr!("modulo del kernel non caricato (si carica al primo uso)", "kernel module not loaded (loaded at first use)"), Some("sudo modprobe vhci-hcd".into()))
+                check(cli, "vhci-hcd", Status::Warn, tr!("modulo del kernel non caricato (si carica al primo uso)", "kernel module not loaded (loaded at first use)"), Some("sudo modprobe vhci-hcd".into())).fix("module:vhci-hcd")
             });
         }
         let known = connector.known();
@@ -238,16 +495,34 @@ pub async fn run_all() -> Vec<Check> {
                 Status::Warn,
                 tr!("nessuno", "none"),
                 Some(tr!("Principali → Cerca in rete → Abbina", "Main PCs → Search the network → Pair").into()),
-            ));
+            )
+            .fix("page:principali"));
         }
         for k in &known.servers {
             let r = tokio::time::timeout(Duration::from_secs(6), async {
                 let api = connector.connect(Some(&k.id)).await?;
-                api.hello(None).await.map(|_| api.host_port())
+                let (skew, ms) = api.clock_and_latency().await?;
+                anyhow::Ok((api.host_port(), skew, ms))
             })
             .await;
+            if let Ok(Ok((_, Some(skew), _))) = &r {
+                // I passaggi automatici contano i secondi: l'orologio conta.
+                let name = format!("{} · {}", tr!("Orologio", "Clock"), k.name);
+                out.push(if skew.abs() <= 3 {
+                    check(cli, &name, Status::Ok, tr!(format!("allineato al principale ({skew:+} s)"), format!("in step with the main PC ({skew:+} s)")), None)
+                } else {
+                    check(
+                        cli,
+                        &name,
+                        Status::Warn,
+                        tr!(format!("sfasato di {} s rispetto al principale", skew.abs()), format!("{} s off compared to the main PC", skew.abs())),
+                        Some(tr!("può ritardare i passaggi automatici di qualche secondo", "it can delay automatic hand-overs by a few seconds").into()),
+                    )
+                    .fix("clock")
+                });
+            }
             out.push(match r {
-                Ok(Ok(addr)) => check(cli, &format!("{} «{}»", tr!("Principale", "Main PC"), k.name), Status::Ok, format!("{} {addr}", tr!("raggiungibile a", "reachable at")), None),
+                Ok(Ok((addr, _, ms))) => check(cli, &format!("{} «{}»", tr!("Principale", "Main PC"), k.name), if ms > 200 { Status::Warn } else { Status::Ok }, format!("{} {addr} · {ms} ms", tr!("raggiungibile a", "reachable at")), (ms > 200).then(|| tr!("rete lenta: meglio il cavo che il Wi-Fi", "slow network: cable is better than Wi-Fi").into())),
                 Ok(Err(e)) => check(
                     cli,
                     &format!("{} «{}»", tr!("Principale", "Main PC"), k.name),
@@ -285,8 +560,9 @@ pub async fn run_all() -> Vec<Check> {
                 "Firewall",
                 Status::Warn,
                 tr!("regola «LanUSB» assente", "«LanUSB» rule missing"),
-                Some(tr!("reinstalla LanUSB; la rete deve essere «privata» in Windows", "reinstall LanUSB; the network must be «private» in Windows").into()),
+                Some(tr!("la rete deve essere «privata» in Windows", "the network must be «private» in Windows").into()),
             )
+            .fix("setup")
         });
     }
     #[cfg(target_os = "linux")]
@@ -297,7 +573,7 @@ pub async fn run_all() -> Vec<Check> {
                 out.push(if s.contains(&lanusb_core::CONTROL_PORT.to_string()) {
                     check(net, "ufw", Status::Ok, tr!("porte di LanUSB aperte", "LanUSB ports open"), None)
                 } else {
-                    check(net, "ufw", Status::Warn, tr!("ufw attivo senza le porte di LanUSB", "ufw active without the LanUSB ports"), Some("sudo ufw allow 7340/tcp; sudo ufw allow 3240/tcp; sudo ufw allow 7341:7342/udp".into()))
+                    check(net, "ufw", Status::Warn, tr!("ufw attivo senza le porte di LanUSB", "ufw active without the LanUSB ports"), Some("sudo ufw allow 7340/tcp; sudo ufw allow 3240/tcp; sudo ufw allow 7341:7342/udp".into())).fix("setup")
                 });
             }
         }
@@ -322,6 +598,9 @@ pub fn render(checks: &[Check]) -> String {
         s.push_str(&format!("  {mark} {}: {}\n", c.name, c.detail));
         if let Some(h) = &c.hint {
             s.push_str(&format!("      → {h}\n"));
+        }
+        if let Some(f) = c.fix.as_ref().filter(|f| !f.id.starts_with("page:")) {
+            s.push_str(&format!("      ⚙ {}: lanusb doctor --fix {}\n", f.label, f.id));
         }
     }
     let bad = checks.iter().filter(|c| c.status == Status::Fail).count();
