@@ -13,7 +13,7 @@ mkdir -p "$WORK/$NAME/debs" "$OUT"
 cp "$DEB" "$WORK/$NAME/debs/"
 docker run --rm -v "$WORK/$NAME/debs:/debs" -e UID_GID="$(id -u):$(id -g)" debian:trixie sh -ec '
   export DEBIAN_FRONTEND=noninteractive
-  index() { cd /debs; for f in *.deb; do dpkg-deb -f "$f"; echo "Filename: ./$f"; echo "Size: $(stat -c%s "$f")"; echo "SHA256: $(sha256sum "$f" | cut -d" " -f1)"; echo; done > Packages; }
+  index() { cd /debs; for f in *.deb; do dpkg-deb -f "$f"; echo "Filename: ./$f"; echo "Size: $(stat -c%s "$f")"; echo "SHA256: $(sha256sum "$f" | cut -d" " -f1)"; echo; done > Packages; gzip -9kf Packages; }
   index
   echo "deb [trusted=yes] file:/debs ./" > /etc/apt/sources.list.d/lanusb.list
   apt-get update -qq
