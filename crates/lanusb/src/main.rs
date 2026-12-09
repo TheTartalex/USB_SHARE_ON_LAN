@@ -679,6 +679,11 @@ pub async fn main() -> anyhow::Result<()> {
         .with_target(false)
         .init();
 
+    // Pulsante di una notifica di Windows: `lanusbw.exe "lanusb://…"`.
+    if let Some(u) = std::env::args().nth(1).filter(|a| a.to_ascii_lowercase().starts_with("lanusb:")) {
+        return lanusb::notify::handle_url(&u).await;
+    }
+
     match Cli::from_arg_matches(&localized_command().get_matches()).unwrap_or_else(|e| e.exit()).cmd {
         Cmd::Server { bind, name, data_dir, backend } => {
             run_server(&bind, name, data_dir, backend, false, ctrl_c()).await?;
@@ -1095,7 +1100,12 @@ pub async fn main() -> anyhow::Result<()> {
                     ctrl_c().await
                 }
             };
-            let end = client::run_use(&api, &d, &opts, backend, probes, print_event, stop).await?;
+            let mut notes = UseNotifier { device: d.name.clone(), server: api.host_port(), waited: false };
+            let end = client::run_use(&api, &d, &opts, backend, probes, |e| {
+                notes.on_event(&e);
+                print_event(e)
+            }, stop).await?;
+            notes.on_end(&end);
             match end {
                 UseEnd::Released => lanusb_core::tr!(println!("{} rilasciato.", d.name), println!("{} released.", d.name)),
                 UseEnd::Revoked(r) => lanusb_core::tr!(println!("{} passato ad altri: {}.", d.name, r.label_it()), println!("{} handed over to others: {}.", d.name, r.label_it())),
@@ -1285,6 +1295,12 @@ async fn run_agent() -> anyhow::Result<()> {
     }
     let places = default_places(platform);
 
+    // Postazione: notifiche dei lavori AutoShare (scansione pronta, stampa
+    // completata, originale da posizionare) da ogni principale abbinato.
+    if work {
+        tokio::spawn(watch_events());
+    }
+
     // Principale: apre i programmi chiesti dalle postazioni in questa sessione.
     if serve {
         tokio::spawn(async move {
@@ -1410,6 +1426,56 @@ async fn run_agent() -> anyhow::Result<()> {
     }
 }
 
+/// Segue gli avvenimenti dei principali abbinati e mostra le notifiche
+/// che riguardano questa postazione.
+async fn watch_events() {
+    let mut running: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
+    loop {
+        let known: Vec<String> = lanusb::net::Connector::system().known().servers.into_iter().map(|k| k.id).collect();
+        running.retain(|id, t| {
+            let keep = known.contains(id) && !t.is_finished();
+            if !keep {
+                t.abort();
+            }
+            keep
+        });
+        for id in known {
+            running.entry(id.clone()).or_insert_with(|| {
+                tokio::spawn(async move {
+                    let mut since: Option<u64> = None;
+                    loop {
+                        let Ok(api) = lanusb::net::Connector::system().connect(Some(&id)).await else {
+                            tokio::time::sleep(Duration::from_secs(30)).await;
+                            continue;
+                        };
+                        let host = api.host_port();
+                        loop {
+                            // La prima volta solo il punto di partenza: niente
+                            // notifiche per quello che è successo prima.
+                            let wait = if since.is_some() { 25 } else { 0 };
+                            match api.events(since.unwrap_or(u64::MAX), wait).await {
+                                Ok(page) => {
+                                    if since.is_some() {
+                                        for e in &page.events {
+                                            if let Some(n) = lanusb::events::notification(e, &host) {
+                                                lanusb::notify::show(n);
+                                            }
+                                        }
+                                    }
+                                    since = Some(page.last);
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        tokio::time::sleep(Duration::from_secs(10)).await;
+                    }
+                })
+            });
+        }
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+}
+
 async fn system_command(action: SystemAction) -> anyhow::Result<()> {
     use lanusb_core::system_changes::{self as sc, Journal, RealSys};
     let data = default_data_dir();
@@ -1529,6 +1595,69 @@ async fn open_app(app: &str, server: Option<&str>, client_name: &str, on_server:
     Ok(())
 }
 
+/// Notifiche di sistema durante l'uso di un dispositivo.
+struct UseNotifier {
+    device: String,
+    server: String,
+    /// Ha aspettato il turno: quando arriva lo si dice.
+    waited: bool,
+}
+
+impl UseNotifier {
+    fn on_event(&mut self, e: &UseEvent) {
+        use lanusb::notify::{show, url, Note, NoteAction};
+        use lanusb_core::tr;
+        let d = &self.device;
+        match e {
+            // Aspetta davvero solo se qualcuno lo sta usando.
+            UseEvent::Waiting { holder: Some(_), .. } => self.waited = true,
+            UseEvent::Attached { .. } if self.waited => show(Note {
+                title: tr!(format!("Tocca a te: {d} è collegato"), format!("Your turn: {d} is attached")),
+                body: tr!("Puoi usarlo adesso. Torna agli altri quando lo rilasci o se resta fermo a lungo.", "You can use it now. It goes back to the others when you release it or if it stays idle for long.").into(),
+                actions: vec![],
+            }),
+            UseEvent::HandoffRequested { to, remaining, can_extend, extension, session } => {
+                let s = session.0.to_string();
+                let mut actions = vec![NoteAction { label: tr!("Cedi ora", "Hand over now").into(), url: url("release", &[("server", &self.server), ("session", &s)]) }];
+                if *can_extend {
+                    actions.push(NoteAction {
+                        label: tr!(format!("Mi servono {}", format::dur(*extension)), format!("I need {}", format::dur(*extension))),
+                        url: url("extend", &[("server", &self.server), ("session", &s)]),
+                    });
+                }
+                show(Note {
+                    title: tr!(format!("{to} chiede {d}"), format!("{to} asks for {d}")),
+                    body: tr!(
+                        format!("Passerà a {to} tra {} (o appena finisce il lavoro in corso). Se non lo usi più, cedilo subito.", format::dur(*remaining)),
+                        format!("It will pass to {to} in {} (or as soon as the current job ends). If you no longer use it, hand it over now.", format::dur(*remaining))
+                    ),
+                    actions,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn on_end(&self, end: &UseEnd) {
+        use lanusb::notify::{show_now, Note};
+        use lanusb_core::tr;
+        let d = &self.device;
+        match end {
+            UseEnd::Released | UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::Released) => {}
+            UseEnd::Revoked(r) => show_now(Note {
+                title: tr!(format!("{d} è passato a un'altra postazione"), format!("{d} went to another workstation")),
+                body: tr!(format!("Motivo: {}. Puoi richiederlo da LanUSB.", r.label_it()), format!("Reason: {}. You can request it again from LanUSB.", r.label_it())),
+                actions: vec![],
+            }),
+            UseEnd::Lost => show_now(Note {
+                title: tr!(format!("{d}: collegamento perso"), format!("{d}: connection lost")),
+                body: tr!("Il principale non riconosce più l'uso del dispositivo (riavviato o fuori rete).", "The main PC no longer recognises the use of the device (restarted or off the network).").into(),
+                actions: vec![],
+            }),
+        }
+    }
+}
+
 fn print_event(e: UseEvent) {
     match e {
         UseEvent::Waiting { position, holder } => match holder {
@@ -1538,14 +1667,14 @@ fn print_event(e: UseEvent) {
         UseEvent::Granted => lanusb_core::tr!(println!("Tocca a te."), println!("Your turn.")),
         UseEvent::Attached { port } => lanusb_core::tr!(println!("Collegato a questo PC (porta virtuale {port}). CTRL+C per rilasciarlo."), println!("Attached to this PC (virtual port {port}). CTRL+C to release it.")),
         UseEvent::AttachRetry { attempt, error } => lanusb_core::tr!(println!("Collegamento, tentativo {attempt}: {error}"), println!("Connecting, attempt {attempt}: {error}")),
-        UseEvent::HandoffRequested { to, remaining, can_extend } => lanusb_core::tr!(println!(
-            "{to} chiede il dispositivo: passerà a lui tra {} (o a lavoro finito){}.",
+        UseEvent::HandoffRequested { to, remaining, can_extend, .. } => lanusb_core::tr!(println!(
+            "{to} chiede il dispositivo: passerà a {to} tra {} (o a lavoro finito){}.",
             format::dur(remaining),
             if can_extend { "" } else { ", non prorogabile" }
         ), println!(
             "{to} asks for the device: it will pass to them in {} (or when the job is done){}.",
             format::dur(remaining),
-            if can_extend { "" } else { ", non prorogabile" }
+            if can_extend { "" } else { ", cannot be extended" }
         )),
         UseEvent::HandoffCleared => lanusb_core::tr!(println!("Richiesta di passaggio ritirata."), println!("Hand-over request withdrawn.")),
     }
