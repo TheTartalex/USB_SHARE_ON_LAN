@@ -448,11 +448,15 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
     }
 
     // Firewall: una regola per ciascun programma LanUSB (riga di comando e
-    // servizio senza finestra), solo reti private e di dominio. Coprono
-    // tutte le porte del programma: 7340/tcp, ricerca 7341-7342/udp.
+    // servizio senza finestra). Valgono per ogni tipo di rete (nei
+    // laboratori la rete è spesso «pubblica») ma solo per i PC della rete
+    // locale. Coprono tutte le porte del programma: 7340/tcp, ricerca
+    // 7341-7342/udp.
     for (rule, program) in [(FIREWALL_RULE, inst.exe()), (FIREWALL_RULE_SERVICE, inst.exe_windowless())] {
         let exists = sys.run("netsh", &["advfirewall", "firewall", "show", "rule", &format!("name={rule}")]).is_ok();
         let r = if exists {
+            // Regola di una versione precedente (solo reti private): si allarga.
+            let _ = sys.run("netsh", &["advfirewall", "firewall", "set", "rule", &format!("name={rule}"), "new", "profile=any", "remoteip=localsubnet"]);
             Ok(None)
         } else {
             sys.run(
@@ -467,7 +471,8 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
                     "action=allow",
                     &format!("program={program}"),
                     "enable=yes",
-                    "profile=private,domain",
+                    "profile=any",
+                    "remoteip=localsubnet",
                 ],
             )
             .map(|_| Some(Change::FirewallRule { name: rule.into() }))
@@ -754,7 +759,7 @@ mod tests {
             ],
             "{log:#?}"
         );
-        assert!(sys.calls.borrow().iter().any(|c| c.contains("profile=private,domain") && c.contains("program=C:\\Program Files\\LanUSB\\lanusb.exe")));
+        assert!(sys.calls.borrow().iter().any(|c| c.contains("profile=any") && c.contains("remoteip=localsubnet") && c.contains("program=C:\\Program Files\\LanUSB\\lanusb.exe")));
         assert!(sys.calls.borrow().iter().any(|c| c.contains("name=LanUSB servizio") && c.contains("program=C:\\Program Files\\LanUSB\\lanusbw.exe")));
 
         // Disinstallazione: tutto annullato, in ordine inverso, con i valori di prima.

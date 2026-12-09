@@ -105,13 +105,25 @@ Cartella dati:
 - Debian: `/var/lib/lanusb`;
 - macOS: `/Library/Application Support/LanUSB`.
 
+## Ricerca dei principali
+
+1. Broadcast UDP sulla porta 7341 (risposta firmata sulla 7342).
+2. Se nessuno risponde (router, switch o Wi-Fi che filtrano il broadcast):
+   ricerca diretta dei PC della propria rete sulla porta 7340 (al più 1022
+   indirizzi per scheda, 128 alla volta), con la stessa verifica della
+   firma.
+3. Altrimenti «Indica a mano…» con nome o indirizzo.
+
 ## Firewall
 
 L'installazione apre queste porte e le richiude alla disinstallazione:
 
 - **Windows:**
   - una regola per `lanusb.exe` e una per `lanusbw.exe` (servizio e agente);
-  - solo reti private e di dominio.
+  - valgono per ogni tipo di rete (nei laboratori Windows segna spesso la
+    rete come «pubblica») ma accettano solo i PC della rete locale
+    (`remoteip=localsubnet`); le regole delle versioni precedenti, solo per
+    reti private, si allargano da sole all'aggiornamento o con «Ripara».
 - **Debian, se ufw o firewalld sono attivi:**
   - principale: 7340/tcp, 3240/tcp, 7341/udp;
   - postazione: 7340/tcp, 7342/udp.

@@ -595,18 +595,24 @@ pub async fn run_all() -> Vec<Check> {
     });
     #[cfg(windows)]
     {
-        let ok = std::process::Command::new("netsh").args(["advfirewall", "firewall", "show", "rule", "name=LanUSB"]).output().is_ok_and(|o| o.status.success());
-        out.push(if ok {
-            check(net, "Firewall", Status::Ok, tr!("regole di LanUSB presenti (reti private e di dominio)", "LanUSB rules present (private and domain networks)"), None)
-        } else {
+        // Profilo della regola: "Any" dalla versione 0.3.2 (prima solo reti
+        // private e di dominio, ma nei laboratori la rete è spesso «pubblica»).
+        let profile = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", "(Get-NetFirewallRule -DisplayName 'LanUSB' -ErrorAction SilentlyContinue | Select-Object -First 1).Profile"]).unwrap_or_default();
+        let public = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", "@(Get-NetConnectionProfile | Where-Object NetworkCategory -eq 'Public').Count"]).ok().and_then(|o| o.trim().parse::<u32>().ok()).unwrap_or(0) > 0;
+        let profile = profile.trim();
+        out.push(if profile.is_empty() {
+            check(net, "Firewall", Status::Warn, tr!("regola «LanUSB» assente: le postazioni non trovano questo PC", "«LanUSB» rule missing: workstations cannot find this PC"), None).fix("setup")
+        } else if profile != "Any" && public {
             check(
                 net,
                 "Firewall",
                 Status::Warn,
-                tr!("regola «LanUSB» assente", "«LanUSB» rule missing"),
-                Some(tr!("la rete deve essere «privata» in Windows", "the network must be «private» in Windows").into()),
+                tr!("la rete è «pubblica» e la regola di LanUSB vale solo per reti private: ricerca e collegamento bloccati", "the network is «public» and the LanUSB rule only covers private networks: search and connection blocked"),
+                None,
             )
             .fix("setup")
+        } else {
+            check(net, "Firewall", Status::Ok, tr!("regole di LanUSB presenti (solo dalla rete locale)", "LanUSB rules present (local network only)"), None)
         });
     }
     #[cfg(target_os = "linux")]
