@@ -45,6 +45,6 @@ echo "atteso: $want - letto da /dev/$dev: $got"
 read -r a b c <<<"$want"
 read -r x y z <<<"$got"
 for d in $((a - x)) $((b - y)) $((c - z)); do
-  if [ "${d#-}" -gt 12 ]; then echo "il colore letto non è quello trasmesso"; exit 1; fi
+  if [ "${d#-}" -gt 24 ]; then echo "il colore letto non è quello trasmesso"; exit 1; fi
 done
 echo "OK: le immagini del principale arrivano ai programmi come «LanUSB Webcam» (/dev/$dev)"

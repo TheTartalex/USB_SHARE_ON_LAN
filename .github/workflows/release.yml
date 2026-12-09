@@ -32,6 +32,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release -p lanusb
+      # Programmi di terze parti dentro l'installer (installazione senza Internet).
+      - run: pwsh packaging/windows/fetch-deps.ps1
+        env: { GH_TOKEN: "${{ github.token }}" }
       - run: choco install nsis -y --no-progress
       - shell: pwsh
         run: |
@@ -55,8 +58,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release -p lanusb --bin lanusb
       - run: sh packaging/debian/build-deb.sh target/release/lanusb "${{ needs.version.outputs.version }}" ${{ matrix.arch }} dist
+      # Pacchetto per installare senza Internet (Debian 13, con le dipendenze).
+      - run: sh packaging/debian/build-offline.sh dist/lanusb_${{ needs.version.outputs.version }}_${{ matrix.arch }}.deb dist
       - uses: actions/upload-artifact@v4
-        with: { name: "debian-${{ matrix.arch }}", path: dist/*.deb }
+        with: { name: "debian-${{ matrix.arch }}", path: "dist/*.*" }
 
   macos:
     needs: version

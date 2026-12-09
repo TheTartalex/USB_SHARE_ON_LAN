@@ -250,6 +250,26 @@ Section "LanUSB" SecMain
   File "vcam\UnityCaptureFilter64.dll"
   File "vcam\UnityCaptureFilter32.dll"
   File "vcam\LICENSE-UnityCapture.txt"
+  ; Programmi di terze parti inclusi (installazione senza Internet): li
+  ; scarica fetch-deps.ps1 quando si crea la versione. Si installano solo
+  ; se mancano e la disinstallazione toglie quelli installati da LanUSB.
+  !if /FileExists "deps\usbipd-win.msi"
+    SetOutPath "$INSTDIR\deps"
+    File "deps\usbipd-win.msi"
+    File "deps\usbip-win2.exe"
+    File /nonfatal "deps\FONTI.txt"
+    File /nonfatal "deps\LICENSE-ffmpeg.txt"
+    ; ffmpeg serve al principale (webcam AutoShare, App remote).
+    ${If} $Role != "client"
+    ${OrIf} ${FileExists} "$INSTDIR\ffmpeg.exe"
+      SetOutPath "$INSTDIR"
+      File "deps\ffmpeg.exe"
+    ${EndIf}
+  !endif
+  !if /FileExists "deps\vdd\nefconc.exe"
+    SetOutPath "$INSTDIR\vdd"
+    File /r "deps\vdd\*.*"
+  !endif
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\${UNINSTALLER}"
 
@@ -341,6 +361,10 @@ Section "Uninstall"
   nsExec::Exec '"$WINDIR\SysWOW64\regsvr32.exe" /u /s "$INSTDIR\vcam\UnityCaptureFilter32.dll"'
   Pop $0
   RMDir /r "$INSTDIR\vcam"
+
+  RMDir /r "$INSTDIR\deps"
+  RMDir /r "$INSTDIR\vdd"
+  Delete "$INSTDIR\ffmpeg.exe"
 
   Delete "$SMPROGRAMS\LanUSB.lnk"
   Delete "$DESKTOP\LanUSB.lnk"

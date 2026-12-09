@@ -231,17 +231,19 @@ pub fn apply_fix(id: &str) -> Result<String, String> {
         _ if id.starts_with("pkg:") => {
             let pkg = package_for(&id[4..]).ok_or("pkg")?;
             if cfg!(windows) {
-                let mut args = vec!["install", "--id", pkg, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"];
-                if pkg == lanusb_core::system_changes::FFMPEG.winget_id {
-                    args.extend(["--scope", "machine"]);
+                if pkg == "Microsoft.Edge" {
+                    return run("winget", &["install", "--id", pkg, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"]);
                 }
-                let out = run("winget", &args)?;
+                let prereq = [sc::USBIPD_WIN, sc::USBIP_WIN2, sc::FFMPEG].into_iter().find(|p| p.winget_id == pkg).ok_or("pkg")?;
+                // Dall'installer incluso accanto al programma (senza Internet) o con winget.
+                let deps = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("deps"))).unwrap_or_default();
+                let change = sc::install_prereq(&RealSys, &deps, &prereq).map_err(|e| e.to_string())?;
                 // Installato da LanUSB: lo toglie la disinstallazione.
-                if pkg != "Microsoft.Edge" {
-                    let mut journal = Journal::load(&data);
-                    journal.record(sc::Change::WingetPackage { id: pkg.into() });
-                        }
-                Ok(out)
+                let mut journal = Journal::load(&data);
+                if let Some(c) = change {
+                    journal.record(c);
+                }
+                Ok(tr!(format!("{} installato", prereq.installed_name), format!("{} installed", prereq.installed_name)))
             } else if cfg!(target_os = "macos") {
                 let brew = find_tool("brew", &["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]).ok_or("brew")?;
                 run(&brew.to_string_lossy(), &["install", pkg])

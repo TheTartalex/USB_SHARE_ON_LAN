@@ -90,6 +90,10 @@ pub enum Source {
 /// Trova ffmpeg: nel PATH, poi dove lo mette winget per tutto il PC.
 pub fn find_ffmpeg() -> Option<PathBuf> {
     let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    // Quello incluso nel pacchetto di LanUSB, accanto al programma.
+    if let Some(p) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(name))).filter(|p| p.is_file()) {
+        return Some(p);
+    }
     if let Some(paths) = std::env::var_os("PATH") {
         for d in std::env::split_paths(&paths) {
             let p = d.join(name);

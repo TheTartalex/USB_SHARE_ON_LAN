@@ -84,6 +84,10 @@ pub enum Change {
     DevicePowerSaving { instance: String },
     /// Programma installato da LanUSB (non c'era prima): winget.
     WingetPackage { id: String },
+    /// Programma installato da LanUSB dall'installer incluso (senza rete):
+    /// si toglie con il suo disinstallatore, trovato dal nome in
+    /// «Programmi e funzionalità».
+    Program { name: String },
     /// Pacchetto driver aggiunto (`oemNN.inf`).
     DriverPackage { published_name: String },
     /// Dispositivo software creato (es. schermo virtuale `Root\MttVDD`).
@@ -110,6 +114,7 @@ impl Change {
             Change::PowerSetting { setting, previous_ac, .. } => crate::tr!(format!("risparmio energetico {setting} (prima: {previous_ac} s)"), format!("power saving {setting} (before: {previous_ac} s)")),
             Change::DevicePowerSaving { instance } => crate::tr!(format!("risparmio energetico del dispositivo {instance}"), format!("power saving of device {instance}")),
             Change::WingetPackage { id } => crate::tr!(format!("programma {id}"), format!("program {id}")),
+            Change::Program { name } => crate::tr!(format!("programma {name}"), format!("program {name}")),
             Change::DriverPackage { published_name } => format!("driver {published_name}"),
             Change::DeviceNode { hardware_id } => crate::tr!(format!("dispositivo {hardware_id}"), format!("device {hardware_id}")),
             Change::UfwRule { rule } => crate::tr!(format!("regola ufw «{rule}»"), format!("ufw rule «{rule}»")),
@@ -150,6 +155,7 @@ impl Change {
             Change::WingetPackage { id } => sys
                 .run("winget", &["uninstall", "--id", id, "--exact", "--silent", "--accept-source-agreements", "--disable-interactivity"])
                 .map(drop),
+            Change::Program { name } => sys.powershell(&uninstall_program_script(name)).map(drop),
             Change::DriverPackage { published_name } => sys.run("pnputil", &["/delete-driver", published_name, "/uninstall", "/force"]).map(drop),
             Change::DeviceNode { hardware_id } => sys
                 .powershell(&format!(
@@ -302,14 +308,63 @@ pub struct Prereq {
     /// Installazione per tutto il PC (programmi "portatili" come ffmpeg:
     /// così il servizio di sistema li trova).
     pub machine_scope: bool,
+    /// Installer incluso nel pacchetto di LanUSB (cartella `deps`), per
+    /// installare senza Internet.
+    pub bundled: Option<&'static str>,
 }
 
 /// Server USB/IP (principale).
-pub const USBIPD_WIN: Prereq = Prereq { winget_id: "dorssel.usbipd-win", installed_name: "usbipd-win", machine_scope: false };
+pub const USBIPD_WIN: Prereq = Prereq { winget_id: "dorssel.usbipd-win", installed_name: "usbipd-win", machine_scope: false, bundled: Some("usbipd-win.msi") };
 /// Client USB/IP (postazioni).
-pub const USBIP_WIN2: Prereq = Prereq { winget_id: "vadimgrn.usbip-win2", installed_name: "usbip-win2", machine_scope: false };
-/// Cattura video (webcam AutoShare, App remota) sul principale.
-pub const FFMPEG: Prereq = Prereq { winget_id: "Gyan.FFmpeg", installed_name: "ffmpeg", machine_scope: true };
+pub const USBIP_WIN2: Prereq = Prereq { winget_id: "vadimgrn.usbip-win2", installed_name: "usbip-win2", machine_scope: false, bundled: Some("usbip-win2.exe") };
+/// Cattura video (webcam AutoShare, App remota) sul principale. Il
+/// pacchetto di LanUSB lo include già (`ffmpeg.exe` accanto al programma).
+pub const FFMPEG: Prereq = Prereq { winget_id: "Gyan.FFmpeg", installed_name: "ffmpeg", machine_scope: true, bundled: None };
+
+/// Voce di «Programmi e funzionalità» che contiene `name`.
+fn arp_lookup(name: &str) -> String {
+    format!(
+        "$e = Get-ItemProperty HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*, HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -ErrorAction SilentlyContinue | Where-Object {{ $_.DisplayName -like {} }} | Select-Object -First 1",
+        ps_quote(&format!("*{name}*"))
+    )
+}
+
+/// Disinstallazione silenziosa di un programma installato da LanUSB:
+/// MSI con msiexec, gli altri con il loro disinstallatore (Inno Setup).
+fn uninstall_program_script(name: &str) -> String {
+    format!(
+        "{}\nif (-not $e) {{ exit 0 }}\n\
+if ($e.PSChildName -match '^\\{{.*\\}}$' -and \"$($e.UninstallString)\" -match 'msiexec') {{ $p = Start-Process msiexec.exe -ArgumentList \"/x $($e.PSChildName) /qn /norestart\" -Wait -PassThru }} \
+else {{ $u = if ($e.QuietUninstallString) {{ $e.QuietUninstallString }} else {{ \"$($e.UninstallString) /VERYSILENT /SUPPRESSMSGBOXES /NORESTART\" }}; $p = Start-Process cmd.exe -ArgumentList \"/c `\"$u`\"\" -Wait -PassThru }}\n\
+if ($p.ExitCode -notin 0, 3010, 1605) {{ throw \"uscita $($p.ExitCode)\" }}",
+        arp_lookup(name)
+    )
+}
+
+/// Installa un prerequisito: dall'installer incluso in `deps_dir` se c'è
+/// (senza Internet), altrimenti con winget. Annotato per toglierlo alla
+/// disinstallazione.
+pub fn install_prereq(sys: &dyn Sys, deps_dir: &Path, p: &Prereq) -> Result<Option<Change>> {
+    if let Some(file) = p.bundled.map(|f| deps_dir.join(f)).filter(|f| f.is_file()) {
+        let path = file.to_string_lossy().to_string();
+        let r = if path.to_ascii_lowercase().ends_with(".msi") {
+            sys.run("msiexec", &["/i", &path, "/qn", "/norestart"])
+        } else {
+            sys.run(&path, &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"])
+        };
+        match r {
+            // 3010: installato, serve un riavvio.
+            Err(crate::backend::BackendError::Failed { code: Some(3010), .. }) | Ok(_) => {}
+            Err(e) => return Err(e),
+        }
+        return Ok(Some(Change::Program { name: p.installed_name.into() }));
+    }
+    let mut args = vec!["install", "--id", p.winget_id, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"];
+    if p.machine_scope {
+        args.extend(["--scope", "machine"]);
+    }
+    sys.run("winget", &args).map(|_| Some(Change::WingetPackage { id: p.winget_id.into() }))
+}
 
 /// Valore "Indice impostazione corrente" di `powercfg /query`: gli ultimi
 /// due esadecimali sono corrente alternata e batteria (vale in ogni lingua).
@@ -379,22 +434,16 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
     let mut prereqs = Vec::new();
     if inst.role.server() {
         prereqs.push(USBIPD_WIN);
-        prereqs.push(FFMPEG);
+        // ffmpeg è già accanto al programma nei pacchetti ufficiali.
+        if !inst.dir.join("ffmpeg.exe").is_file() {
+            prereqs.push(FFMPEG);
+        }
     }
     if inst.role.client() {
         prereqs.push(USBIP_WIN2);
     }
     for p in prereqs {
-        let r = if installed.contains(p.installed_name) {
-            Ok(None)
-        } else {
-            let mut args = vec!["install", "--id", p.winget_id, "--exact", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"];
-            if p.machine_scope {
-                args.extend(["--scope", "machine"]);
-            }
-            sys.run("winget", &args)
-                .map(|_| Some(Change::WingetPackage { id: p.winget_id.into() }))
-        };
+        let r = if installed.contains(p.installed_name) { Ok(None) } else { install_prereq(sys, &inst.dir.join("deps"), &p) };
         step(journal, &mut log, p.winget_id, r);
     }
 
@@ -739,6 +788,30 @@ mod tests {
         sys.calls.borrow_mut().clear();
         j.revert_all(&sys);
         assert_eq!(sys.calls.borrow()[0], "reg add HKLM\\SOFTWARE\\X /v Modalita /t REG_DWORD /d 0x0 /f");
+    }
+
+    #[test]
+    fn bundled_installers_work_offline_and_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("deps")).unwrap();
+        std::fs::write(dir.path().join("deps").join("usbipd-win.msi"), b"msi").unwrap();
+        std::fs::write(dir.path().join("deps").join("usbip-win2.exe"), b"exe").unwrap();
+        std::fs::write(dir.path().join("ffmpeg.exe"), b"exe").unwrap();
+        let sys = Fake { answers: vec![("Uninstall\\*", Ok("Google Chrome"))], ..Default::default() };
+        let inst = WinInstall { dir: dir.path().into(), role: Role::Both, keep_awake: false };
+        let mut j = Journal::in_memory();
+        windows_setup(&sys, &inst, &mut j);
+        let calls = sys.calls.borrow().clone();
+        assert!(!calls.iter().any(|c| c.starts_with("winget")), "niente Internet: {calls:#?}");
+        assert!(calls.iter().any(|c| c.starts_with("msiexec /i") && c.contains("usbipd-win.msi") && c.contains("/qn")));
+        assert!(calls.iter().any(|c| c.contains("usbip-win2.exe /VERYSILENT")));
+        assert!(j.changes.contains(&Change::Program { name: "usbipd-win".into() }));
+        assert!(j.changes.contains(&Change::Program { name: "usbip-win2".into() }));
+        sys.calls.borrow_mut().clear();
+        assert!(j.revert_all(&sys).is_empty());
+        let calls = sys.calls.borrow();
+        assert!(calls.iter().any(|c| c.contains("'*usbipd-win*'") && c.contains("msiexec.exe")));
+        assert!(calls.iter().any(|c| c.contains("'*usbip-win2*'") && c.contains("VERYSILENT")));
     }
 
     #[test]
