@@ -1,8 +1,33 @@
 # Installazione, disinstallazione e aggiornamenti
 
-## Windows 10 / 11 (64 bit)
+## Quale pacchetto scaricare
 
-**Installare**: `LanUSB-Setup-<versione>-x64.exe`, come amministratore.
+| Sistema | PC | Pacchetto |
+|---|---|---|
+| Windows 10/11 | Intel/AMD a 64 bit | `LanUSB-Setup-<versione>-x64.exe` |
+| Windows 11 | ARM (Snapdragon e simili) | `LanUSB-Setup-<versione>-arm64.exe` |
+| Debian 13 | Intel/AMD a 64 bit | `lanusb_<versione>_amd64.deb` |
+| Debian 13 | ARM a 64 bit (Raspberry Pi 4/5 con sistema a 64 bit, server ARM) | `lanusb_<versione>_arm64.deb` |
+| Debian 13 | ARM a 32 bit (Raspberry Pi con sistema a 32 bit) | `lanusb_<versione>_armhf.deb` |
+
+Ogni pacchetto contiene programmi e driver della sua architettura.
+L'installer Windows sbagliato si ferma subito e dice quale scaricare.
+Gli aggiornamenti scelgono da soli il pacchetto giusto, guardando
+l'architettura vera del PC (anche quando un programma x64 gira in
+emulazione su Windows ARM). Un client che si aggiorna dal server prende il
+pacchetto dal server solo se è della sua architettura; altrimenti lo
+scarica da GitHub, quindi gli serve Internet.
+
+**Limiti su Windows ARM**: la webcam virtuale "LanUSB Webcam" è un filtro
+DirectShow che esiste solo per x64 e x86. Su Windows ARM la vedono i
+programmi x64 e x86 (che girano in emulazione), non quelli compilati per
+ARM. Tutto il resto (USB fisico, AutoShare, App remota, schermo virtuale)
+usa programmi e driver ARM64.
+
+## Windows 10 / 11
+
+**Installare**: `LanUSB-Setup-<versione>-x64.exe` (o `-arm64.exe` sui PC
+ARM), come amministratore.
 L'installer chiede:
 
 1. **Ruolo**: Client, server o Entrambi;
@@ -65,12 +90,12 @@ servizio in esecuzione.
 ## Debian 13
 
 ```sh
-sudo apt install ./lanusb_<versione>_amd64.deb      # chiede ruolo e principale
+sudo apt install ./lanusb_<versione>_amd64.deb      # o _arm64 / _armhf; chiede ruolo e server
 sudo sh /usr/share/lanusb/disinstalla.sh            # rimozione completa
 ```
 
-**Senza Internet**: `lanusb-offline-debian13_<versione>_amd64.tar.gz`
-contiene il pacchetto e tutte le dipendenze (usbip, ffmpeg, xdotool, Xvfb,
+**Senza Internet**: `lanusb-offline-debian13_<versione>_<architettura>.tar.gz`
+(amd64, arm64 o armhf) contiene il pacchetto e tutte le dipendenze (usbip, ffmpeg, xdotool, Xvfb,
 sane-utils, cups-client…) prese da Debian 13:
 
 ```sh

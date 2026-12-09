@@ -14,6 +14,8 @@ sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null || true
 sudo env LANUSB_LANG=it "$exe" doctor --json --fix vcam
 for f in /sys/class/video4linux/*/name; do echo "$f: $(cat "$f")"; done
 # Sul desktop i permessi li dà la sessione dell'utente (uaccess); qui no.
+# udev rimette i suoi permessi dopo la creazione: prima si aspetta che finisca.
+sudo udevadm settle || true
 sudo chmod 666 /dev/video4*
 "$exe" doctor | grep -A1 'Webcam virtuale' || true
 
@@ -37,6 +39,8 @@ want=$(pixel "$tmp/want.raw")
 cam=$!
 sleep 4
 dev=$(grep -l "LanUSB Webcam$" /sys/class/video4linux/*/name | head -1 | xargs dirname | xargs basename)
+sudo udevadm settle || true
+sudo chmod 666 "/dev/$dev"
 v4l2-ctl -d "/dev/$dev" --all | head -20 || true
 ffmpeg -hide_banner -loglevel error -f v4l2 -i "/dev/$dev" -t 3 -vf scale=1:1:flags=area -f rawvideo -pix_fmt rgb24 -y "$tmp/live.raw"
 got=$(pixel "$tmp/live.raw")
