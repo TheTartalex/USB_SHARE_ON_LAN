@@ -11,6 +11,11 @@ pub struct ServerInfo {
     pub version: String,
     pub backend: String,
     pub os: String,
+    /// Funzioni del protocollo disponibili (dalla 0.3.9): `zstd` (caricamenti
+    /// compressi), `range` (download riprendibili), `chunks` (caricamenti a
+    /// blocchi), `zip`, `patches` (app remote a zone). Vuoto con server vecchi.
+    #[serde(default)]
+    pub features: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -21,17 +21,21 @@ clap.workspace = true
 uuid.workspace = true
 if-addrs = "0.13"
 futures-util = "0.3"
-tokio-util = { version = "0.7", features = ["io"] }
+tokio-util = { version = "0.7", features = ["io", "io-util"] }
 snow = { version = "0.10", default-features = false, features = ["std", "use-chacha20poly1305", "use-sha2", "use-curve25519", "use-getrandom"] }
 bytes = "1"
 tokio-tungstenite = "0.29"
 jpeg-decoder = { version = "0.3", default-features = false }
+jpeg-encoder = "0.6"
+tower-http = { version = "0.6", default-features = false, features = ["compression-gzip", "compression-zstd", "decompression-gzip", "decompression-zstd"] }
+zstd = { version = "0.14", default-features = false }
+flate2 = "1"
+crc32fast = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-jpeg-encoder = "0.6"
 windows-sys = { version = "0.59", features = [
     "Win32_Devices_Bluetooth",
     "Win32_Devices_DeviceAndDriverInstallation",
@@ -58,4 +62,3 @@ windows-sys = { version = "0.59", features = [
 
 [dev-dependencies]
 tempfile.workspace = true
-jpeg-encoder = "0.6"

@@ -6,7 +6,7 @@
 
 #![allow(clippy::upper_case_acronyms)]
 
-use super::{to_pixels, windows_vk, RemoteWindow, Surface, ViewerMsg, WindowInfo};
+use super::{to_pixels, windows_vk, Pixels, RemoteWindow, Surface, ViewerMsg, WindowInfo};
 use std::collections::HashMap;
 use bytes::Bytes;
 use lanusb_core::autoshare::remoteapp::{bring_onto, needs_move, route_input, virtual_monitor_origin, InputMethod, InputRoute, Rect, RemoteAppConfig, RemoteAppMode};
@@ -518,7 +518,7 @@ impl WinSurface {
                     self.post(t, WM_CHAR, u as usize, 1);
                 }
             }
-            ViewerMsg::Take | ViewerMsg::Release | ViewerMsg::Close => {}
+            ViewerMsg::Take | ViewerMsg::Release | ViewerMsg::Close | ViewerMsg::Refresh | ViewerMsg::Patches { .. } => {}
         }
     }
 
@@ -629,7 +629,7 @@ impl WinSurface {
                 }
                 self.send(&v);
             }
-            ViewerMsg::Take | ViewerMsg::Release | ViewerMsg::Close => {}
+            ViewerMsg::Take | ViewerMsg::Release | ViewerMsg::Close | ViewerMsg::Refresh | ViewerMsg::Patches { .. } => {}
         }
     }
 }
@@ -722,6 +722,25 @@ impl Surface for WinSurface {
             .encode(&px, cw.min(65535) as u16, ch.min(65535) as u16, jpeg_encoder::ColorType::Bgra)
             .map_err(|e| lanusb_core::tr!(format!("codifica JPEG: {e}"), format!("JPEG encoding: {e}")))?;
         Ok(Some(Bytes::from(out)))
+    }
+
+    fn gives_pixels(&self) -> bool {
+        true
+    }
+
+    fn grab_pixels(&mut self, id: u64) -> Result<Option<Pixels>, String> {
+        dpi();
+        let hwnd = id as isize;
+        let Some(w) = self.wins.iter().find(|w| w.hwnd == hwnd).cloned() else { return Ok(None) };
+        if unsafe { IsWindow(h(hwnd)) } == 0 {
+            return Ok(None);
+        }
+        self.hwnd = hwnd;
+        self.rect = rect_of(h(hwnd)).unwrap_or(w.rect);
+        let shot = self.capture(w.overlay);
+        self.hwnd = self.main;
+        let (bgra, cw, ch) = shot.ok_or(lanusb_core::tr!("cattura della finestra non riuscita", "window capture failed"))?;
+        Ok(Some(Pixels { w: cw, h: ch, bgra }))
     }
 
     fn inject(&mut self, m: &ViewerMsg) -> Result<(), String> {

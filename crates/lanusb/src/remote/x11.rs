@@ -290,7 +290,7 @@ impl Surface for X11Surface {
                 vec![if *down { "keydown" } else { "keyup" }.into(), sym]
             }
             ViewerMsg::Text { text } => vec!["type".into(), "--delay".into(), "0".into(), "--".into(), text.clone()],
-            ViewerMsg::Take | ViewerMsg::Release | ViewerMsg::Close => return Ok(()),
+            ViewerMsg::Take | ViewerMsg::Release | ViewerMsg::Close | ViewerMsg::Refresh | ViewerMsg::Patches { .. } => return Ok(()),
         };
         self.xdo(&args).map(|_| ())
     }

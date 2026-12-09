@@ -53,11 +53,17 @@ pub enum ViewerMsg {
     Release,
     /// Chiude la finestra (la X della finestra flottante sulla postazione).
     Close,
+    /// Chiede immagini complete di tutte le finestre (chi arriva dopo, chi
+    /// ne ha perse). Dalla 0.3.9.
+    Refresh,
+    /// Dal servizio alla cattura: tutti quelli che guardano sanno
+    /// ricomporre le zone cambiate (vedi [`tag_patch`]).
+    Patches { on: bool },
 }
 
 impl ViewerMsg {
     fn is_input(&self) -> bool {
-        !matches!(self, ViewerMsg::Take | ViewerMsg::Release)
+        !matches!(self, ViewerMsg::Take | ViewerMsg::Release | ViewerMsg::Refresh | ViewerMsg::Patches { .. })
     }
 }
 
@@ -107,9 +113,33 @@ pub fn tag_frame(id: u64, jpeg: &[u8]) -> Bytes {
     Bytes::from(v)
 }
 
-/// Numero della finestra di un'immagine (0 = principale) e JPEG.
+/// Segna nel numero di finestra una zona cambiata invece di un'immagine
+/// intera (i numeri veri delle finestre non arrivano mai a questo bit).
+pub const PATCH_BIT: u64 = 1 << 63;
+
+/// Zona cambiata di una finestra (dalla 0.3.9): numero con [`PATCH_BIT`],
+/// posizione x e y (u16 big endian) e il JPEG della sola zona, da
+/// disegnare sopra l'immagine che il client ha già.
+pub fn tag_patch(id: u64, x: u16, y: u16, jpeg: &[u8]) -> Bytes {
+    let mut v = Vec::with_capacity(12 + jpeg.len());
+    v.extend_from_slice(&(id | PATCH_BIT).to_be_bytes());
+    v.extend_from_slice(&x.to_be_bytes());
+    v.extend_from_slice(&y.to_be_bytes());
+    v.extend_from_slice(jpeg);
+    Bytes::from(v)
+}
+
+/// È una zona ([`tag_patch`]) e non un'immagine intera?
+pub fn is_patch(b: &[u8]) -> bool {
+    b.len() >= 12 && !(b[0] == 0xFF && b[1] == 0xD8) && b[0] & 0x80 != 0
+}
+
+/// Numero della finestra di un'immagine (0 = principale) e JPEG. Per una
+/// zona: il numero senza [`PATCH_BIT`] e il JPEG dopo la posizione.
 pub fn split_frame(b: &[u8]) -> (u64, &[u8]) {
-    if b.len() >= 8 && !(b[0] == 0xFF && b[1] == 0xD8) {
+    if is_patch(b) {
+        (u64::from_be_bytes(b[..8].try_into().unwrap()) & !PATCH_BIT, &b[12..])
+    } else if b.len() >= 8 && !(b[0] == 0xFF && b[1] == 0xD8) {
         (u64::from_be_bytes(b[..8].try_into().unwrap()), &b[8..])
     } else {
         (0, b)
@@ -119,6 +149,9 @@ pub fn split_frame(b: &[u8]) -> (u64, &[u8]) {
 /// Immagine per un client che conosce una finestra sola (0.3.4 e prima):
 /// solo la principale, come JPEG puro.
 pub fn legacy_frame(f: &Bytes, main: u64) -> Option<Bytes> {
+    if is_patch(f) {
+        return None;
+    }
     match split_frame(f) {
         (0, _) => Some(f.clone()),
         (id, _) if id == main => Some(f.slice(8..)),
@@ -216,6 +249,16 @@ struct HubState {
     /// Aumenta a ogni avvio della cattura: una cattura vecchia non tocca
     /// quella nuova.
     host_gen: u64,
+    /// Chi guarda e non sa ricomporre le zone (client prima della 0.3.9).
+    nopatch: std::collections::HashSet<u64>,
+    last_refresh: Option<Instant>,
+}
+
+impl HubState {
+    /// Zone solo se tutti quelli che guardano le sanno ricomporre.
+    fn patch_mode(&self) -> bool {
+        !self.viewers.is_empty() && self.nopatch.is_empty()
+    }
 }
 
 /// Un programma condiviso dal vivo.
@@ -260,6 +303,8 @@ impl RemoteHub {
                 windows: Vec::new(),
                 input: None,
                 host_gen: 0,
+                nopatch: Default::default(),
+                last_refresh: None,
             }),
             changed,
             mock_log: Arc::default(),
@@ -272,14 +317,31 @@ impl RemoteHub {
 
     /// Una postazione inizia a guardare; la prima prende il comando.
     pub fn join(&self, name: &str) -> (u64, Subscription) {
+        self.join_with(name, false)
+    }
+
+    /// Come [`RemoteHub::join`]; `patches`: il client sa ricomporre le zone.
+    pub fn join_with(&self, name: &str, patches: bool) -> (u64, Subscription) {
         let id = NEXT_VIEWER.fetch_add(1, Ordering::Relaxed);
         let sub = Subscription { frames: self.frames.subscribe(), first: self.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().cloned().collect(), changed: self.changed.subscribe() };
         {
             let mut st = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let before = st.patch_mode();
             st.viewers.push((id, name.to_string()));
+            if !patches {
+                st.nopatch.insert(id);
+            }
             if st.controller.is_none() {
                 st.controller = Some(id);
                 st.last_input = Instant::now();
+            }
+            let now = st.patch_mode();
+            if let Some(tx) = &st.input {
+                if now != before {
+                    let _ = tx.send(ViewerMsg::Patches { on: now }.into());
+                }
+                // Chi arriva riceve subito immagini complete e fresche.
+                let _ = tx.send(ViewerMsg::Refresh.into());
             }
         }
         self.bump();
@@ -291,15 +353,35 @@ impl RemoteHub {
     pub fn leave(&self, viewer: u64) -> usize {
         let n = {
             let mut st = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let before = st.patch_mode();
             st.viewers.retain(|(v, _)| *v != viewer);
+            st.nopatch.remove(&viewer);
             if st.controller == Some(viewer) {
                 st.controller = st.viewers.first().map(|(v, _)| *v);
                 st.last_input = Instant::now();
+            }
+            let now = st.patch_mode();
+            if now != before && !st.viewers.is_empty() {
+                if let Some(tx) = &st.input {
+                    let _ = tx.send(ViewerMsg::Patches { on: now }.into());
+                }
             }
             st.viewers.len()
         };
         self.bump();
         n
+    }
+
+    /// Immagini complete a tutti (un client ne ha perse per la rete lenta).
+    pub fn refresh(&self) {
+        let mut st = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if st.last_refresh.is_some_and(|t| t.elapsed() < Duration::from_millis(250)) {
+            return;
+        }
+        st.last_refresh = Some(Instant::now());
+        if let Some(tx) = &st.input {
+            let _ = tx.send(ViewerMsg::Refresh.into());
+        }
     }
 
     pub fn viewer_count(&self) -> usize {
@@ -311,6 +393,15 @@ impl RemoteHub {
     pub fn input(&self, viewer: u64, input: impl Into<Input>) -> bool {
         let input = input.into();
         let msg = input.msg.clone();
+        match msg {
+            ViewerMsg::Refresh => {
+                self.refresh();
+                return false;
+            }
+            // Solo il servizio decide le zone.
+            ViewerMsg::Patches { .. } => return false,
+            _ => {}
+        }
         let mut changed = false;
         let mut forward = None;
         {
@@ -399,6 +490,7 @@ impl RemoteHub {
             return None;
         }
         let (tx, rx) = mpsc::unbounded_channel();
+        let _ = tx.send(ViewerMsg::Patches { on: st.patch_mode() }.into());
         st.input = Some(tx);
         Some(rx)
     }
@@ -485,8 +577,11 @@ impl RemoteHub {
             }
         }
         if let HostOut::Frame(f) = out {
-            let (id, _) = split_frame(&f);
-            self.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id, f.clone());
+            // Per chi arriva dopo servono immagini intere, non zone.
+            if !is_patch(&f) {
+                let (id, _) = split_frame(&f);
+                self.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id, f.clone());
+            }
             let _ = self.frames.send(f);
         }
         if changed {
@@ -571,6 +666,182 @@ pub trait Surface: Send {
     fn notice(&mut self) -> Option<String> {
         None
     }
+    /// La cattura dà i pixel (BGRA): allora la codifica la fa [`Coder`],
+    /// con zone e nitidezza da fermo. Altrimenti si usa `grab_window`.
+    fn gives_pixels(&self) -> bool {
+        false
+    }
+    /// Pixel della finestra `id` (None = non c'è ora).
+    fn grab_pixels(&mut self, _id: u64) -> Result<Option<Pixels>, String> {
+        Ok(None)
+    }
+}
+
+// ------------------------------------------------------------ codifica a zone
+
+/// Immagine grezza di una finestra: BGRA, riga dopo riga.
+#[derive(Debug, Clone)]
+pub struct Pixels {
+    pub w: u32,
+    pub h: u32,
+    pub bgra: Vec<u8>,
+}
+
+/// Lato dei riquadri confrontati con l'immagine precedente (multiplo di 16:
+/// i blocchi JPEG combaciano e non si vedono giunture).
+const TILE: u32 = 64;
+/// Qualità mentre la finestra cambia, delle zone, e da ferma.
+const Q_MOVING: u8 = 70;
+const Q_PATCH: u8 = 80;
+const Q_SHARP: u8 = 92;
+/// Ferma da tanto: si manda una volta l'immagine nitida.
+const SHARP_AFTER: Duration = Duration::from_millis(450);
+/// Oltre questa parte cambiata (o troppe zone) conviene l'immagine intera.
+const FULL_AREA: f64 = 0.5;
+const MAX_PATCHES: usize = 24;
+/// Anche da ferma, ogni tanto un'immagine intera: chi l'avesse persa si
+/// rimette in pari.
+const KEEPALIVE: Duration = Duration::from_secs(3);
+
+/// Codifica di una finestra: confronta con l'immagine precedente e manda
+/// solo le zone cambiate (se i client le sanno ricomporre), oppure tutta;
+/// quando la finestra si ferma manda una volta l'immagine a qualità alta,
+/// così il testo torna nitido.
+#[derive(Default)]
+pub struct Coder {
+    w: u32,
+    h: u32,
+    prev: Vec<u8>,
+    changed_at: Option<Instant>,
+    sharp: bool,
+    sent_at: Option<Instant>,
+}
+
+/// Una zona da mandare: posizione e dimensioni in pixel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl Coder {
+    /// Immagini da mandare per `px` (anche nessuna, se nulla è cambiato).
+    pub fn frame(&mut self, id: u64, px: Pixels, patches: bool, key: bool) -> Vec<Bytes> {
+        let now = Instant::now();
+        let fresh = self.prev.is_empty() || self.w != px.w || self.h != px.h;
+        let rects = if fresh { None } else { Some(changed_rects(&self.prev, &px.bgra, px.w, px.h)) };
+        let idle = self.changed_at.is_none_or(|t| now.duration_since(t) >= SHARP_AFTER);
+        let mut out = Vec::new();
+        match rects {
+            // Niente di nuovo: se è ferma da un po', l'immagine nitida.
+            Some(r) if r.is_empty() => {
+                let stale = self.sent_at.is_none_or(|t| now.duration_since(t) >= KEEPALIVE);
+                if key || stale || (!self.sharp && idle) {
+                    out.extend(full(id, &px, Q_SHARP));
+                    self.sharp = true;
+                    self.sent_at = Some(now);
+                }
+                return out;
+            }
+            Some(r) if patches && !key && r.len() <= MAX_PATCHES && area(&r) < FULL_AREA * (px.w as f64 * px.h as f64) => {
+                for z in r {
+                    let crop = crop(&px, z);
+                    if let Some(j) = jpeg(&crop, z.w, z.h, Q_PATCH) {
+                        out.push(tag_patch(id, z.x as u16, z.y as u16, &j));
+                    }
+                }
+            }
+            _ => out.extend(full(id, &px, if key && idle { Q_SHARP } else { Q_MOVING })),
+        }
+        self.changed_at = Some(now);
+        self.sent_at = Some(now);
+        self.sharp = key && idle;
+        self.w = px.w;
+        self.h = px.h;
+        self.prev = px.bgra;
+        out
+    }
+}
+
+fn full(id: u64, px: &Pixels, q: u8) -> Option<Bytes> {
+    jpeg(&px.bgra, px.w, px.h, q).map(|j| tag_frame(id, &j))
+}
+
+fn area(r: &[Rect]) -> f64 {
+    r.iter().map(|z| z.w as f64 * z.h as f64).sum()
+}
+
+fn crop(px: &Pixels, z: Rect) -> Vec<u8> {
+    let stride = px.w as usize * 4;
+    let mut v = Vec::with_capacity(z.w as usize * z.h as usize * 4);
+    for row in z.y..z.y + z.h {
+        let a = row as usize * stride + z.x as usize * 4;
+        v.extend_from_slice(&px.bgra[a..a + z.w as usize * 4]);
+    }
+    v
+}
+
+/// JPEG da pixel BGRA.
+pub fn jpeg(bgra: &[u8], w: u32, h: u32, q: u8) -> Option<Vec<u8>> {
+    if w == 0 || h == 0 || w > 65535 || h > 65535 || bgra.len() < (w * h * 4) as usize {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bgra.len() / 12);
+    jpeg_encoder::Encoder::new(&mut out, q).encode(bgra, w as u16, h as u16, jpeg_encoder::ColorType::Bgra).ok()?;
+    Some(out)
+}
+
+/// Riquadri cambiati tra due immagini uguali di misura, uniti in
+/// rettangoli: prima in orizzontale lungo ogni fila, poi in verticale
+/// quando le file vicine hanno lo stesso tratto.
+pub fn changed_rects(a: &[u8], b: &[u8], w: u32, h: u32) -> Vec<Rect> {
+    let stride = w as usize * 4;
+    let (cols, rows) = (w.div_ceil(TILE), h.div_ceil(TILE));
+    let mut out: Vec<Rect> = Vec::new();
+    // Rettangoli della fila precedente ancora aperti (per unirli in verticale).
+    let mut open: Vec<usize> = Vec::new();
+    for r in 0..rows {
+        let y0 = r * TILE;
+        let th = TILE.min(h - y0);
+        let dirty: Vec<bool> = (0..cols)
+            .map(|c| {
+                let x0 = (c * TILE) as usize * 4;
+                let tw = (TILE.min(w - c * TILE)) as usize * 4;
+                (y0..y0 + th).any(|y| {
+                    let o = y as usize * stride + x0;
+                    a[o..o + tw] != b[o..o + tw]
+                })
+            })
+            .collect();
+        let mut runs = Vec::new();
+        let mut c = 0;
+        while c < cols {
+            if dirty[c as usize] {
+                let start = c;
+                while c < cols && dirty[c as usize] {
+                    c += 1;
+                }
+                let x = start * TILE;
+                runs.push((x, (c * TILE).min(w) - x));
+            } else {
+                c += 1;
+            }
+        }
+        let mut next_open = Vec::new();
+        for (x, rw) in runs {
+            if let Some(&i) = open.iter().find(|&&i| out[i].x == x && out[i].w == rw && out[i].y + out[i].h == y0) {
+                out[i].h += th;
+                next_open.push(i);
+            } else {
+                out.push(Rect { x, y: y0, w: rw, h: th });
+                next_open.push(out.len() - 1);
+            }
+        }
+        open = next_open;
+    }
+    out
 }
 
 /// Finestra finta per le prove e il principale finto.
@@ -578,11 +849,13 @@ pub struct MockSurface {
     name: String,
     n: u64,
     log: Arc<Mutex<Vec<ViewerMsg>>>,
+    /// Pixel invece di JPEG: un quadratino si sposta a ogni immagine.
+    pub pixels: bool,
 }
 
 impl MockSurface {
     pub fn new(name: &str, log: Arc<Mutex<Vec<ViewerMsg>>>) -> Self {
-        Self { name: name.into(), n: 0, log }
+        Self { name: name.into(), n: 0, log, pixels: false }
     }
 }
 
@@ -597,6 +870,23 @@ impl Surface for MockSurface {
     fn inject(&mut self, m: &ViewerMsg) -> Result<(), String> {
         self.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(m.clone());
         Ok(())
+    }
+    fn gives_pixels(&self) -> bool {
+        self.pixels
+    }
+    fn grab_pixels(&mut self, _id: u64) -> Result<Option<Pixels>, String> {
+        self.n += 1;
+        let (w, h) = (640u32, 400u32);
+        let mut bgra = vec![0xF0u8; (w * h * 4) as usize];
+        // Il quadratino si muove per 20 immagini, poi resta fermo.
+        let step = self.n.min(20) as u32;
+        for y in 100..120 {
+            for x in step * 10..step * 10 + 20 {
+                let o = ((y * w + x) * 4) as usize;
+                bgra[o..o + 4].copy_from_slice(&[0x20, 0x40, 0xC0, 0xFF]);
+            }
+        }
+        Ok(Some(Pixels { w, h, bgra }))
     }
 }
 
@@ -687,6 +977,9 @@ pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<Input>
     let mut windows: Vec<RemoteWindow> = Vec::new();
     let mut missing_since: Option<Instant> = None;
     let mut last_inject_error = String::new();
+    let mut patches = false;
+    let mut key = true;
+    let mut coders: HashMap<u64, Coder> = HashMap::new();
     if let Some(msg) = s.notice() {
         if !out(HostOut::Msg(HostMsg::Notice { msg })) {
             return;
@@ -737,7 +1030,23 @@ pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<Input>
         }
         if now >= next_frame {
             next_frame = now + period;
+            coders.retain(|id, _| windows.iter().any(|w| w.id == *id));
+            let pixels = s.gives_pixels();
             for w in windows.clone() {
+                if pixels {
+                    match s.grab_pixels(w.id) {
+                        Ok(Some(px)) => {
+                            for f in coders.entry(w.id).or_default().frame(w.id, px, patches, key) {
+                                if !out(HostOut::Frame(f)) {
+                                    return;
+                                }
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => tracing::debug!("cattura: {e}"),
+                    }
+                    continue;
+                }
                 match s.grab_window(w.id) {
                     Ok(Some(f)) => {
                         if !out(HostOut::Frame(tag_frame(w.id, &f))) {
@@ -748,6 +1057,7 @@ pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<Input>
                     Err(e) => tracing::debug!("cattura: {e}"),
                 }
             }
+            key = false;
         }
         let wait = next_frame.min(next_locate).saturating_duration_since(Instant::now());
         let first = match input.recv_timeout(wait) {
@@ -761,6 +1071,21 @@ pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<Input>
         while let Ok(m) = input.try_recv() {
             batch.push(m);
         }
+        // Messaggi per la codifica, non per il programma.
+        batch.retain(|m| match m.msg {
+            ViewerMsg::Refresh => {
+                key = true;
+                next_frame = Instant::now();
+                false
+            }
+            ViewerMsg::Patches { on } => {
+                patches = on;
+                key = true;
+                next_frame = Instant::now();
+                false
+            }
+            _ => true,
+        });
         let mut i = 0;
         while i < batch.len() {
             let skip = matches!(batch[i].msg, ViewerMsg::Move { .. }) && batch.get(i + 1).is_some_and(|n| matches!(n.msg, ViewerMsg::Move { .. }) && n.win == batch[i].win);
@@ -1038,6 +1363,132 @@ mod tests {
     }
 
     #[test]
+    fn patches_carry_position() {
+        let jpeg = [0xFF, 0xD8, 9, 9];
+        let p = tag_patch(0x1234, 64, 128, &jpeg);
+        assert!(is_patch(&p));
+        assert!(!is_patch(&tag_frame(0x1234, &jpeg)));
+        assert!(!is_patch(&jpeg));
+        assert_eq!(split_frame(&p), (0x1234, &jpeg[..]));
+        assert_eq!(&p[8..12], &[0, 64, 0, 128]);
+        // I client di prima non ricevono mai zone.
+        assert_eq!(legacy_frame(&p, 0x1234), None);
+        let r: Input = serde_json::from_str(r#"{"t":"refresh"}"#).unwrap();
+        assert_eq!(r.msg, ViewerMsg::Refresh);
+    }
+
+    fn canvas(w: u32, h: u32) -> Vec<u8> {
+        vec![0xEE; (w * h * 4) as usize]
+    }
+
+    fn paint(px: &mut [u8], w: u32, x0: u32, y0: u32, sw: u32, sh: u32) {
+        for y in y0..y0 + sh {
+            for x in x0..x0 + sw {
+                let o = ((y * w + x) * 4) as usize;
+                px[o..o + 4].copy_from_slice(&[0x10, 0x80, 0x30, 0xFF]);
+            }
+        }
+    }
+
+    fn size_of(jpeg: &[u8]) -> (u16, u16) {
+        let mut d = jpeg_decoder::Decoder::new(jpeg);
+        d.read_info().unwrap();
+        let i = d.info().unwrap();
+        (i.width, i.height)
+    }
+
+    #[test]
+    fn rects_follow_the_change() {
+        let (w, h) = (300, 200);
+        let a = canvas(w, h);
+        let mut b = a.clone();
+        assert!(changed_rects(&a, &b, w, h).is_empty());
+        paint(&mut b, w, 70, 10, 10, 100);
+        // Riquadri 64×64: x 64..128, righe 0..64 e 64..128 unite in verticale.
+        assert_eq!(changed_rects(&a, &b, w, h), vec![Rect { x: 64, y: 0, w: 64, h: 128 }]);
+        // Bordo destro e basso non multipli di 64.
+        let mut c = a.clone();
+        paint(&mut c, w, 295, 195, 5, 5);
+        assert_eq!(changed_rects(&a, &c, w, h), vec![Rect { x: 256, y: 192, w: 44, h: 8 }]);
+    }
+
+    #[test]
+    fn coder_sends_zones_then_sharp() {
+        let (w, h) = (640, 400);
+        let mut c = Coder::default();
+        let a = canvas(w, h);
+        // La prima volta: immagine intera.
+        let f = c.frame(5, Pixels { w, h, bgra: a.clone() }, true, false);
+        assert_eq!(f.len(), 1);
+        assert!(!is_patch(&f[0]));
+        assert_eq!(size_of(split_frame(&f[0]).1), (640, 400));
+        // Un piccolo cambiamento: solo la zona, alla sua posizione.
+        let mut b = a.clone();
+        paint(&mut b, w, 130, 70, 20, 20);
+        let f = c.frame(5, Pixels { w, h, bgra: b.clone() }, true, false);
+        assert_eq!(f.len(), 1);
+        assert!(is_patch(&f[0]));
+        assert_eq!(&f[0][8..12], &[0, 128, 0, 64]);
+        assert_eq!(size_of(split_frame(&f[0]).1), (64, 64));
+        // Senza zone (un client vecchio guarda): immagine intera.
+        let mut d = b.clone();
+        paint(&mut d, w, 300, 300, 4, 4);
+        let f = c.frame(5, Pixels { w, h, bgra: d.clone() }, false, false);
+        assert!(!is_patch(&f[0]));
+        // Nulla di nuovo e appena cambiata: niente da mandare.
+        assert!(c.frame(5, Pixels { w, h, bgra: d.clone() }, true, false).is_empty());
+        // Chiesta un'immagine intera: arriva anche se non cambia nulla.
+        let f = c.frame(5, Pixels { w, h, bgra: d.clone() }, true, true);
+        assert_eq!(f.len(), 1);
+        assert!(!is_patch(&f[0]));
+        // Ferma da un po': una volta l'immagine nitida, poi silenzio.
+        let mut c = Coder::default();
+        c.frame(5, Pixels { w, h, bgra: a.clone() }, true, false);
+        c.frame(5, Pixels { w, h, bgra: b.clone() }, true, false);
+        c.changed_at = Some(Instant::now() - SHARP_AFTER);
+        let f = c.frame(5, Pixels { w, h, bgra: b.clone() }, true, false);
+        assert_eq!(f.len(), 1);
+        assert!(!is_patch(&f[0]));
+        assert!(c.frame(5, Pixels { w, h, bgra: b.clone() }, true, false).is_empty());
+        // Cambia quasi tutto: immagine intera invece di tante zone.
+        let mut e = b.clone();
+        paint(&mut e, w, 0, 0, 600, 380);
+        let f = c.frame(5, Pixels { w, h, bgra: e }, true, false);
+        assert_eq!(f.len(), 1);
+        assert!(!is_patch(&f[0]));
+    }
+
+    #[tokio::test]
+    async fn hub_asks_for_zones_only_if_all_can() {
+        let hub = RemoteHub::new("z", RemoteAppConfig::default());
+        let gen = hub.host_starting();
+        let mut rx = hub.attach_host(gen).unwrap();
+        let mut got = Vec::new();
+        let mut drain = |rx: &mut mpsc::UnboundedReceiver<Input>| {
+            got.clear();
+            while let Ok(m) = rx.try_recv() {
+                got.push(m.msg);
+            }
+            got.clone()
+        };
+        assert_eq!(drain(&mut rx), vec![ViewerMsg::Patches { on: false }]);
+        let (a, _sa) = hub.join_with("a", true);
+        assert_eq!(drain(&mut rx), vec![ViewerMsg::Patches { on: true }, ViewerMsg::Refresh]);
+        let (b, _sb) = hub.join_with("b", false);
+        assert_eq!(drain(&mut rx), vec![ViewerMsg::Patches { on: false }, ViewerMsg::Refresh]);
+        hub.leave(b);
+        assert_eq!(drain(&mut rx), vec![ViewerMsg::Patches { on: true }]);
+        // Chi guarda può chiedere immagini intere anche senza il comando.
+        let (c, _sc) = hub.join_with("c", true);
+        drain(&mut rx);
+        std::thread::sleep(Duration::from_millis(300));
+        hub.input(c, ViewerMsg::Refresh);
+        assert_eq!(drain(&mut rx), vec![ViewerMsg::Refresh]);
+        hub.leave(a);
+        hub.leave(c);
+    }
+
+    #[test]
     fn input_names_the_window() {
         let i: Input = serde_json::from_str(r#"{"t":"down","b":0,"x":0.5,"y":0.25,"win":42}"#).unwrap();
         assert_eq!(i, Input { msg: ViewerMsg::Down { b: 0, x: 0.5, y: 0.25 }, win: Some(42) });
@@ -1089,8 +1540,14 @@ mod tests {
         hub.input(a, ViewerMsg::Release);
         assert!(matches!(hub.state_for(b), ServerMsg::State { you: true, .. }));
         assert!(hub.input(b, ViewerMsg::Text { text: "ciao".into() }));
-        assert_eq!(rx.try_recv().unwrap().msg, ViewerMsg::Move { x: 0.1, y: 0.1 });
-        assert_eq!(rx.try_recv().unwrap().msg, ViewerMsg::Text { text: "ciao".into() });
+        // Prima i messaggi per la codifica (modo zone, immagini intere).
+        let mut got = Vec::new();
+        while let Ok(m) = rx.try_recv() {
+            if !matches!(m.msg, ViewerMsg::Patches { .. } | ViewerMsg::Refresh) {
+                got.push(m.msg);
+            }
+        }
+        assert_eq!(got, vec![ViewerMsg::Move { x: 0.1, y: 0.1 }, ViewerMsg::Text { text: "ciao".into() }]);
         // La seconda chiude: torna alla prima.
         hub.leave(b);
         assert!(matches!(hub.state_for(a), ServerMsg::State { you: true, .. }));

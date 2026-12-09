@@ -895,6 +895,47 @@ async function pageNetwork(main, key, alive) {
 
 // ------------------------------------------------------------ chiavette e dischi
 
+// Funzioni del server collegato (dalla 0.3.9: blocchi, ZIP, zone…).
+async function features() {
+  const at = S.current && S.current.addr;
+  if (S.featuresAt !== at) {
+    try { S.features = (await srv('/info')).features || []; } catch (_) { S.features = []; }
+    S.featuresAt = at;
+  }
+  return S.features;
+}
+// Blocchi dei caricamenti dalla finestra LanUSB.
+const UP_CHUNK = 4 << 20;
+const clock = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
+const extOf = (n) => (n.includes('.') ? n.split('.').pop().toLowerCase() : '');
+function previewKind(n) {
+  const e = extOf(n);
+  if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'avif'].includes(e)) return 'image';
+  if (['mp4', 'webm', 'm4v', 'mov'].includes(e)) return 'video';
+  if (['mp3', 'wav', 'ogg', 'opus', 'flac', 'm4a'].includes(e)) return 'audio';
+  if (e === 'pdf') return 'pdf';
+  if (['txt', 'log', 'csv', 'json', 'xml', 'md', 'ini', 'cfg', 'conf', 'gcode'].includes(e)) return 'text';
+  return '';
+}
+function fileIcon(n) {
+  const k = previewKind(n), e = extOf(n);
+  if (k === 'image') return '🖼️';
+  if (k === 'video') return '🎞️';
+  if (k === 'audio') return '🎵';
+  if (k === 'pdf') return '📕';
+  if (['zip', '7z', 'rar', 'gz', 'xz', 'tar'].includes(e)) return '🗜️';
+  return '📄';
+}
+// Anteprima nel browser: video e audio si scorrono (download a pezzi).
+function preview(name, url, dl) {
+  const k = previewKind(name);
+  const body = k === 'image' ? `<img class="preview" src="${url}" alt="${esc(name)}">`
+    : k === 'video' ? `<video class="preview" src="${url}" controls autoplay></video>`
+    : k === 'audio' ? `<audio src="${url}" controls autoplay style="width:100%"></audio>`
+    : `<iframe class="preview" src="${url}" title="${esc(name)}"></iframe>`;
+  dialog(`<h2>${esc(name)}</h2>${body}<div class="actions"><a class="btn" href="${dl}" download="${esc(name)}">${L('Scarica', 'Download')}</a><button class="btn p" value="ok">${L('Chiudi', 'Close')}</button></div>`, { wide: true });
+}
+
 // File di una chiavetta o di un disco in AutoShare sul principale.
 async function pageDisk(main, key, alive) {
   if (!(await ensureConnected())) return needServer(main);
@@ -914,9 +955,18 @@ async function pageDisk(main, key, alive) {
         <button class="btn" type="button" id="dk-mkdir">${L('Nuova cartella', 'New folder')}</button></span>
         <button class="btn" type="button" id="dk-refresh">${L('Aggiorna', 'Refresh')}</button></div>
       <p class="meta" id="dk-msg"></p>
+      <div id="dk-xfer" class="xfers"></div>
+      <div class="row wrap selbar" id="dk-selbar" hidden><b id="dk-seln"></b><span style="flex:1"></span>
+        <a class="btn p" id="dk-selzip" download>${L('Scarica come ZIP', 'Download as ZIP')}</a>
+        <button class="btn danger rw" type="button" id="dk-seldel">${L('Elimina', 'Delete')}</button>
+        <button class="btn" type="button" id="dk-selnone">${L('Deseleziona', 'Clear selection')}</button></div>
       <div id="dk-list" class="drop"><p class="meta">${L('Caricamento…', 'Loading…')}</p></div>
     </div>`;
   let info = { volumes: [], read_only: false };
+  const feats = await features();
+  const sel = new Set();
+  const fileUrl = (rel, extra = '') => `/api/p/s${base}/file?${cq()}&path=${enc(rel)}${extra}`;
+  const zipUrl = (rels) => `/api/p/s${base}/zip?${cq()}&paths=${enc(rels.join('\n'))}`;
   async function drawVols() {
     try { info = await srv(`${base}/storage?client=${enc(S.me.name)}`); } catch (e) { $('#dk-vols').innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
     if (!alive()) return;
@@ -930,7 +980,7 @@ async function pageDisk(main, key, alive) {
     }).join('')}</div>`;
     $('#dk-vols').querySelectorAll('[data-vol]').forEach((b) => (b.onclick = () => { vol = +b.dataset.vol; path = ''; drawVols(); draw(); }));
   }
-  const go = (p) => { path = p; history.replaceState(null, '', `#/disco/${enc(key)}?vol=${vol}&path=${enc(path)}`); draw(); };
+  const go = (p) => { path = p; sel.clear(); history.replaceState(null, '', `#/disco/${enc(key)}?vol=${vol}&path=${enc(path)}`); draw(); };
   const join = (n) => (path ? path + '/' + n : n);
   async function draw() {
     const box = $('#dk-list');
@@ -941,12 +991,24 @@ async function pageDisk(main, key, alive) {
     $('#dk-crumbs').innerHTML = [`<a href="#" data-go="">${esc((info.volumes[vol] || {}).label || d.name)}</a>`, ...parts.map((p, i) => `<a href="#" data-go="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</a>`)].join(' / ');
     $('#dk-crumbs').querySelectorAll('[data-go]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); go(a.dataset.go); }));
     const ro = info.read_only;
-    box.innerHTML = l.entries.length ? `<table><tbody>${l.entries.map((f) => `<tr>
-        <td>${f.dir ? `<a href="#" class="name" data-open="${esc(f.name)}">📁 ${esc(f.name)}</a>` : `<span class="name">📄 ${esc(f.name)}</span>`}
+    const names = new Set(l.entries.map((f) => f.name));
+    for (const n of [...sel]) if (!names.has(n)) sel.delete(n);
+    const zip = feats.includes('zip');
+    box.innerHTML = l.entries.length ? `<table><thead><tr><th class="chk">${zip || !ro ? `<input type="checkbox" id="dk-all" title="${L('Seleziona tutto', 'Select all')}">` : ''}</th><th></th><th></th></tr></thead><tbody>${l.entries.map((f) => `<tr>
+        <td class="chk">${zip || !ro ? `<input type="checkbox" data-sel="${esc(f.name)}" ${sel.has(f.name) ? 'checked' : ''}>` : ''}</td>
+        <td>${f.dir ? `<a href="#" class="name" data-open="${esc(f.name)}">📁 ${esc(f.name)}</a>` : previewKind(f.name) ? `<a href="#" class="name" data-view="${esc(f.name)}" title="${L('Anteprima', 'Preview')}">${fileIcon(f.name)} ${esc(f.name)}</a>` : `<span class="name">${fileIcon(f.name)} ${esc(f.name)}</span>`}
           <div class="meta">${f.dir ? L('Cartella', 'Folder') : size(f.size)} · ${new Date(f.modified * 1000).toLocaleString(IT ? 'it-IT' : 'en-GB')}</div></td>
-        <td><div class="actions">${f.dir ? '' : `<a class="btn p" href="/api/p/s${base}/file?${cq()}&path=${enc(join(f.name))}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a>`}
+        <td><div class="actions">${f.dir ? (zip ? `<a class="btn" href="${zipUrl([join(f.name)])}" download="${esc(f.name)}.zip" title="${L('Scarica la cartella come un unico file ZIP', 'Download the folder as a single ZIP file')}">ZIP</a>` : '') : `<a class="btn p" href="${fileUrl(join(f.name))}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a>`}
           ${ro ? '' : `<button class="btn" type="button" data-ren="${esc(f.name)}">${L('Rinomina', 'Rename')}</button><button class="btn danger" type="button" data-del="${esc(f.name)}" data-dir="${f.dir ? 1 : ''}">${L('Elimina', 'Delete')}</button>`}</div></td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${ro ? L('Cartella vuota.', 'Empty folder.') : L('Cartella vuota. Trascina qui i file da caricare.', 'Empty folder. Drag files here to upload them.')}</div>`;
+    box.querySelectorAll('[data-sel]').forEach((c) => (c.onchange = () => { c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); drawSel(l.entries); }));
+    const all = $('#dk-all');
+    if (all) {
+      all.checked = l.entries.length > 0 && l.entries.every((f) => sel.has(f.name));
+      all.onchange = () => { l.entries.forEach((f) => (all.checked ? sel.add(f.name) : sel.delete(f.name))); box.querySelectorAll('[data-sel]').forEach((c) => (c.checked = all.checked)); drawSel(l.entries); };
+    }
+    box.querySelectorAll('[data-view]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); preview(a.dataset.view, fileUrl(join(a.dataset.view), '&inline=true'), fileUrl(join(a.dataset.view))); }));
+    drawSel(l.entries);
     box.querySelectorAll('[data-open]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); go(join(a.dataset.open)); }));
     box.querySelectorAll('[data-ren]').forEach((b) => (b.onclick = async () => {
       const n = prompt(L('Nuovo nome:', 'New name:'), b.dataset.ren);
@@ -962,16 +1024,147 @@ async function pageDisk(main, key, alive) {
       draw(); drawVols();
     }));
   }
-  async function upload(files) {
-    for (const [i, f] of files.entries()) {
-      $('#dk-msg').textContent = L(`Invio ${f.name} (${i + 1} di ${files.length}, ${size(f.size)})…`, `Sending ${f.name} (${i + 1} of ${files.length}, ${size(f.size)})…`);
-      const r = await act(() => srv(`${base}/file?${cq()}&path=${enc(join(fixName(f.name)))}`, { method: 'PUT', body: f, headers: { 'content-type': 'application/octet-stream' } }));
-      if (!r) break;
-    }
-    $('#dk-msg').textContent = '';
-    draw(); drawVols();
+  // Selezione: ZIP di più file e cartelle insieme, eliminazione in blocco.
+  function drawSel(entries) {
+    const bar = $('#dk-selbar');
+    if (!bar) return;
+    bar.hidden = !sel.size;
+    if (!sel.size) return;
+    const files = entries.filter((f) => sel.has(f.name));
+    const bytes = files.reduce((t, f) => t + (f.dir ? 0 : f.size), 0);
+    $('#dk-seln').textContent = L(`${sel.size} selezionati`, `${sel.size} selected`) + (bytes ? ` · ${size(bytes)}${files.some((f) => f.dir) ? L(' più le cartelle', ' plus folders') : ''}` : '');
+    const z = $('#dk-selzip');
+    z.hidden = !feats.includes('zip');
+    z.href = zipUrl([...sel].map(join));
+    z.download = `${(path.split('/').pop() || d.name).replace(/[\\/:*?"<>|]/g, '_')}.zip`;
   }
-  $('#dk-up').onchange = async (e) => { await upload([...e.target.files]); e.target.value = ''; };
+  $('#dk-selnone').onclick = () => { sel.clear(); draw(); };
+  $('#dk-seldel').onclick = async () => {
+    const list = [...sel];
+    if (!confirm(L(`Eliminare ${list.length} elementi (le cartelle con tutto il contenuto)? Il disco è condiviso: spariscono per tutti i client.`, `Delete ${list.length} items (folders with all their content)? The disk is shared: they disappear for all clients.`))) return;
+    for (const n of list) {
+      const r = await act(() => srv(`${base}/file?${cq()}&path=${enc(join(n))}&recursive=true`, { method: 'DELETE' }));
+      if (r === null) break;
+      sel.delete(n);
+    }
+    draw(); drawVols();
+  };
+
+  // Coda dei caricamenti: un file alla volta, a blocchi (si vede
+  // l'avanzamento, si riprende se la rete cade, la finestra LanUSB comprime
+  // i blocchi quando conviene).
+  const queue = [];
+  let running = false;
+  const busy = () => queue.some((x) => x.state === 'queued' || x.state === 'sending');
+  function drawQueue() {
+    const box = $('#dk-xfer');
+    if (!box || !alive()) return;
+    const now = performance.now();
+    box.innerHTML = queue.map((x, i) => {
+      const pct = x.f.size ? Math.floor((x.sent / x.f.size) * 100) : 100;
+      const secs = (now - (x.t0 || now)) / 1000;
+      const speed = secs > 0.5 ? (x.sent - x.from) / secs : 0;
+      const eta = speed > 0 ? (x.f.size - x.sent) / speed : 0;
+      const saved = x.raw > 0 && x.wire < x.raw ? Math.min(99, Math.round((1 - x.wire / x.raw) * 100)) : 0;
+      const st = { queued: L('in coda', 'queued'), sending: '', paused: L('in pausa', 'paused'), done: L('caricato', 'uploaded'), failed: L('non riuscito', 'failed'), cancelled: L('annullato', 'cancelled') }[x.state];
+      const parts = [`${size(x.sent)} ${L('di', 'of')} ${size(x.f.size)}`];
+      if (x.state === 'sending' && speed) parts.push(`${size(speed)}/s`, `${L('ancora', 'left')} ${clock(eta)}`);
+      if (saved >= 5) parts.push(L(`compressione −${saved}%`, `compression −${saved}%`));
+      if (st) parts.push(st);
+      const btn = (a, t, c = '') => `<button class="btn ${c}" type="button" data-x="${a}" data-i="${i}">${t}</button>`;
+      const acts = x.state === 'sending' || x.state === 'queued' ? btn('pause', L('Pausa', 'Pause')) + btn('cancel', L('Annulla', 'Cancel'), 'danger')
+        : x.state === 'paused' || x.state === 'failed' ? btn('resume', L('Riprendi', 'Resume'), 'p') + btn('cancel', L('Annulla', 'Cancel'), 'danger')
+        : btn('hide', '×');
+      return `<div class="xfer ${x.state}"><div class="row"><span class="name" style="flex:1">⬆ ${esc(x.dest)}</span><span class="meta">${parts.join(' · ')}</span><span class="actions">${acts}</span></div>
+        <div class="bar"><i style="width:${pct}%" class="${x.state === 'failed' ? 'bad' : ''}"></i></div>${x.err ? `<div class="meta"><span class="bad">${esc(x.err)}</span></div>` : ''}</div>`;
+    }).join('');
+    box.querySelectorAll('[data-x]').forEach((b) => (b.onclick = () => control(queue[+b.dataset.i], b.dataset.x)));
+  }
+  async function control(x, what) {
+    if (what === 'hide') { queue.splice(queue.indexOf(x), 1); return drawQueue(); }
+    if (what === 'resume') { x.state = 'queued'; x.err = ''; pump(); return drawQueue(); }
+    const was = x.state;
+    x.state = what === 'pause' ? 'paused' : 'cancelled';
+    if (x.ctl) x.ctl.abort();
+    if (what === 'cancel' && was !== 'queued') await srv(`${base}/file?${cq()}&path=${enc(x.dest + '.lanusb-part')}`, { method: 'DELETE' }).catch(() => {});
+    drawQueue();
+  }
+  async function partHave(x) {
+    try { return (await srv(`${base}/file/part?${cq()}&path=${enc(x.dest)}`, { fresh: true })).have || 0; } catch (_) { return 0; }
+  }
+  async function sendOne(x) {
+    x.ctl = new AbortController();
+    x.t0 = performance.now();
+    if (!feats.includes('chunks')) {
+      // Server meno recente: tutto in una volta.
+      await fetchApi(`/api/p/s${base}/file?${cq()}&path=${enc(x.dest)}`, { method: 'PUT', body: x.f, headers: { 'content-type': 'application/octet-stream' }, signal: x.ctl.signal });
+      x.sent = x.raw = x.wire = x.f.size;
+      return;
+    }
+    let off = Math.min(await partHave(x), x.f.size);
+    x.sent = x.from = off;
+    let tries = 0;
+    for (;;) {
+      const end = Math.min(off + UP_CHUNK, x.f.size), last = end === x.f.size;
+      let r;
+      try {
+        r = await fetch(`/api/p/s${base}/file?${cq()}&path=${enc(x.dest)}&offset=${off}&size=${x.f.size}${last ? '&done=true' : ''}`, { method: 'PUT', body: x.f.slice(off, end), headers: { 'content-type': 'application/octet-stream' }, signal: x.ctl.signal, credentials: 'same-origin' });
+      } catch (e) {
+        if (e.name === 'AbortError') throw e;
+        r = null;
+      }
+      if (r && r.ok) {
+        x.raw += end - off;
+        x.wire += +(r.headers.get('x-lanusb-wire') || end - off);
+        off = end; x.sent = off; tries = 0;
+        drawQueue();
+        if (last) return;
+        continue;
+      }
+      // Errori definitivi (spazio, permessi…): niente nuovi tentativi.
+      if (r && r.status !== 409 && (r.status < 500 || r.status === 507)) {
+        let m = r.statusText;
+        try { m = (await r.json()).error || m; } catch (_) {}
+        throw new Error(m);
+      }
+      if (++tries > 6) throw new Error(L('la rete continua a cadere: riprova più tardi', 'the network keeps dropping: try again later'));
+      if (r === null || r.status !== 409) await new Promise((ok) => setTimeout(ok, Math.min(1000 * 2 ** tries, 15000)));
+      if (x.ctl.signal.aborted) throw new DOMException('', 'AbortError');
+      off = Math.min(await partHave(x), x.f.size);
+      x.sent = off;
+    }
+  }
+  async function pump() {
+    if (running) return;
+    running = true;
+    const tick = setInterval(drawQueue, 700);
+    try {
+      for (let x; (x = queue.find((y) => y.state === 'queued')); ) {
+        x.state = 'sending';
+        drawQueue();
+        try {
+          await sendOne(x);
+          x.state = 'done';
+          if (alive()) { draw(); drawVols(); }
+        } catch (e) {
+          if (e.name !== 'AbortError') { x.state = 'failed'; x.err = e.message; }
+        }
+        drawQueue();
+      }
+    } finally {
+      clearInterval(tick);
+      running = false;
+    }
+    const ok = queue.filter((y) => y.state === 'done').length;
+    if (ok && !busy()) toast(L(`${ok} file caricati`, `${ok} files uploaded`));
+  }
+  function upload(files) {
+    for (const f of files) queue.push({ f, dest: join(fixName(f.name)), state: 'queued', sent: 0, from: 0, raw: 0, wire: 0, err: '' });
+    drawQueue();
+    pump();
+  }
+  window.onbeforeunload = () => (busy() ? L('Caricamenti in corso', 'Uploads in progress') : undefined);
+  $('#dk-up').onchange = (e) => { upload([...e.target.files]); e.target.value = ''; };
   const drop = $('#dk-list');
   drop.ondragover = (e) => { if (info.read_only) return; e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
@@ -990,7 +1183,7 @@ async function pageDisk(main, key, alive) {
   };
   await drawVols();
   await draw();
-  every(5000, () => { if (!document.hidden && !$('#dlg').open && !$('#dk-msg').textContent) { drawVols(); draw(); } });
+  every(5000, () => { if (!document.hidden && !$('#dlg').open && !busy()) { drawVols(); draw(); } });
 }
 
 // ------------------------------------------------------------ programmi
@@ -1087,12 +1280,18 @@ async function filesDialog() {
 }
 
 // Immagine di una finestra: con più finestre i primi 8 byte sono il suo
-// numero; un JPEG puro (FF D8) è la finestra principale (numero 0).
+// numero; un JPEG puro (FF D8) è la finestra principale (numero 0). Con il
+// bit più alto del numero è una zona cambiata (dalla 0.3.9): seguono x e y
+// (2 byte ciascuno) e il JPEG della zona, da disegnare sopra.
 async function splitFrame(blob) {
-  const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
-  if (head.length < 8 || (head[0] === 0xff && head[1] === 0xd8)) return [0, blob];
-  const id = new DataView(head.buffer).getBigUint64(0);
-  return [Number(id), blob.slice(8, blob.size, 'image/jpeg')];
+  const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+  if (head.length < 8 || (head[0] === 0xff && head[1] === 0xd8)) return [0, blob, null];
+  const dv = new DataView(head.buffer);
+  if (head[0] & 0x80 && head.length >= 12) {
+    const id = dv.getBigUint64(0) & 0x7fffffffffffffffn;
+    return [Number(id), blob.slice(12, blob.size, 'image/jpeg'), { x: dv.getUint16(8), y: dv.getUint16(10) }];
+  }
+  return [Number(dv.getBigUint64(0)), blob.slice(8, blob.size, 'image/jpeg'), null];
 }
 
 // Una finestra del programma remoto con i suoi menu e tendine disegnati
@@ -1104,7 +1303,10 @@ class FloatView {
     this.win = win;
     this.windows = [];
     this.state = null;
-    this.bitmaps = new Map();
+    // Immagine attuale di ogni finestra: le zone cambiate si disegnano sopra.
+    this.surfaces = new Map();
+    this.decode = Promise.resolve();
+    this.asked = 0;
     this.canvas = $('#v-canvas');
     this.ctx = this.canvas.getContext('2d');
     this.stage = $('#v-stage');
@@ -1120,7 +1322,7 @@ class FloatView {
 
   onBus(m) {
     if (m.t === 'list') this.onList(m.windows, m.state);
-    else if (m.t === 'frame' && this.mine(m.win)) this.onImage(m.win, m.blob);
+    else if (m.t === 'frame' && this.mine(m.win)) this.onImage(m.win, m.blob, m.patch);
     else if (m.t === 'gone' && m.win === this.win) { this.closing = true; window.close(); }
     else if (m.t === 'end') { this.closing = true; window.close(); }
   }
@@ -1142,7 +1344,7 @@ class FloatView {
     const b = this.base();
     if (!b || !b.w) return;
     if (b.title) document.title = `${b.title} · LanUSB`;
-    for (const id of [...this.bitmaps.keys()]) if (!this.mine(id)) this.bitmaps.delete(id);
+    for (const id of [...this.surfaces.keys()]) if (!this.mine(id)) this.surfaces.delete(id);
     this.fit(b);
     this.paint();
   }
@@ -1163,15 +1365,35 @@ class FloatView {
     this.canvas.style.height = `${Math.floor((b.h / dpr) * s)}px`;
   }
 
-  async onImage(id, blob) {
-    try {
-      const bmp = await createImageBitmap(blob);
-      const old = this.bitmaps.get(id);
-      if (old && old.close) old.close();
-      this.bitmaps.set(id, bmp);
-      if (!this.windows.length && id === 0 && (this.canvas.width !== bmp.width || this.canvas.height !== bmp.height)) this.fit({ w: bmp.width, h: bmp.height });
+  // Le immagini si applicano nell'ordine di arrivo: una zona va sopra
+  // l'immagine che la precede.
+  onImage(id, blob, patch) {
+    const bmp = createImageBitmap(blob);
+    this.decode = this.decode.then(async () => {
+      let img;
+      try { img = await bmp; } catch (_) { return; }
+      let sf = this.surfaces.get(id);
+      if (patch) {
+        // Zona senza l'immagine sotto (appena aperta, immagini perse): si
+        // chiede un'immagine intera.
+        if (!sf) { img.close && img.close(); this.ask(); return; }
+      } else if (!sf || sf.width !== img.width || sf.height !== img.height) {
+        sf = document.createElement('canvas');
+        sf.width = img.width;
+        sf.height = img.height;
+        this.surfaces.set(id, sf);
+      }
+      sf.getContext('2d').drawImage(img, patch ? patch.x : 0, patch ? patch.y : 0);
+      img.close && img.close();
+      if (!this.windows.length && id === 0 && (this.canvas.width !== sf.width || this.canvas.height !== sf.height)) this.fit({ w: sf.width, h: sf.height });
       this.paint();
-    } catch (_) {}
+    });
+  }
+
+  ask() {
+    if (Date.now() - this.asked < 500) return;
+    this.asked = Date.now();
+    this.sendInput({ t: 'refresh' });
   }
 
   paint() {
@@ -1179,12 +1401,12 @@ class FloatView {
     this.raf = requestAnimationFrame(() => {
       this.raf = 0;
       const b = this.base() || { x: 0, y: 0 };
-      const img = this.bitmaps.get(this.win);
+      const img = this.surfaces.get(this.win);
       if (img) this.ctx.drawImage(img, 0, 0, this.canvas.width, this.canvas.height);
       // Menu e tendine sopra, nell'ordine dell'elenco (l'ultimo in cima).
       for (const o of this.windows) {
         if (!o.overlay || o.parent !== this.win) continue;
-        const oi = this.bitmaps.get(o.id);
+        const oi = this.surfaces.get(o.id);
         if (oi) this.ctx.drawImage(oi, o.x - b.x, o.y - b.y, o.w, o.h);
       }
     });
@@ -1195,7 +1417,7 @@ class FloatView {
     const r = this.canvas.getBoundingClientRect();
     const px = ((e.clientX - r.left) / r.width) * this.canvas.width, py = ((e.clientY - r.top) / r.height) * this.canvas.height;
     const b = this.base() || { x: 0, y: 0 };
-    const tops = this.windows.filter((o) => o.overlay && o.parent === this.win && this.bitmaps.has(o.id));
+    const tops = this.windows.filter((o) => o.overlay && o.parent === this.win && this.surfaces.has(o.id));
     for (let i = tops.length - 1; i >= 0; i--) {
       const o = tops[i], ox = px - (o.x - b.x), oy = py - (o.y - b.y);
       if (ox >= 0 && oy >= 0 && ox < o.w && oy < o.h) return { win: o.id, x: ox / o.w, y: oy / o.h };
@@ -1286,7 +1508,7 @@ class FloatHost extends FloatView {
 
   connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    this.ws = new WebSocket(`${proto}://${location.host}/ws/s/apps/${enc(this.app)}/view?client=${enc(S.me.name)}&multi=1`);
+    this.ws = new WebSocket(`${proto}://${location.host}/ws/s/apps/${enc(this.app)}/view?client=${enc(S.me.name)}&multi=1&patches=1`);
     this.ws.binaryType = 'blob';
     this.ws.onmessage = (e) => (typeof e.data === 'string' ? this.onState(JSON.parse(e.data)) : this.onFrame(e.data));
     this.ws.onclose = () => {
@@ -1349,10 +1571,12 @@ class FloatHost extends FloatView {
     for (const id of [...this.opened]) if (!live.has(id)) { this.opened.delete(id); this.bus({ t: 'gone', win: id }); }
   }
 
-  async onFrame(blob) {
-    const [id, jpeg] = await splitFrame(blob);
-    if (this.mine(id)) this.onImage(id, jpeg);
-    else this.bus({ t: 'frame', win: id, blob: jpeg });
+  // Nell'ordine di arrivo anche se leggere l'intestazione è asincrono.
+  onFrame(blob) {
+    this.split = (this.split || Promise.resolve()).then(() => splitFrame(blob)).then(([id, jpeg, patch]) => {
+      if (this.mine(id)) this.onImage(id, jpeg, patch);
+      else this.bus({ t: 'frame', win: id, blob: jpeg, patch });
+    }, () => {});
   }
 
   close() {

@@ -735,15 +735,18 @@ async fn proxy(State(g): State<Arc<Gui>>, Path((target, rest)): Path<(String, St
         Err(r) => return r,
     };
     let pq = format!("/{rest}{}", uri.query().map(|q| format!("?{q}")).unwrap_or_default());
-    let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
-    match api.forward(method, &pq, ct, body).await {
-        Ok(r) => {
+    match api.forward(method, &pq, &headers, body).await {
+        Ok((r, sent)) => {
             let mut b = Response::builder().status(r.status().as_u16());
-            for h in [header::CONTENT_TYPE, header::CONTENT_DISPOSITION, header::CONTENT_LENGTH] {
+            // reqwest scompatta da sé le risposte compresse: la lunghezza
+            // del server allora non vale più (e non viene passata).
+            for h in [header::CONTENT_TYPE, header::CONTENT_DISPOSITION, header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES, header::ETAG] {
                 if let Some(v) = r.headers().get(&h) {
                     b = b.header(&h, v.as_bytes());
                 }
             }
+            // Byte del caricamento davvero spediti (dopo la compressione).
+            b = b.header("x-lanusb-wire", sent.to_string());
             b.header(header::CACHE_CONTROL, "no-store").body(Body::from_stream(r.bytes_stream())).unwrap_or_else(|e| fail(StatusCode::BAD_GATEWAY, e))
         }
         Err(e) => {

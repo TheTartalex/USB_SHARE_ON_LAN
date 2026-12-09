@@ -18,6 +18,7 @@ pub mod gui;
 pub mod bluetooth;
 pub mod guard;
 pub mod internet;
+pub mod transfer;
 pub mod jobs;
 pub mod logfile;
 pub mod remote;
