@@ -62,6 +62,8 @@ impl Check {
 /// * `clock`: sincronizza l'orologio;
 /// * `virtual-display`: driver dello schermo virtuale (Windows);
 /// * `vcam`: webcam virtuale (filtro su Windows, v4l2loopback su Linux);
+/// * `webdav`: Windows, unità di rete WebDAV (servizio WebClient acceso e
+///   file oltre i 50 MB);
 /// * `page:NOME`: solo nell'interfaccia, apre la pagina indicata.
 pub fn fix_info(id: &str) -> Option<Fix> {
     let mac = cfg!(target_os = "macos");
@@ -72,6 +74,7 @@ pub fn fix_info(id: &str) -> Option<Fix> {
         "autostart" => (tr!("Riaccendi", "Switch on"), true),
         "clock" => (tr!("Sincronizza", "Synchronise"), true),
         "virtual-display" if win && virtual_display_files().is_some() => (tr!("Installa", "Install"), true),
+        "webdav" if win => (tr!("Ripara", "Repair"), true),
         "vcam" if crate::vcam::can_install() => (tr!("Installa", "Install"), true),
         "page:principali" => (tr!("Cerca in rete", "Search the network"), false),
         _ if id.starts_with("module:") && cfg!(target_os = "linux") => (tr!("Carica", "Load"), true),
@@ -216,6 +219,19 @@ pub fn apply_fix(id: &str) -> Result<String, String> {
             r.map(|_| tr!("schermo virtuale installato", "virtual screen installed").into())
         }
         "vcam" => crate::vcam::install(),
+        "webdav" => {
+            let mut journal = Journal::load(&data);
+            let dword = |v: u32| sc::RegData { kind: "REG_DWORD".into(), data: format!("{v:#x}") };
+            let (svc, par) = (r"HKLM\SYSTEM\CurrentControlSet\Services\WebClient", r"HKLM\SYSTEM\CurrentControlSet\Services\WebClient\Parameters");
+            // Servizio disattivato: torna «manuale» (parte da solo al primo uso).
+            if webdav_state().map(|w| w.disabled).unwrap_or(false) {
+                sc::set_registry_value(&RealSys, &mut journal, svc, "Start", &dword(3)).map_err(|e| e.to_string())?;
+            }
+            // Senza, Windows rifiuta i file più grandi di 50 MB.
+            sc::set_registry_value(&RealSys, &mut journal, par, "FileSizeLimitInBytes", &dword(u32::MAX)).map_err(|e| e.to_string())?;
+            let _ = run("net", &["stop", "WebClient"]);
+            run("net", &["start", "WebClient"]).map(|_| tr!("unità di rete pronte", "network drives ready").into())
+        }
         _ if id.starts_with("module:") => {
             let m = &id[7..];
             run("modprobe", &[m])?;
@@ -492,6 +508,16 @@ pub async fn run_all() -> Vec<Check> {
                 check(cli, "vhci-hcd", Status::Warn, tr!("modulo del kernel non caricato (si carica al primo uso)", "kernel module not loaded (loaded at first use)"), Some("sudo modprobe vhci-hcd".into())).fix("module:vhci-hcd")
             });
         }
+        if cfg!(windows) {
+            let name = tr!("Unità di rete (WebDAV)", "Network drives (WebDAV)");
+            let why = Some(tr!("serve per «Collega come unità» delle chiavette in AutoShare", "needed for «Connect as drive» of USB drives in AutoShare").into());
+            out.push(match webdav_state() {
+                None => check(cli, name, Status::Warn, tr!("servizio WebClient assente (Windows Server: funzionalità «Client WebDAV»)", "WebClient service missing (Windows Server: «WebDAV Redirector» feature)"), why),
+                Some(w) if w.disabled => check(cli, name, Status::Warn, tr!("servizio WebClient disattivato", "WebClient service disabled"), why).fix("webdav"),
+                Some(w) if w.limit < u32::MAX as u64 => check(cli, name, Status::Warn, tr!(format!("file oltre {} MB non si aprono", w.limit / 1_000_000), format!("files over {} MB do not open", w.limit / 1_000_000)), why).fix("webdav"),
+                Some(_) => check(cli, name, Status::Ok, tr!("pronte (servizio WebClient)", "ready (WebClient service)"), None),
+            });
+        }
         let vname = tr!("Webcam virtuale", "Virtual webcam");
         out.push(match crate::vcam::status() {
             Ok(d) => check(cli, vname, Status::Ok, d, None),
@@ -628,4 +654,26 @@ pub fn render(checks: &[Check]) -> String {
         _ => tr!(format!("\nProblemi: {bad} · avvisi: {warn}\n"), format!("\nProblems: {bad} · warnings: {warn}\n")),
     });
     s
+}
+
+/// Stato del client WebDAV di Windows (None = servizio assente).
+struct WebDav {
+    disabled: bool,
+    /// Dimensione massima dei file (predefinita 50 MB).
+    limit: u64,
+}
+
+fn webdav_state() -> Option<WebDav> {
+    if !cfg!(windows) {
+        return None;
+    }
+    use lanusb_core::system_changes::parse_reg_query;
+    let svc = run("reg", &["query", r"HKLM\SYSTEM\CurrentControlSet\Services\WebClient", "/v", "Start"]).ok()?;
+    let start = parse_reg_query(&svc, "Start").and_then(|d| u64::from_str_radix(d.data.trim_start_matches("0x"), 16).ok()).unwrap_or(3);
+    let limit = run("reg", &["query", r"HKLM\SYSTEM\CurrentControlSet\Services\WebClient\Parameters", "/v", "FileSizeLimitInBytes"])
+        .ok()
+        .and_then(|o| parse_reg_query(&o, "FileSizeLimitInBytes"))
+        .and_then(|d| u64::from_str_radix(d.data.trim_start_matches("0x"), 16).ok())
+        .unwrap_or(50_000_000);
+    Some(WebDav { disabled: start == 4, limit })
 }

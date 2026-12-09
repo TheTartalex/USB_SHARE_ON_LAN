@@ -589,6 +589,8 @@ struct UseReq {
 
 /// Chiave dell'uso «webcam virtuale» di una webcam (accanto all'uso USB).
 const VCAM_PREFIX: &str = "vcam:";
+/// Disco in AutoShare collegato come unità di rete (`lanusb drive`).
+const DRIVE_PREFIX: &str = "drive:";
 
 async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Option<Json<UseReq>>) -> Response {
     let r = body.map(|b| b.0).unwrap_or_default();
@@ -606,13 +608,15 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
     if let Some(dev) = key.strip_prefix(VCAM_PREFIX) {
         // La webcam del principale come «LanUSB Webcam» di questo PC.
         cmd.args(["webcam", dev, "--server", &server, "--to", "virtual"]);
+    } else if let Some(dev) = key.strip_prefix(DRIVE_PREFIX) {
+        cmd.args(["drive", dev, "--server", &server, "--release-on-stdin-close"]);
     } else {
         cmd.args(["use", &key, "--server", &server, "--release-on-stdin-close"]);
     }
-    if r.urgent {
+    if r.urgent && !key.starts_with(DRIVE_PREFIX) {
         cmd.arg("--urgent");
     }
-    if r.borrow {
+    if r.borrow && !key.starts_with(DRIVE_PREFIX) {
         cmd.arg("--borrow");
     }
     cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);

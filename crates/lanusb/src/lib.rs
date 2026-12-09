@@ -4,6 +4,7 @@ pub mod client;
 pub mod config;
 pub mod discovery;
 pub mod doctor;
+pub mod drive;
 pub mod events;
 pub mod exchange;
 pub mod net;

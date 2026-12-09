@@ -279,7 +279,9 @@ si sceglie, si rifinisce.
 - AutoShare: file del disco visibili a tutte le postazioni insieme
   (finestra «Apri file» e `lanusb files`): scarica, carica, cartelle,
   rinomina, elimina, sola lettura, rimozione sicura dal principale.
-- Da provare sul campo: chiavette FAT32/exFAT/NTFS e dischi esterni su
+- «Collega come unità» (`lanusb drive`): il disco come unità di rete
+  mappata sulla postazione (WebDAV del principale + inoltro locale).
+- Da provare sul campo: «Collega come unità» su Windows 10/11 e macOS; chiavette FAT32/exFAT/NTFS e dischi esterni su
   principale Windows e Debian.
 
 ### Fase 7b — App remota (programmi del produttore aperti dalle postazioni)

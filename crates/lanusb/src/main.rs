@@ -313,6 +313,26 @@ enum Cmd {
         #[arg(long)]
         name: Option<String>,
     },
+    /// AutoShare: collega una chiavetta o un disco del principale come
+    /// unità di rete di questa postazione (lettera di unità su Windows).
+    /// Resta collegato finché il comando è attivo.
+    Drive {
+        device: String,
+        /// Volume (partizione) del disco: 1 = il primo.
+        #[arg(long, default_value_t = 1)]
+        vol: usize,
+        /// Lettera di unità su Windows (predefinita: la prima libera da Z).
+        #[arg(long)]
+        letter: Option<char>,
+        /// Principale (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+        /// Scollega quando si chiude lo standard input (per la GUI).
+        #[arg(long, hide = true)]
+        release_on_stdin_close: bool,
+    },
     /// AutoShare: lavori in coda e recenti di un dispositivo.
     Jobs {
         device: String,
@@ -574,6 +594,8 @@ mod cli_en {
 
     const EN: &[(&str, &str)] = &[
         ("Condivisione di dispositivi USB in rete locale", "Sharing USB devices over the local network"),
+        ("AutoShare: collega una chiavetta o un disco del principale come unità di rete di questa postazione (lettera di unità su Windows). Resta collegato finché il comando è attivo", "AutoShare: connect a USB drive or disk of the main PC as a network drive of this workstation (drive letter on Windows). It stays connected while the command runs"),
+        ("Lettera di unità su Windows (predefinita: la prima libera da Z)", "Drive letter on Windows (default: the first free one from Z)"),
         ("AutoShare: file di una chiavetta o di un disco collegato al principale. Senza opzioni elenca la cartella indicata", "AutoShare: files on a USB drive or disk plugged into the main PC. Without options it lists the given folder"),
         ("Cartella sul disco (vuoto = principale); con --put è la cartella dove caricare", "Folder on the disk (empty = top folder); with --put it is the folder to upload into"),
         ("Scarica un file del disco", "Downloads a file from the disk"),
@@ -956,6 +978,28 @@ async fn run() -> anyhow::Result<()> {
             lanusb_core::tr!(println!("Fermato dopo {frames} immagini."), println!("Stopped after {frames} frames."));
         }
 
+        Cmd::Drive { device, vol, letter, server, name, release_on_stdin_close } => {
+            let me = name.unwrap_or_else(client::default_client_name);
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devs = api.devices().await?;
+            let d = client::find_device(&devs, &device)?.clone();
+            let stop = async move {
+                if release_on_stdin_close {
+                    let closed = tokio::task::spawn_blocking(|| {
+                        use std::io::Read;
+                        let mut b = [0u8; 64];
+                        while matches!(std::io::stdin().read(&mut b), Ok(n) if n > 0) {}
+                    });
+                    tokio::select! {
+                        _ = ctrl_c() => {}
+                        _ = closed => {}
+                    }
+                } else {
+                    let _ = ctrl_c().await;
+                }
+            };
+            lanusb::drive::run(api, d.key.0.clone(), me, vol.max(1) - 1, d.name.clone(), letter, stop).await?;
+        }
         Cmd::Files { device, path, get, out, put, rm, recursive, mkdir, rename, to, eject, vol, server, name } => {
             let me = name.unwrap_or_else(client::default_client_name);
             let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;

@@ -262,7 +262,12 @@ function deviceCard(d, own) {
       if (vc && vc.log && vc.log.length) text += `<div class="log">${esc(vc.log.slice(-1).join(''))}</div>`;
     } else if (d.kind === 'storage') {
       text = L('File condivisi: tutte le postazioni vedono, scaricano e caricano i file insieme, senza staccare la chiavetta.', 'Shared files: all workstations see, download and upload files together, without unplugging the drive.');
+      const dv = S.uses.find((u) => u.key === 'drive:' + d.key && u.running);
+      if (dv) text += `<br><b>${L('Collegato come unità di rete su questo PC', 'Connected as a network drive on this PC')}</b>`;
       btn.push(`<button class="btn p" type="button" data-act="files" data-key="${esc(d.key)}">${L('Apri file', 'Open files')}</button>`);
+      btn.push(dv ? `<button class="btn" type="button" data-act="drive-stop" data-key="${esc(d.key)}">${L('Scollega unità', 'Disconnect drive')}</button>`
+        : `<button class="btn" type="button" data-act="drive" data-key="${esc(d.key)}" title="${L('Il disco compare tra le unità di questo PC (Esplora file, Finder), come un’unità di rete', 'The disk shows up among the drives of this PC (File Explorer, Finder), like a network drive')}">${L('Collega come unità', 'Connect as drive')}</button>`);
+      if (dv && dv.log && dv.log.length) text += `<div class="log">${esc(dv.log.slice(-1).join(''))}</div>`;
     } else {
       text = L('Condiviso dal principale.', 'Shared by the main PC.');
     }
@@ -306,6 +311,8 @@ async function deviceAction(a, key) {
   else if (a === 'settings') return settingsDialog(d);
   else if (a === 'files') { location.hash = '#/disco/' + enc(key); return; }
   else if (a === 'vcam') await act(() => call(`/api/use/${enc('vcam:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: ora è «LanUSB Webcam» su questo PC`, `${d.name}: now «LanUSB Webcam» on this PC`));
+  else if (a === 'drive') await act(() => call(`/api/use/${enc('drive:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: collegamento come unità di rete…`, `${d.name}: connecting as network drive…`));
+  else if (a === 'drive-stop') await act(() => call(`/api/use/${enc('drive:' + key)}`, { method: 'DELETE' }), L('Unità scollegata', 'Drive disconnected'));
   else if (a === 'vcam-stop') await act(() => call(`/api/use/${enc('vcam:' + key)}`, { method: 'DELETE' }), L('Webcam virtuale fermata', 'Virtual webcam stopped'));
   route();
 }
