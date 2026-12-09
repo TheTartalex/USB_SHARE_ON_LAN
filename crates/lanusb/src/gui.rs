@@ -106,6 +106,11 @@ fn enc(s: &str) -> String {
 /// Apre l'interfaccia (sulla pagina `page`, es. "app/ID"), riusando
 /// l'istanza già avviata se c'è.
 pub async fn run(page: Option<String>, server: Option<String>, open_window: bool) -> anyhow::Result<()> {
+    // Un programma remoto si apre in una finestra sua, fuori da LanUSB.
+    let page = page.map(|p| match p.strip_prefix("app/") {
+        Some(id) if !id.is_empty() && !id.contains('/') => format!("float/{id}/main"),
+        _ => p,
+    });
     let page = match (&page, &server) {
         (Some(p), Some(s)) => Some(format!("{p}?server={}", enc(s))),
         (None, Some(s)) => Some(format!("dispositivi?server={}", enc(s))),
@@ -215,6 +220,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/doctor/fix", post(doctor_fix))
         .route("/api/settings/autostart", post(set_autostart))
         .route("/api/use/{key}", post(start_use).delete(stop_use))
+        .route("/api/float", post(open_float))
         .route("/api/p/{target}/{*rest}", any(proxy).layer(axum::extract::DefaultBodyLimit::max(crate::exchange::MAX_UPLOAD)))
         .route("/ws/{target}/{*rest}", get(ws_proxy))
         .layer(axum::middleware::from_fn_with_state(gui.clone(), guard));
@@ -701,14 +707,49 @@ pub(crate) fn app_browsers() -> Vec<PathBuf> {
     v.into_iter().filter(|p| p.is_file()).collect()
 }
 
+#[derive(Deserialize)]
+struct FloatReq {
+    /// Pagina da aprire (es. "float/ID/main").
+    page: String,
+    w: u32,
+    h: u32,
+    #[serde(default)]
+    x: Option<i32>,
+    #[serde(default)]
+    y: Option<i32>,
+}
+
+/// Finestra a sé per un programma remoto (una per ogni sua finestra).
+async fn open_float(State(g): State<Arc<Gui>>, Json(r): Json<FloatReq>) -> StatusCode {
+    if !r.page.starts_with("float/") || r.page.contains("..") {
+        return StatusCode::BAD_REQUEST;
+    }
+    let url = page_url(g.port, &g.token, Some(&r.page));
+    let size = (r.w.clamp(160, 7680), r.h.clamp(100, 4320));
+    let pos = r.x.zip(r.y);
+    tokio::task::spawn_blocking(move || open_browser_window_at(&url, size, pos));
+    StatusCode::NO_CONTENT
+}
+
 /// Apre `url` in una finestra a sé.
 pub fn open_browser_window(url: &str) {
+    open_browser_window_at(url, (1280, 820), None)
+}
+
+/// Apre `url` in una finestra a sé, grande `size` (pixel dello schermo,
+/// scala compresa) e, se indicato, in `pos`.
+pub fn open_browser_window_at(url: &str, size: (u32, u32), pos: Option<(i32, i32)>) {
     let profile = instance_file().with_file_name("finestra");
     if let Some(b) = app_browsers().into_iter().next() {
         let mut cmd = std::process::Command::new(b);
         cmd.arg(format!("--app={url}"))
             .arg(format!("--user-data-dir={}", profile.display()))
-            .args(["--no-first-run", "--no-default-browser-check", "--window-size=1280,820"])
+            .args(["--no-first-run", "--no-default-browser-check"])
+            .arg(format!("--window-size={},{}", size.0, size.1));
+        if let Some((x, y)) = pos {
+            cmd.arg(format!("--window-position={x},{y}"));
+        }
+        cmd
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());

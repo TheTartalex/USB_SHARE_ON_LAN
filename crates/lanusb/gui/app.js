@@ -145,7 +145,7 @@ function needServer(main) {
 
 // ------------------------------------------------------------ navigazione
 
-const PAGES = { dispositivi: pageDevices, programmi: pageApps, app: pageViewer, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk };
+const PAGES = { dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -577,18 +577,35 @@ async function pageApps(main, _arg, alive) {
 
 // ------------------------------------------------------------ App remota dal vivo
 
+// Un programma remoto si apre fuori da LanUSB: una finestra a sé per ogni
+// sua finestra (la principale tiene il collegamento, le altre la seguono).
+async function openFloat(id) {
+  await call('/api/float', { method: 'POST', json: { page: `float/${enc(id)}/main`, w: 1024, h: 720 } });
+}
+
 async function pageViewer(main, id) {
+  try {
+    await openFloat(id);
+    toast(L('Programma aperto in una finestra a sé', 'Program opened in its own window'));
+  } catch (e) {
+    toast(e.message, true);
+  }
+  location.hash = '#/programmi';
+}
+
+async function pageFloat(main, arg) {
+  const [id, win] = arg.split('/');
+  document.body.classList.add('float');
   if (!(await ensureConnected())) return needServer(main);
+  const isMain = win === 'main';
   main.innerHTML = `<div class="viewer">
-    <div class="vbar"><span class="title" id="v-title">${L('Apertura…', 'Opening…')}</span><span class="pill" id="v-ctl"></span><span class="meta hide-fs" id="v-who"></span>
+    ${isMain ? `<div class="vbar"><span class="title" id="v-title">${L('Apertura…', 'Opening…')}</span><span class="pill" id="v-ctl"></span><span class="meta" id="v-who"></span>
       <button class="btn" type="button" id="v-take">${L('Prendi il comando', 'Take control')}</button>
-      <button class="btn hide-fs" type="button" id="v-files" title="${L('Cartella di scambio con il programma', 'Exchange folder with the program')}">${L('File…', 'Files…')}</button>
-      <button class="btn" type="button" id="v-full" title="${L('Schermo intero (Esc per uscire)', 'Full screen (Esc to leave)')}">${L('Schermo intero', 'Full screen')}</button>
-      <a class="btn hide-fs" href="#/programmi">${L('Chiudi', 'Close')}</a></div>
-    <div class="notice hide-fs" id="v-notice" hidden></div>
-    <div class="stage" id="v-stage" tabindex="0"><canvas id="v-canvas" width="640" height="400"></canvas><div class="msg" id="v-msg">${L('Collegamento al server…', 'Connecting to the server…')}</div></div></div>`;
-  S.viewer = new Viewer(id);
-  $('#v-files').onclick = () => filesDialog();
+      <button class="btn" type="button" id="v-files" title="${L('Cartella di scambio con il programma', 'Exchange folder with the program')}">${L('File…', 'Files…')}</button></div>
+    <div class="notice" id="v-notice" hidden></div>` : ''}
+    <div class="stage" id="v-stage" tabindex="0"><canvas id="v-canvas" width="640" height="400"></canvas><div class="msg" id="v-msg">${isMain ? L('Collegamento al server…', 'Connecting to the server…') : ''}</div></div></div>`;
+  S.viewer = isMain ? new FloatHost(id) : new FloatView(id, Number(win));
+  if (isMain) $('#v-files').onclick = () => filesDialog();
 }
 
 // Cartella di scambio sul principale: i file caricati da qui si aprono nel
@@ -638,25 +655,206 @@ async function filesDialog() {
   if (S.viewer) S.viewer.stage.focus();
 }
 
-class Viewer {
-  constructor(id) {
-    this.id = id;
+// Immagine di una finestra: con più finestre i primi 8 byte sono il suo
+// numero; un JPEG puro (FF D8) è la finestra principale (numero 0).
+async function splitFrame(blob) {
+  const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+  if (head.length < 8 || (head[0] === 0xff && head[1] === 0xd8)) return [0, blob];
+  const id = new DataView(head.buffer).getBigUint64(0);
+  return [Number(id), blob.slice(8, blob.size, 'image/jpeg')];
+}
+
+// Una finestra del programma remoto con i suoi menu e tendine disegnati
+// sopra. Riceve immagini ed elenco dalla finestra principale (canale del
+// browser) e le manda mouse e tastiera.
+class FloatView {
+  constructor(app, win) {
+    this.app = app;
+    this.win = win;
+    this.windows = [];
     this.state = null;
-    this.closed = false;
+    this.bitmaps = new Map();
     this.canvas = $('#v-canvas');
     this.ctx = this.canvas.getContext('2d');
     this.stage = $('#v-stage');
-    this.pending = null;
-    this.drawing = false;
-    this.lastMove = 0;
-    this.moveTimer = null;
-    this.connect();
+    this.sized = '';
+    this.closing = false;
+    this.bc = new BroadcastChannel(`lanusb-app-${app}`);
+    this.bc.onmessage = (e) => this.onBus(e.data);
     this.bind();
+    if (this.win) this.bus({ t: 'hello', win: this.win });
+  }
+
+  bus(m) { try { this.bc.postMessage(m); } catch (_) {} }
+
+  onBus(m) {
+    if (m.t === 'list') this.onList(m.windows, m.state);
+    else if (m.t === 'frame' && this.mine(m.win)) this.onImage(m.win, m.blob);
+    else if (m.t === 'gone' && m.win === this.win) { this.closing = true; window.close(); }
+    else if (m.t === 'end') { this.closing = true; window.close(); }
+  }
+
+  // Finestra disegnata qui: questa e i popup che nascono da lei.
+  mine(id) {
+    if (id === this.win) return true;
+    const w = this.windows.find((x) => x.id === id);
+    return !!(w && w.overlay && w.parent === this.win);
+  }
+
+  base() {
+    return this.windows.find((x) => x.id === this.win) || (this.state && { id: 0, x: 0, y: 0, w: this.state.w, h: this.state.h, title: this.state.title });
+  }
+
+  onList(windows, state) {
+    this.windows = windows || [];
+    if (state) this.state = state;
+    const b = this.base();
+    if (!b || !b.w) return;
+    if (b.title) document.title = `${b.title} · LanUSB`;
+    for (const id of [...this.bitmaps.keys()]) if (!this.mine(id)) this.bitmaps.delete(id);
+    this.fit(b);
+    this.paint();
+  }
+
+  // Pixel veri: la finestra sul client è grande quanto quella sul server.
+  fit(b) {
+    if (this.canvas.width !== b.w || this.canvas.height !== b.h) { this.canvas.width = b.w; this.canvas.height = b.h; }
+    const dpr = window.devicePixelRatio || 1;
+    const key = `${b.w}x${b.h}`;
+    if (this.sized !== key) {
+      this.sized = key;
+      const bar = this.stage.getBoundingClientRect().top;
+      const cw = Math.min(b.w / dpr, screen.availWidth - 40), ch = Math.min(b.h / dpr, screen.availHeight - 80 - bar);
+      try { window.resizeTo(Math.round(cw + (window.outerWidth - window.innerWidth)), Math.round(ch + bar + (window.outerHeight - window.innerHeight))); } catch (_) {}
+    }
+    const s = Math.min(this.stage.clientWidth / (b.w / dpr), this.stage.clientHeight / (b.h / dpr), 1) || 1;
+    this.canvas.style.width = `${Math.floor((b.w / dpr) * s)}px`;
+    this.canvas.style.height = `${Math.floor((b.h / dpr) * s)}px`;
+  }
+
+  async onImage(id, blob) {
+    try {
+      const bmp = await createImageBitmap(blob);
+      const old = this.bitmaps.get(id);
+      if (old && old.close) old.close();
+      this.bitmaps.set(id, bmp);
+      if (!this.windows.length && id === 0 && (this.canvas.width !== bmp.width || this.canvas.height !== bmp.height)) this.fit({ w: bmp.width, h: bmp.height });
+      this.paint();
+    } catch (_) {}
+  }
+
+  paint() {
+    if (this.raf) return;
+    this.raf = requestAnimationFrame(() => {
+      this.raf = 0;
+      const b = this.base() || { x: 0, y: 0 };
+      const img = this.bitmaps.get(this.win);
+      if (img) this.ctx.drawImage(img, 0, 0, this.canvas.width, this.canvas.height);
+      // Menu e tendine sopra, nell'ordine dell'elenco (l'ultimo in cima).
+      for (const o of this.windows) {
+        if (!o.overlay || o.parent !== this.win) continue;
+        const oi = this.bitmaps.get(o.id);
+        if (oi) this.ctx.drawImage(oi, o.x - b.x, o.y - b.y, o.w, o.h);
+      }
+    });
+  }
+
+  // Punto sotto il mouse: finestra (popup in cima o questa) e coordinate al suo interno (0..1).
+  target(e) {
+    const r = this.canvas.getBoundingClientRect();
+    const px = ((e.clientX - r.left) / r.width) * this.canvas.width, py = ((e.clientY - r.top) / r.height) * this.canvas.height;
+    const b = this.base() || { x: 0, y: 0 };
+    const tops = this.windows.filter((o) => o.overlay && o.parent === this.win && this.bitmaps.has(o.id));
+    for (let i = tops.length - 1; i >= 0; i--) {
+      const o = tops[i], ox = px - (o.x - b.x), oy = py - (o.y - b.y);
+      if (ox >= 0 && oy >= 0 && ox < o.w && oy < o.h) return { win: o.id, x: ox / o.w, y: oy / o.h };
+    }
+    const clamp = (v) => Math.min(1, Math.max(0, v));
+    return { win: this.win, x: clamp(px / this.canvas.width), y: clamp(py / this.canvas.height) };
+  }
+
+  // Al server: con il numero della finestra (0 = modo di prima, senza).
+  input(m, win) {
+    if (win) m.win = win;
+    this.sendInput(m);
+  }
+
+  sendInput(m) { this.bus({ t: 'input', m }); }
+
+  bind() {
+    const c = this.canvas;
+    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    c.addEventListener('pointerdown', (e) => {
+      this.stage.focus();
+      c.setPointerCapture(e.pointerId);
+      // Nessuno comanda: il primo clic prende il comando.
+      if (this.state && !this.state.controller) this.sendInput({ t: 'take' });
+      const t = this.target(e);
+      this.held = t.win;
+      this.input({ t: 'down', b: e.button, x: t.x, y: t.y }, t.win);
+      e.preventDefault();
+    });
+    const at = (e) => {
+      const t = this.target(e);
+      // Durante un trascinamento si resta sulla finestra del clic.
+      if (this.held !== undefined && t.win !== this.held) {
+        const r = this.canvas.getBoundingClientRect();
+        return { win: this.win, x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+      }
+      return t;
+    };
+    c.addEventListener('pointerup', (e) => { const t = at(e); this.held = undefined; this.input({ t: 'up', b: e.button, x: t.x, y: t.y }, t.win); e.preventDefault(); });
+    c.addEventListener('pointermove', (e) => {
+      // Al massimo ~30 movimenti al secondo, l'ultimo arriva sempre.
+      this.lastPos = at(e);
+      if (this.moveTimer) return;
+      this.moveTimer = setTimeout(() => { this.moveTimer = null; const t = this.lastPos; this.input({ t: 'move', x: t.x, y: t.y }, t.win); }, 33);
+    });
+    c.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const steps = Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / 100));
+      const t = this.target(e);
+      if (steps) this.input({ t: 'wheel', dy: steps, x: t.x, y: t.y }, t.win);
+    }, { passive: false });
+    this.onKey = (e) => {
+      if (document.activeElement !== this.stage || $('#dlg').open) return;
+      const printable = e.key.length === 1 && (!(e.ctrlKey || e.metaKey) || (e.ctrlKey && e.altKey));
+      e.preventDefault();
+      if (printable) {
+        if (e.type === 'keydown') this.input({ t: 'text', text: e.key }, this.win);
+        return;
+      }
+      this.input({ t: 'key', code: e.code, down: e.type === 'keydown' }, this.win);
+    };
+    window.addEventListener('keydown', this.onKey, true);
+    window.addEventListener('keyup', this.onKey, true);
+    this.ro = new ResizeObserver(() => { const b = this.base(); if (b && b.w) this.fit(b); });
+    this.ro.observe(this.stage);
+    // Chiusa dall'utente: si chiude anche sul server (come con la X).
+    window.addEventListener('pagehide', () => { if (!this.closing && !this.host && this.win) this.sendInput({ t: 'close', win: this.win }); });
+    this.stage.focus();
+  }
+
+  close() {}
+}
+
+// Finestra principale: tiene il collegamento con il server, apre una
+// finestra a sé per ogni altra finestra del programma e le passa immagini
+// ed elenco.
+class FloatHost extends FloatView {
+  constructor(app) {
+    super(app, 0);
+    this.host = true;
+    this.opened = new Set();
+    this.closed = false;
+    this.connect();
+    $('#v-take').onclick = () => this.send({ t: this.state && this.state.you ? 'release' : 'take' });
+    window.addEventListener('pagehide', () => { this.closed = true; this.bus({ t: 'end' }); try { this.ws.close(); } catch (_) {} });
   }
 
   connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    this.ws = new WebSocket(`${proto}://${location.host}/ws/s/apps/${enc(this.id)}/view?client=${enc(S.me.name)}`);
+    this.ws = new WebSocket(`${proto}://${location.host}/ws/s/apps/${enc(this.app)}/view?client=${enc(S.me.name)}&multi=1`);
     this.ws.binaryType = 'blob';
     this.ws.onmessage = (e) => (typeof e.data === 'string' ? this.onState(JSON.parse(e.data)) : this.onFrame(e.data));
     this.ws.onclose = () => {
@@ -666,44 +864,30 @@ class Viewer {
     };
   }
 
-  close() {
-    this.closed = true;
-    try { this.ws.close(); } catch (_) {}
-    window.removeEventListener('keydown', this.onKey, true);
-    window.removeEventListener('keyup', this.onKey, true);
-    document.removeEventListener('fullscreenchange', this.onFs);
-    if (this.ro) this.ro.disconnect();
-  }
-
-  send(m) {
-    if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(m));
-  }
-
+  send(m) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(m)); }
+  sendInput(m) { this.send(m); }
   msg(t) { const m = $('#v-msg'); if (m) m.textContent = t; }
 
-  // La finestra si mostra intera: pixel veri se c'è posto, altrimenti rimpicciolita.
-  fit() {
-    const W = (this.state && this.state.w) || this.canvas.width;
-    const H = (this.state && this.state.h) || this.canvas.height;
-    if (this.canvas.width !== W || this.canvas.height !== H) { this.canvas.width = W; this.canvas.height = H; }
-    const dpr = window.devicePixelRatio || 1;
-    const s = Math.min(this.stage.clientWidth / (W / dpr), this.stage.clientHeight / (H / dpr), 1);
-    this.canvas.style.width = `${Math.floor((W / dpr) * s)}px`;
-    this.canvas.style.height = `${Math.floor((H / dpr) * s)}px`;
+  onBus(m) {
+    if (m.t === 'input') this.send(m.m);
+    else if (m.t === 'hello') this.bus({ t: 'list', windows: this.windows, state: this.state });
   }
 
   onState(m) {
     if (m.t !== 'state') return;
-    const resized = !this.state || this.state.w !== m.w || this.state.h !== m.h;
-    this.state = m;
-    if (resized && m.w && m.h) this.fit();
-    if (m.title) { $('#v-title').textContent = m.title; document.title = `${m.title} · LanUSB`; }
+    const windows = m.windows || [];
+    // La principale è la prima dell'elenco (0 con un server che ne manda una sola).
+    this.win = windows.length ? windows[0].id : 0;
+    this.onList(windows, m);
+    if (!windows.length && m.w && m.h) this.fit({ w: m.w, h: m.h });
+    this.bus({ t: 'list', windows, state: m });
+    this.follow(windows);
+    if (m.title) $('#v-title').textContent = m.title;
     const ctl = $('#v-ctl');
     ctl.className = 'pill ' + (m.you ? 'ok' : m.controller ? 'warn' : '');
     ctl.textContent = m.you ? L('Comandi tu', 'You are in control') : m.controller ? L(`Comanda ${m.controller}`, `${m.controller} is in control`) : L('Nessuno comanda', 'Nobody in control');
     $('#v-who').textContent = m.viewers.length > 1 ? `${L('Guardano', 'Watching')}: ${m.viewers.join(', ')}` : '';
-    const take = $('#v-take');
-    take.textContent = m.you ? L('Lascia il comando', 'Give up control') : L('Prendi il comando', 'Take control');
+    $('#v-take').textContent = m.you ? L('Lascia il comando', 'Give up control') : L('Prendi il comando', 'Take control');
     const n = $('#v-notice');
     n.hidden = !m.notice;
     n.textContent = m.notice || '';
@@ -713,78 +897,32 @@ class Viewer {
     else this.msg('');
   }
 
-  async onFrame(blob) {
-    // Si disegna solo l'ultima immagine arrivata (rete lenta: niente ritardo che si accumula).
-    this.pending = blob;
-    if (this.drawing) return;
-    this.drawing = true;
-    while (this.pending) {
-      const b = this.pending;
-      this.pending = null;
-      try {
-        const bmp = await createImageBitmap(b);
-        if (!(this.state && this.state.w) && (this.canvas.width !== bmp.width || this.canvas.height !== bmp.height)) {
-          this.canvas.width = bmp.width;
-          this.canvas.height = bmp.height;
-          this.fit();
-        }
-        this.ctx.drawImage(bmp, 0, 0, this.canvas.width, this.canvas.height);
-        bmp.close && bmp.close();
-      } catch (_) {}
+  // Una finestra a sé per ogni finestra vera del programma, nella stessa
+  // posizione rispetto alla principale; si chiude quando sparisce.
+  follow(windows) {
+    const main = windows[0];
+    const live = new Set();
+    const dpr = window.devicePixelRatio || 1;
+    for (const w of windows.slice(1)) {
+      if (w.overlay) continue;
+      live.add(w.id);
+      if (this.opened.has(w.id)) continue;
+      this.opened.add(w.id);
+      const x = Math.round(window.screenX + (w.x - main.x) / dpr), y = Math.round(window.screenY + (w.y - main.y) / dpr);
+      call('/api/float', { method: 'POST', json: { page: `float/${enc(this.app)}/${w.id}`, w: Math.round(w.w / dpr) + 16, h: Math.round(w.h / dpr) + 40, x, y } }).catch(() => this.opened.delete(w.id));
     }
-    this.drawing = false;
+    for (const id of [...this.opened]) if (!live.has(id)) { this.opened.delete(id); this.bus({ t: 'gone', win: id }); }
   }
 
-  pos(e) {
-    const r = this.canvas.getBoundingClientRect();
-    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+  async onFrame(blob) {
+    const [id, jpeg] = await splitFrame(blob);
+    if (this.mine(id)) this.onImage(id, jpeg);
+    else this.bus({ t: 'frame', win: id, blob: jpeg });
   }
 
-  bind() {
-    const c = this.canvas;
-    c.addEventListener('contextmenu', (e) => e.preventDefault());
-    c.addEventListener('pointerdown', (e) => {
-      this.stage.focus();
-      c.setPointerCapture(e.pointerId);
-      this.send({ t: 'down', b: e.button, ...this.pos(e) });
-      e.preventDefault();
-    });
-    c.addEventListener('pointerup', (e) => { this.send({ t: 'up', b: e.button, ...this.pos(e) }); e.preventDefault(); });
-    c.addEventListener('pointermove', (e) => {
-      // Al massimo ~30 movimenti al secondo, l'ultimo arriva sempre.
-      this.lastPos = this.pos(e);
-      if (this.moveTimer) return;
-      this.moveTimer = setTimeout(() => { this.moveTimer = null; this.send({ t: 'move', ...this.lastPos }); }, 33);
-    });
-    c.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      const steps = Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / 100));
-      if (steps) this.send({ t: 'wheel', dy: steps, ...this.pos(e) });
-    }, { passive: false });
-    this.onKey = (e) => {
-      if (document.activeElement !== this.stage || $('#dlg').open) return;
-      if (e.key === 'Escape' && document.fullscreenElement && e.type === 'keydown' && e.shiftKey) return;
-      const printable = e.key.length === 1 && (!(e.ctrlKey || e.metaKey) || (e.ctrlKey && e.altKey));
-      e.preventDefault();
-      if (printable) {
-        if (e.type === 'keydown') this.send({ t: 'text', text: e.key });
-        return;
-      }
-      this.send({ t: 'key', code: e.code, down: e.type === 'keydown' });
-    };
-    window.addEventListener('keydown', this.onKey, true);
-    window.addEventListener('keyup', this.onKey, true);
-    $('#v-take').onclick = () => this.send({ t: this.state && this.state.you ? 'release' : 'take' });
-    $('#v-full').onclick = () => {
-      document.body.classList.add('fullscreen');
-      (document.documentElement.requestFullscreen ? document.documentElement.requestFullscreen() : Promise.resolve()).catch(() => {});
-      this.stage.focus();
-    };
-    this.onFs = () => { if (!document.fullscreenElement) document.body.classList.remove('fullscreen'); };
-    document.addEventListener('fullscreenchange', this.onFs);
-    this.ro = new ResizeObserver(() => this.fit());
-    this.ro.observe(this.stage);
-    this.stage.focus();
+  close() {
+    this.closed = true;
+    try { this.ws.close(); } catch (_) {}
   }
 }
 
