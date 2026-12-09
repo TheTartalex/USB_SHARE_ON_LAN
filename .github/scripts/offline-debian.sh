@@ -15,6 +15,7 @@ docker run --rm --network none -v "$tmp:/b" debian:trixie bash -ec '
   lanusb --help >/dev/null
   test -x /usr/share/lanusb/disinstalla.sh
   sh /usr/share/lanusb/disinstalla.sh
+  hash -r; dpkg -s lanusb >/dev/null 2>&1 && { echo "✗ pacchetto lanusb ancora installato"; exit 1; }
   for c in lanusb usbip ffmpeg xdotool Xvfb; do if command -v $c >/dev/null; then echo "✗ $c è rimasto"; exit 1; fi; done
   dpkg-query -W -f="\${Package}\n" > /tmp/dopo.txt
   extra=$(comm -13 <(sort /tmp/prima.txt) <(sort /tmp/dopo.txt))
