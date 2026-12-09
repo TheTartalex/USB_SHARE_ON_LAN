@@ -460,6 +460,12 @@ impl ApiClient {
         Self::decode(self.send(self.http.post(self.url(&format!("/sessions/{}/heartbeat", s.0))).json(&body)).await?).await
     }
 
+    /// Avvenimenti dopo `since` (attesa lunga fino a `wait` secondi).
+    pub async fn events(&self, since: u64, wait: u64) -> anyhow::Result<crate::events::EventPage> {
+        let req = self.http.get(self.url(&format!("/events?since={since}&wait={wait}"))).timeout(Duration::from_secs(wait + 15));
+        Self::decode(self.send(req).await?).await
+    }
+
     pub async fn extend(&self, s: SessionId) -> anyhow::Result<bool> {
         let r: ExtendResponse = Self::decode(self.send(self.http.post(self.url(&format!("/sessions/{}/extend", s.0)))).await?).await?;
         Ok(r.extended)
@@ -553,7 +559,8 @@ pub enum UseEvent {
     Granted,
     Attached { port: u32 },
     AttachRetry { attempt: u32, error: String },
-    HandoffRequested { to: String, remaining: Dur, can_extend: bool },
+    /// `session` serve ai pulsanti della notifica (cedi ora, proroga).
+    HandoffRequested { to: String, remaining: Dur, can_extend: bool, extension: Dur, session: SessionId },
     HandoffCleared,
 }
 
@@ -679,7 +686,7 @@ pub async fn run_use(
             Ok(r) => match r.status {
                 HeartbeatStatus::Holding { handoff: Some(h), .. } => {
                     if !handoff_shown {
-                        on_event(UseEvent::HandoffRequested { to: h.to, remaining: h.remaining, can_extend: h.can_extend });
+                        on_event(UseEvent::HandoffRequested { to: h.to, remaining: h.remaining, can_extend: h.can_extend, extension: h.extension, session });
                         handoff_shown = true;
                     }
                 }

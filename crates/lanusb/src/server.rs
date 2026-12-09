@@ -111,6 +111,8 @@ pub struct Server {
     /// Trasmissioni da avviare nell'agente della sessione utente.
     streams: Mutex<std::collections::VecDeque<StreamRequest>>,
     stream_ready: tokio::sync::Notify,
+    /// Avvenimenti per la cronologia e le notifiche delle postazioni.
+    pub events: Arc<crate::events::EventLog>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -182,6 +184,7 @@ impl Server {
             remote: crate::remote::RemoteHubs::default(),
             streams: Mutex::new(Default::default()),
             stream_ready: tokio::sync::Notify::new(),
+            events: Arc::default(),
             identity,
             auth: Mutex::new(AuthState { registry, challenges: HashMap::new(), tokens: HashMap::new() }),
             clock: Clock::default(),
@@ -203,6 +206,7 @@ impl Server {
     pub fn router(self: &Arc<Self>) -> Router {
         Router::new()
             .route("/api/v1/info", get(info))
+            .route("/api/v1/events", get(list_events))
             .route("/api/v1/devices", get(devices))
             .route("/api/v1/devices/{key}/settings", get(get_settings).put(put_settings))
             .route("/api/v1/devices/{key}/use", post(use_device))
@@ -387,7 +391,7 @@ impl Server {
             let inner = &mut *g;
             for e in inner.devices.values_mut() {
                 let acts = e.arbiter.tick(now);
-                log_actions(e, &acts);
+                log_actions(e, &acts, &self.events);
                 collect_effects(e, &acts, self.cfg.share_keeps_local_access, &mut effects);
             }
             // Ricorda quali sessioni appartengono a quale dispositivo.
@@ -475,8 +479,23 @@ impl Server {
     }
 }
 
-fn log_actions(e: &DeviceEntry, acts: &[Action]) {
+fn log_actions(e: &DeviceEntry, acts: &[Action], events: &crate::events::EventLog) {
+    use crate::events::EventKind;
+    let key = e.info.key().0;
+    let key = key.as_str();
+    let name = e.settings.display_name.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| e.info.description.clone());
+    // Passaggio: chi l'aveva prima è l'ultimo a cui è stato tolto.
+    let mut last_revoked: Option<String> = None;
     for a in acts {
+        match a {
+            Action::Granted { client, .. } => events.push(key, &name, EventKind::Granted { client: client.clone(), from: last_revoked.take() }),
+            Action::HandoffRequested { client, to, .. } => events.push(key, &name, EventKind::HandoffRequested { client: client.clone(), to: to.clone() }),
+            Action::Revoked { client, reason, .. } => {
+                events.push(key, &name, EventKind::Revoked { client: client.clone(), reason: *reason });
+                last_revoked = Some(client.clone());
+            }
+            Action::PauseShared | Action::ResumeShared => {}
+        }
         match a {
             Action::Granted { client, .. } => tracing::info!("{} assegnato a {client}", e.info.description),
             Action::HandoffRequested { client, to, .. } => tracing::info!("{}: chiesto a {client} di cederlo a {to}", e.info.description),
@@ -637,7 +656,7 @@ async fn put_settings(
         e.settings = new;
         e.arbiter.set_policy(e.settings.policy.clone());
         let acts = e.arbiter.set_mode(e.settings.mode, now);
-        log_actions(e, &acts);
+        log_actions(e, &acts, &s.events);
         collect_effects(e, &acts, s.cfg.share_keeps_local_access, &mut effects);
         tracing::info!("impostazioni di {} aggiornate: {}", e.info.description, e.settings.mode.label_it());
         s.device_view(&key, e, now)
@@ -746,9 +765,10 @@ async fn extend(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> Jso
 
 async fn release(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> StatusCode {
     let keeps_local = s.cfg.share_keeps_local_access;
+    let events = s.events.clone();
     let effects = with_session(&s, id, |e, session, now| {
         let acts = e.arbiter.release(session, now);
-        log_actions(e, &acts);
+        log_actions(e, &acts, &events);
         let mut out = Vec::new();
         collect_effects(e, &acts, keeps_local, &mut out);
         out
@@ -1203,6 +1223,50 @@ impl Server {
         Ok((Self::job_device(&key, e), e.settings.priority_of(client)))
     }
 
+    /// Avvenimento per un lavoro finito o che aspetta l'originale.
+    fn job_event(&self, id: lanusb_core::autoshare::jobs::JobId) {
+        use crate::events::EventKind;
+        use lanusb_core::autoshare::jobs::JobState;
+        let Some(j) = self.jobs.get(id) else { return };
+        let job = id.0.to_string();
+        let kind = match &j.state {
+            JobState::Done => EventKind::JobDone { client: j.client.clone(), job, title: j.title.clone(), scan: j.kind == crate::jobs::JobKind::Scan },
+            JobState::Failed { error } => EventKind::JobFailed { client: j.client.clone(), job, title: j.title.clone(), error: error.clone() },
+            JobState::WaitingConfirm => EventKind::JobWaitingConfirm { client: j.client.clone(), job, title: j.title.clone() },
+            _ => return,
+        };
+        self.events.push(&j.device, &j.device_name, kind);
+    }
+
+    /// Scansioni che arrivano in cima alla coda e aspettano "originale
+    /// posizionato": avvenimento (e notifica) una volta per lavoro.
+    fn spawn_job_watcher(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let s = self.clone();
+        tokio::spawn(async move {
+            let mut told: std::collections::HashSet<lanusb_core::autoshare::jobs::JobId> = Default::default();
+            loop {
+                let changed = s.jobs.changed.notified();
+                let waiting: Vec<_> = s
+                    .job_devices()
+                    .iter()
+                    .flat_map(|d| s.jobs.list(&d.key))
+                    .filter(|j| j.state == lanusb_core::autoshare::jobs::JobState::WaitingConfirm)
+                    .map(|j| j.id)
+                    .collect();
+                for id in &waiting {
+                    if told.insert(*id) {
+                        s.job_event(*id);
+                    }
+                }
+                told.retain(|id| waiting.contains(id));
+                tokio::select! {
+                    _ = changed => {}
+                    _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                }
+            }
+        })
+    }
+
     /// Lavoratore: avvia i lavori pronti e li esegue in parallelo tra
     /// dispositivi diversi (uno alla volta per dispositivo).
     fn spawn_job_worker(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
@@ -1218,6 +1282,7 @@ impl Server {
                         let d2 = dev.clone();
                         let r = tokio::task::spawn_blocking(move || s3.jobs.execute(&d2, id, &spec)).await.unwrap_or_else(|e| Err(e.to_string()));
                         s2.jobs.finish(&dev.key, id, r, s2.now());
+                        s2.job_event(id);
                     });
                 }
                 let changed = s.jobs.changed.notified();
@@ -1228,6 +1293,21 @@ impl Server {
             }
         })
     }
+}
+
+#[derive(serde::Deserialize)]
+struct EventsQuery {
+    #[serde(default)]
+    since: u64,
+    /// Secondi di attesa se non c'è niente di nuovo (massimo 30).
+    #[serde(default)]
+    wait: u64,
+    client: Option<String>,
+}
+
+async fn list_events(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Query(q): Query<EventsQuery>) -> Json<crate::events::EventPage> {
+    let me = requester(&who, q.client.as_deref());
+    Json(s.events.since(q.since, Duration::from_secs(q.wait.min(30)), me.as_deref()).await)
 }
 
 /// Chi fa la richiesta: la postazione riconosciuta, oppure (dallo stesso
@@ -1783,6 +1863,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
         u.spawn(move || s2.is_idle())
     });
     let job_worker = server.spawn_job_worker();
+    let job_watcher = server.spawn_job_watcher();
     let discovery_task = match server.cfg.discovery_port {
         Some(port) => {
             let http_port = listener.local_addr()?.port();
@@ -1806,6 +1887,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
         t.abort();
     }
     job_worker.abort();
+    job_watcher.abort();
     let _ = tokio::task::spawn_blocking(move || worker.join()).await;
     res.map_err(Into::into)
 }

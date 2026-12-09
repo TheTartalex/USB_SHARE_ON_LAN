@@ -120,6 +120,9 @@ pub struct HandoffInfo {
     pub to: ClientId,
     pub remaining: Dur,
     pub can_extend: bool,
+    /// Tempo in più che dà una proroga.
+    #[serde(default)]
+    pub extension: Dur,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -544,6 +547,7 @@ fn handoff_info(h: &Holder, p: &HandoffPolicy, now: Millis) -> Option<HandoffInf
             hd.deadline.since(now)
         },
         can_extend: hd.deadline < hd.requested_at.plus(p.max_hold_after_request),
+        extension: p.extension,
     })
 }
 

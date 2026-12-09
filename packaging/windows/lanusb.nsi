@@ -234,6 +234,7 @@ Section "LanUSB" SecMain
   File "${BINDIR}\lanusb.exe"
   File "${BINDIR}\lanusbw.exe"
   File "/oname=lanusb.ico" "..\..\assets\icon\lanusb.ico"
+  File "/oname=lanusb.png" "..\..\assets\icon\png\lanusb-256.png"
   File "license.txt"
   File "/oname=LICENZE-TERZE-PARTI.txt" "third-party.txt"
   WriteUninstaller "$INSTDIR\${UNINSTALLER}"
@@ -241,6 +242,15 @@ Section "LanUSB" SecMain
   ; Finestra di LanUSB (interfaccia grafica) nel menu Start e sul desktop.
   CreateShortCut "$SMPROGRAMS\LanUSB.lnk" "$INSTDIR\lanusbw.exe" "gui" "$INSTDIR\lanusb.ico" 0
   CreateShortCut "$DESKTOP\LanUSB.lnk" "$INSTDIR\lanusbw.exe" "gui" "$INSTDIR\lanusb.ico" 0
+
+  ; Notifiche: nome e icona "LanUSB" nel Centro notifiche, e indirizzi
+  ; lanusb:// per i pulsanti ("Cedi ora", "Mi servono 5 min").
+  WriteRegStr HKLM "Software\Classes\AppUserModelId\LanUSB" "DisplayName" "LanUSB"
+  WriteRegStr HKLM "Software\Classes\AppUserModelId\LanUSB" "IconUri" "$INSTDIR\lanusb.png"
+  WriteRegStr HKLM "Software\Classes\lanusb" "" "URL:LanUSB"
+  WriteRegStr HKLM "Software\Classes\lanusb" "URL Protocol" ""
+  WriteRegStr HKLM "Software\Classes\lanusb\DefaultIcon" "" "$INSTDIR\lanusb.ico"
+  WriteRegStr HKLM "Software\Classes\lanusb\shell\open\command" "" '"$INSTDIR\lanusbw.exe" "%1"'
 
   ; Voce in "App installate" / "Programmi e funzionalità".
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${APP}"
@@ -302,6 +312,7 @@ Section "Uninstall"
   Delete "$INSTDIR\lanusb.exe"
   Delete "$INSTDIR\lanusbw.exe"
   Delete "$INSTDIR\lanusb.ico"
+  Delete "$INSTDIR\lanusb.png"
   Delete "$INSTDIR\license.txt"
   Delete "$INSTDIR\LICENZE-TERZE-PARTI.txt"
   Delete "$INSTDIR\${UNINSTALLER}"
@@ -311,4 +322,7 @@ Section "Uninstall"
 
   DeleteRegKey HKLM "${UNINST_KEY}"
   DeleteRegKey HKLM "Software\LanUSB"
+  DeleteRegKey HKLM "Software\Classes\AppUserModelId\LanUSB"
+  DeleteRegKey HKLM "Software\Classes\lanusb"
+  DeleteRegKey HKCU "Software\Classes\AppUserModelId\LanUSB"
 SectionEnd
