@@ -192,6 +192,12 @@ si sceglie, si rifinisce.
   automatico o "chiedi", postazioni allineate dal principale.
 - ✅ Abbinamento guidato nella app (pagina Principali, codice a 6 cifre;
   sul principale pagina Postazioni oltre alla finestra Accetta/Rifiuta).
+- ✅ **Installazione senza Internet**: l'installer di Windows include
+  usbipd-win, usbip-win2, ffmpeg (LGPL), webcam virtuale e schermo
+  virtuale; per Debian 13 c'è `lanusb-offline-debian13_*.tar.gz` con tutte
+  le dipendenze; il pacchetto macOS non ha dipendenze esterne. La
+  disinstallazione toglie le dipendenze installate da LanUSB (solo quelle),
+  provato in CI (Debian 13 senza rete; Windows con gli installer inclusi).
 - Da fare: firma del codice Windows (Azure Trusted Signing o OV/EV) e Apple.
 - 🧪 T-40…T-46 su PC reali (prova sul campo): installa → aggiorna →
   disinstalla, nessun residuo; SmartScreen con installer non firmato.
@@ -244,7 +250,15 @@ si sceglie, si rifinisce.
   e dai programmi DirectShow; non dai programmi solo Media Foundation (es.
   Fotocamera di Windows). Da verificare in Fase 0 con il Futudent
   Recording Software.
-- macOS client: **Camera Extension** (CoreMediaIO, API ufficiale Apple).
+- ✅ **Fatto (Windows 10 e 11)**: «LanUSB Webcam» con il filtro DirectShow
+  Unity Capture (MIT) incluso e registrato dall'installer sulle postazioni;
+  pulsante «Usa come webcam di questo PC» e `lanusb webcam X --to virtual`.
+  **Provato in CI** su Windows: ffmpeg legge «LanUSB Webcam» come una
+  webcam qualsiasi e riceve le immagini del principale. Linux: v4l2loopback
+  (Diagnostica → Ripara), provato in CI. Da verificare sul campo con il
+  Futudent Recording Software.
+- macOS client: **Camera Extension** (CoreMediaIO, API ufficiale Apple):
+  da fare, serve la firma Apple. Intanto la webcam si guarda nella finestra.
 - 🧪 T-60…T-63: 3 client in videochiamata con la stessa webcam, latenza
   < 150 ms, 1080p30 stabile per 1 ora.
 
@@ -257,6 +271,16 @@ si sceglie, si rifinisce.
 - Scanner AutoShare: coda WIA/SANE con anteprima e conferma "originale
   posizionato" (dettagli in [AUTOSHARE.md](AUTOSHARE.md)).
 - 🧪 T-70…T-74.
+
+### Fase 7a — Chiavette e dischi USB ✅
+
+- USB fisico: prima di passare il disco il principale scrive i dati e lo
+  smonta; la postazione fa la rimozione sicura prima di scollegarlo.
+- AutoShare: file del disco visibili a tutte le postazioni insieme
+  (finestra «Apri file» e `lanusb files`): scarica, carica, cartelle,
+  rinomina, elimina, sola lettura, rimozione sicura dal principale.
+- Da provare sul campo: chiavette FAT32/exFAT/NTFS e dischi esterni su
+  principale Windows e Debian.
 
 ### Fase 7b — App remota (programmi del produttore aperti dalle postazioni)
 
