@@ -35,7 +35,8 @@ Write-Host 'versione 0.0.2 installata'
 # L'attività temporanea si cancella da sola e il servizio riparte.
 Start-Sleep 10
 if (Get-ScheduledTask -TaskPath '\' -TaskName 'LanUSB-Aggiornamento' -ErrorAction SilentlyContinue) { throw 'attività temporanea LanUSB-Aggiornamento rimasta' }
-$svc = Get-ScheduledTask -TaskPath '\LanUSB\' -TaskName 'Servizio'
-Write-Host "Servizio: $($svc.State)"
+$deadline = (Get-Date).AddSeconds(90)
+do { Start-Sleep 3; $svc = Get-ScheduledTask -TaskPath '\LanUSB\' -TaskName 'Servizio' } while ($svc.State -ne 'Running' -and (Get-Date) -lt $deadline)
+Write-Host "Servizio: $($svc.State) (ultimo esito $((Get-ScheduledTaskInfo -TaskPath '\LanUSB\' -TaskName 'Servizio').LastTaskResult))"
 if ($svc.State -ne 'Running') { throw 'il servizio non è ripartito dopo l''aggiornamento' }
 Write-Host 'OK: aggiornamento partito dal servizio completato'

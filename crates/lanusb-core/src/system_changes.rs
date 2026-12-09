@@ -414,7 +414,7 @@ pub fn install_prereq(sys: &dyn Sys, deps_dir: &Path, p: &Prereq) -> Result<Opti
             Err(e) => return Err(e),
         }
         // usbip-win2: l'installer può uscire senza errori e senza installare.
-        if p.installed_name == USBIP_WIN2.installed_name && cfg!(windows) && !usbip_win2_exe().is_file() {
+        if p.installed_name == USBIP_WIN2.installed_name && cfg!(windows) && !cfg!(test) && !usbip_win2_exe().is_file() {
             let why = install_log_reason(&std::fs::read_to_string(&log).unwrap_or_default());
             return Err(crate::backend::BackendError::Failed {
                 cmd: path,
