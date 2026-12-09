@@ -1,5 +1,6 @@
 //! Icona di LanUSB nell'area di notifica (Windows): clic = apre la finestra
-//! di LanUSB; tasto destro = menu (Apri, Diagnostica, Impostazioni).
+//! di LanUSB; tasto destro = menu (Apri, Scollega tutto, Diagnostica,
+//! Impostazioni). Ctrl+Alt+Maiusc+U = Scollega tutto, da qualunque programma.
 //! Sugli altri sistemi non fa niente (Debian e macOS: collegamento
 //! «LanUSB» nel menu delle applicazioni).
 
@@ -28,6 +29,8 @@ mod imp {
     const CMD_OPEN: usize = 1;
     const CMD_DOCTOR: usize = 2;
     const CMD_SETTINGS: usize = 3;
+    const CMD_DISCONNECT_ALL: usize = 4;
+    const HOTKEY_DISCONNECT_ALL: i32 = 1;
 
     static LAUNCHER: OnceLock<PathBuf> = OnceLock::new();
     static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
@@ -40,6 +43,19 @@ mod imp {
     fn open(page: &str) {
         if let Some(l) = LAUNCHER.get() {
             let _ = std::process::Command::new(l).args(["gui", "--page", page]).spawn();
+        }
+    }
+
+    /// «Scollega tutto» in un processo a sé (la finestra dell'icona non aspetta).
+    fn disconnect_all() {
+        if let Some(l) = LAUNCHER.get() {
+            let mut c = std::process::Command::new(l);
+            c.arg("disconnect-all");
+            {
+                use std::os::windows::process::CommandExt;
+                c.creation_flags(0x0800_0000);
+            }
+            let _ = c.spawn();
         }
     }
 
@@ -70,6 +86,7 @@ mod imp {
         }
         let items = [
             (CMD_OPEN, lanusb_core::tr!("Apri LanUSB", "Open LanUSB")),
+            (CMD_DISCONNECT_ALL, lanusb_core::tr!("Scollega tutto\tCtrl+Alt+Maiusc+U", "Disconnect all\tCtrl+Alt+Shift+U")),
             (CMD_DOCTOR, lanusb_core::tr!("Diagnostica", "Diagnostics")),
             (CMD_SETTINGS, lanusb_core::tr!("Impostazioni", "Settings")),
         ];
@@ -88,6 +105,7 @@ mod imp {
             CMD_OPEN => open("dispositivi"),
             CMD_DOCTOR => open("diagnostica"),
             CMD_SETTINGS => open("impostazioni"),
+            CMD_DISCONNECT_ALL => disconnect_all(),
             _ => {}
         }
     }
@@ -99,6 +117,10 @@ mod imp {
                 WM_RBUTTONUP | WM_CONTEXTMENU => menu(hwnd),
                 _ => {}
             }
+            return 0;
+        }
+        if msg == WM_HOTKEY && wp as i32 == HOTKEY_DISCONNECT_ALL {
+            disconnect_all();
             return 0;
         }
         if Some(&msg) == TASKBAR_CREATED.get() {
@@ -134,6 +156,11 @@ mod imp {
                 return;
             }
             add(hwnd);
+            // Se un altro programma usa già la combinazione, resta la voce del menu.
+            {
+                use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};
+                RegisterHotKey(hwnd, HOTKEY_DISCONNECT_ALL, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, u32::from(b'U'));
+            }
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                 TranslateMessage(&msg);

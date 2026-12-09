@@ -1258,7 +1258,7 @@ dependencies = [
 
 [[package]]
 name = "lanusb"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "anyhow",
  "axum",
@@ -1288,7 +1288,7 @@ dependencies = [
 
 [[package]]
 name = "lanusb-core"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
@@ -1306,7 +1306,7 @@ dependencies = [
 
 [[package]]
 name = "lanusb-shell"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "windows-sys 0.59.0",
 ]

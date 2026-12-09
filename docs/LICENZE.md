@@ -23,6 +23,7 @@ verifica con un legale, soprattutto per le voci GPL.
 | Webcam virtuale Windows 11 (`MFCreateVirtualCamera`), cattura finestre (Windows Graphics Capture), codifica H.264/HEVC (Media Foundation) | video e App remota | parte di Windows | API del sistema | No: brevetti H.264/HEVC coperti dalla licenza di Windows |
 | Codifica video su Debian | video | GStreamer/FFmpeg in versione **LGPL**, codificatori hardware VA-API | librerie di sistema, collegate dinamicamente | No. Da evitare x264 e le build "GPL" di FFmpeg |
 | [Xpra](https://xpra.org) | App remota nascosta su server Debian | GPL-2.0+ | programma separato installato con apt sul server | No. Il visore sui client lo scriviamo noi (stesso protocollo delle finestre Windows), così non serve distribuire Xpra |
+| [usb.ids](http://www.linux-usb.org/usb.ids) | nomi di riserva dei dispositivi (produttori e modelli) | GPL-2.0-or-later o BSD-3-Clause, a scelta: usiamo la BSD-3-Clause | dentro il programma (`crates/lanusb-core/data/usb-ids.txt`, solo produttori e modelli) | Sì: avviso e licenza in LICENZE-TERZE-PARTI.txt |
 | SANE (`scanimage`) | scanner su Debian/macOS | GPL con eccezione | programma separato | No |
 | Epson Scan 2 per Linux (`epsonscan2`) | backend scanner Epson su Debian | licenza Epson (gratuito) | installato dall'utente dal sito Epson | No |
 | CUPS | stampa su Debian/macOS | Apache-2.0 | sistema | No |

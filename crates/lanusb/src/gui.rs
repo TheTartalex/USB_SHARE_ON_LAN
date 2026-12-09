@@ -72,7 +72,12 @@ pub struct Gui {
 
 /// Dove si annota l'istanza in corso (per utente).
 fn instance_file() -> PathBuf {
-    let base = if cfg!(windows) {
+    user_dir().join("gui.json")
+}
+
+/// Cartella di LanUSB dell'utente (finestra aperta, preferiti).
+pub fn user_dir() -> PathBuf {
+    if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("LanUSB")
     } else if cfg!(target_os = "macos") {
         std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Library/Application Support/LanUSB")
@@ -82,8 +87,24 @@ fn instance_file() -> PathBuf {
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
             .unwrap_or_else(std::env::temp_dir)
             .join("lanusb")
-    };
-    base.join("gui.json")
+    }
+}
+
+/// «Scollega tutto»: la finestra di LanUSB aperta (se c'è) rilascia i
+/// dispositivi presi da lei. Restituisce quanti.
+pub async fn stop_all_in_running_instance() -> usize {
+    let Ok(t) = std::fs::read_to_string(instance_file()) else { return 0 };
+    let Ok(i) = serde_json::from_str::<Instance>(&t) else { return 0 };
+    let r = reqwest::Client::new()
+        .post(format!("http://127.0.0.1:{}/api/uses/stop-all", i.port))
+        .header("x-lanusb-gui", &i.token)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await;
+    match r {
+        Ok(r) if r.status().is_success() => r.json::<serde_json::Value>().await.ok().and_then(|v| v["stopped"].as_u64()).unwrap_or(0) as usize,
+        _ => 0,
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -244,6 +265,9 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/doctor/fix", post(doctor_fix))
         .route("/api/settings/autostart", post(set_autostart))
         .route("/api/use/{key}", post(start_use).delete(stop_use))
+        .route("/api/uses/stop-all", post(stop_all_uses))
+        .route("/api/disconnect-all", post(disconnect_all))
+        .route("/api/favorites", get(get_favorites).post(set_favorite))
         .route("/api/float", post(open_float))
         .route("/api/stage", post(stage_file))
         .route("/api/stage/{id}", get(staged_info))
@@ -693,6 +717,58 @@ async fn stop_use(State(g): State<Arc<Gui>>, Path(key): Path<String>) -> StatusC
         }
     }
     StatusCode::NO_CONTENT
+}
+
+async fn stop_all_uses(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
+    let mut uses = g.uses.lock().await;
+    let n = uses.len();
+    let mut all: Vec<UseProc> = uses.drain().map(|(_, u)| u).collect();
+    drop(uses);
+    for u in &mut all {
+        u.stdin = None; // ogni comando rilascia e chiude
+    }
+    for u in &mut all {
+        if tokio::time::timeout(Duration::from_secs(10), u.child.wait()).await.is_err() {
+            let _ = u.child.kill().await;
+        }
+    }
+    Json(serde_json::json!({ "stopped": n }))
+}
+
+/// «Scollega tutto» dalla finestra: preferiti in pausa e dispositivi presi da qui rilasciati.
+async fn disconnect_all(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
+    crate::favorites::set_paused(true);
+    stop_all_uses(State(g)).await
+}
+
+async fn get_favorites() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "favorites": crate::favorites::load(), "paused": crate::favorites::paused() }))
+}
+
+#[derive(Deserialize)]
+struct FavReq {
+    key: String,
+    #[serde(default)]
+    name: String,
+    on: bool,
+    /// Riprende i preferiti in pausa dopo «Scollega tutto».
+    #[serde(default)]
+    resume: bool,
+}
+
+async fn set_favorite(State(g): State<Arc<Gui>>, Json(r): Json<FavReq>) -> Response {
+    if r.resume {
+        crate::favorites::set_paused(false);
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    let server = match g.current.lock().await.as_ref() {
+        Some((_, c)) => c.addr.clone(),
+        None => return fail(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("nessun server collegato", "no server connected")),
+    };
+    match crate::favorites::set(crate::favorites::Favorite { server, key: r.key, name: r.name }, r.on) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
 }
 
 async fn list_uses(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {

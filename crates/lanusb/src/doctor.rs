@@ -158,7 +158,7 @@ pub fn apply_fix(id: &str) -> Result<String, String> {
             let mut journal = Journal::load(&data);
             let log = if cfg!(windows) {
                 let dir = std::env::current_exe().map_err(|e| e.to_string())?.parent().map(PathBuf::from).unwrap_or_default();
-                sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake: cfg.keep_awake }, &mut journal)
+                sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake: cfg.keep_awake, vpn_networks: cfg.vpn_networks.clone() }, &mut journal)
             } else if cfg!(target_os = "linux") {
                 sc::linux_setup(&RealSys, &role, &mut journal)
             } else {

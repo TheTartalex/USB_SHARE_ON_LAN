@@ -201,12 +201,17 @@ function every(msecs, fn) {
 
 async function refreshUses() {
   try { S.uses = await call('/api/uses'); } catch (_) { S.uses = []; }
+  try { S.fav = await call('/api/favorites'); } catch (_) { S.fav = { favorites: [], paused: false }; }
 }
+
+// Preferiti: collegati in USB fisico a ogni accesso (li tiene l'agente).
+const isFav = (d) => !!(S.fav && S.current && S.fav.favorites.some((f) => f.key === d.key && f.server === S.current.addr));
 
 async function pageDevices(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
-  main.innerHTML = `<div class="head"><div><h1>${L('Dispositivi', 'Devices')}</h1><p class="sub" id="dev-sub"></p></div><button class="btn" type="button" id="dev-refresh">${L('Aggiorna', 'Refresh')}</button></div><div class="grid" id="devs"></div>`;
+  main.innerHTML = `<div class="head"><div><h1>${L('Dispositivi', 'Devices')}</h1><p class="sub" id="dev-sub"></p></div><div class="actions"><span id="dev-fav"></span><button class="btn" type="button" id="dev-disc" title="${L('Rilascia i dispositivi presi da questo PC e mette in pausa i preferiti (anche Ctrl+Alt+Maiusc+U)', 'Releases the devices taken by this PC and pauses favorites (also Ctrl+Alt+Shift+U)')}">${L('Scollega tutto', 'Disconnect all')}</button><button class="btn" type="button" id="dev-refresh">${L('Aggiorna', 'Refresh')}</button></div></div><div class="grid" id="devs"></div>`;
   $('#dev-refresh').onclick = () => draw();
+  $('#dev-disc').onclick = async () => { const r = await act(() => call('/api/disconnect-all', { method: 'POST' })); if (r) toast(L(`Scollegati ${r.stopped} dispositivi; preferiti in pausa`, `Disconnected ${r.stopped} devices; favorites paused`)); draw(); };
   const own = S.current && S.current.id === S.me.id;
   async function draw() {
     let devs;
@@ -225,6 +230,8 @@ async function pageDevices(main, _arg, alive) {
       $('#devs').innerHTML = `<div class="empty">${L('Nessun dispositivo condiviso su questo server.', 'No shared devices on this server.')}</div>`;
       return;
     }
+    $('#dev-fav').innerHTML = S.fav && S.fav.paused && S.fav.favorites.length ? `<button class="btn p" type="button" id="dev-resume">${L('Riprendi i preferiti', 'Resume favorites')}</button>` : '';
+    if ($('#dev-resume')) $('#dev-resume').onclick = async () => { await act(() => call('/api/favorites', { method: 'POST', json: { key: '', on: false, resume: true } }), L('Preferiti ripresi', 'Favorites resumed')); draw(); };
     $('#devs').innerHTML = shown.map((d) => deviceCard(d, own)).join('');
     $('#devs').querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => deviceAction(b.dataset.act, b.dataset.key)));
     $('#devs').querySelectorAll('select[data-mode]').forEach((s) => (s.onchange = () => setMode(s.dataset.mode, s.value)));
@@ -267,6 +274,8 @@ function deviceCard(d, own) {
   else if (holder) pills.push(`<span class="pill ${mine ? 'ok' : 'warn'}">${mine ? L('In USB fisico su questo PC', 'Physical USB on this PC') : L(`In USB fisico su ${esc(holder)}`, `Physical USB on ${esc(holder)}`)}</span>`);
   else pills.push(`<span class="pill ok">${L('Libero, sul server', 'Free, on the server')}</span>`);
   if (!d.online) pills.push(`<span class="pill bad">${L('Scollegato dal server', 'Unplugged from the server')}</span>`);
+  const fav = isFav(d);
+  if (fav) pills.push(`<span class="pill ok" title="${L('Collegato in USB fisico a ogni accesso e ricollegato se cade', 'Connected as physical USB at every sign-in and reconnected if it drops')}">★ ${L('Preferito', 'Favorite')}${S.fav.paused ? L(' (in pausa)', ' (paused)') : ''}</span>`);
 
   if (!isShared(d)) {
     text = L('Il server non lo condivide.', 'The server does not share it.');
@@ -284,6 +293,7 @@ function deviceCard(d, own) {
         btn.push(`<button class="btn p" type="button" data-act="use" data-key="${k}" title="${L('Il dispositivo intero passa a questo PC, come se fosse collegato qui', 'The whole device passes to this PC, as if it were plugged in here')}">${L('Usa in USB fisico', 'Use as physical USB')}</button>`);
         if (holder && !mine) btn.push(`<button class="btn" type="button" data-act="urgent" data-key="${k}">${L('Urgente', 'Urgent')}</button>`);
       }
+      btn.push(`<button class="btn" type="button" data-act="${fav ? 'unfav' : 'fav'}" data-key="${k}" title="${L('Preferito: questo PC lo collega in USB fisico a ogni accesso e lo ricollega se cade', 'Favorite: this PC connects it as physical USB at every sign-in and reconnects it if it drops')}">${fav ? L('★ Togli dai preferiti', '★ Remove from favorites') : L('☆ Preferito', '☆ Favorite')}</button>`);
     }
     // AutoShare: il server tiene il dispositivo e lo usano tutti insieme.
     const as = [];
@@ -338,6 +348,8 @@ async function deviceAction(a, key) {
   if (a === 'use' || a === 'urgent' || a === 'borrow') {
     if (a === 'borrow' && !confirm(L(`Prendere ${d.name} intero su questo PC? Gli altri client non potranno usarlo finché non lo restituisci.`, `Take the whole ${d.name} on this PC? Other clients cannot use it until you give it back.`))) return;
     await act(() => call(`/api/use/${enc(key)}`, { method: 'POST', json: { name: d.name, urgent: a === 'urgent', borrow: a === 'borrow' } }), L(`Richiesta di ${d.name} inviata`, `Request for ${d.name} sent`));
+  } else if (a === 'fav' || a === 'unfav') {
+    await act(() => call('/api/favorites', { method: 'POST', json: { key, name: d.name, on: a === 'fav' } }), a === 'fav' ? L(`${d.name}: si collegherà a ogni accesso`, `${d.name}: will connect at every sign-in`) : L(`${d.name} tolto dai preferiti`, `${d.name} removed from favorites`));
   } else if (a === 'release') {
     await act(() => call(`/api/use/${enc(key)}`, { method: 'DELETE' }), L(`${d.name} rilasciato`, `${d.name} released`));
   } else if (a === 'scan') return scanDialog(d);

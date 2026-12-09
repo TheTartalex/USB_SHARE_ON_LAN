@@ -39,6 +39,7 @@ pub mod spooler;
 pub mod system_changes;
 pub mod text;
 pub mod time;
+pub mod usbids;
 pub mod update;
 
 /// Porta TCP del servizio di controllo LanUSB.

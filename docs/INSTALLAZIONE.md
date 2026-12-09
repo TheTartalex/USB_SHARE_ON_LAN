@@ -52,7 +52,7 @@ Che cosa fa, **annotando ogni modifica con lo stato di prima**
 |---|---|---|
 | File del programma | `C:\Program Files\LanUSB` | sempre |
 | Voce "LanUSB" in Impostazioni › App / Programmi e funzionalità | registro `HKLM\…\Uninstall\LanUSB` | sempre |
-| Regola del firewall "LanUSB" (in entrata, tutti i tipi di rete ma solo dalla rete locale, solo per `lanusb.exe`) | Windows Defender Firewall | sempre |
+| Regola del firewall "LanUSB" (in entrata, tutti i tipi di rete ma solo dalla rete locale, da Tailscale e dalle reti VPN indicate con `--vpn-network`, solo per i programmi di LanUSB) | Windows Defender Firewall | sempre |
 | Eccezione di Microsoft Defender per `lanusb.exe` e `lanusbw.exe` (mai cartelle, mai disattivazioni) | Defender | sempre (se c'era già, resta com'era) |
 | Attività pianificate `\LanUSB\Servizio` (all'avvio, come sistema) e `\LanUSB\Agente` (all'accesso di ogni utente) | Utilità di pianificazione | sempre |
 | usbipd-win (server) / usbip-win2 (client), dagli installer inclusi | programmi | solo se non c'erano già |

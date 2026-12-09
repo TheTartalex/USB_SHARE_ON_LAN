@@ -14,6 +14,9 @@ pub struct InstallConfig {
     pub servers: Vec<String>,
     /// Principale: niente sospensione quando è collegato alla corrente.
     pub keep_awake: bool,
+    /// Reti VPN da cui accettare i collegamenti oltre a rete locale e
+    /// Tailscale (WireGuard e simili), es. "10.8.0.0/24".
+    pub vpn_networks: Vec<String>,
     /// Cosa parte da solo all'accensione e all'accesso (None = quello che
     /// il ruolo prevede).
     pub autostart: Option<AutoStart>,

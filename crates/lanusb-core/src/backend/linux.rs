@@ -51,11 +51,14 @@ impl HostBackend for LinuxHostBackend {
             let interface_classes = interfaces.iter().map(|i| i.class).collect();
             let manufacturer = read_trim(&dir.join("manufacturer"));
             let product = read_trim(&dir.join("product"));
+            let (vid, pid) = (read_hex_u16(&dir.join("idVendor")), read_hex_u16(&dir.join("idProduct")));
+            // Senza stringhe di prodotto: il nome dall'elenco usb.ids.
+            let ids = vid.zip(pid).and_then(|(v, p)| crate::usbids::display_name(v, p));
             let description = match (manufacturer.clone(), product.clone()) {
                 (Some(m), Some(p)) => format!("{m} {p}"),
-                (None, Some(p)) => p,
-                (Some(m), None) => m,
-                (None, None) => crate::tr!(format!("Dispositivo USB {busid}"), format!("USB device {busid}")),
+                (None, Some(p)) => ids.unwrap_or(p),
+                (Some(m), None) => ids.unwrap_or(m),
+                (None, None) => ids.unwrap_or_else(|| crate::tr!(format!("Dispositivo USB {busid}"), format!("USB device {busid}"))),
             };
             let driver = fs::read_link(dir.join("driver")).ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
             let shared = driver.as_deref() == Some("usbip-host");
@@ -64,8 +67,8 @@ impl HostBackend for LinuxHostBackend {
             let attached = shared && status.as_deref() == Some("2");
             out.push(UsbDeviceInfo {
                 busid,
-                vid: read_hex_u16(&dir.join("idVendor")),
-                pid: read_hex_u16(&dir.join("idProduct")),
+                vid,
+                pid,
                 serial: read_trim(&dir.join("serial")),
                 description,
                 device_class,

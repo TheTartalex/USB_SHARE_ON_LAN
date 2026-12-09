@@ -112,6 +112,35 @@ allinea da sola entro un minuto; nel frattempo non può collegare in USB
 fisico. Un server vecchio (che non offre il tunnel) e un client
 nuova: si usa il collegamento diretto di prima.
 
+## Fuori dal laboratorio: VPN (dalla 0.3.6)
+
+LanUSB funziona anche attraverso una VPN, per esempio da casa verso il
+laboratorio:
+
+- **Tailscale**: basta che server e client siano nella stessa rete
+  Tailscale. Il firewall di LanUSB accetta già i suoi indirizzi.
+- **WireGuard o altre VPN**: sul server, da amministratore,
+  `lanusb system setup --vpn-network 10.8.0.0/24` con la rete della VPN.
+- La ricerca automatica non attraversa le VPN: il server si indica una volta
+  per indirizzo (`lanusb pair 100.101.102.103`, oppure «Indica a mano…» nella
+  pagina Server). Abbinamento, approvazione e tunnel cifrato restano gli
+  stessi.
+- Il USB fisico su VPN funziona, ma la latenza conta: per scanner e
+  stampanti meglio AutoShare, che manda solo i risultati.
+
+## Preferiti e «Scollega tutto» (dalla 0.3.6)
+
+- **☆ Preferito** sulla scheda di un dispositivo (o `lanusb favorites --add
+  NOME`): questo PC lo collega in USB fisico a ogni accesso e lo ricollega
+  se cade (rete, server riavviato, passaggio a un altro client e ritorno).
+  Tre tentativi ravvicinati, poi un nuovo giro ogni cinque minuti. I
+  preferiti sono di ogni utente.
+- **Scollega tutto**: pulsante nella pagina Dispositivi, voce nel menu
+  dell'icona, **Ctrl+Alt+Maiusc+U** da qualunque programma o
+  `lanusb disconnect-all`. Rilascia tutti i dispositivi presi da questo PC
+  e mette in pausa i preferiti fino al prossimo accesso o a «Riprendi i
+  preferiti».
+
 ## Limiti da sapere
 
 - **Il traffico di controllo (porta 7340) non è cifrato:** l'abbinamento
@@ -157,8 +186,11 @@ L'installazione apre queste porte e le richiude alla disinstallazione:
   - una regola per `lanusb.exe` e una per `lanusbw.exe` (servizio e agente);
   - valgono per ogni tipo di rete (nei laboratori Windows segna spesso la
     rete come «pubblica») ma accettano solo i PC della rete locale
-    (`remoteip=localsubnet`); le regole delle versioni precedenti, solo per
-    reti private, si allargano da sole all'aggiornamento o con «Ripara»;
+    (`remoteip=localsubnet`), quelli della stessa rete **Tailscale**
+    (100.64.0.0/10, fd7a:115c:a1e0::/48) e le reti VPN indicate con
+    `lanusb system setup --vpn-network 10.8.0.0/24` (WireGuard e simili;
+    ripetibile, ricordato per gli aggiornamenti); le regole delle versioni
+    precedenti si aggiornano da sole all'aggiornamento o con «Ripara»;
   - sul server una regola di **blocco** della porta USB/IP 3240 dalla
     rete (si passa solo dal tunnel cifrato).
 - **Debian, se ufw o firewalld sono attivi:**

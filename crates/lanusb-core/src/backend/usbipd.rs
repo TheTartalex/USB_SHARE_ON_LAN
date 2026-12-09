@@ -175,10 +175,13 @@ pub fn apply_names(info: &mut UsbDeviceInfo, n: &PnpNames) {
             Some("Mouse") => Some("Mouse USB".to_string()),
             _ => None,
         })
-        .or_else(|| crate::catalog::known_model(info.vid, info.pid, "").map(|m| m.name.to_string()));
+        .or_else(|| crate::catalog::known_model(info.vid, info.pid, "").map(|m| m.name.to_string()))
+        // Ultima risorsa: l'elenco pubblico usb.ids.
+        .or_else(|| crate::usbids::display_name(info.vid?, info.pid?));
     let Some(mut name) = chosen.filter(|c| !c.trim().is_empty()) else { return };
     // Il produttore davanti, se manca: «DS620» → «DNP DS620».
-    if let Some(v) = info.vid.and_then(crate::catalog::vendor_name) {
+    if let Some(v) = info.vid.and_then(crate::catalog::vendor_name).map(str::to_string).or_else(|| info.vid.and_then(crate::usbids::vendor).map(crate::usbids::brand)) {
+        let v = v.as_str();
         let brand = v.split_whitespace().next().unwrap_or(v);
         if !name.to_lowercase().contains(&brand.to_lowercase()) && brand.len() > 1 {
             name = format!("{brand} {name}");
@@ -303,6 +306,10 @@ mod tests {
         apply_names(&mut d, &n["USB\\VID_1452&PID_9201\\DS6XX1"]);
         assert_eq!(d.description, "DNP DS620");
         assert_eq!(d.os_class.as_deref(), Some("Printer"));
+        // Nessun nome utile da Windows: usb.ids (lettore di impronte Synaptics).
+        let mut d = dev(0x06cb, 0x00bd, "USB Input Device");
+        apply_names(&mut d, &PnpNames { bus: None, children: vec![("HIDClass".into(), "USB Input Device".into())] });
+        assert!(d.description.starts_with("Synaptics") && d.description != "USB Input Device", "{}", d.description);
         let mut d = dev(0x0781, 0x5581, "USB Mass Storage Device");
         apply_names(&mut d, &n["USB\\VID_0781&PID_5581\\4C53"]);
         assert_eq!(d.description, "SanDisk Ultra");

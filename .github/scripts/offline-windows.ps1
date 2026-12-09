@@ -81,7 +81,16 @@ if ($build -ge 22000) {
   elseif ($server -and $log -match 'menu di Windows 11|Windows 11 menu') { Write-Host 'menu di Windows 11: non registrato su Windows Server (il setup lo segnala)' }
   else { throw 'menu di Windows 11 non registrato dal setup' }
 }
-& (Join-Path $dir 'lanusb.exe') system revert --purge 2>&1 | Write-Host
+$ro = "$env:RUNNER_TEMP\revert.out"; $re = "$env:RUNNER_TEMP\revert.err"
+$p = Start-Process (Join-Path $dir 'lanusb.exe') -ArgumentList 'system', 'revert', '--purge' -RedirectStandardOutput $ro -RedirectStandardError $re -PassThru -NoNewWindow
+$fermo = -not $p.WaitForExit(15 * 60 * 1000)
+Get-Content $ro, $re -ErrorAction SilentlyContinue | Write-Host
+# Registri dei disinstallatori di terze parti (usbipd-win, usbip-win2).
+Get-ChildItem $env:TEMP -Filter 'lanusb-uninstall-*.log' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Tail 25 | Write-Host }
+if ($fermo) {
+  Get-Process | Where-Object { $_.Name -match 'unins|devnode|pnputil|msiexec|usbip' } | Format-Table Id, Name, StartTime -AutoSize | Out-String | Write-Host
+  throw 'ripristino fermo da oltre 15 minuti'
+}
 if (Get-AppxPackage -AllUsers -Name 'LanUSB.Menu') { throw 'menu di Windows 11 non tolto' }
 if (Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object { $_.Subject -eq 'CN=LanUSB' }) { throw 'certificato del menu non tolto' }
 foreach ($n in 'usbipd-win', 'usbip-win2') { if (Installed $n) { throw "$n non è stato tolto" } }

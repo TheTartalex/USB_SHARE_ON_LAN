@@ -301,6 +301,29 @@ pub struct WinInstall {
     pub role: Role,
     /// Principale: niente sospensione né ibernazione con l'alimentazione.
     pub keep_awake: bool,
+    /// Reti VPN in più da cui accettare i collegamenti (WireGuard o altre),
+    /// es. "10.8.0.0/24". Tailscale è già compresa.
+    pub vpn_networks: Vec<String>,
+}
+
+/// Indirizzi Tailscale (IPv4 CGNAT e IPv6): raggiungibili solo dai PC della
+/// stessa rete Tailscale, accettati sempre come la rete locale.
+pub const TAILSCALE_NETWORKS: &[&str] = &["100.64.0.0/10", "fd7a:115c:a1e0::/48"];
+
+/// Rete scritta come indirizzo o indirizzo/prefisso (IPv4 o IPv6).
+pub fn valid_network(n: &str) -> bool {
+    let (addr, prefix) = n.split_once('/').unwrap_or((n, ""));
+    let Ok(ip) = addr.parse::<std::net::IpAddr>() else { return false };
+    prefix.is_empty() || prefix.parse::<u8>().is_ok_and(|p| p <= if ip.is_ipv4() { 32 } else { 128 })
+}
+
+/// `remoteip=` delle regole del firewall: rete locale, Tailscale e le reti
+/// VPN indicate.
+pub fn firewall_remote(vpn_networks: &[String]) -> String {
+    let mut v = vec!["localsubnet".to_string()];
+    v.extend(TAILSCALE_NETWORKS.iter().map(|s| s.to_string()));
+    v.extend(vpn_networks.iter().map(|n| n.trim().to_string()).filter(|n| valid_network(n)));
+    format!("remoteip={}", v.join(","))
 }
 
 impl WinInstall {
@@ -431,9 +454,17 @@ pub fn usbip_win2_exe() -> PathBuf {
 fn uninstall_program_script(name: &str) -> String {
     format!(
         "{}\nif (-not $e) {{ exit 0 }}\n\
-if ($e.PSChildName -match '^\\{{.*\\}}$' -and \"$($e.UninstallString)\" -match 'msiexec') {{ $p = Start-Process msiexec.exe -ArgumentList \"/x $($e.PSChildName) /qn /norestart\" -Wait -PassThru }} \
-else {{ $u = if ($e.QuietUninstallString) {{ $e.QuietUninstallString }} else {{ \"$($e.UninstallString) /VERYSILENT /SUPPRESSMSGBOXES /NORESTART\" }}; $p = Start-Process cmd.exe -ArgumentList \"/c `\"$u`\"\" -Wait -PassThru }}\n\
-if ($p.ExitCode -notin 0, 3010, 1605) {{ throw \"uscita $($p.ExitCode)\" }}",
+$log = Join-Path $env:TEMP ('lanusb-uninstall-' + ($e.DisplayName -replace '[^A-Za-z0-9]', '') + '.log')\n\
+if ($e.PSChildName -match '^\\{{.*\\}}$' -and \"$($e.UninstallString)\" -match 'msiexec') {{ $p = Start-Process msiexec.exe -ArgumentList \"/x $($e.PSChildName) /qn /norestart /l* `\"$log`\"\" -PassThru }} \
+else {{ $u = if ($e.QuietUninstallString) {{ $e.QuietUninstallString }} else {{ \"$($e.UninstallString) /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`\"$log`\"\" }}; $p = Start-Process cmd.exe -ArgumentList \"/c `\"$u`\"\" -PassThru }}\n\
+$null = $p.Handle # senza, ExitCode può restare vuoto\n\
+# Mai fermi per sempre: dopo 5 minuti il disinstallatore (e quello che ha\n\
+# lanciato) si chiude, la voce resta annotata e si riprova la prossima volta.\n\
+if (-not $p.WaitForExit(300000)) {{ taskkill.exe /T /F /PID $p.Id | Out-Null; Get-Process -Name '_unins*', 'unins0*' -ErrorAction SilentlyContinue | Stop-Process -Force; throw \"nessuna risposta dopo 5 minuti (registro: $log)\" }}\n\
+# Inno Setup: unins000.exe può finire prima della sua copia _unins.tmp.\n\
+Get-Process -Name '_unins*' -ErrorAction SilentlyContinue | Wait-Process -Timeout 300 -ErrorAction SilentlyContinue\n\
+$left = Get-Process -Name '_unins*' -ErrorAction SilentlyContinue; if ($left) {{ $left | Stop-Process -Force; throw \"nessuna risposta dopo 5 minuti (registro: $log)\" }}\n\
+if ($p.ExitCode -notin 0, 3010, 1605) {{ throw \"uscita $($p.ExitCode) (registro: $log)\" }}",
         arp_lookup(name)
     )
 }
@@ -610,11 +641,13 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
     // laboratori la rete è spesso «pubblica») ma solo per i PC della rete
     // locale. Coprono tutte le porte del programma: 7340/tcp, ricerca
     // 7341-7342/udp.
+    // Anche via Tailscale e dalle reti VPN indicate (--vpn-network).
+    let remote = firewall_remote(&inst.vpn_networks);
     for (rule, program) in [(FIREWALL_RULE, inst.exe()), (FIREWALL_RULE_SERVICE, inst.exe_windowless())] {
         let exists = sys.run("netsh", &["advfirewall", "firewall", "show", "rule", &format!("name={rule}")]).is_ok();
         let r = if exists {
-            // Regola di una versione precedente (solo reti private): si allarga.
-            let _ = sys.run("netsh", &["advfirewall", "firewall", "set", "rule", &format!("name={rule}"), "new", "profile=any", "remoteip=localsubnet"]);
+            // Regola di una versione precedente: si aggiornano reti e profili.
+            let _ = sys.run("netsh", &["advfirewall", "firewall", "set", "rule", &format!("name={rule}"), "new", "profile=any", &remote]);
             Ok(None)
         } else {
             sys.run(
@@ -630,7 +663,7 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
                     &format!("program={program}"),
                     "enable=yes",
                     "profile=any",
-                    "remoteip=localsubnet",
+                    &remote,
                 ],
             )
             .map(|_| Some(Change::FirewallRule { name: rule.into() }))
@@ -1061,7 +1094,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let inst = WinInstall { dir: PathBuf::from("C:\\Program Files\\LanUSB"), role: Role::Both, keep_awake: true };
+        let inst = WinInstall { dir: PathBuf::from("C:\\Program Files\\LanUSB"), role: Role::Both, keep_awake: true, vpn_networks: vec![] };
         let mut j = Journal::in_memory();
         let log = windows_setup(&sys, &inst, &mut j);
         assert!(!sys.calls.borrow().iter().any(|c| c.starts_with("winget install")), "prerequisiti già presenti");
@@ -1082,7 +1115,7 @@ mod tests {
             ],
             "{log:#?}"
         );
-        assert!(sys.calls.borrow().iter().any(|c| c.contains("profile=any") && c.contains("remoteip=localsubnet") && c.contains("program=C:\\Program Files\\LanUSB\\lanusb.exe")));
+        assert!(sys.calls.borrow().iter().any(|c| c.contains("profile=any") && c.contains("remoteip=localsubnet,100.64.0.0/10") && c.contains("program=C:\\Program Files\\LanUSB\\lanusb.exe")));
         assert!(sys.calls.borrow().iter().any(|c| c.contains("name=LanUSB servizio") && c.contains("program=C:\\Program Files\\LanUSB\\lanusbw.exe")));
         assert!(sys.calls.borrow().iter().any(|c| c.contains("action=block") && c.contains("localport=3240")));
 
@@ -1105,7 +1138,7 @@ mod tests {
     #[test]
     fn prerequisites_and_registry() {
         let sys = Fake { answers: vec![("Uninstall\\*", Ok("Google Chrome")), ("reg query", Ok("    Modalita    REG_DWORD    0x0\r\n"))], ..Default::default() };
-        let inst = WinInstall { dir: PathBuf::from("C:\\LanUSB"), role: Role::Client, keep_awake: true };
+        let inst = WinInstall { dir: PathBuf::from("C:\\LanUSB"), role: Role::Client, keep_awake: true, vpn_networks: vec![] };
         let mut j = Journal::in_memory();
         windows_setup(&sys, &inst, &mut j);
         assert!(j.changes.contains(&Change::WingetPackage { id: "vadimgrn.usbip-win2".into() }));
@@ -1129,7 +1162,7 @@ mod tests {
         std::fs::write(dir.path().join("deps").join("usbip-win2.exe"), b"exe").unwrap();
         std::fs::write(dir.path().join("ffmpeg.exe"), b"exe").unwrap();
         let sys = Fake { answers: vec![("Uninstall\\*", Ok("Google Chrome"))], ..Default::default() };
-        let inst = WinInstall { dir: dir.path().into(), role: Role::Both, keep_awake: false };
+        let inst = WinInstall { dir: dir.path().into(), role: Role::Both, keep_awake: false, vpn_networks: vec![] };
         let mut j = Journal::in_memory();
         windows_setup(&sys, &inst, &mut j);
         let calls = sys.calls.borrow().clone();
@@ -1217,6 +1250,14 @@ mod tests {
         shell_menu_setup(&w10, &dir, &mut j, &mut log);
         assert!(j.changes.is_empty() && log[0].starts_with('·'));
         assert_eq!(shell_package_version().split('.').count(), 4);
+    }
+
+
+    #[test]
+    fn vpn_networks_in_firewall() {
+        assert!(valid_network("10.8.0.0/24") && valid_network("fd00::/8") && valid_network("192.168.5.7"));
+        assert!(!valid_network("10.8.0.0/33") && !valid_network("rete") && !valid_network("1.2.3.4/x"));
+        assert_eq!(firewall_remote(&["10.8.0.0/24".into(), "male; del".into()]), "remoteip=localsubnet,100.64.0.0/10,fd7a:115c:a1e0::/48,10.8.0.0/24");
     }
 
 }

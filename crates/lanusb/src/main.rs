@@ -391,6 +391,25 @@ enum Cmd {
     PrintWizard {
         file: PathBuf,
     },
+    /// Scollega tutto: rilascia i dispositivi presi dalla finestra di LanUSB
+    /// e mette in pausa i preferiti fino al prossimo accesso.
+    #[command(alias = "scollega-tutto")]
+    DisconnectAll,
+    /// Preferiti: dispositivi collegati in USB fisico a ogni accesso e
+    /// ricollegati se cadono. Senza argomenti li elenca.
+    Favorites {
+        /// Aggiunge il dispositivo (nome, parte del nome o chiave).
+        #[arg(long)]
+        add: Option<String>,
+        /// Toglie il dispositivo.
+        #[arg(long)]
+        remove: Option<String>,
+        /// Riprende i preferiti dopo «Scollega tutto».
+        #[arg(long)]
+        resume: bool,
+        #[arg(long)]
+        server: Option<String>,
+    },
     /// Apre un'App remota (è il comando delle icone sul desktop): la
     /// finestra del programma arriva su questo PC.
     OpenApp {
@@ -484,6 +503,10 @@ enum SystemAction {
         /// Server: niente sospensione con l'alimentazione collegata.
         #[arg(long)]
         keep_awake: bool,
+        /// Rete VPN da cui accettare i collegamenti (WireGuard e simili), es.
+        /// 10.8.0.0/24; ripetibile. Rete locale e Tailscale vanno già.
+        #[arg(long = "vpn-network")]
+        vpn_networks: Vec<String>,
         /// Cartella dell'installazione (predefinita: quella di questo programma).
         #[arg(long)]
         install_dir: Option<PathBuf>,
@@ -696,6 +719,7 @@ mod cli_en {
         ("Configura il sistema dopo la copia dei file, annotando ogni modifica", "Configures the system after the files are copied, recording every change"),
         ("Server a cui collegare questo client (ripetibile)", "Server to connect this client to (repeatable)"),
         ("Senza ruolo: quello salvato all'installazione (aggiornamenti)", "Without a role: the one saved at installation (updates)"),
+        ("Rete VPN da cui accettare i collegamenti (WireGuard e simili), es. 10.8.0.0/24; ripetibile. Rete locale e Tailscale vanno già", "VPN network to accept connections from (WireGuard and similar), e.g. 10.8.0.0/24; repeatable. Local network and Tailscale already work"),
         ("Server: niente sospensione con l'alimentazione collegata", "Server: no sleep while on mains power"),
         ("Cartella dell'installazione (predefinita: quella di questo programma)", "Installation folder (default: the folder of this program)"),
         ("Rimette il sistema com'era prima dell'installazione", "Puts the system back as it was before the installation"),
@@ -716,6 +740,11 @@ mod cli_en {
         ("Chiedi prima di installare (altrimenti automatico)", "Ask before installing (otherwise automatic)"),
         ("Token GitHub in sola lettura (\"\" per toglierlo; serve solo con repository privato)", "Read-only GitHub token (\"\" to remove it; only needed with a private repository)"),
         ("Installa anche mentre i dispositivi sono in uso", "Install even while devices are in use"),
+        ("Scollega tutto: rilascia i dispositivi presi dalla finestra di LanUSB e mette in pausa i preferiti fino al prossimo accesso", "Disconnect all: releases the devices taken by the LanUSB window and pauses favorites until the next sign-in"),
+        ("Preferiti: dispositivi collegati in USB fisico a ogni accesso e ricollegati se cadono. Senza argomenti li elenca", "Favorites: devices connected as physical USB at every sign-in and reconnected if they drop. Without arguments lists them"),
+        ("Aggiunge il dispositivo (nome, parte del nome o chiave)", "Adds the device (name, part of the name or key)"),
+        ("Toglie il dispositivo", "Removes the device"),
+        ("Riprende i preferiti dopo «Scollega tutto»", "Resumes favorites after \"Disconnect all\""),
         ("Apre «Stampa immagini» di Windows per una foto (lo usa il server per «Stampa con LanUSB»: la finestra arriva sul client)", "Opens the Windows \"Print Pictures\" window for a photo (used by the server for \"Print with LanUSB\": the window comes to the client)"),
         ("Apre un'App remota (è il comando delle icone sul desktop): la finestra del programma arriva su questo PC", "Opens a remote app (it is the command of the desktop icons): the program's window comes to this PC"),
         ("Identificativo o nome del programma", "ID or name of the program"),
@@ -1462,6 +1491,34 @@ async fn run() -> anyhow::Result<()> {
         Cmd::Gui { page, server, no_window, print } => lanusb::gui::run(page, server, !no_window, print).await?,
 
         Cmd::PrintWizard { file } => lanusb::printwiz::run(&file)?,
+        Cmd::DisconnectAll => {
+            let n = lanusb::favorites::disconnect_all().await;
+            lanusb_core::tr!(println!("Scollegati {n} dispositivi; preferiti in pausa fino al prossimo accesso."), println!("Disconnected {n} devices; favorites paused until the next sign-in."));
+        }
+        Cmd::Favorites { add, remove, resume, server } => {
+            if resume {
+                lanusb::favorites::set_paused(false);
+            }
+            if add.is_some() || remove.is_some() {
+                let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+                let devices = api.devices().await?;
+                for (q, on) in [(add, true), (remove, false)] {
+                    let Some(q) = q else { continue };
+                    let d = client::find_device(&devices, &q)?;
+                    lanusb::favorites::set(lanusb::favorites::Favorite { server: api.host(), key: d.key.0.clone(), name: d.name.clone() }, on)?;
+                }
+            }
+            let favs = lanusb::favorites::load();
+            if favs.is_empty() {
+                lanusb_core::tr!(println!("Nessun preferito."), println!("No favorites."));
+            }
+            for f in favs {
+                println!("{}  ({} @ {})", f.name, f.key, f.server);
+            }
+            if lanusb::favorites::paused() {
+                lanusb_core::tr!(println!("In pausa dopo «Scollega tutto» (riprendi con --resume)."), println!("Paused after \"Disconnect all\" (resume with --resume)."));
+            }
+        }
 
         Cmd::OpenApp { app, server, name, on_server } => {
             let name = name.unwrap_or_else(client::default_client_name);
@@ -1539,6 +1596,12 @@ async fn run_agent() -> anyhow::Result<()> {
         lanusb::tray::spawn(if launcher.exists() { launcher } else { exe.clone() });
     }
     let places = default_places(platform);
+
+    // Postazione: preferiti collegati in USB fisico e ricollegati se cadono.
+    if work {
+        let launcher = exe.with_file_name(if cfg!(windows) { "lanusbw.exe" } else { "lanusb" });
+        tokio::spawn(lanusb::favorites::run(if launcher.exists() { launcher } else { exe.clone() }, name.clone()));
+    }
 
     // Windows 11: «Stampa con LanUSB» nel menu breve anche per questo utente
     // (il setup registra il pacchetto solo per chi installa).
@@ -1737,7 +1800,10 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
     use lanusb_core::system_changes::{self as sc, Journal, RealSys};
     let data = default_data_dir();
     match action {
-        SystemAction::Setup { role, servers, keep_awake, install_dir } => {
+        SystemAction::Setup { role, servers, keep_awake, vpn_networks, install_dir } => {
+            if let Some(bad) = vpn_networks.iter().find(|n| !sc::valid_network(n)) {
+                lanusb_core::tr!(anyhow::bail!("rete VPN non valida: {bad} (es. 10.8.0.0/24)"), anyhow::bail!("invalid VPN network: {bad} (e.g. 10.8.0.0/24)"));
+            }
             let saved = lanusb::config::InstallConfig::load();
             // Senza ruolo (aggiornamento): si rifà la configurazione con il
             // ruolo, i principali e le scelte dell'installazione.
@@ -1750,12 +1816,13 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
                     None => lanusb_core::tr!(anyhow::bail!("nessun ruolo salvato: indica --role"), anyhow::bail!("no saved role: pass --role")),
                 },
             };
-            let cfg = lanusb::config::InstallConfig { role: Some(role.clone()), servers, keep_awake, autostart: saved.autostart };
+            let vpn_networks = if vpn_networks.is_empty() { saved.vpn_networks.clone() } else { vpn_networks };
+            let cfg = lanusb::config::InstallConfig { role: Some(role.clone()), servers, keep_awake, vpn_networks: vpn_networks.clone(), autostart: saved.autostart };
             cfg.save().context(lanusb_core::tr!("configurazione non salvata (serve l'amministratore)", "configuration not saved (administrator rights needed)"))?;
             let mut journal = Journal::load(&data);
             let log = if cfg!(windows) {
                 let dir = install_dir.or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))).context(lanusb_core::tr!("cartella dell'installazione", "installation folder"))?;
-                sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake }, &mut journal)
+                sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake, vpn_networks }, &mut journal)
             } else if cfg!(target_os = "linux") {
                 sc::linux_setup(&RealSys, &role, &mut journal)
             } else {
