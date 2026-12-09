@@ -211,11 +211,13 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
         println!("{url}");
     }
     let started = Instant::now();
+    tokio::spawn(keep_local_server(gui.clone()));
+    tokio::task::spawn_blocking(ensure_agent);
     let g2 = gui.clone();
     let quit = async move {
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
-            let last = *g2.last_ping.lock().unwrap();
+            let last = *g2.last_ping.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let gone = match last {
                 Some(t) => t.elapsed() >= NO_WINDOW,
                 None => started.elapsed() >= FIRST_WINDOW,
@@ -263,6 +265,10 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/settings", get(settings))
         .route("/api/doctor", get(|| async { Json(crate::doctor::run_all().await) }))
         .route("/api/doctor/fix", post(doctor_fix))
+        .route("/api/logs", get(logs))
+        .route("/api/notify-test", post(notify_test))
+        .route("/api/internet", get(internet_state).post(internet_set))
+        .route("/api/server/restart", post(restart_local_server))
         .route("/api/settings/autostart", post(set_autostart))
         .route("/api/use/{key}", post(start_use).delete(stop_use))
         .route("/api/uses/stop-all", post(stop_all_uses))
@@ -281,6 +287,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STYLE) }))
         .route("/icon.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], ICON) }))
         .merge(api)
+        .layer(axum::middleware::from_fn(crate::guard::layer))
         .with_state(gui)
 }
 
@@ -330,7 +337,7 @@ async fn index(State(g): State<Arc<Gui>>, headers: HeaderMap, axum::extract::Que
 }
 
 async fn ping(State(g): State<Arc<Gui>>) -> StatusCode {
-    *g.last_ping.lock().unwrap() = Some(Instant::now());
+    *g.last_ping.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
     StatusCode::NO_CONTENT
 }
 
@@ -354,6 +361,176 @@ async fn state(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
         "os": std::env::consts::OS,
         "lang": lanusb_core::i18n::lang().code(),
     }))
+}
+
+/// L'agente tiene l'icona nell'area di notifica, le notifiche e le
+/// domande (nuovi client, aggiornamenti): se non è partito all'accesso, lo
+/// avvia la finestra.
+pub fn ensure_agent() {
+    if crate::single::running("agente") || crate::config::InstallConfig::load().role.is_none() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else { return };
+    let launcher = exe.with_file_name(if cfg!(windows) { "lanusbw.exe" } else { "lanusb" });
+    let launcher = if launcher.exists() { launcher } else { exe };
+    #[cfg(target_os = "linux")]
+    {
+        let ok = std::process::Command::new("systemctl").args(["--user", "start", "lanusb-agent.service"]).status().is_ok_and(|s| s.success());
+        std::thread::sleep(Duration::from_secs(2));
+        if ok && crate::single::running("agente") {
+            tracing::info!("agente avviato (systemd)");
+            return;
+        }
+    }
+    let mut c = std::process::Command::new(&launcher);
+    c.arg("agent").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Senza finestra e staccato dalla finestra di LanUSB.
+        c.creation_flags(0x0800_0000 | 0x0000_0200);
+    }
+    match c.spawn() {
+        Ok(ch) => tracing::info!("agente non attivo: avviato (PID {})", ch.id()),
+        Err(e) => tracing::warn!("agente non avviato: {e}"),
+    }
+}
+
+/// «Prova notifica» dalla Diagnostica.
+/// «Usa internet del server» su questa postazione (proxy di sistema).
+async fn internet_state() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "current": crate::internet::sysproxy::current() }))
+}
+
+#[derive(serde::Deserialize)]
+struct InternetSet {
+    on: bool,
+}
+
+async fn internet_set(State(g): State<Arc<Gui>>, Json(r): Json<InternetSet>) -> Response {
+    let res = if r.on {
+        let api = match g.api("s").await {
+            Ok(a) => a,
+            Err(resp) => return resp,
+        };
+        let host = api.host();
+        tokio::task::spawn_blocking(move || crate::internet::sysproxy::enable(&host, crate::internet::PORT)).await.unwrap_or_else(|e| Err(e.to_string()))
+    } else {
+        tokio::task::spawn_blocking(crate::internet::sysproxy::disable).await.unwrap_or_else(|e| Err(e.to_string()))
+    };
+    match res {
+        Ok(()) => Json(serde_json::json!({ "current": crate::internet::sysproxy::current() })).into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn notify_test() -> Json<serde_json::Value> {
+    let note = crate::notify::Note {
+        title: lanusb_core::tr!("LanUSB · prova", "LanUSB · test").into(),
+        body: lanusb_core::tr!("Le notifiche di LanUSB funzionano.", "LanUSB notifications work.").into(),
+        actions: vec![],
+    };
+    let r = tokio::task::spawn_blocking(move || crate::notify::try_show(&note)).await.unwrap_or_else(|e| Err(e.to_string()));
+    let agent = crate::single::running("agente");
+    if !agent {
+        tokio::task::spawn_blocking(ensure_agent);
+    }
+    Json(serde_json::json!({ "ok": r.is_ok(), "error": r.err(), "agent": agent }))
+}
+
+/// Log di questo PC (fine di ogni file), per il pacchetto diagnostico.
+async fn logs() -> impl IntoResponse {
+    let text = tokio::task::spawn_blocking(|| crate::logfile::collect(512 * 1024)).await.unwrap_or_default();
+    ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text)
+}
+
+const LOCAL_HELLO: &str = "http://127.0.0.1:7340/api/v1/hello?nonce=interfaccia";
+
+async fn local_server_alive() -> bool {
+    match reqwest::Client::builder().timeout(Duration::from_secs(4)).no_proxy().build() {
+        Ok(c) => c.get(LOCAL_HELLO).send().await.is_ok_and(|r| r.status().is_success()),
+        Err(_) => false,
+    }
+}
+
+/// Server di questo PC: lo si deve vedere acceso?
+fn local_server_expected() -> bool {
+    let c = crate::config::InstallConfig::load();
+    c.role.as_ref().is_some_and(|r| r.server()) && c.starts_server()
+}
+
+/// Avvia il servizio senza chiedere permessi (l'installazione lo consente
+/// agli utenti del PC). Se non basta, la finestra propone la riparazione.
+fn start_local_service() -> Result<String, String> {
+    let (cmd, args): (&str, &[&str]) = if cfg!(windows) {
+        ("schtasks", &["/Run", "/TN", "\\LanUSB\\Servizio"])
+    } else if cfg!(target_os = "macos") {
+        ("launchctl", &["kickstart", "system/local.lanusb.service"])
+    } else {
+        ("systemctl", &["--no-ask-password", "start", "lanusb.service"])
+    };
+    let mut c = std::process::Command::new(cmd);
+    c.args(args).stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    let start = Instant::now();
+    match c.output() {
+        Ok(o) => {
+            let err = lanusb_core::text::decode(&o.stderr).trim().to_string();
+            lanusb_core::backend::log_cmd(&format!("{cmd} {}", args.join(" ")), start.elapsed(), o.status.code(), &err);
+            if o.status.success() { Ok(lanusb_core::text::decode(&o.stdout).trim().to_string()) } else { Err(err) }
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Finestra aperta sul server: se il server di questo PC non risponde
+/// (crash, spento) lo si riaccende, subito all'apertura e poi ogni minuto.
+async fn keep_local_server(g: Arc<Gui>) {
+    if !g.connector.local_server {
+        return;
+    }
+    let mut last_try: Option<Instant> = None;
+    let mut down = 0u32;
+    loop {
+        if local_server_expected() && !local_server_alive().await {
+            down += 1;
+            // Prima volta subito; poi dopo due controlli falliti (il
+            // supervisore del servizio può già starlo riavviando).
+            if (last_try.is_none() || down >= 2) && last_try.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+                last_try = Some(Instant::now());
+                tracing::warn!("il server di questo PC non risponde: provo a riavviarlo");
+                match tokio::task::spawn_blocking(start_local_service).await {
+                    Ok(Ok(_)) => tracing::info!("richiesta di avvio del server inviata"),
+                    Ok(Err(e)) => tracing::warn!("avvio del server non riuscito: {e}"),
+                    Err(_) => {}
+                }
+            }
+        } else {
+            down = 0;
+        }
+        tokio::time::sleep(Duration::from_secs(15)).await;
+    }
+}
+
+/// «Riavvia il server» dalla finestra: prima senza permessi, poi la
+/// finestra può usare la riparazione con i permessi di amministratore.
+async fn restart_local_server() -> Json<serde_json::Value> {
+    let r = tokio::task::spawn_blocking(start_local_service).await.unwrap_or_else(|e| Err(e.to_string()));
+    let mut alive = false;
+    if r.is_ok() {
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if local_server_alive().await {
+                alive = true;
+                break;
+            }
+        }
+    }
+    Json(serde_json::json!({ "ok": alive, "error": r.err() }))
 }
 
 async fn settings() -> Json<serde_json::Value> {
@@ -695,7 +872,7 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
                 if l.is_empty() {
                     continue;
                 }
-                let mut g = log.lock().unwrap();
+                let mut g = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 g.push(l);
                 if g.len() > 30 {
                     g.remove(0);
@@ -709,14 +886,30 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
 }
 
 async fn stop_use(State(g): State<Arc<Gui>>, Path(key): Path<String>) -> StatusCode {
-    let mut uses = g.uses.lock().await;
-    if let Some(mut u) = uses.remove(&key) {
-        u.stdin = None; // il comando rilascia e chiude
-        if key.starts_with(VCAM_PREFIX) || tokio::time::timeout(Duration::from_secs(10), u.child.wait()).await.is_err() {
-            let _ = u.child.kill().await;
-        }
+    // Fuori dal lucchetto: gli altri dispositivi non aspettano questo.
+    let u = g.uses.lock().await.remove(&key);
+    if let Some(u) = u {
+        finish_use(u, key.starts_with(VCAM_PREFIX)).await;
     }
     StatusCode::NO_CONTENT
+}
+
+/// Il comando rilascia e chiude da solo appena gli si chiude l'ingresso: si
+/// aspetta poco (la finestra risponde subito) e il resto continua dietro.
+async fn finish_use(mut u: UseProc, kill_now: bool) {
+    u.stdin = None;
+    if kill_now {
+        let _ = u.child.kill().await;
+        return;
+    }
+    if tokio::time::timeout(Duration::from_secs(2), u.child.wait()).await.is_err() {
+        tokio::spawn(async move {
+            if tokio::time::timeout(Duration::from_secs(20), u.child.wait()).await.is_err() {
+                tracing::warn!("rilascio di {}: il comando non si chiude, terminato", u.name);
+                let _ = u.child.kill().await;
+            }
+        });
+    }
 }
 
 async fn stop_all_uses(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
@@ -727,11 +920,7 @@ async fn stop_all_uses(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
     for u in &mut all {
         u.stdin = None; // ogni comando rilascia e chiude
     }
-    for u in &mut all {
-        if tokio::time::timeout(Duration::from_secs(10), u.child.wait()).await.is_err() {
-            let _ = u.child.kill().await;
-        }
-    }
+    futures_util::future::join_all(all.into_iter().map(|u| finish_use(u, false))).await;
     Json(serde_json::json!({ "stopped": n }))
 }
 
@@ -782,7 +971,7 @@ async fn list_uses(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
         .iter_mut()
         .map(|(k, u)| {
             let running = u.child.try_wait().ok().flatten().is_none();
-            serde_json::json!({ "key": k, "name": u.name, "running": running, "log": u.log.lock().unwrap().clone() })
+            serde_json::json!({ "key": k, "name": u.name, "running": running, "log": u.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() })
         })
         .collect();
     Json(serde_json::Value::Array(v))
@@ -850,12 +1039,12 @@ async fn stage_file(State(g): State<Arc<Gui>>, Json(r): Json<StageReq>) -> Statu
     if r.id.is_empty() || !r.id.chars().all(|c| c.is_ascii_alphanumeric()) || !r.path.is_file() {
         return StatusCode::BAD_REQUEST;
     }
-    g.staged.lock().unwrap().insert(r.id, r.path);
+    g.staged.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(r.id, r.path);
     StatusCode::NO_CONTENT
 }
 
 fn staged(g: &Gui, id: &str) -> Option<PathBuf> {
-    g.staged.lock().unwrap().get(id).cloned()
+    g.staged.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(id).cloned()
 }
 
 async fn staged_info(State(g): State<Arc<Gui>>, Path(id): Path<String>) -> Response {

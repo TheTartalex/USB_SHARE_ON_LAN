@@ -49,6 +49,30 @@ pub struct DeviceSettings {
     /// riconosciuto (vedi [`crate::special`]).
     #[serde(default)]
     pub usage: Option<crate::special::Usage>,
+    /// Programmi del dispositivo aggiunti a mano (oltre a quelli trovati
+    /// dalla ricerca): indicano che è in uso.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<DeviceProgram>,
+    /// Programmi trovati dalla ricerca e tolti a mano (id del catalogo).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_programs: Vec<String>,
+}
+
+/// Programma aggiunto a mano a un dispositivo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceProgram {
+    pub name: String,
+    /// Percorso dell'eseguibile o solo il nome del processo.
+    pub exe: String,
+}
+
+impl DeviceProgram {
+    /// Nome del processo da osservare ("C:\\…\\EPSON Scan.exe" → "epson scan").
+    pub fn process(&self) -> String {
+        let file = self.exe.rsplit(['\\', '/']).next().unwrap_or(&self.exe).trim();
+        let lower = file.to_lowercase();
+        lower.strip_suffix(".exe").unwrap_or(&lower).to_string()
+    }
 }
 
 impl Default for DeviceSettings {
@@ -78,6 +102,8 @@ impl DeviceSettings {
             remote_apps: Vec::new(),
             read_only: false,
             usage: None,
+            programs: Vec::new(),
+            hidden_programs: Vec::new(),
         }
     }
 

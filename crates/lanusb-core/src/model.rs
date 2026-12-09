@@ -16,6 +16,10 @@ pub enum DeviceKind {
     Storage,
     Audio,
     Input,
+    /// Adattatore Bluetooth (invio e ricezione di file).
+    Bluetooth,
+    /// Scheda di rete Wi‑Fi (connessione condivisa con i client).
+    Network,
     Other,
 }
 
@@ -29,6 +33,8 @@ impl DeviceKind {
             DeviceKind::Storage => crate::tr!("Archiviazione", "Storage"),
             DeviceKind::Audio => "Audio",
             DeviceKind::Input => crate::tr!("Dispositivo di input", "Input device"),
+            DeviceKind::Bluetooth => "Bluetooth",
+            DeviceKind::Network => crate::tr!("Scheda Wi‑Fi", "Wi‑Fi adapter"),
             DeviceKind::Other => crate::tr!("Altro dispositivo USB", "Other USB device"),
         }
     }

@@ -15,6 +15,8 @@ const CLASS_STILL_IMAGE: u8 = 0x06;
 const CLASS_PRINTER: u8 = 0x07;
 const CLASS_MASS_STORAGE: u8 = 0x08;
 const CLASS_VIDEO: u8 = 0x0E;
+/// Controller senza fili (0xE0, sottoclasse 1, protocollo 1 = Bluetooth).
+const CLASS_WIRELESS: u8 = 0xE0;
 
 /// Produttori noti con un solo tipo di prodotto rilevante.
 const VENDOR_HINTS: &[(u16, DeviceKind)] = &[
@@ -26,6 +28,13 @@ const VENDOR_HINTS: &[(u16, DeviceKind)] = &[
 pub fn classify(dev: &UsbDeviceInfo) -> (DeviceKind, &'static str) {
     if let Some(k) = dev.os_class.as_deref().and_then(from_os_class) {
         return (k, "classe di periferica di sistema");
+    }
+    // Schede di rete: solo quelle Wi‑Fi (le Ethernet USB restano «altro»).
+    if dev.os_class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("net")) && from_keywords(&dev.description.to_lowercase()) == Some(DeviceKind::Network) {
+        return (DeviceKind::Network, "scheda di rete Wi‑Fi");
+    }
+    if dev.interfaces.iter().any(|i| i.class == CLASS_WIRELESS && i.subclass == 1 && i.protocol == 1) || (dev.device_class == Some(CLASS_WIRELESS) && dev.description.to_lowercase().contains("bluetooth")) {
+        return (DeviceKind::Bluetooth, "classe USB Bluetooth");
     }
     let from_ifaces: Vec<u8> = dev.interfaces.iter().map(|i| i.class).collect();
     let classes = if dev.interface_classes.is_empty() { &from_ifaces } else { &dev.interface_classes };
@@ -58,6 +67,7 @@ fn from_os_class(c: &str) -> Option<DeviceKind> {
         "diskdrive" | "usbstor" => Some(DeviceKind::Storage),
         "media" | "audioendpoint" => Some(DeviceKind::Audio),
         "hidclass" | "keyboard" | "mouse" => Some(DeviceKind::Input),
+        "bluetooth" => Some(DeviceKind::Bluetooth),
         _ => None,
     }
 }
@@ -85,6 +95,8 @@ fn from_interface_classes(classes: &[u8]) -> Option<DeviceKind> {
 
 fn from_keywords(text: &str) -> Option<DeviceKind> {
     const RULES: &[(&[&str], DeviceKind)] = &[
+        (&["bluetooth"], DeviceKind::Bluetooth),
+        (&["wi-fi", "wifi", "wlan", "802.11", "wireless lan", "wireless network", "wireless adapter", "rtl8812", "rtl8811", "rtl8188", "rtl8192", "mt7601", "mt7612", "ralink", "atheros ar9271", "dual band wireless"], DeviceKind::Network),
         (&["scanner", "scan", "perfection", "scansione"], DeviceKind::Scanner),
         (&["printer", "stampante", "surelab", "print"], DeviceKind::Printer),
         (&["webcam", "web cam", "video", "uvc", "intraoral", "intraorale", "camera usb", "usb camera"], DeviceKind::Webcam),

@@ -273,9 +273,9 @@ impl RemoteHub {
     /// Una postazione inizia a guardare; la prima prende il comando.
     pub fn join(&self, name: &str) -> (u64, Subscription) {
         let id = NEXT_VIEWER.fetch_add(1, Ordering::Relaxed);
-        let sub = Subscription { frames: self.frames.subscribe(), first: self.last.lock().unwrap().values().cloned().collect(), changed: self.changed.subscribe() };
+        let sub = Subscription { frames: self.frames.subscribe(), first: self.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().cloned().collect(), changed: self.changed.subscribe() };
         {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             st.viewers.push((id, name.to_string()));
             if st.controller.is_none() {
                 st.controller = Some(id);
@@ -290,7 +290,7 @@ impl RemoteHub {
     /// Restituisce quante postazioni restano.
     pub fn leave(&self, viewer: u64) -> usize {
         let n = {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             st.viewers.retain(|(v, _)| *v != viewer);
             if st.controller == Some(viewer) {
                 st.controller = st.viewers.first().map(|(v, _)| *v);
@@ -303,7 +303,7 @@ impl RemoteHub {
     }
 
     pub fn viewer_count(&self) -> usize {
-        self.st.lock().unwrap().viewers.len()
+        self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner).viewers.len()
     }
 
     /// Messaggio di una postazione. Restituisce se l'input è passato al
@@ -314,7 +314,7 @@ impl RemoteHub {
         let mut changed = false;
         let mut forward = None;
         {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             match &msg {
                 ViewerMsg::Take => {
                     if st.controller != Some(viewer) && (st.controller.is_none() || st.last_input.elapsed() >= CONTROL_IDLE) {
@@ -354,7 +354,7 @@ impl RemoteHub {
 
     /// Stato visto da una postazione.
     pub fn state_for(&self, viewer: u64) -> ServerMsg {
-        let st = self.st.lock().unwrap();
+        let st = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let name = |id: u64| st.viewers.iter().find(|(v, _)| *v == id).map(|(_, n)| n.clone());
         ServerMsg::State {
             controller: st.controller.and_then(name),
@@ -371,19 +371,19 @@ impl RemoteHub {
 
     /// Numero della finestra principale (0 = una finestra sola, modo di prima).
     pub fn main_window(&self) -> u64 {
-        self.st.lock().unwrap().windows.first().map(|w| w.id).unwrap_or(0)
+        self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner).windows.first().map(|w| w.id).unwrap_or(0)
     }
 
     /// Serve una cattura? (nessuna collegata né in partenza)
     pub fn needs_host(&self) -> bool {
-        let st = self.st.lock().unwrap();
+        let st = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         st.input.is_none() && (st.host_gen == 0 || st.host != HostStatus::Starting)
     }
 
     /// Si sta per avviare la cattura: restituisce il suo numero.
     pub fn host_starting(&self) -> u64 {
         let gen = {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             st.host_gen += 1;
             st.host = HostStatus::Starting;
             st.host_gen
@@ -394,7 +394,7 @@ impl RemoteHub {
 
     /// La cattura `gen` è pronta a ricevere l'input.
     pub fn attach_host(&self, gen: u64) -> Option<mpsc::UnboundedReceiver<Input>> {
-        let mut st = self.st.lock().unwrap();
+        let mut st = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if st.host_gen != gen {
             return None;
         }
@@ -407,7 +407,7 @@ impl RemoteHub {
     /// il motivo già dato dalla cattura, se c'è.
     pub fn host_ended(&self, gen: u64, why: Option<String>) {
         {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if st.host_gen != gen {
                 return;
             }
@@ -423,23 +423,23 @@ impl RemoteHub {
 
     /// Nessuna cattura ha ancora risposto alla richiesta `gen`.
     pub fn host_unclaimed(&self, gen: u64) -> bool {
-        let st = self.st.lock().unwrap();
+        let st = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         st.host_gen == gen && st.input.is_none() && st.host == HostStatus::Starting
     }
 
     /// La cattura `gen` è ancora quella giusta (e qualcuno la vuole)?
     pub fn host_current(&self, gen: u64) -> bool {
-        self.st.lock().unwrap().host_gen == gen
+        self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner).host_gen == gen
     }
 
     /// Stato della cattura, per l'attesa dell'agente.
     pub fn host_status(&self) -> HostStatus {
-        self.st.lock().unwrap().host.clone()
+        self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner).host.clone()
     }
 
     /// Ferma la cattura (nessuno guarda più).
     fn stop_host(&self) {
-        let mut st = self.st.lock().unwrap();
+        let mut st = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         st.host_gen += 1;
         st.input = None;
     }
@@ -448,7 +448,7 @@ impl RemoteHub {
     pub fn host_out(&self, gen: u64, out: HostOut) -> bool {
         let mut changed = false;
         {
-            let mut st = self.st.lock().unwrap();
+            let mut st = self.st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if st.host_gen != gen {
                 return false;
             }
@@ -470,7 +470,7 @@ impl RemoteHub {
                     st.windows = list.clone();
                     // Le immagini delle finestre chiuse non servono più.
                     let keep: Vec<u64> = list.iter().map(|w| w.id).collect();
-                    self.last.lock().unwrap().retain(|id, _| *id == 0 || keep.contains(id));
+                    self.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|id, _| *id == 0 || keep.contains(id));
                     st.host = HostStatus::Running;
                     changed = true;
                 }
@@ -486,7 +486,7 @@ impl RemoteHub {
         }
         if let HostOut::Frame(f) = out {
             let (id, _) = split_frame(&f);
-            self.last.lock().unwrap().insert(id, f.clone());
+            self.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id, f.clone());
             let _ = self.frames.send(f);
         }
         if changed {
@@ -504,16 +504,16 @@ pub struct RemoteHubs {
 
 impl RemoteHubs {
     pub fn get_or_create(&self, id: &str, app: RemoteAppConfig) -> Arc<RemoteHub> {
-        self.hubs.lock().unwrap().entry(id.to_string()).or_insert_with(|| Arc::new(RemoteHub::new(id, app))).clone()
+        self.hubs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(id.to_string()).or_insert_with(|| Arc::new(RemoteHub::new(id, app))).clone()
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<RemoteHub>> {
-        self.hubs.lock().unwrap().get(id).cloned()
+        self.hubs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(id).cloned()
     }
 
     /// Toglie il programma se nessuno lo guarda più, fermando la cattura.
     pub fn remove_if_idle(&self, hub: &Arc<RemoteHub>) -> bool {
-        let mut g = self.hubs.lock().unwrap();
+        let mut g = self.hubs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if hub.viewer_count() > 0 || !g.get(&hub.id).is_some_and(|h| Arc::ptr_eq(h, hub)) {
             return false;
         }
@@ -527,7 +527,7 @@ impl RemoteHubs {
     pub fn status(&self) -> Vec<(String, Vec<String>, Option<String>)> {
         self.hubs
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .map(|h| match h.state_for(0) {
                 ServerMsg::State { viewers, controller, .. } => (h.app.name.clone(), viewers, controller),
@@ -595,7 +595,7 @@ impl Surface for MockSurface {
         Ok(Some(crate::video::test_jpeg(self.n)))
     }
     fn inject(&mut self, m: &ViewerMsg) -> Result<(), String> {
-        self.log.lock().unwrap().push(m.clone());
+        self.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(m.clone());
         Ok(())
     }
 }

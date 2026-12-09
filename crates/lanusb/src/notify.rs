@@ -101,6 +101,24 @@ pub fn show_now(note: Note) {
     }
 }
 
+/// Mostra la notifica e dice se non è stato possibile (prova dalla
+/// Diagnostica).
+pub fn try_show(note: &Note) -> Result<(), String> {
+    if handled_without_showing(note) {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        platform::toast(note)
+    }
+    #[cfg(not(windows))]
+    {
+        let note = Note { actions: vec![], ..note.clone() };
+        platform::show(&note);
+        Ok(())
+    }
+}
+
 /// Mostra la notifica senza aspettare.
 pub fn show(note: Note) {
     if handled_without_showing(&note) {
@@ -198,6 +216,37 @@ mod platform {
     }
 
     pub fn show(note: &Note) -> Option<String> {
+        if let Err(e) = toast(note) {
+            tracing::warn!("notifica «{}» non mostrata: {e}", note.title);
+        }
+        // I pulsanti li esegue Windows aprendo lanusbw.exe con l'indirizzo.
+        None
+    }
+
+    /// Notifiche spente nelle impostazioni di Windows (per tutti o per LanUSB).
+    fn disabled_reason() -> Option<String> {
+        let q = |key: &str, val: &str| {
+            std::process::Command::new("reg")
+                .args(["query", key, "/v", val])
+                .creation_flags(NO_WINDOW)
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .is_some_and(|o| lanusb_core::text::decode(&o.stdout).contains("0x0"))
+        };
+        if q(r"HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled") {
+            return Some(tr!("le notifiche sono spente in Windows (Impostazioni › Sistema › Notifiche)", "notifications are off in Windows (Settings › System › Notifications)").into());
+        }
+        if q(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\LanUSB", "Enabled") {
+            return Some(tr!("le notifiche di LanUSB sono spente (Impostazioni › Sistema › Notifiche › LanUSB)", "LanUSB notifications are off (Settings › System › Notifications › LanUSB)").into());
+        }
+        None
+    }
+
+    pub fn toast(note: &Note) -> Result<(), String> {
+        if let Some(why) = disabled_reason() {
+            return Err(why);
+        }
         let ps = |s: &str| s.replace('\'', "''");
         let exe = std::env::current_exe().ok();
         let icon = exe.as_ref().map(|e| e.with_file_name("lanusb.png")).filter(|p| p.exists()).or_else(|| exe.as_ref().map(|e| e.with_file_name("lanusb.ico")));
@@ -229,13 +278,14 @@ mod platform {
             .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &b64(&utf16)])
             .creation_flags(NO_WINDOW)
             .output();
-        if let Ok(o) = &r {
-            if !o.status.success() {
-                tracing::warn!("notifica non mostrata: {}", lanusb_core::text::decode(&o.stderr).trim());
+        match r {
+            Ok(o) if o.status.success() => {
+                tracing::info!("notifica: {} · {}", note.title, note.body);
+                Ok(())
             }
+            Ok(o) => Err(lanusb_core::text::decode(&o.stderr).trim().to_string()),
+            Err(e) => Err(e.to_string()),
         }
-        // I pulsanti li esegue Windows aprendo lanusbw.exe con l'indirizzo.
-        None
     }
 
     #[cfg(test)]

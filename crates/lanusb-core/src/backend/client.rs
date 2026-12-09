@@ -80,7 +80,7 @@ fn repair_usbip_win2() -> std::result::Result<(), String> {
     use std::time::{Duration, Instant};
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     {
-        let mut last = LAST.lock().unwrap();
+        let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if last.is_some_and(|t| t.elapsed() < Duration::from_secs(600)) {
             return Err(crate::tr!("riparazione già tentata da poco", "repair tried recently").into());
         }

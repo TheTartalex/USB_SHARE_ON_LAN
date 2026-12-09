@@ -254,7 +254,7 @@ impl PrintSink for MockSink {
 
     fn submit(&self, queue: &str, file: &Path, title: &str, s: &PrintSettings) -> Result<String> {
         std::fs::metadata(file)?;
-        let mut g = self.received.lock().unwrap();
+        let mut g = self.received.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.push((queue.to_string(), title.to_string(), s.clone()));
         Ok(format!("{queue}-{}", g.len()))
     }

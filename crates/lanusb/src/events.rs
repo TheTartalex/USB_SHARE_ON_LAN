@@ -77,7 +77,7 @@ impl EventLog {
     pub fn push(&self, device: &str, device_name: &str, kind: EventKind) {
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             // Rilascio e nuova assegnazione arrivano in due momenti: se lo
             // stesso dispositivo è stato appena lasciato, è un passaggio.
             let kind = match kind {
@@ -92,7 +92,9 @@ impl EventLog {
             };
             g.0 += 1;
             let id = g.0;
-            g.1.push_back(Event { id, at, device: device.into(), device_name: device_name.into(), kind, mine: false });
+            let ev = Event { id, at, device: device.into(), device_name: device_name.into(), kind, mine: false };
+            tracing::info!("evento: {} [{device}]", describe(&ev));
+            g.1.push_back(ev);
             while g.1.len() > KEEP {
                 g.1.pop_front();
             }
@@ -107,7 +109,7 @@ impl EventLog {
         loop {
             let notified = self.changed.notified();
             {
-                let g = self.inner.lock().unwrap();
+                let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let since = if since > g.0 { 0 } else { since };
                 let events: Vec<Event> = g
                     .1
@@ -124,7 +126,7 @@ impl EventLog {
                 }
             }
             if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                let last = self.inner.lock().unwrap().0;
+                let last = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0;
                 return EventPage { events: vec![], last };
             }
         }
@@ -166,6 +168,16 @@ pub fn notification(e: &Event, server: &str) -> Option<crate::notify::Note> {
             title: tr!(format!("Scansione pronta su {d}"), format!("Scan ready on {d}")),
             body: tr!(format!("«{title}» è pronta da scaricare."), format!("«{title}» is ready to download.")),
             actions: vec![open_jobs],
+        },
+        EventKind::JobDone { title, job, scan: false, .. } if job.starts_with("bt-") => Note {
+            title: tr!("File inviato via Bluetooth", "File sent over Bluetooth").into(),
+            body: format!("«{title}»"),
+            actions: vec![],
+        },
+        EventKind::JobFailed { title, job, error, .. } if job.starts_with("bt-") => Note {
+            title: tr!("Invio Bluetooth non riuscito", "Bluetooth send failed").into(),
+            body: format!("«{title}»: {error}"),
+            actions: vec![],
         },
         EventKind::JobDone { title, scan: false, .. } => Note {
             title: tr!(format!("Stampa completata su {d}"), format!("Print completed on {d}")),
@@ -232,7 +244,7 @@ mod tests {
         for i in 0..(KEEP + 10) {
             log.push("k", "D", EventKind::Revoked { client: format!("c{i}"), reason: RevokeReason::Released });
         }
-        let g = log.inner.lock().unwrap();
+        let g = log.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         assert_eq!(g.1.len(), KEEP);
         assert_eq!(g.1.front().unwrap().id, 11);
     }

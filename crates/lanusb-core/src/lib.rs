@@ -58,3 +58,6 @@ pub const TUNNEL_PORT: u16 = 7343;
 /// API locale di automazione della postazione (Home Assistant, script,
 /// server MCP): solo 127.0.0.1, salvo scelta diversa.
 pub const AUTOMATION_PORT: u16 = 7344;
+/// Server: proxy per condividere la sua connessione internet con le
+/// postazioni (AutoShare Wi‑Fi). Solo postazioni abbinate.
+pub const INTERNET_PORT: u16 = 7345;

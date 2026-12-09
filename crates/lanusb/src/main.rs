@@ -880,13 +880,24 @@ pub fn main() -> anyhow::Result<()> {
         .spawn(|| tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(8 << 20).build()?.block_on(run()))?
         .join()
         .unwrap_or_else(|_| Err(anyhow::anyhow!("errore interno")))
+        .inspect_err(|e| lanusb::logfile::line("ERROR", &format!("uscita con errore: {e:#}")))
 }
 
 async fn run() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "lanusb=info,lanusb_core=info".into()))
-        .with_target(false)
-        .init();
+    // Log su file: tipo di processo dal primo argomento.
+    let first = std::env::args().skip(1).find(|a| !a.starts_with('-')).unwrap_or_default();
+    let kind = match first.as_str() {
+        "service" | "server" => lanusb::logfile::Kind::Service,
+        "agent" => lanusb::logfile::Kind::Agent,
+        "gui" => lanusb::logfile::Kind::Gui,
+        _ => lanusb::logfile::Kind::Cli,
+    };
+    let what = match first.as_str() {
+        "" => "lanusb",
+        "service" if !lanusb::supervise::is_worker() && std::env::var_os("LANUSB_NO_SUPERVISOR").is_none() => "supervisore",
+        f => f,
+    };
+    lanusb::logfile::init(kind, what);
 
     // Pulsante di una notifica di Windows: `lanusbw.exe "lanusb://…"`.
     if let Some(u) = std::env::args().nth(1).filter(|a| a.to_ascii_lowercase().starts_with("lanusb:")) {
@@ -896,6 +907,29 @@ async fn run() -> anyhow::Result<()> {
     match Cli::from_arg_matches(&localized_command().get_matches()).unwrap_or_else(|e| e.exit()).cmd {
         Cmd::Server { bind, name, data_dir, backend } => {
             run_server(&bind, name, data_dir, backend, false, ctrl_c()).await?;
+        }
+
+        Cmd::Service if !lanusb::supervise::is_worker() && std::env::var_os("LANUSB_NO_SUPERVISOR").is_none() => {
+            // Il lavoro lo fa un processo figlio, riavviato se cade o si blocca.
+            let health = || {
+                let c = lanusb::config::InstallConfig::load();
+                let server = c.role.clone().unwrap_or(Role::Server).server() && (c.role.is_none() || c.starts_server());
+                server.then(|| "http://127.0.0.1:7340/api/v1/hello?nonce=supervisore".to_string())
+            };
+            // Firewall rimesso a posto a ogni avvio (come SYSTEM): regole
+            // tolte o bloccate dopo l'installazione non fermano più i client.
+            #[cfg(windows)]
+            std::thread::spawn(|| {
+                use lanusb_core::system_changes as sc;
+                let c = lanusb::config::InstallConfig::load();
+                let (Some(role), Some(dir)) = (c.role.clone(), std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))) else { return };
+                let mut journal = sc::Journal::load(&lanusb::net::Connector::system().data_dir);
+                let inst = sc::WinInstall { dir, role, keep_awake: c.keep_awake, vpn_networks: c.vpn_networks.clone() };
+                for l in sc::windows_firewall(&sc::RealSys, &inst, &mut journal) {
+                    if l.starts_with('✗') { tracing::warn!("firewall: {l}") } else if l.starts_with('✓') { tracing::info!("firewall: {l}") }
+                }
+            });
+            lanusb::supervise::run(health, ctrl_c()).await?;
         }
 
         Cmd::Service => {
@@ -1702,6 +1736,11 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
 /// minuto con la versione nuova).
 async fn run_agent() -> anyhow::Result<()> {
     use lanusb_core::shortcuts::{default_places, Platform};
+    // Una sola copia per utente (la lancia l'accesso, la finestra o il menu).
+    let Some(_single) = lanusb::single::acquire("agente") else {
+        tracing::info!("agente già avviato per questo utente");
+        return Ok(());
+    };
     let exe = std::env::current_exe()?;
     let stamp = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let started = stamp(&exe);
@@ -2128,6 +2167,7 @@ impl UseNotifier {
 }
 
 fn print_event(e: UseEvent) {
+    lanusb::logfile::line("INFO", &format!("uso: {e:?}"));
     match e {
         UseEvent::Waiting { position, holder } => match holder {
             Some(h) => lanusb_core::tr!(println!("In coda: posizione {position}. Ora lo usa {h}."), println!("Queued: position {position}. {h} is using it now.")),

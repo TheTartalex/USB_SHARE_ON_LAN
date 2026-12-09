@@ -67,7 +67,9 @@ mod imp {
         nid
     }
 
-    fn add(hwnd: HWND) {
+    /// Vero se l'icona è stata messa (all'accesso la barra delle applicazioni
+    /// può non essere ancora pronta: si riprova ogni 2 secondi).
+    fn add(hwnd: HWND) -> bool {
         let mut nid = data(hwnd);
         nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         nid.uCallbackMessage = WM_TRAY;
@@ -76,8 +78,11 @@ mod imp {
         let n = tip.len().min(nid.szTip.len());
         nid.szTip[..n].copy_from_slice(&tip[..n]);
         nid.szTip[nid.szTip.len() - 1] = 0;
-        unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
+        // Già presente (Esplora risorse non riavviato): va bene lo stesso.
+        unsafe { Shell_NotifyIconW(NIM_ADD, &nid) != 0 || Shell_NotifyIconW(windows_sys::Win32::UI::Shell::NIM_MODIFY, &nid) != 0 }
     }
+
+    const RETRY_TIMER: usize = 1;
 
     unsafe fn menu(hwnd: HWND) {
         let m = CreatePopupMenu();
@@ -125,7 +130,16 @@ mod imp {
         }
         if Some(&msg) == TASKBAR_CREATED.get() {
             // Esplora risorse riavviato: l'icona va rimessa.
-            add(hwnd);
+            if !add(hwnd) {
+                SetTimer(hwnd, RETRY_TIMER, 2000, None);
+            }
+            return 0;
+        }
+        if msg == WM_TIMER && wp == RETRY_TIMER {
+            if add(hwnd) {
+                KillTimer(hwnd, RETRY_TIMER);
+                tracing::info!("icona nell'area di notifica aggiunta");
+            }
             return 0;
         }
         if msg == WM_DESTROY {
@@ -153,9 +167,15 @@ mod imp {
             let title = w("LanUSB");
             let hwnd = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), 0, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null());
             if hwnd.is_null() {
+                tracing::warn!("icona nell'area di notifica: finestra non creata");
                 return;
             }
-            add(hwnd);
+            if add(hwnd) {
+                tracing::info!("icona nell'area di notifica aggiunta");
+            } else {
+                tracing::info!("area di notifica non ancora pronta: riprovo");
+                SetTimer(hwnd, RETRY_TIMER, 2000, None);
+            }
             // Se un altro programma usa già la combinazione, resta la voce del menu.
             {
                 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};

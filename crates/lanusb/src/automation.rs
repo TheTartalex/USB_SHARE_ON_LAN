@@ -131,6 +131,7 @@ fn router(api: Arc<Api>) -> Router {
         .route("/api/v1/connect", post(connect))
         .route("/api/v1/disconnect", post(disconnect))
         .route("/api/v1/stream", get(stream).post(set_stream))
+        .layer(axum::middleware::from_fn(crate::guard::layer))
         .with_state(api)
 }
 

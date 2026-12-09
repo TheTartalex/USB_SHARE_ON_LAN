@@ -79,7 +79,7 @@ fn clean_env(c: &mut Command, program: &str) {
 
 /// Come [`run`], ma ferma il comando se supera `secs` secondi (per i
 /// programmi che potrebbero aspettare una risposta che nessuno darà).
-pub(crate) fn run_limited(program: &str, args: &[&str], secs: u64) -> Result<String> {
+pub fn run_limited(program: &str, args: &[&str], secs: u64) -> Result<String> {
     use std::io::Read;
     use std::process::Stdio;
     let cmd = format!("{program} {}", args.join(" "));
@@ -92,7 +92,10 @@ pub(crate) fn run_limited(program: &str, args: &[&str], secs: u64) -> Result<Str
         c.creation_flags(CREATE_NO_WINDOW);
     }
     clean_env(&mut c, program);
-    let mut child = c.spawn().map_err(|source| BackendError::Spawn { cmd: cmd.clone(), source })?;
+    let mut child = c.spawn().map_err(|source| {
+        tracing::warn!("comando non avviato: {cmd}: {source}");
+        BackendError::Spawn { cmd: cmd.clone(), source }
+    })?;
     let pipe = |r: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
             let mut v = Vec::new();
@@ -112,19 +115,41 @@ pub(crate) fn run_limited(program: &str, args: &[&str], secs: u64) -> Result<Str
         if start.elapsed().as_secs() >= secs {
             let _ = child.kill();
             let _ = child.wait();
+            log_cmd(&cmd, start.elapsed(), None, "nessuna risposta");
             return Err(BackendError::Failed { cmd, code: None, stderr: crate::tr!(format!("nessuna risposta dopo {secs} s"), format!("no answer after {secs} s")) });
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     };
     let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    log_cmd(&cmd, start.elapsed(), status.code(), &err);
     if !status.success() {
         return Err(BackendError::Failed { cmd, code: status.code(), stderr: err.trim().to_string() });
     }
     Ok(out)
 }
 
+/// Comandi verso i dispositivi e il sistema, nel log: quelli che cambiano
+/// qualcosa sempre, le letture frequenti (elenchi, stato) solo in debug.
+pub fn log_cmd(cmd: &str, took: std::time::Duration, code: Option<i32>, stderr: &str) {
+    let short: String = if cmd.chars().count() > 400 { cmd.chars().take(400).chain("…".chars()).collect() } else { cmd.to_string() };
+    let short = short.replace(['\r', '\n'], " ");
+    let ms = took.as_millis();
+    if code != Some(0) {
+        let e: String = stderr.trim().chars().take(600).collect();
+        tracing::warn!("comando non riuscito ({}, {ms} ms): {short} · {e}", code.map_or("interrotto".to_string(), |c| format!("codice {c}")));
+        return;
+    }
+    let l = cmd.to_ascii_lowercase();
+    let read_only = [" list", " state", "get-", " query", "dpkg-query", " show", "--version", " version"].iter().any(|k| l.contains(k));
+    if read_only {
+        tracing::debug!("comando ({ms} ms): {short}");
+    } else {
+        tracing::info!("comando ({ms} ms): {short}");
+    }
+}
+
 /// Esegue un comando esterno e ne restituisce lo standard output.
-pub(crate) fn run(program: &str, args: &[&str]) -> Result<String> {
+pub fn run(program: &str, args: &[&str]) -> Result<String> {
     let cmd = format!("{program} {}", args.join(" "));
     let mut c = Command::new(program);
     c.args(ps_args(program, args));
@@ -135,7 +160,12 @@ pub(crate) fn run(program: &str, args: &[&str]) -> Result<String> {
         c.creation_flags(CREATE_NO_WINDOW);
     }
     clean_env(&mut c, program);
-    let out = c.output().map_err(|source| BackendError::Spawn { cmd: cmd.clone(), source })?;
+    let start = std::time::Instant::now();
+    let out = c.output().map_err(|source| {
+        tracing::warn!("comando non avviato: {cmd}: {source}");
+        BackendError::Spawn { cmd: cmd.clone(), source }
+    })?;
+    log_cmd(&cmd, start.elapsed(), out.status.code(), &crate::text::decode(&out.stderr));
     if !out.status.success() {
         return Err(BackendError::Failed {
             cmd,

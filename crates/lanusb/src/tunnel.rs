@@ -511,7 +511,7 @@ mod tests {
             if p.session != self.session || p.busid != self.busid {
                 return Err("non tua".into());
             }
-            self.seen.lock().unwrap().push(p.busid.clone());
+            self.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(p.busid.clone());
             Ok(Admission { usbip: self.usbip, stop: CancellationToken::new(), guard: Box::new(()) })
         }
     }
@@ -570,7 +570,7 @@ mod tests {
         r.read_exact(&mut back).await.unwrap();
         writer.await.unwrap();
         assert_eq!(back, big);
-        assert_eq!(gate.seen.lock().unwrap().len(), 1);
+        assert_eq!(gate.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 1);
         // Andata e ritorno contati (più la richiesta e la risposta iniziali).
         assert!(traffic.total() >= 2 * big.len() as u64, "{}", traffic.total());
 

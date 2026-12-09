@@ -202,7 +202,7 @@ impl X11Surface {
                     break;
                 }
                 if let Some(f) = split.push(&buf[..n]).pop() {
-                    let mut g = l2.lock().unwrap();
+                    let mut g = l2.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     g.0 += 1;
                     g.1 = Some(f);
                 }
@@ -260,7 +260,7 @@ impl Surface for X11Surface {
             self.start_capture(win)?;
             return Err(lanusb_core::tr!(format!("cattura interrotta ({st}), riavviata"), format!("capture interrupted ({st}), restarted")));
         }
-        let g = c.latest.lock().unwrap();
+        let g = c.latest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if g.0 == c.seen {
             return Ok(None);
         }

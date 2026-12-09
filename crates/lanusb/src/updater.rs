@@ -41,13 +41,13 @@ impl Updater {
         }))
         .inspect(|me: &Arc<Self>| {
             let own = me.packages_on_disk(Version::current());
-            me.status.lock().unwrap().packages = own;
+            me.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).packages = own;
         })
     }
 
     pub fn status(&self) -> UpdateStatus {
-        let mut s = self.status.lock().unwrap().clone();
-        let (red, has) = self.settings.lock().unwrap().redacted();
+        let mut s = self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let (red, has) = self.settings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).redacted();
         s.settings = Some(red);
         s.token_set = has;
         s
@@ -55,7 +55,7 @@ impl Updater {
 
     /// Nuove impostazioni. Il token: None = lascia quello che c'è, "" = togli.
     pub fn set_settings(&self, mut new: UpdateSettings) -> anyhow::Result<()> {
-        let mut cur = self.settings.lock().unwrap();
+        let mut cur = self.settings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match new.token.as_deref() {
             None => new.token = cur.token.clone(),
             Some("") => new.token = None,
@@ -75,7 +75,7 @@ impl Updater {
 
     /// Pacchetto della versione di questo principale, per le postazioni.
     pub fn package(&self, target: PackageTarget) -> Option<(PathBuf, String)> {
-        let st = self.status.lock().unwrap();
+        let st = self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (name, sha) = st.packages.get(&target)?;
         Some((self.version_dir(Version::current()).join(name), sha.clone()))
     }
@@ -99,7 +99,7 @@ impl Updater {
 
     fn github(&self, url: &str, accept: &str) -> reqwest::RequestBuilder {
         let mut r = self.http.get(url).header("Accept", accept).header("X-GitHub-Api-Version", "2022-11-28");
-        if let Some(t) = self.settings.lock().unwrap().token.clone().filter(|t| !t.is_empty()) {
+        if let Some(t) = self.settings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).token.clone().filter(|t| !t.is_empty()) {
             r = r.bearer_auth(t);
         }
         r
@@ -107,7 +107,7 @@ impl Updater {
 
     /// Controlla GitHub e scarica i pacchetti della nuova versione.
     pub async fn check(&self) -> anyhow::Result<ServerDecision> {
-        let settings = self.settings.lock().unwrap().clone();
+        let settings = self.settings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let current = Version::current();
         let url = format!("{}/repos/{}/releases?per_page=20", self.api_base, settings.repo);
         let resp = self.github(&url, "application/vnd.github+json").send().await?;
@@ -119,22 +119,22 @@ impl Updater {
         // Pacchetti della versione attuale per le postazioni (ad esempio dopo
         // la prima installazione), se mancano per qualche sistema.
         let all = update::all_releases(&body, true);
-        let have = self.status.lock().unwrap().packages.len();
+        let have = self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).packages.len();
         if have < PackageTarget::ALL.len() {
             if let Some(own) = all.iter().find(|r| r.version == current) {
                 if let Ok(p) = self.download(own).await {
-                    self.status.lock().unwrap().packages = p;
+                    self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).packages = p;
                 }
             }
         }
         let decision = update::server_decision(&settings, current, latest);
         if let ServerDecision::Download(rel) = &decision {
-            let already = self.next.lock().unwrap().as_ref().is_some_and(|(v, _)| *v == rel.version);
+            let already = self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().is_some_and(|(v, _)| *v == rel.version);
             if !already {
                 let p = self.download(rel).await?;
-                *self.next.lock().unwrap() = Some((rel.version, p));
+                *self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((rel.version, p));
             }
-            let mut st = self.status.lock().unwrap();
+            let mut st = self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             st.latest = Some(rel.version);
             st.notes = rel.notes.clone();
         }
@@ -179,7 +179,7 @@ impl Updater {
     pub fn install_now(&self) -> anyhow::Result<()> {
         let target = PackageTarget::current().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("sistema non supportato"), anyhow::anyhow!("unsupported system")))?;
         let (v, name, sha) = {
-            let next = self.next.lock().unwrap();
+            let next = self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let (v, p) = next.as_ref().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("nessun aggiornamento scaricato"), anyhow::anyhow!("no update downloaded")))?;
             let (name, sha) = p.get(&target).cloned().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("nessun aggiornamento pronto per questo sistema"), anyhow::anyhow!("no update ready for this system")))?;
             (*v, name, sha)
@@ -190,7 +190,7 @@ impl Updater {
         }
         tracing::info!("aggiornamento: installo {}", path.display());
         spawn_installer(target, &path)?;
-        let mut st = self.status.lock().unwrap();
+        let mut st = self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         st.installing = true;
         st.waiting_for_user = false;
         Ok(())
@@ -207,11 +207,11 @@ impl Updater {
                     _ = tokio::time::sleep(wait) => {}
                     _ = me.check_now.notified() => {}
                 }
-                let settings = me.settings.lock().unwrap().clone();
+                let settings = me.settings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
                 wait = Duration::from_secs(settings.check_every_hours.max(1) as u64 * 3600);
                 if settings.enabled {
                     let r = me.check().await;
-                    let mut st = me.status.lock().unwrap();
+                    let mut st = me.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     st.last_check = Some(lanusb_core::time::now_rfc3339());
                     match r {
                         Ok(ServerDecision::Download(rel)) => {
@@ -229,13 +229,13 @@ impl Updater {
                 }
                 // Modalità automatica: installa appena i dispositivi sono liberi.
                 let ready = {
-                    let st = me.status.lock().unwrap();
-                    settings.enabled && settings.mode == UpdateMode::Automatic && !st.installing && me.next.lock().unwrap().as_ref().is_some_and(|(v, _)| *v > Version::current())
+                    let st = me.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    settings.enabled && settings.mode == UpdateMode::Automatic && !st.installing && me.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().is_some_and(|(v, _)| *v > Version::current())
                 };
                 if ready {
                     if !settings.only_when_idle || idle() {
                         if let Err(e) = me.install_now() {
-                            me.status.lock().unwrap().last_error = Some(format!("{e:#}"));
+                            me.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).last_error = Some(format!("{e:#}"));
                         }
                     } else {
                         // Riprova tra 5 minuti.

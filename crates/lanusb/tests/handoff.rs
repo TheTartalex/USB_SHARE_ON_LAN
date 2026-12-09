@@ -124,10 +124,10 @@ async fn busy_scan_is_respected_then_device_passes_to_waiting_workstation() {
     let ev_a = events_a.clone();
     let (api_a, dev_a) = (api.clone(), v700.clone());
     let a = tokio::spawn(async move {
-        client::run_use(&api_a, &dev_a, &fast_opts("Banco-1"), Arc::new(MockClient::default()), probes_a, move |e| ev_a.lock().unwrap().push(e), std::future::pending()).await
+        client::run_use(&api_a, &dev_a, &fast_opts("Banco-1"), Arc::new(MockClient::default()), probes_a, move |e| ev_a.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(e), std::future::pending()).await
     });
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(events_a.lock().unwrap().iter().any(|e| matches!(e, UseEvent::Attached { .. })));
+    assert!(events_a.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|e| matches!(e, UseEvent::Attached { .. })));
 
     // Reception lo chiede: va in coda.
     let events_b = Arc::new(Mutex::new(Vec::new()));
@@ -135,7 +135,7 @@ async fn busy_scan_is_respected_then_device_passes_to_waiting_workstation() {
     let (api_b, dev_b) = (api.clone(), v700.clone());
     let (stop_b_tx, stop_b_rx) = tokio::sync::oneshot::channel::<()>();
     let b = tokio::spawn(async move {
-        client::run_use(&api_b, &dev_b, &fast_opts("Reception"), Arc::new(MockClient::default()), ProbeSet::default(), move |e| ev_b.lock().unwrap().push(e), async move {
+        client::run_use(&api_b, &dev_b, &fast_opts("Reception"), Arc::new(MockClient::default()), ProbeSet::default(), move |e| ev_b.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(e), async move {
             let _ = stop_b_rx.await;
         })
         .await
@@ -144,8 +144,8 @@ async fn busy_scan_is_respected_then_device_passes_to_waiting_workstation() {
     // La scansione dura ben oltre il tempo concesso: Banco-1 la deve finire.
     tokio::time::sleep(Duration::from_millis(2000)).await;
     assert!(!a.is_finished(), "lavoro in corso: non va interrotto");
-    assert!(events_a.lock().unwrap().iter().any(|e| matches!(e, UseEvent::HandoffRequested { to, .. } if to == "Reception")));
-    assert!(events_b.lock().unwrap().iter().any(|e| matches!(e, UseEvent::Waiting { position: 1, holder: Some(h) } if h == "Banco-1")));
+    assert!(events_a.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|e| matches!(e, UseEvent::HandoffRequested { to, .. } if to == "Reception")));
+    assert!(events_b.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|e| matches!(e, UseEvent::Waiting { position: 1, holder: Some(h) } if h == "Banco-1")));
     let status = lanusb::format::device_status(client::find_device(&api.devices().await.unwrap(), "V700").unwrap());
     assert!(status.contains("Banco-1") && status.contains("Reception"), "{status}");
 
@@ -154,7 +154,7 @@ async fn busy_scan_is_respected_then_device_passes_to_waiting_workstation() {
     let end_a = tokio::time::timeout(Duration::from_secs(5), a).await.expect("Banco-1 doveva cedere").unwrap().unwrap();
     assert_eq!(end_a, UseEnd::Revoked(RevokeReason::GraceExpired));
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(events_b.lock().unwrap().iter().any(|e| matches!(e, UseEvent::Attached { .. })));
+    assert!(events_b.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|e| matches!(e, UseEvent::Attached { .. })));
 
     // Reception rilascia: lo scanner torna libero.
     stop_b_tx.send(()).unwrap();

@@ -119,7 +119,7 @@ impl JobsService {
             JobSpec::Scan(s) => (JobKind::Scan, if s.preview { "Anteprima".to_string() } else { lanusb_core::tr!(format!("Scansione {} dpi", s.effective().dpi), format!("Scan {} dpi", s.effective().dpi)) }),
             JobSpec::Print { name, settings, .. } => (JobKind::Print, format!("{name} ×{}", settings.copies)),
         };
-        let result = self.results.lock().unwrap().get(&id).map(|(_, p)| p.clone());
+        let result = self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id).map(|(_, p)| p.clone());
         Some(JobView {
             id,
             device: key.0.clone(),
@@ -141,7 +141,7 @@ impl JobsService {
         // i fogli si caricano prima di mandare il lavoro.
         let needs_confirm = settings.source != ScanSource::Feeder;
         let quick = settings.preview;
-        let mut g = self.books.lock().unwrap();
+        let mut g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let e = g.entry(dev.key.clone()).or_insert_with(|| Entry { book: JobBook::default(), name: dev.name.clone() });
         e.name = dev.name.clone();
         let id = e.book.submit(client, priority, quick, needs_confirm, JobSpec::Scan(settings), now);
@@ -164,7 +164,7 @@ impl JobsService {
         let safe = safe_name(name);
         let file = self.dir.join(format!("{}-{safe}", uuid::Uuid::new_v4()));
         std::fs::write(&file, data)?;
-        let mut g = self.books.lock().unwrap();
+        let mut g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let e = g.entry(dev.key.clone()).or_insert_with(|| Entry { book: JobBook::default(), name: dev.name.clone() });
         let id = e.book.submit(client, priority, false, false, JobSpec::Print { file, name: safe, settings: resolved }, now);
         let v = self.view(&dev.key, e, id).expect("appena creato");
@@ -174,19 +174,19 @@ impl JobsService {
     }
 
     pub fn list(&self, key: &DeviceKey) -> Vec<JobView> {
-        let g = self.books.lock().unwrap();
+        let g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(e) = g.get(key) else { return vec![] };
         e.book.listing().iter().filter_map(|j| self.view(key, e, j.id)).collect()
     }
 
     pub fn get(&self, id: JobId) -> Option<JobView> {
-        let g = self.books.lock().unwrap();
+        let g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.iter().find_map(|(k, e)| e.book.get(id).and_then(|_| self.view(k, e, id)))
     }
 
     /// `by = None`: operatore del principale.
     pub fn confirm(&self, id: JobId, by: Option<&str>) -> Result<(), JobsError> {
-        let mut g = self.books.lock().unwrap();
+        let mut g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let e = g.values_mut().find(|e| e.book.get(id).is_some()).ok_or(JobsError::Unknown)?;
         e.book.confirm(id, by)?;
         drop(g);
@@ -195,7 +195,7 @@ impl JobsService {
     }
 
     pub fn cancel(&self, id: JobId, by: Option<&str>, now: Millis) -> Result<(), JobsError> {
-        let mut g = self.books.lock().unwrap();
+        let mut g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let e = g.values_mut().find(|e| e.book.get(id).is_some()).ok_or(JobsError::Unknown)?;
         e.book.cancel(id, by, now)?;
         if let Some(JobSpec::Print { file, .. }) = e.book.get(id).map(|j| &j.spec) {
@@ -212,7 +212,7 @@ impl JobsService {
         if by.is_some_and(|c| c != owner) {
             return Err(JobsError::Job(lanusb_core::autoshare::jobs::JobError::NotOwner));
         }
-        let path = self.results.lock().unwrap().get(&id).map(|(_, p)| p.clone()).ok_or(JobsError::Unknown)?;
+        let path = self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id).map(|(_, p)| p.clone()).ok_or(JobsError::Unknown)?;
         let mime = match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
             "png" => "image/png",
             "jpg" => "image/jpeg",
@@ -228,7 +228,7 @@ impl JobsService {
     /// lucchetto).
     pub fn start_ready(&self, devices: &[JobDevice], now: Millis) -> Vec<(JobDevice, JobId, JobSpec)> {
         let mut out = Vec::new();
-        let mut g = self.books.lock().unwrap();
+        let mut g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (key, e) in g.iter_mut() {
             let Some(dev) = devices.iter().find(|d| &d.key == key) else {
                 // Dispositivo scollegato o non più in AutoShare: i lavori aspettano.
@@ -280,11 +280,11 @@ impl JobsService {
     }
 
     pub fn finish(&self, key: &DeviceKey, id: JobId, r: Result<Option<PathBuf>, String>, now: Millis) {
-        let mut g = self.books.lock().unwrap();
+        let mut g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(e) = g.get_mut(key) else { return };
         match r {
             Ok(Some(p)) => {
-                self.results.lock().unwrap().insert(id, (key.clone(), p));
+                self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id, (key.clone(), p));
                 e.book.finish(id, Ok(()), now);
             }
             Ok(None) => e.book.finish(id, Ok(()), now),
@@ -295,7 +295,7 @@ impl JobsService {
         }
         // File dei lavori usciti dalla cronologia.
         let alive: std::collections::HashSet<JobId> = g.values().flat_map(|e| e.book.ids()).collect();
-        self.results.lock().unwrap().retain(|id, (_, p)| {
+        self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|id, (_, p)| {
             let keep = alive.contains(id);
             if !keep {
                 let _ = std::fs::remove_file(p);
@@ -308,7 +308,7 @@ impl JobsService {
 
     /// Ci sono lavori in attesa o in corso (il principale non si aggiorna).
     pub fn busy(&self) -> bool {
-        self.books.lock().unwrap().values().any(|e| e.book.active_count() > 0)
+        self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().any(|e| e.book.active_count() > 0)
     }
 }
 

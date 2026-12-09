@@ -187,7 +187,7 @@ async fn capture_in_user_session_agent() {
     state_until(&mut a, |m| matches!(m, ServerMsg::State { host: HostStatus::Running, w: 640, .. })).await;
     frame(&mut a).await;
     send(&mut a, &ViewerMsg::Wheel { dy: 2.0, x: 0.1, y: 0.9 }).await;
-    let got = wait_log(|| log.lock().unwrap().clone(), 1).await;
+    let got = wait_log(|| log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(), 1).await;
     assert_eq!(got, vec![ViewerMsg::Wheel { dy: 2.0, x: 0.1, y: 0.9 }]);
 
     // L'agente si ferma (utente uscito da Windows): la postazione lo sa.

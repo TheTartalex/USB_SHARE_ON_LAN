@@ -36,8 +36,46 @@ function fixName(n) {
   return /^(con|prn|aux|nul|conin\$|conout\$|com\d|lpt\d)$/i.test(s.split('.')[0].trimEnd()) ? `_${s}` : s;
 }
 
+// Pagine già viste: si mostrano subito con i dati in memoria (fino a 2
+// minuti) e si aggiornano dietro, senza aspettare la rete a ogni cambio di
+// pagina. I controlli periodici e i pulsanti «Aggiorna» vanno sempre in rete.
+const CACHE = new Map();
+const CACHE_MS = 120000;
+// Dati costosi da rifare: solo con il pulsante della pagina.
+const NO_AUTO_REFRESH = ['/api/doctor'];
+
 async function call(path, opts = {}) {
+  const get = !opts.method || opts.method === 'GET';
+  if (!get) CACHE.clear();
+  if (get && S.cacheOk && !opts.fresh) {
+    const c = CACHE.get(path);
+    if (c && Date.now() - c.t < CACHE_MS) {
+      if (Date.now() - c.t > 3000 && !c.busy && !NO_AUTO_REFRESH.includes(path)) revalidate(path, c);
+      return structuredClone(c.data);
+    }
+  }
+  const data = await fetchApi(path, opts);
+  if (get && !(data instanceof Response)) CACHE.set(path, { t: Date.now(), data: structuredClone(data) });
+  return data;
+}
+
+// Dati nuovi arrivati dietro: si ridisegna la pagina solo se sono cambiati.
+async function revalidate(path, c) {
+  c.busy = true;
+  const seq = S.renderSeq;
+  try {
+    const data = await fetchApi(path, {});
+    const changed = JSON.stringify(data) !== JSON.stringify(c.data);
+    CACHE.set(path, { t: Date.now(), data: structuredClone(data) });
+    if (changed && seq === S.renderSeq && !$('#dlg').open) route({ quiet: true });
+  } catch (_) {
+    c.busy = false;
+  }
+}
+
+async function fetchApi(path, opts = {}) {
   const o = { credentials: 'same-origin', ...opts, headers: { ...(opts.headers || {}) } };
+  delete o.fresh;
   if (o.json !== undefined) {
     o.body = JSON.stringify(o.json);
     o.headers['content-type'] = 'application/json';
@@ -76,14 +114,16 @@ async function act(fn, ok) {
 }
 
 const KIND = IT
-  ? { printer: 'Stampante', scanner: 'Scanner', webcam: 'Webcam', still_camera: 'Fotocamera', storage: 'Memoria', audio: 'Audio', input: 'Mouse/tastiera', other: 'Dispositivo' }
-  : { printer: 'Printer', scanner: 'Scanner', webcam: 'Webcam', still_camera: 'Camera', storage: 'Storage', audio: 'Audio', input: 'Mouse/keyboard', other: 'Device' };
+  ? { printer: 'Stampante', scanner: 'Scanner', webcam: 'Webcam', still_camera: 'Fotocamera', storage: 'Memoria', audio: 'Audio', input: 'Mouse/tastiera', bluetooth: 'Bluetooth', network: 'Scheda Wi‑Fi', other: 'Dispositivo' }
+  : { printer: 'Printer', scanner: 'Scanner', webcam: 'Webcam', still_camera: 'Camera', storage: 'Storage', audio: 'Audio', input: 'Mouse/keyboard', bluetooth: 'Bluetooth', network: 'Wi‑Fi adapter', other: 'Device' };
 const ICONS = {
   printer: '<path d="M7 8V3h10v5M6 17H4v-7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7h-2M7 14h10v7H7z"/>',
   scanner: '<rect x="3" y="9" width="18" height="10" rx="2"/><path d="M3 13h18M7 9l2-4h6l2 4"/>',
   webcam: '<circle cx="12" cy="10" r="6"/><circle cx="12" cy="10" r="2"/><path d="M8 21h8M12 16v5"/>',
   still_camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   storage: '<rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 7h4"/>',
+  bluetooth: '<path d="M7 7l10 10-5 4V3l5 4L7 17"/>',
+  network: '<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/>',
   other: '<path d="M12 3v12M9 6l3-3 3 3M7 12v3a5 5 0 0 0 10 0v-3"/>',
 };
 const icon = (k) => `<svg viewBox="0 0 24 24">${ICONS[k] || ICONS.other}</svg>`;
@@ -164,6 +204,27 @@ async function ensureConnected(server) {
 }
 
 function needServer(main) {
+  // Server di questo PC fermo (crash o spento): si può riaccendere da qui.
+  if (S.local && /127\.0\.0\.1|localhost/.test(S.lastError || '')) {
+    main.innerHTML = `<div class="head"><div><h1>${L('Il server di questo PC non risponde', 'This PC\'s server does not answer')}</h1><p class="sub">${L('LanUSB prova a riavviarlo da solo. Se non riparte, riavvialo da qui.', 'LanUSB tries to restart it by itself. If it does not come back, restart it from here.')}</p><p class="meta">${esc(S.lastError || '')}</p></div></div>
+      <div class="actions"><button class="btn p" type="button" id="srv-restart">${L('Riavvia il server', 'Restart the server')}</button><button class="btn" type="button" id="retry">${L('Riprova', 'Retry')}</button><a class="btn" href="#/diagnostica">${L('Diagnostica', 'Diagnostics')}</a></div>`;
+    $('#retry').onclick = () => route();
+    $('#srv-restart').onclick = async () => {
+      const b = $('#srv-restart');
+      b.disabled = true;
+      b.textContent = L('Riavvio in corso…', 'Restarting…');
+      let r = await act(() => call('/api/server/restart', { method: 'POST' }));
+      if (!(r && r.ok)) {
+        // Senza permessi non è partito: riparazione con l'amministratore.
+        toast(L('Serve la conferma di amministratore…', 'Administrator confirmation needed…'));
+        r = await act(() => call('/api/doctor/fix', { method: 'POST', json: { ids: ['service'] } }));
+      }
+      setTimeout(() => route(), 1500);
+    };
+    // Ricontrolla da sola: appena il server riparte si torna alla pagina.
+    every(5000, async () => { if (await ensureConnected()) route(); });
+    return;
+  }
   // Il messaggio del servizio è pensato per la riga di comando: qui si abbina con i pulsanti.
   const why = (S.lastError || L('Questo client non è ancora collegato a un server.', 'This client is not connected to a server yet.')).replace(/\s*(Abbinal[ao] con|Pair it with):.*$/s, '').replace(/^./, (c) => c.toUpperCase());
   main.innerHTML = `<div class="head"><div><h1>${L('Nessun server', 'No server')}</h1><p class="sub">${esc(why)}</p></div></div>
@@ -173,7 +234,7 @@ function needServer(main) {
 
 // ------------------------------------------------------------ navigazione
 
-const PAGES = { dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk };
+const PAGES = { dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -182,7 +243,7 @@ function parseHash() {
   return { page: parts[0] || 'dispositivi', arg: parts.slice(1).map(decodeURIComponent).join('/'), q: new URLSearchParams(query || '') };
 }
 
-async function route() {
+async function route(how = {}) {
   clearInterval(S.timer);
   S.timer = null;
   if (S.viewer) { S.viewer.close(); S.viewer = null; }
@@ -197,12 +258,19 @@ async function route() {
   document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('sel', a.dataset.r === (page === 'app' ? 'programmi' : page)));
   const main = $('#view');
   const seq = ++S.renderSeq;
-  main.innerHTML = `<p class="meta">${L('Caricamento…', 'Loading…')}</p>`;
+  // «Caricamento…» solo se la pagina non si disegna subito (con i dati in
+  // memoria è immediata).
+  const before = main.innerHTML;
+  const wait = how.quiet ? null : setTimeout(() => { if (seq === S.renderSeq && main.innerHTML === before) main.innerHTML = `<p class="meta">${L('Caricamento…', 'Loading…')}</p>`; }, 150);
   const fn = PAGES[page] || pageDevices;
+  S.cacheOk = true;
   try {
     await fn(main, arg, () => seq === S.renderSeq);
   } catch (e) {
-    main.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    if (seq === S.renderSeq) main.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  } finally {
+    if (seq === S.renderSeq) S.cacheOk = false;
+    clearTimeout(wait);
   }
 }
 
@@ -335,6 +403,8 @@ function deviceCard(d, own) {
         : `<button class="btn" type="button" data-act="drive" data-key="${k}" title="${L('Il disco compare tra le unità di questo PC (Esplora file, Finder), come un’unità di rete', 'The disk shows up among the drives of this PC (File Explorer, Finder), like a network drive')}">${L('Collega come unità', 'Connect as drive')}</button>`);
       if (dv) text += `<br><b>${L('Collegato come unità di rete su questo PC', 'Connected as a network drive on this PC')}</b>` + (dv.log && dv.log.length ? `<div class="log">${esc(dv.log.slice(-1).join(''))}</div>` : '');
     }
+    if (sv.includes('bluetooth')) as.push(`<button class="btn" type="button" data-act="bt" data-key="${k}">${L('Invia o ricevi file', 'Send or receive files')}</button>`);
+    if (sv.includes('internet')) as.push(`<button class="btn" type="button" data-act="net" data-key="${k}">${L('Internet e rete Wi‑Fi', 'Internet and Wi‑Fi network')}</button>`);
     if (as.length) {
       text += `<div class="meta as-note">AutoShare: ${L('lo usano tutti insieme, senza prenderlo', 'everyone uses it together, without taking it')}${holder ? L(` · riprende quando ${esc(holder)} lo rilascia`, ` · resumes when ${esc(holder)} releases it`) : ''}</div>`;
       btn.push(...as);
@@ -380,6 +450,8 @@ async function deviceAction(a, key) {
   else if (a === 'watch') return webcamDialog(d);
   else if (a === 'settings') return settingsDialog(d);
   else if (a === 'files') { location.hash = '#/disco/' + enc(key); return; }
+  else if (a === 'bt') { location.hash = '#/bluetooth/' + enc(key); return; }
+  else if (a === 'net') { location.hash = '#/rete/' + enc(key); return; }
   else if (a === 'vcam') await act(() => call(`/api/use/${enc('vcam:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: ora è «LanUSB Webcam» su questo PC`, `${d.name}: now «LanUSB Webcam» on this PC`));
   else if (a === 'drive') await act(() => call(`/api/use/${enc('drive:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: collegamento come unità di rete…`, `${d.name}: connecting as network drive…`));
   else if (a === 'drive-stop') await act(() => call(`/api/use/${enc('drive:' + key)}`, { method: 'DELETE' }), L('Unità scollegata', 'Drive disconnected'));
@@ -458,6 +530,8 @@ async function settingsDialog(d) {
   const num = (name, v, label) => `<label class="field">${label} <input type="number" min="0" step="1" name="${name}" value="${v == null ? 0 : Math.round(v)}"></label>`;
   const kinds = [['', L('Riconosciuto', 'Detected') + ` (${KIND[d.kind] || d.kind})`], ...Object.entries(KIND)];
   const PRIO = [['low', L('Bassa', 'Low')], ['normal', L('Normale', 'Normal')], ['high', L('Alta', 'High')]];
+  const progs = [...(st.programs || [])];
+  const hidden = [...(st.hidden_programs || [])];
   const appRow = (a = {}) => `<div class="ra-row card">
       <div class="fields">
         <label class="field">${L('Nome', 'Name')} <input name="ra-name" value="${esc(a.name || '')}" placeholder="Epson Scan"></label>
@@ -482,7 +556,12 @@ async function settingsDialog(d) {
       ${d.kind === 'webcam' ? `<label class="field">${L('Videocamera (se non riconosciuta)', 'Camera (if not recognised)')} <input name="camera_id" value="${esc(st.camera_id || '')}"></label>` : ''}
     </div>
     ${d.kind === 'storage' ? `<label class="check"><input type="checkbox" name="read_only" ${st.read_only ? 'checked' : ''}> ${L('AutoShare: i client possono solo leggere e scaricare i file', 'AutoShare: clients can only read and download files')}</label>` : ''}
-    <label class="field">${L('Programmi che indicano che è in uso (uno per riga)', 'Programs showing it is in use (one per line)')} <textarea name="busy" rows="2">${esc((st.busy_processes || []).join('\n'))}</textarea></label>
+    <h4>${L('Programmi del dispositivo', 'Device programs')}</h4>
+    <p class="meta">${L('Programmi di questo PC che usano il dispositivo, trovati da LanUSB o aggiunti a mano: quando sono aperti il dispositivo risulta in uso e non passa ad altri.', 'Programs of this PC that use the device, found by LanUSB or added by hand: while they are open the device is in use and is not handed over.')}</p>
+    <div id="pg-list"><p class="meta">${L('Lettura…', 'Reading…')}</p></div>
+    <div class="fields"><label class="field">${L('Nome', 'Name')} <input id="pg-name" placeholder="Epson Scan 2"></label><label class="field">${L('Programma (percorso o nome del processo)', 'Program (path or process name)')} <input id="pg-exe" placeholder="C:\\Program Files\\…\\escndv.exe"></label></div>
+    <div class="actions"><button class="btn" type="button" id="pg-add">${L('Aggiungi programma', 'Add program')}</button><button class="btn" type="button" id="pg-rescan">${L('Cerca di nuovo', 'Search again')}</button><span class="meta" id="pg-status"></span></div>
+    <label class="field">${L('Altri processi che indicano che è in uso (uno per riga)', 'Other processes showing it is in use (one per line)')} <textarea name="busy" rows="2">${esc((st.busy_processes || []).join('\n'))}</textarea></label>
     <h4>${L('Passaggio automatico (secondi)', 'Automatic hand-over (seconds)')}</h4>
     <div class="fields">
       ${num('request_grace', p.request_grace, L('Tempo concesso dopo una richiesta', 'Time granted after a request'))}
@@ -504,6 +583,7 @@ async function settingsDialog(d) {
       const bindDel = () => dlg.querySelectorAll('[data-ra-del]').forEach((b) => (b.onclick = () => b.closest('.ra-row').remove()));
       $('#ra-add').onclick = () => { $('#ra-list').insertAdjacentHTML('beforeend', appRow()); bindDel(); };
       bindDel();
+      programsSection(d, progs, hidden);
     },
   });
   if (v !== 'ok') return;
@@ -519,6 +599,8 @@ async function settingsDialog(d) {
   if (f.elements.camera_id) st.camera_id = val('camera_id') || null;
   if (f.elements.read_only) st.read_only = f.elements.read_only.checked;
   st.busy_processes = val('busy').split('\n').map((x) => x.trim()).filter(Boolean);
+  st.programs = progs;
+  st.hidden_programs = hidden;
   p.request_grace = secs('request_grace');
   p.idle_handoff_with_queue = secs('idle_handoff_with_queue');
   p.idle_release_alone = secs('idle_release_alone') || null;
@@ -541,6 +623,63 @@ async function settingsDialog(d) {
   route();
 }
 
+// Programmi del dispositivo nelle impostazioni: quelli trovati dalla
+// ricerca (che gira dietro sul server), quelli aggiunti a mano e quelli tolti.
+// Le modifiche valgono con «Salva».
+function programsSection(d, progs, hidden) {
+  let found = [];
+  const time = (iso) => (iso ? new Date(iso).toLocaleString(IT ? 'it-IT' : 'en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
+  const draw = () => {
+    const box = $('#pg-list');
+    if (!box) return;
+    const auto = found.filter((a) => a.installed && !String(a.id).startsWith('manual:') && !hidden.includes(a.id));
+    const rows = [
+      ...auto.map((a) => `<tr><td><b>${esc(a.name)}</b>${a.version ? ` <span class="meta">${esc(a.version)}</span>` : ''}<div class="meta">${L('trovato', 'found')} · ${esc((a.processes || []).join(', '))}</div></td><td class="fix-cell"><button class="btn danger" type="button" data-pg-hide="${esc(a.id)}">${L('Togli', 'Remove')}</button></td></tr>`),
+      ...progs.map((p, i) => `<tr><td><b>${esc(p.name)}</b><div class="meta">${L('aggiunto a mano', 'added by hand')} · ${esc(p.exe)}</div></td><td class="fix-cell"><button class="btn danger" type="button" data-pg-del="${i}">${L('Togli', 'Remove')}</button></td></tr>`),
+      ...hidden.map((id) => `<tr><td><span class="meta">${esc(id)} · ${L('tolto', 'removed')}</span></td><td class="fix-cell"><button class="btn" type="button" data-pg-show="${esc(id)}">${L('Rimetti', 'Put back')}</button></td></tr>`),
+    ];
+    box.innerHTML = rows.length ? `<table><tbody>${rows.join('')}</tbody></table>` : `<p class="meta">${L('Nessun programma noto per questo dispositivo.', 'No known program for this device.')}</p>`;
+    box.querySelectorAll('[data-pg-hide]').forEach((b) => (b.onclick = () => { hidden.push(b.dataset.pgHide); draw(); }));
+    box.querySelectorAll('[data-pg-show]').forEach((b) => (b.onclick = () => { hidden.splice(hidden.indexOf(b.dataset.pgShow), 1); draw(); }));
+    box.querySelectorAll('[data-pg-del]').forEach((b) => (b.onclick = () => { progs.splice(+b.dataset.pgDel, 1); draw(); }));
+  };
+  const status = async () => {
+    let s;
+    try { s = await srv('/programs', { fresh: true }); } catch (_) { return false; }
+    const el = $('#pg-status');
+    if (!el) return false;
+    if (s.available === false) el.textContent = L('Ricerca non disponibile su questo server.', 'Search not available on this server.');
+    else el.textContent = s.searching ? L('Ricerca dei programmi in corso…', 'Searching programs…') : L(`Ultima ricerca: ${time(s.searched_at)}`, `Last search: ${time(s.searched_at)}`);
+    $('#pg-rescan').disabled = !!s.searching;
+    return !!s.searching;
+  };
+  const load = async () => {
+    try { found = (await srv(`/devices/${enc(d.key)}/profile`, { fresh: true })).apps || []; } catch (_) { found = []; }
+    draw();
+  };
+  const follow = async () => {
+    // Si segue la ricerca finché finisce, poi si rilegge l'elenco.
+    while ($('#pg-status') && (await status())) await new Promise((r) => setTimeout(r, 2000));
+    await load();
+  };
+  $('#pg-add').onclick = () => {
+    const exe = $('#pg-exe').value.trim();
+    if (!exe) return toast(L('Scrivi il percorso del programma o il nome del processo', 'Type the program path or the process name'), true);
+    const name = $('#pg-name').value.trim() || exe.split(/[\\/]/).pop().replace(/\.exe$/i, '');
+    progs.push({ name, exe });
+    $('#pg-name').value = '';
+    $('#pg-exe').value = '';
+    draw();
+  };
+  $('#pg-rescan').onclick = async () => {
+    $('#pg-rescan').disabled = true;
+    try { await srv('/programs/rescan', { method: 'POST' }); } catch (e) { toast(e.message, true); }
+    follow();
+  };
+  load();
+  follow();
+}
+
 async function webcamDialog(d) {
   const src = `/api/p/s/devices/${enc(d.key)}/video?client=${enc(S.me.name)}`;
   await dialog(`<h3>${esc(d.name)}</h3>
@@ -550,13 +689,208 @@ async function webcamDialog(d) {
     wide: true,
     onOpen: () => {
       const img = $('#cam');
-      img.onload = () => ($('#cam-msg').textContent = L('Dal vivo dal server', 'Live from the server'));
-      img.onerror = () => ($('#cam-msg').textContent = L('Video non disponibile: la webcam è collegata e libera sul server?', 'Video not available: is the webcam plugged in and free on the server?'));
+      let live = false;
+      // Il motivo vero lo dice il server (l'immagine non porta il testo dell'errore).
+      const why = async () => {
+        if (live || !img.isConnected) return;
+        let msg = L('Video non disponibile: la webcam è collegata e libera sul server?', 'Video not available: is the webcam plugged in and free on the server?');
+        try {
+          const r = await fetch(`/api/p/s/devices/${enc(d.key)}/snapshot?client=${enc(S.me.name)}`, { cache: 'no-store' });
+          if (r.ok) { msg = L('Il video arriva a scatti: riprova tra poco', 'The video is stalling: try again shortly'); }
+          else { const j = await r.json().catch(() => null); if (j && j.error) msg = L('Video non disponibile: ', 'Video not available: ') + j.error; }
+        } catch (e) { msg = L('Server non raggiungibile: ', 'Server not reachable: ') + e.message; }
+        if (!live && img.isConnected) $('#cam-msg').textContent = msg;
+      };
+      img.onload = () => { live = true; $('#cam-msg').textContent = L('Dal vivo dal server', 'Live from the server'); };
+      img.onerror = () => { live = false; why(); };
+      setTimeout(why, 20000);
     },
   });
   // Chiudendo si smette di guardare (il principale ferma la cattura).
   const img = $('#cam');
   if (img) img.src = 'about:blank';
+}
+
+// ------------------------------------------------------------ Bluetooth
+
+// Adattatore Bluetooth in AutoShare: invio di file a telefoni e PC vicini
+// e file ricevuti dal server, per tutti i client insieme.
+async function pageBluetooth(main, key, alive) {
+  if (!(await ensureConnected())) return needServer(main);
+  const devs = S.devices.length ? S.devices : await srv('/devices');
+  const d = devs.find((x) => x.key === key) || { key, name: key };
+  const base = `/devices/${enc(key)}/bluetooth`;
+  const cq = `client=${enc(S.me.name)}`;
+  main.innerHTML = `<div class="head"><div><h1>${esc(d.name)}</h1><p class="sub">${L('Bluetooth del server, usato da tutti i client insieme', "The server's Bluetooth, used by all clients at once")}</p></div>
+      <div class="actions"><a class="btn" href="#/dispositivi">${L('Dispositivi', 'Devices')}</a></div></div>
+    <div class="card"><h3>${L('Invia file', 'Send files')}</h3>
+      <div class="row wrap"><label class="field" style="flex:1;min-width:14em">${L('A', 'To')} <select id="bt-to"></select></label>
+        <button class="btn" type="button" id="bt-scan" title="${L('Il telefono deve avere il Bluetooth acceso e visibile', 'The phone must have Bluetooth on and visible')}">${L('Cerca dispositivi vicini', 'Find nearby devices')}</button></div>
+      <div class="row wrap"><label class="btn p">${L('Scegli i file da inviare…', 'Choose files to send…')}<input type="file" id="bt-files" multiple hidden></label>
+        <span class="meta">${L('Il destinatario di solito deve accettare il file sul suo schermo.', 'The recipient usually has to accept the file on its screen.')}</span></div>
+      <p class="meta" id="bt-msg"></p>
+      <div id="bt-jobs"></div></div>
+    <div class="card"><div class="row"><h3 style="flex:1">${L('File ricevuti', 'Received files')}</h3><button class="btn" type="button" id="bt-refresh">${L('Aggiorna', 'Refresh')}</button></div>
+      <p class="meta" id="bt-recv"></p>
+      <div id="bt-inbox"><p class="meta">${L('Caricamento…', 'Loading…')}</p></div></div>`;
+  let st = { devices: [], inbox: [], jobs: [] };
+  let timer = null;
+  const STATE = { queued: L('in coda', 'queued'), sending: L('invio…', 'sending…'), done: L('inviato', 'sent'), failed: L('non riuscito', 'failed') };
+  function drawDevices(list) {
+    const sel = $('#bt-to');
+    const cur = sel.value;
+    sel.innerHTML = list.length ? list.map((x) => `<option value="${esc(x.address)}">${esc(x.name)}${x.connected ? L(' · collegato', ' · connected') : x.paired ? L(' · abbinato', ' · paired') : ''}</option>`).join('')
+      : `<option value="">${L('Nessun dispositivo: premi «Cerca dispositivi vicini»', 'No devices: press «Find nearby devices»')}</option>`;
+    if (cur && list.some((x) => x.address === cur)) sel.value = cur;
+  }
+  async function draw() {
+    try { st = await srv(`${base}?${cq}`, { fresh: true }); } catch (e) { if (alive()) $('#bt-inbox').innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
+    if (!alive()) return;
+    drawDevices(st.devices || []);
+    $('#bt-recv').innerHTML = st.receiving ? L('Il server riceve i file: dal telefono scegli Condividi → Bluetooth → ', 'The server receives files: on the phone choose Share → Bluetooth → ') + `<b>${esc(st.radio || L('nome del server', 'server name'))}</b>.`
+      : `<span class="bad">${esc(st.receive_error || L('Ricezione non attiva.', 'Receiving not active.'))}</span>`;
+    const jobs = (st.jobs || []).slice().reverse();
+    $('#bt-jobs').innerHTML = jobs.length ? `<table><tbody>${jobs.map((j) => `<tr><td><span class="name">${esc(j.file)}</span> → ${esc(j.to_name)}
+        <div class="meta">${esc(j.client)} · ${size(j.size)} · ${STATE[j.state] || j.state}${j.state === 'sending' && j.size ? ` ${Math.round((j.sent / j.size) * 100)}%` : ''}${j.error ? ` · <span class="bad">${esc(j.error)}</span>` : ''}</div></td></tr>`).join('')}</tbody></table>` : '';
+    const inbox = st.inbox || [];
+    $('#bt-inbox').innerHTML = inbox.length ? `<table><tbody>${inbox.map((f) => `<tr><td><span class="name">📄 ${esc(f.name)}</span><div class="meta">${size(f.size)} · ${new Date(f.at * 1000).toLocaleString(IT ? 'it-IT' : 'en-GB')}</div></td>
+        <td><div class="actions"><a class="btn p" href="/api/p/s${base}/inbox/${enc(f.name)}?${cq}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a><button class="btn danger" type="button" data-del="${esc(f.name)}">${L('Elimina', 'Delete')}</button></div></td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty">${L('Nessun file ricevuto.', 'No files received.')}</div>`;
+    $('#bt-inbox').querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
+      if (!confirm(L(`Eliminare ${b.dataset.del}? Sparisce per tutti i client.`, `Delete ${b.dataset.del}? It disappears for all clients.`))) return;
+      await act(() => srv(`${base}/inbox/${enc(b.dataset.del)}?${cq}`, { method: 'DELETE' }));
+      draw();
+    }));
+    clearTimeout(timer);
+    const busy = jobs.some((j) => j.state === 'queued' || j.state === 'sending');
+    timer = setTimeout(() => alive() && draw(), busy ? 1500 : 10000);
+  }
+  $('#bt-scan').onclick = async () => {
+    const b = $('#bt-scan');
+    b.disabled = true;
+    $('#bt-msg').textContent = L('Ricerca dei dispositivi vicini (circa 10 secondi)…', 'Looking for nearby devices (about 10 seconds)…');
+    const list = await act(() => srv(`${base}/scan?${cq}`, { method: 'POST' }));
+    b.disabled = false;
+    $('#bt-msg').textContent = list ? L(`${list.length} dispositivi trovati`, `${list.length} devices found`) : '';
+    if (list && alive()) drawDevices(list);
+  };
+  $('#bt-files').onchange = async (e) => {
+    const to = $('#bt-to').value;
+    const files = [...e.target.files];
+    e.target.value = '';
+    if (!to) return toast(L('Scegli prima a chi inviare', 'Choose the recipient first'), true);
+    for (const f of files) {
+      if (f.size > (st.max_send || 512 << 20)) { toast(L(`${f.name}: troppo grande per il Bluetooth`, `${f.name}: too large for Bluetooth`), true); continue; }
+      $('#bt-msg').textContent = L(`Carico ${f.name} sul server…`, `Uploading ${f.name} to the server…`);
+      await act(() => srv(`${base}/send?${cq}&to=${enc(to)}&name=${enc(f.name)}`, { method: 'POST', body: f, headers: { 'content-type': 'application/octet-stream' } }));
+    }
+    $('#bt-msg').textContent = '';
+    draw();
+  };
+  $('#bt-refresh').onclick = draw;
+  draw();
+}
+
+// ------------------------------------------------------------ internet e Wi‑Fi
+
+// Internet del server condiviso con i client (proxy sulla porta 7345) e scelta
+// della rete Wi‑Fi della scheda del server. Funziona anche senza chiave: è
+// raggiungibile dal menu «Internet».
+async function pageNetwork(main, key, alive) {
+  if (!(await ensureConnected())) return needServer(main);
+  const cq = `client=${enc(S.me.name)}`;
+  const title = key ? ((S.devices.find((x) => x.key === key) || {}).name || key) : L('Internet del server', "Server's internet");
+  main.innerHTML = `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${L(`Connessione a internet e Wi‑Fi di ${esc(S.current.name)}, condivise con tutti i client`, `Internet connection and Wi‑Fi of ${esc(S.current.name)}, shared with all clients`)}</p></div>
+      <div class="actions">${key ? `<a class="btn" href="#/dispositivi">${L('Dispositivi', 'Devices')}</a>` : ''}<button class="btn" type="button" id="net-refresh">${L('Aggiorna', 'Refresh')}</button></div></div>
+    <div class="card"><h3>${L('Condivisione', 'Sharing')}</h3><div id="net-state"><p class="meta">${L('Caricamento…', 'Loading…')}</p></div></div>
+    <div class="card"><h3>Wi‑Fi</h3><div id="net-ifs"></div>
+      <div class="row" id="net-nets"><h3 style="flex:1">${L('Reti disponibili', 'Available networks')}</h3><button class="btn" type="button" id="net-scan">${L('Cerca reti', 'Scan networks')}</button></div>
+      <p class="meta" id="net-msg"></p>
+      <div id="net-list"></div></div>`;
+  let st = {};
+  let mine = null;
+  let timer = null;
+  const host = () => (S.current.addr || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  async function draw() {
+    try {
+      [st, mine] = await Promise.all([srv(`/network?${cq}`, { fresh: true }), S.local ? null : call('/api/internet', { fresh: true }).catch(() => null)]);
+    } catch (e) { if (alive()) $('#net-state').innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
+    if (!alive()) return;
+    const using = !!(mine && mine.current);
+    const status = st.sharing
+      ? `<span class="pill ok">${L('Condivisa', 'Shared')}</span> ${L(`porta ${st.port} · ${st.connections} connessioni aperte`, `port ${st.port} · ${st.connections} open connections`)}`
+      : `<span class="pill">${L('Non condivisa', 'Not shared')}</span>`;
+    let html = `<p>${L('Il server', 'The server')} ${st.online ? L('è collegato a internet', 'is connected to the internet') : `<span class="bad">${L('non risulta collegato a internet', 'does not seem connected to the internet')}</span>`}. ${status}</p>`;
+    if (st.proxy_error) html += `<div class="notice">${esc(st.proxy_error)}</div>`;
+    if (S.local) {
+      html += `<label class="check"><input type="checkbox" id="net-share" ${st.share_internal ? 'checked' : ''}> ${L('Condividi la connessione del server con i client approvati (anche senza scheda Wi‑Fi USB in AutoShare)', 'Share the server connection with approved clients (even without a USB Wi‑Fi adapter in AutoShare)')}</label>`;
+      if (st.usb_adapter) html += `<p class="meta">${L('Una scheda Wi‑Fi USB è in AutoShare: la condivisione resta attiva finché è collegata.', 'A USB Wi‑Fi adapter is in AutoShare: sharing stays on while it is plugged in.')}</p>`;
+    } else if (!st.allowed) {
+      html += `<div class="notice">${esc(st.access_error || L('Questo PC non può usare internet del server.', 'This PC cannot use the server internet.'))}</div>`;
+    } else {
+      html += `<label class="check"><input type="checkbox" id="net-use" ${using ? 'checked' : ''} ${st.sharing || using ? '' : 'disabled'}> ${L('Usa internet del server su questo PC', 'Use the server internet on this PC')}</label>
+        <p class="meta">${L('Imposta il proxy di sistema: browser e la maggior parte dei programmi passano dal server. Togliendo la spunta tornano le impostazioni di prima.', 'Sets the system proxy: browsers and most programs go through the server. Unticking restores the previous settings.')}</p>
+        <details><summary>${L('Programmi che ignorano il proxy di sistema', 'Programs that ignore the system proxy')}</summary><p class="meta">${L('Impostare a mano il proxy', 'Set the proxy by hand')}: HTTP/HTTPS <code>${esc(host())}:${st.port}</code> ${L('oppure', 'or')} SOCKS5 <code>${esc(host())}:${st.port}</code>.</p></details>`;
+    }
+    $('#net-state').innerHTML = html;
+    const share = $('#net-share');
+    if (share) share.onchange = async () => { await act(() => srv('/network/settings', { method: 'PUT', json: { share_internal: share.checked } })); setTimeout(draw, 800); };
+    const use = $('#net-use');
+    if (use) use.onchange = async () => {
+      use.disabled = true;
+      await act(() => call('/api/internet', { method: 'POST', json: { on: use.checked } }), use.checked ? L('Internet del server attivo su questo PC', 'Server internet on for this PC') : L('Impostazioni di rete ripristinate', 'Network settings restored'));
+      draw();
+    };
+    const manage = S.local || st.allowed;
+    const ifs = st.interfaces || [];
+    $('#net-ifs').innerHTML = st.wifi_error ? `<div class="notice">${esc(st.wifi_error)}</div>`
+      : ifs.length ? `<table><tbody>${ifs.map((i) => `<tr><td><span class="name">${esc(i.name)}</span><div class="meta">${i.connected ? L(`collegata a «${esc(i.ssid || '?')}»`, `connected to «${esc(i.ssid || '?')}»`) : L('non collegata', 'not connected')}</div></td>
+          <td><div class="actions">${i.connected && manage ? `<button class="btn" type="button" data-off="${esc(i.id)}">${L('Scollega', 'Disconnect')}</button>` : ''}</div></td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty">${L('Nessuna scheda Wi‑Fi sul server.', 'No Wi‑Fi adapter on the server.')}</div>`;
+    $('#net-ifs').querySelectorAll('[data-off]').forEach((b) => (b.onclick = async () => {
+      if (!confirm(L('Scollegare il Wi‑Fi del server? Se è la sua unica connessione, i client restano senza internet.', 'Disconnect the server Wi‑Fi? If it is its only connection, clients lose the internet.'))) return;
+      await act(() => srv('/network/disconnect', { method: 'POST', json: { ssid: '', interface: b.dataset.off, client: S.me.name } }));
+      setTimeout(draw, 1500);
+    }));
+    $('#net-scan').hidden = !manage;
+    $('#net-nets').hidden = !ifs.length;
+    $('#net-list').hidden = !ifs.length;
+    drawNetworks(st.networks || [], manage && ifs.length);
+    clearTimeout(timer);
+    timer = setTimeout(() => alive() && draw(), 15000);
+  }
+  function drawNetworks(list, manage) {
+    const bars = (s) => (s >= 75 ? '▂▄▆█' : s >= 50 ? '▂▄▆' : s >= 25 ? '▂▄' : '▂');
+    $('#net-list').innerHTML = list.length ? `<table><tbody>${list.map((n, i) => `<tr><td><span class="name">${esc(n.ssid)}</span> ${n.secure ? '🔒' : ''}
+        <div class="meta"><span title="${n.signal}%">${bars(n.signal)}</span> ${n.signal}%${n.connected ? ` · <b>${L('collegata', 'connected')}</b>` : n.known ? L(' · già usata', ' · known') : ''}</div></td>
+        <td><div class="actions">${manage && !n.connected ? `<button class="btn p" type="button" data-join="${i}">${L('Collega', 'Connect')}</button>` : ''}</div></td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty">${L('Nessuna rete trovata.', 'No networks found.')}</div>`;
+    $('#net-list').querySelectorAll('[data-join]').forEach((b) => (b.onclick = async () => {
+      const n = list[+b.dataset.join];
+      let password = null;
+      if (n.secure && !n.known) {
+        password = prompt(L(`Password della rete «${n.ssid}»:`, `Password of the «${n.ssid}» network:`));
+        if (password === null) return;
+      }
+      if (!confirm(L(`Collegare il server a «${n.ssid}»? Per qualche secondo i client possono restare senza internet.`, `Connect the server to «${n.ssid}»? Clients may lose the internet for a few seconds.`))) return;
+      b.disabled = true;
+      $('#net-msg').textContent = L(`Collegamento a «${n.ssid}»…`, `Connecting to «${n.ssid}»…`);
+      const ok = await act(() => srv('/network/connect', { method: 'POST', json: { ssid: n.ssid, password, interface: n.interface || null, client: S.me.name } }), L(`Server collegato a «${n.ssid}»`, `Server connected to «${n.ssid}»`));
+      $('#net-msg').textContent = '';
+      if (ok !== null) setTimeout(draw, 1500); else b.disabled = false;
+    }));
+  }
+  $('#net-scan').onclick = async () => {
+    const b = $('#net-scan');
+    b.disabled = true;
+    $('#net-msg').textContent = L('Ricerca delle reti…', 'Scanning networks…');
+    const list = await act(() => srv(`/network/scan?${cq}`, { method: 'POST' }));
+    b.disabled = false;
+    $('#net-msg').textContent = '';
+    if (list && alive()) drawNetworks(list, true);
+  };
+  $('#net-refresh').onclick = draw;
+  draw();
 }
 
 // ------------------------------------------------------------ chiavette e dischi
@@ -1245,22 +1579,37 @@ async function pageDoctor(main, _arg, alive) {
   main.innerHTML = `<div class="head"><div><h1>${L('Diagnostica', 'Diagnostics')}</h1><p class="sub" id="doc-sub">${L('Quello che serve a LanUSB su questo PC, e cosa fare quando manca qualcosa.', 'What LanUSB needs on this PC, and what to do when something is missing.')}</p></div>
     <button class="btn" type="button" id="doc-export" disabled>${L('Esporta pacchetto diagnostico', 'Export diagnostic package')}</button>
     <button class="btn" type="button" id="doc-fixall" hidden></button>
+    <button class="btn" type="button" id="doc-notify" title="${L('Mostra una notifica di prova e controlla che l\'agente (icona nell\'area di notifica) sia attivo', 'Shows a test notification and checks that the agent (notification area icon) is running')}">${L('Prova notifica', 'Test notification')}</button>
     <button class="btn" type="button" id="doc-again">${L('Ripeti controlli', 'Run checks again')}</button></div><div id="doc"><p class="meta">${L('Controllo in corso (qualche secondo)…', 'Checking (a few seconds)…')}</p></div>`;
-  $('#doc-again').onclick = () => route();
+  $('#doc-again').onclick = () => { CACHE.delete('/api/doctor'); route(); };
+  $('#doc-notify').onclick = async () => {
+    const r = await act(() => call('/api/notify-test', { method: 'POST' }));
+    if (!r) return;
+    if (!r.ok) toast(L(`Notifica non mostrata: ${r.error}`, `Notification not shown: ${r.error}`), true);
+    else toast(L('Notifica inviata. Se non compare, controlla «Non disturbare» nelle impostazioni di Windows.', 'Notification sent. If it does not appear, check "Do not disturb" in the Windows settings.'));
+    if (!r.agent) toast(L("L'agente (icona nell'area di notifica, notifiche, richieste dei client) non era attivo: avviato ora.", 'The agent (notification area icon, notifications, client requests) was not running: started now.'), true);
+  };
   const t0 = Date.now();
   const list = await call('/api/doctor');
   if (!alive()) return;
-  paintDoctor(list, (Date.now() - t0) / 1000);
+  // Dati in memoria: l'ora è quella del controllo vero.
+  const c = CACHE.get('/api/doctor');
+  if (c && c.t < t0) paintDoctor(list, c.secs || 0, c.t);
+  else {
+    const secs = (Date.now() - t0) / 1000;
+    if (c) c.secs = secs;
+    paintDoctor(list, secs, Date.now());
+  }
 }
 
-function paintDoctor(list, secs) {
+function paintDoctor(list, secs, at = Date.now()) {
   const MARK = { ok: ['✓', 'ok'], warn: ['!', 'warn'], fail: ['✗', 'bad'] };
   const areas = [...new Set(list.map((c) => c.area))];
   const bad = list.filter((c) => c.status === 'fail').length;
   const warn = list.filter((c) => c.status === 'warn').length;
   const ok = list.length - bad - warn;
   const fixes = [...new Map(list.filter((c) => c.status !== 'ok' && c.fix && !c.fix.id.startsWith('page:')).map((c) => [c.fix.id, c.fix])).values()];
-  const when = new Date().toLocaleTimeString(IT ? 'it-IT' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+  const when = new Date(at).toLocaleTimeString(IT ? 'it-IT' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
   $('#doc-sub').textContent = L(`Ultimo controllo: oggi ${when} · durata ${secs.toFixed(1).replace('.', ',')} s · ${S.me.name}`, `Last check: today ${when} · took ${secs.toFixed(1)} s · ${S.me.name}`);
   // Riepilogo come nel mockup: stato generale, rete verso il principale, versione.
   const server = list.find((c) => / · \d+ ms$/.test(c.detail || ''));
@@ -1300,7 +1649,10 @@ async function runFixes(ids, admin) {
     const r = await call('/api/doctor/fix', { method: 'POST', json: { ids } });
     if (r.ok) toast(L('Riparato. Controlli ripetuti.', 'Repaired. Checks run again.'));
     else toast(r.error || L('Riparazione non riuscita', 'Repair failed'), true);
-    if ($('#doc')) paintDoctor(r.checks, (Date.now() - t0) / 1000);
+    if ($('#doc')) {
+      CACHE.set('/api/doctor', { t: Date.now(), data: structuredClone(r.checks), secs: (Date.now() - t0) / 1000 });
+      paintDoctor(r.checks, (Date.now() - t0) / 1000);
+    }
   } catch (e) {
     toast(e.message, true);
   } finally {
@@ -1308,7 +1660,7 @@ async function runFixes(ids, admin) {
   }
 }
 
-function exportDoctor(list) {
+async function exportDoctor(list) {
   const mark = { ok: '✓', warn: '!', fail: '✗' };
   let txt = `LanUSB · ${L('pacchetto diagnostico', 'diagnostic package')}\n${new Date().toISOString()}\n${S.me.name} (${S.me.id})\n${navigator.userAgent}\n`;
   let area = '';
@@ -1319,6 +1671,11 @@ function exportDoctor(list) {
     if (c.fix) txt += `      ⚙ lanusb doctor --fix ${c.fix.id}\n`;
   }
   txt += `\n--- JSON ---\n${JSON.stringify(list, null, 2)}\n`;
+  // Log di questo PC (servizio, finestra, agente, comandi).
+  try {
+    const r = await fetch('/api/logs', { credentials: 'same-origin' });
+    if (r.ok) txt += `\n--- LOG ---\n${await r.text()}\n`;
+  } catch (_) {}
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain;charset=utf-8' }));
   a.download = `lanusb-diagnostica-${(S.me.name || 'pc').replace(/[^\w.-]+/g, '_')}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`;

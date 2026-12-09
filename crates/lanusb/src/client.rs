@@ -136,7 +136,7 @@ impl ApiClient {
             Some(t) => rb.bearer_auth(t),
             None => rb,
         };
-        let token = sess.token.read().unwrap().clone();
+        let token = sess.token.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let r = bearer(rb, token).send().await?;
         if r.status() != reqwest::StatusCode::UNAUTHORIZED {
             return Ok(r);
@@ -145,7 +145,7 @@ impl ApiClient {
         let Some(retry) = retry else { return Ok(r) };
         match self.authenticate(&sess.identity, &sess.server_id, &sess.server_key).await {
             Ok(a) => {
-                *sess.token.write().unwrap() = Some(a.token.clone());
+                *sess.token.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(a.token.clone());
                 bearer(retry, Some(a.token)).send().await
             }
             Err(_) => Ok(r),
@@ -164,7 +164,7 @@ impl ApiClient {
         let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).build()?;
         let mut rb = http.get(self.url(&format!("/devices/{}/video", enc(key)))).query(&q);
         if let Some(sess) = &self.session {
-            if let Some(t) = sess.token.read().unwrap().clone() {
+            if let Some(t) = sess.token.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
                 rb = rb.bearer_auth(t);
             }
         }
@@ -232,7 +232,7 @@ impl ApiClient {
             .body(body)
             .timeout(Duration::from_secs(24 * 3600));
         if let Some(sess) = &self.session {
-            if let Some(t) = sess.token.read().unwrap().clone() {
+            if let Some(t) = sess.token.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
                 rb = rb.bearer_auth(t);
             }
         }
@@ -505,11 +505,11 @@ impl ApiClient {
         for attempt in 0..2 {
             let mut req = url.as_str().into_client_request()?;
             if let Some(sess) = &self.session {
-                if attempt == 1 || sess.token.read().unwrap().is_none() {
+                if attempt == 1 || sess.token.read().unwrap_or_else(std::sync::PoisonError::into_inner).is_none() {
                     let a = self.authenticate(&sess.identity, &sess.server_id, &sess.server_key).await?;
-                    *sess.token.write().unwrap() = Some(a.token);
+                    *sess.token.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(a.token);
                 }
-                if let Some(t) = sess.token.read().unwrap().clone() {
+                if let Some(t) = sess.token.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
                     req.headers_mut().insert(reqwest::header::AUTHORIZATION, format!("Bearer {t}").parse()?);
                 }
             }
@@ -939,8 +939,11 @@ pub async fn run_use(
     }
     if let Some(port) = port {
         let b = backend.clone();
-        if let Err(e) = tokio::task::spawn_blocking(move || b.detach(port)).await? {
-            tracing::warn!("scollegamento non riuscito: {e}");
+        // Con un tempo massimo: il server lo stacca comunque al rilascio.
+        match tokio::time::timeout(Duration::from_secs(8), tokio::task::spawn_blocking(move || b.detach(port))).await {
+            Ok(Ok(Err(e))) => tracing::warn!("scollegamento non riuscito: {e}"),
+            Err(_) => tracing::warn!("scollegamento della porta {port} oltre 8 s: si rilascia lo stesso"),
+            _ => {}
         }
     }
     drop(endpoint);

@@ -42,13 +42,13 @@ impl MockBackend {
     }
 
     pub fn set_attached(&self, busid: &str, client: Option<&str>) {
-        if let Some(d) = self.devices.lock().unwrap().iter_mut().find(|d| d.busid == busid) {
+        if let Some(d) = self.devices.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter_mut().find(|d| d.busid == busid) {
             d.attached_client = client.map(String::from);
         }
     }
 
     pub fn unplug(&self, busid: &str) {
-        self.devices.lock().unwrap().retain(|d| d.busid != busid);
+        self.devices.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|d| d.busid != busid);
     }
 }
 
@@ -58,7 +58,7 @@ impl HostBackend for MockBackend {
     }
 
     fn list(&self) -> Result<Vec<UsbDeviceInfo>> {
-        Ok(self.devices.lock().unwrap().clone())
+        Ok(self.devices.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone())
     }
 
     fn share(&self, busid: &str) -> Result<()> {
@@ -79,7 +79,7 @@ impl HostBackend for MockBackend {
 
 impl MockBackend {
     fn with(&self, busid: &str, f: impl FnOnce(&mut UsbDeviceInfo)) -> Result<()> {
-        let mut g = self.devices.lock().unwrap();
+        let mut g = self.devices.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let d = g.iter_mut().find(|d| d.busid == busid).ok_or_else(|| BackendError::NotFound(busid.into()))?;
         f(d);
         Ok(())
@@ -94,7 +94,7 @@ pub struct MockClient {
 
 impl ClientBackend for MockClient {
     fn attach(&self, host: &str, tcp_port: u16, busid: &str) -> Result<ImportedPort> {
-        let mut g = self.ports.lock().unwrap();
+        let mut g = self.ports.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(p) = g.iter().find(|p| p.host == host && p.busid == busid && p.tcp_port == tcp_port) {
             return Ok(p.clone());
         }
@@ -105,11 +105,11 @@ impl ClientBackend for MockClient {
     }
 
     fn detach(&self, port: u32) -> Result<()> {
-        self.ports.lock().unwrap().retain(|p| p.port != port);
+        self.ports.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|p| p.port != port);
         Ok(())
     }
 
     fn ports(&self) -> Result<Vec<ImportedPort>> {
-        Ok(self.ports.lock().unwrap().clone())
+        Ok(self.ports.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone())
     }
 }

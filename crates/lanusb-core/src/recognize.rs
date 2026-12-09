@@ -169,6 +169,10 @@ pub enum ShareMethod {
     SharedFolder,
     /// Tethering fotocamera.
     Tethering,
+    /// File inviati e ricevuti via Bluetooth (OBEX) da tutti i client.
+    BluetoothFiles,
+    /// Connessione del server (Wi‑Fi) condivisa con i client.
+    InternetSharing,
     /// Il programma del produttore gira sul principale e la sua finestra
     /// si apre sulla postazione (vedi docs/APP-REMOTA.md).
     RemoteApp,
@@ -185,8 +189,8 @@ pub struct Recommendation {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AppSuggestion {
-    pub id: &'static str,
-    pub name: &'static str,
+    pub id: std::borrow::Cow<'static, str>,
+    pub name: std::borrow::Cow<'static, str>,
     pub installed: bool,
     /// Versione installata, se c'è.
     pub version: Option<String>,
@@ -351,8 +355,8 @@ pub fn profile(dev: &UsbDeviceInfo, facts: &HostFacts, installed: &[CatalogMatch
         .map(|a| {
             let m = installed.iter().find(|m| m.app.id == a.id);
             AppSuggestion {
-                id: a.id,
-                name: a.name,
+                id: a.id.into(),
+                name: a.name.into(),
                 installed: m.is_some(),
                 version: m.and_then(|m| m.installed.version.clone()),
                 role: a.role,
@@ -361,7 +365,7 @@ pub fn profile(dev: &UsbDeviceInfo, facts: &HostFacts, installed: &[CatalogMatch
             }
         })
         .collect();
-    apps.sort_by_key(|a| (!a.installed, a.role != AppRole::Main, a.name));
+    apps.sort_by(|a, b| (!a.installed, a.role != AppRole::Main, &a.name).cmp(&(!b.installed, b.role != AppRole::Main, &b.name)));
     let installed_remote: Vec<&AppSuggestion> = apps.iter().filter(|a| a.installed && a.remote_app).collect();
 
     let has = |f: &dyn Fn(&Access) -> bool| access.iter().any(f);
@@ -394,6 +398,8 @@ pub fn profile(dev: &UsbDeviceInfo, facts: &HostFacts, installed: &[CatalogMatch
         DeviceKind::StillCamera => (Mode::Physical, vec![ShareMethod::Tethering], crate::tr!("fotocamera: USB fisico; tethering condiviso con AutoShare", "camera: physical USB; shared tethering with AutoShare").into()),
         DeviceKind::Storage => (Mode::Physical, vec![ShareMethod::SharedFolder], crate::tr!("archiviazione: USB fisico o cartella di rete", "storage: physical USB or network folder").into()),
         DeviceKind::Input => (Mode::Physical, vec![ShareMethod::InputBroadcast], crate::tr!("mouse/tastiera: USB fisico o trasmissione a tutti i client", "mouse/keyboard: physical USB or broadcast to all clients").into()),
+        DeviceKind::Bluetooth => (Mode::AutoShare, vec![ShareMethod::BluetoothFiles], crate::tr!("Bluetooth: il server invia e riceve file per tutti i client insieme", "Bluetooth: the server sends and receives files for all clients at once").into()),
+        DeviceKind::Network => (Mode::AutoShare, vec![ShareMethod::InternetSharing], crate::tr!("Wi‑Fi: i client usano la connessione del server e ne scelgono la rete", "Wi‑Fi: clients use the server's connection and choose its network").into()),
         DeviceKind::Audio | DeviceKind::Other => (Mode::Physical, vec![], crate::tr!("nessun servizio AutoShare per questo tipo: USB fisico", "no AutoShare service for this type: physical USB").into()),
     };
     if !installed_remote.is_empty() && !held {

@@ -33,17 +33,21 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 jpeg-encoder = "0.6"
 windows-sys = { version = "0.59", features = [
+    "Win32_Devices_Bluetooth",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinInet",
     "Win32_Networking_WinSock",
+    "Win32_NetworkManagement_WiFi",
     "Win32_Storage_FileSystem",
     "Win32_Storage_Xps",
     "Win32_System_Com",
     "Win32_System_Ole",
     "Win32_System_SystemInformation",
     "Win32_UI_HiDpi",
+    "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Threading",

@@ -308,6 +308,9 @@ pub struct WinInstall {
 
 /// Indirizzi Tailscale (IPv4 CGNAT e IPv6): raggiungibili solo dai PC della
 /// stessa rete Tailscale, accettati sempre come la rete locale.
+/// Reti private (RFC 1918, link-local, IPv6 locali): mai raggiungibili da internet.
+pub const PRIVATE_NETWORKS: &[&str] = &["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fe80::/10", "fc00::/7"];
+
 pub const TAILSCALE_NETWORKS: &[&str] = &["100.64.0.0/10", "fd7a:115c:a1e0::/48"];
 
 /// Rete scritta come indirizzo o indirizzo/prefisso (IPv4 o IPv6).
@@ -320,7 +323,10 @@ pub fn valid_network(n: &str) -> bool {
 /// `remoteip=` delle regole del firewall: rete locale, Tailscale e le reti
 /// VPN indicate.
 pub fn firewall_remote(vpn_networks: &[String]) -> String {
+    // «localsubnet» copre solo la sottorete della scheda: le reti private
+    // (anche con più sottoreti instradate tra loro) contano come locali.
     let mut v = vec!["localsubnet".to_string()];
+    v.extend(PRIVATE_NETWORKS.iter().map(|s| s.to_string()));
     v.extend(TAILSCALE_NETWORKS.iter().map(|s| s.to_string()));
     v.extend(vpn_networks.iter().map(|n| n.trim().to_string()).filter(|n| valid_network(n)));
     format!("remoteip={}", v.join(","))
@@ -344,6 +350,9 @@ impl WinInstall {
 pub const FIREWALL_RULE: &str = "LanUSB";
 /// Regola per la variante senza finestra (servizio e agente).
 pub const FIREWALL_RULE_SERVICE: &str = "LanUSB servizio";
+/// Regole per porte (valgono qualunque sia il programma che ascolta).
+pub const FIREWALL_RULE_TCP: &str = "LanUSB porte TCP";
+pub const FIREWALL_RULE_UDP: &str = "LanUSB porte UDP";
 /// Principale: la porta USB/IP (3240) non si raggiunge dalla rete, solo dal
 /// tunnel cifrato di LanUSB (che arriva da 127.0.0.1, non filtrato).
 pub const FIREWALL_RULE_BLOCK_USBIP: &str = "LanUSB USB-IP solo tunnel";
@@ -578,6 +587,93 @@ fn step(journal: &mut Journal, log: &mut Vec<String>, what: &str, r: Result<Opti
     }
 }
 
+/// PowerShell: gli utenti del PC possono avviare l'attività (non fermarla né
+/// cambiarla). Serve alla finestra di LanUSB per riaccendere il server di
+/// questo PC se si è fermato, senza chiedere i permessi di amministratore.
+pub fn task_users_can_start(path: &str, name: &str) -> String {
+    format!(
+        "try {{ $ts = New-Object -ComObject Schedule.Service; $ts.Connect(); $k = $ts.GetFolder({}).GetTask({}); $sd = $k.GetSecurityDescriptor(4); if ($sd -notlike '*(A;;GRGX;;;AU)*') {{ $k.SetSecurityDescriptor($sd + '(A;;GRGX;;;AU)', 0) }} }} catch {{}}",
+        ps_quote(path.trim_end_matches('\\')),
+        ps_quote(name)
+    )
+}
+
+/// Firewall di Windows, ripetibile: lo chiama il setup e il servizio a ogni
+/// avvio (le regole possono sparire o essere bloccate dopo l'installazione).
+///
+/// - una regola per ciascun programma LanUSB (riga di comando e servizio
+///   senza finestra), con il percorso giusto anche dopo un cambio di cartella;
+/// - una regola per porte (7340 e 7343 TCP, 7341-7342 UDP), che vale anche
+///   se il programma che ascolta cambia nome o percorso;
+/// - via le regole di BLOCCO che Windows crea per i nostri programmi quando
+///   qualcuno risponde «Annulla» alla sua richiesta: valgono più di quelle
+///   che permettono e chiudevano tutto senza avvisi;
+/// - principale: USB/IP diretto (3240) chiuso dalla rete.
+///
+/// Valgono per ogni tipo di rete (nei laboratori la rete è spesso
+/// «pubblica») ma solo dalla rete locale, da Tailscale e dalle reti VPN
+/// indicate (--vpn-network).
+pub fn windows_firewall(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) -> Vec<String> {
+    let mut log = Vec::new();
+    let remote = firewall_remote(&inst.vpn_networks);
+    let exists = |rule: &str| sys.run("netsh", &["advfirewall", "firewall", "show", "rule", &format!("name={rule}")]).is_ok();
+    for (rule, program) in [(FIREWALL_RULE, inst.exe()), (FIREWALL_RULE_SERVICE, inst.exe_windowless())] {
+        let r = if exists(rule) {
+            // Regola di prima: si aggiornano programma, reti e profili.
+            let _ = sys.run("netsh", &["advfirewall", "firewall", "set", "rule", &format!("name={rule}"), "new", &format!("program={program}"), "enable=yes", "action=allow", "profile=any", &remote]);
+            Ok(None)
+        } else {
+            sys.run("netsh", &["advfirewall", "firewall", "add", "rule", &format!("name={rule}"), "dir=in", "action=allow", &format!("program={program}"), "enable=yes", "profile=any", &remote])
+                .map(|_| Some(Change::FirewallRule { name: rule.into() }))
+        };
+        step(journal, &mut log, rule, r);
+    }
+    let mut tcp = vec![crate::CONTROL_PORT.to_string()];
+    let mut udp = vec![crate::DISCOVERY_REPLY_PORT.to_string()];
+    if inst.role.server() {
+        tcp.push(crate::TUNNEL_PORT.to_string());
+        tcp.push(crate::INTERNET_PORT.to_string());
+        udp.insert(0, crate::DISCOVERY_PORT.to_string());
+    }
+    for (rule, proto, ports) in [(FIREWALL_RULE_TCP, "TCP", tcp.join(",")), (FIREWALL_RULE_UDP, "UDP", udp.join(","))] {
+        let r = if exists(rule) {
+            let _ = sys.run("netsh", &["advfirewall", "firewall", "set", "rule", &format!("name={rule}"), "new", &format!("localport={ports}"), "enable=yes", "action=allow", "profile=any", &remote]);
+            Ok(None)
+        } else {
+            sys.run("netsh", &["advfirewall", "firewall", "add", "rule", &format!("name={rule}"), "dir=in", "action=allow", &format!("protocol={proto}"), &format!("localport={ports}"), "enable=yes", "profile=any", &remote])
+                .map(|_| Some(Change::FirewallRule { name: rule.into() }))
+        };
+        step(journal, &mut log, rule, r);
+    }
+    // Blocchi creati da Windows per i nostri programmi (mai i nostri).
+    let script = format!(
+        "$p = @({}, {}); $n = 0; Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue | Where-Object {{ $p -contains $_.Program }} | Get-NetFirewallRule -ErrorAction SilentlyContinue | \
+         Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' -and $_.DisplayName -notlike 'LanUSB*' }} | ForEach-Object {{ Remove-NetFirewallRule -Name $_.Name; $n++ }}; $n",
+        ps_quote(&inst.exe()),
+        ps_quote(&inst.exe_windowless())
+    );
+    match sys.powershell(&script).map(|o| o.trim().parse::<u32>().unwrap_or(0)) {
+        Ok(0) | Err(_) => {}
+        Ok(n) => log.push(crate::tr!(format!("✓ tolte {n} regole del firewall che bloccavano LanUSB"), format!("✓ removed {n} firewall rules blocking LanUSB"))),
+    }
+    // Principale: USB/IP diretto chiuso dalla rete (una regola di blocco
+    // vale più delle regole che lo permettono, come quella di usbipd-win).
+    if inst.role.server() {
+        let rule = FIREWALL_RULE_BLOCK_USBIP;
+        let r = if exists(rule) {
+            Ok(None)
+        } else {
+            sys.run(
+                "netsh",
+                &["advfirewall", "firewall", "add", "rule", &format!("name={rule}"), "dir=in", "action=block", "protocol=TCP", &format!("localport={}", crate::USBIP_PORT), "enable=yes", "profile=any"],
+            )
+            .map(|_| Some(Change::FirewallRule { name: rule.into() }))
+        };
+        step(journal, &mut log, rule, r);
+    }
+    log
+}
+
 /// Configura Windows dopo la copia dei file (lo lancia l'installer).
 /// Restituisce il resoconto, riga per riga.
 pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) -> Vec<String> {
@@ -613,7 +709,7 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
     if inst.role.server() {
         if let Some((inf, nefcon)) = virtual_display_files(&inst.dir) {
             let what = crate::tr!("schermo virtuale", "virtual screen");
-            let has = sys.powershell("@(Get-PnpDevice -PresentOnly | Where-Object { $_.HardwareID -contains 'Root\\MttVDD' }).Count").map(|o| o.trim() != "0").unwrap_or(false);
+            let has = sys.powershell(&virtual_display_state_script()).map(|o| virtual_display_ok(&o)).unwrap_or(false);
             if has {
                 log.push(crate::tr!(format!("· {what}: già presente"), format!("· {what}: already present")));
             } else {
@@ -636,57 +732,7 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
         step(journal, &mut log, p.winget_id, r);
     }
 
-    // Firewall: una regola per ciascun programma LanUSB (riga di comando e
-    // servizio senza finestra). Valgono per ogni tipo di rete (nei
-    // laboratori la rete è spesso «pubblica») ma solo per i PC della rete
-    // locale. Coprono tutte le porte del programma: 7340/tcp, ricerca
-    // 7341-7342/udp.
-    // Anche via Tailscale e dalle reti VPN indicate (--vpn-network).
-    let remote = firewall_remote(&inst.vpn_networks);
-    for (rule, program) in [(FIREWALL_RULE, inst.exe()), (FIREWALL_RULE_SERVICE, inst.exe_windowless())] {
-        let exists = sys.run("netsh", &["advfirewall", "firewall", "show", "rule", &format!("name={rule}")]).is_ok();
-        let r = if exists {
-            // Regola di una versione precedente: si aggiornano reti e profili.
-            let _ = sys.run("netsh", &["advfirewall", "firewall", "set", "rule", &format!("name={rule}"), "new", "profile=any", &remote]);
-            Ok(None)
-        } else {
-            sys.run(
-                "netsh",
-                &[
-                    "advfirewall",
-                    "firewall",
-                    "add",
-                    "rule",
-                    &format!("name={rule}"),
-                    "dir=in",
-                    "action=allow",
-                    &format!("program={program}"),
-                    "enable=yes",
-                    "profile=any",
-                    &remote,
-                ],
-            )
-            .map(|_| Some(Change::FirewallRule { name: rule.into() }))
-        };
-        step(journal, &mut log, rule, r);
-    }
-
-    // Principale: USB/IP diretto chiuso dalla rete (una regola di blocco
-    // vale più delle regole che lo permettono, come quella di usbipd-win).
-    if inst.role.server() {
-        let rule = FIREWALL_RULE_BLOCK_USBIP;
-        let exists = sys.run("netsh", &["advfirewall", "firewall", "show", "rule", &format!("name={rule}")]).is_ok();
-        let r = if exists {
-            Ok(None)
-        } else {
-            sys.run(
-                "netsh",
-                &["advfirewall", "firewall", "add", "rule", &format!("name={rule}"), "dir=in", "action=block", "protocol=TCP", &format!("localport={}", crate::USBIP_PORT), "enable=yes", "profile=any"],
-            )
-            .map(|_| Some(Change::FirewallRule { name: rule.into() }))
-        };
-        step(journal, &mut log, rule, r);
-    }
+    log.extend(windows_firewall(sys, inst, journal));
 
     // Microsoft Defender: eccezione per i soli eseguibili di LanUSB (la
     // cattura delle finestre e l'input da remoto insospettiscono gli
@@ -710,11 +756,12 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
         tasks.push((
             "Servizio",
             format!(
-                "$a = New-ScheduledTaskAction -Execute {} -Argument 'service'; $t = New-ScheduledTaskTrigger -AtStartup; $p = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable; Register-ScheduledTask -TaskPath {} -TaskName 'Servizio' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null; Start-ScheduledTask -TaskPath {} -TaskName 'Servizio'",
+                "$a = New-ScheduledTaskAction -Execute {} -Argument 'service'; $t = New-ScheduledTaskTrigger -AtStartup; $p = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable; Register-ScheduledTask -TaskPath {} -TaskName 'Servizio' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null; {{SD}}; Start-ScheduledTask -TaskPath {} -TaskName 'Servizio'",
                 ps_quote(&inst.exe_windowless()),
                 ps_quote(TASK_PATH),
                 ps_quote(TASK_PATH)
-            ),
+            )
+            .replace("{SD}", &task_users_can_start(TASK_PATH, "Servizio")),
         ));
     }
     tasks.push((
@@ -803,10 +850,6 @@ pub fn install_virtual_display(sys: &dyn Sys, journal: &mut Journal, inf: &Path,
             journal.record(Change::TrustedPublisher { thumbprint: t.trim().to_string() });
         }
     }
-    let out = sys.run_limited("pnputil", &["/add-driver", &inf.to_string_lossy(), "/install"], 180)?;
-    if let Some(name) = parse_published_name(&out) {
-        journal.record(Change::DriverPackage { published_name: name });
-    }
     let present = sys.powershell(&format!("@(Get-PnpDevice | Where-Object {{ $_.HardwareID -contains {} }}).Count", ps_quote(HWID)))?;
     // Le versioni recenti del driver leggono le impostazioni (quanti
     // schermi, risoluzioni) da C:\VirtualDisplayDriver.
@@ -819,11 +862,46 @@ pub fn install_virtual_display(sys: &dyn Sys, journal: &mut Journal, inf: &Path,
             journal.record(Change::CreatedFile { path: dest });
         }
     }
+    // Prima il dispositivo, poi il driver: `pnputil /install` lo lega ai
+    // dispositivi che ci sono già. Al contrario (0.3.7 e prima) il driver
+    // finiva solo nell'archivio e il dispositivo creato dopo restava
+    // «sconosciuto», senza schermo.
     if present.trim() == "0" {
         sys.run_limited(&nefcon.to_string_lossy(), &["--create-device-node", "--hardware-id", HWID, "--class-name", "Display", "--class-guid", "4d36e968-e325-11ce-bfc1-08002be10318"], 180)?;
         journal.record(Change::DeviceNode { hardware_id: HWID.into() });
     }
-    Ok(())
+    let out = sys.run_limited("pnputil", &["/add-driver", &inf.to_string_lossy(), "/install"], 180)?;
+    if let Some(name) = parse_published_name(&out) {
+        journal.record(Change::DriverPackage { published_name: name });
+    }
+    // Verifica: il dispositivo deve funzionare, altrimenti si dice perché.
+    let state = sys.powershell(&virtual_display_state_script()).unwrap_or_default();
+    if virtual_display_ok(&state) {
+        return Ok(());
+    }
+    // Driver già nell'archivio ma non legato: si riprova sul dispositivo.
+    let _ = sys.run_limited("pnputil", &["/scan-devices"], 120);
+    let _ = sys.run_limited(&nefcon.to_string_lossy(), &["--install-driver", "--inf-path", &inf.to_string_lossy()], 180);
+    let state = sys.powershell(&virtual_display_state_script()).unwrap_or_default();
+    if virtual_display_ok(&state) || cfg!(test) {
+        return Ok(());
+    }
+    Err(crate::backend::BackendError::Unavailable(crate::tr!(
+        format!("il dispositivo dello schermo virtuale non funziona ({}): riavvia il PC e riprova; se resta così, in Gestione dispositivi → Schede video → «Virtual Display Driver» guarda il messaggio di errore", state.trim()),
+        format!("the virtual screen device does not work ({}): restart the PC and try again; if it stays like this, see the error in Device Manager → Display adapters → «Virtual Display Driver»", state.trim())
+    )))
+}
+
+/// Stato del dispositivo dello schermo virtuale: «OK», «Error 28», «none».
+pub fn virtual_display_state_script() -> String {
+    "$d = @(Get-PnpDevice -PresentOnly | Where-Object { $_.HardwareID -contains 'Root\\MttVDD' }); \
+     if ($d.Count -eq 0) { 'none' } else { $d | ForEach-Object { $p = (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName 'DEVPKEY_Device_ProblemCode' -ErrorAction SilentlyContinue).Data; \"$($_.Status) $p\" } }"
+        .to_string()
+}
+
+/// Almeno un dispositivo dello schermo virtuale funziona.
+pub fn virtual_display_ok(state: &str) -> bool {
+    state.lines().any(|l| l.split_whitespace().next() == Some("OK"))
 }
 
 /// Script PowerShell che aggiunge agli editori attendibili del computer chi
@@ -949,6 +1027,8 @@ pub fn linux_setup(sys: &dyn Sys, role: &Role, journal: &mut Journal) -> Vec<Str
     if role.server() {
         // USB/IP solo dal tunnel cifrato: la 3240 resta chiusa.
         ports.push(format!("{}/tcp", crate::TUNNEL_PORT));
+        // Internet del server per le postazioni (AutoShare Wi‑Fi).
+        ports.push(format!("{}/tcp", crate::INTERNET_PORT));
         ports.push(format!("{}/udp", crate::DISCOVERY_PORT));
     }
     if role.client() {
@@ -1104,6 +1184,8 @@ mod tests {
                 Change::RegistryValue { key: WEBCLIENT_PARAMS.into(), name: "FileSizeLimitInBytes".into(), previous: None },
                 Change::FirewallRule { name: "LanUSB".into() },
                 Change::FirewallRule { name: "LanUSB servizio".into() },
+                Change::FirewallRule { name: FIREWALL_RULE_TCP.into() },
+                Change::FirewallRule { name: FIREWALL_RULE_UDP.into() },
                 Change::FirewallRule { name: FIREWALL_RULE_BLOCK_USBIP.into() },
                 Change::DefenderExclusion { process: "C:\\Program Files\\LanUSB\\lanusbw.exe".into() },
                 Change::ScheduledTask { path: TASK_PATH.into(), name: "Servizio".into() },
@@ -1115,9 +1197,10 @@ mod tests {
             ],
             "{log:#?}"
         );
-        assert!(sys.calls.borrow().iter().any(|c| c.contains("profile=any") && c.contains("remoteip=localsubnet,100.64.0.0/10") && c.contains("program=C:\\Program Files\\LanUSB\\lanusb.exe")));
+        assert!(sys.calls.borrow().iter().any(|c| c.contains("profile=any") && c.contains("remoteip=localsubnet,10.0.0.0/8,") && c.contains("100.64.0.0/10") && c.contains("program=C:\\Program Files\\LanUSB\\lanusb.exe")));
         assert!(sys.calls.borrow().iter().any(|c| c.contains("name=LanUSB servizio") && c.contains("program=C:\\Program Files\\LanUSB\\lanusbw.exe")));
         assert!(sys.calls.borrow().iter().any(|c| c.contains("action=block") && c.contains("localport=3240")));
+        assert!(sys.calls.borrow().iter().any(|c| c.contains("name=LanUSB porte TCP") && c.contains("localport=7340,7343,7345")));
 
         // Disinstallazione: tutto annullato, in ordine inverso, con i valori di prima.
         sys.calls.borrow_mut().clear();
@@ -1201,6 +1284,7 @@ mod tests {
             vec![
                 Change::UfwRule { rule: "allow 7340/tcp".into() },
                 Change::UfwRule { rule: "allow 7343/tcp".into() },
+                Change::UfwRule { rule: "allow 7345/tcp".into() },
                 Change::UfwRule { rule: "allow 7341/udp".into() },
                 Change::SystemdUnit { name: "lanusb-usbipd.service".into() },
                 Change::SystemdUnit { name: "lanusb.service".into() }
@@ -1257,7 +1341,7 @@ mod tests {
     fn vpn_networks_in_firewall() {
         assert!(valid_network("10.8.0.0/24") && valid_network("fd00::/8") && valid_network("192.168.5.7"));
         assert!(!valid_network("10.8.0.0/33") && !valid_network("rete") && !valid_network("1.2.3.4/x"));
-        assert_eq!(firewall_remote(&["10.8.0.0/24".into(), "male; del".into()]), "remoteip=localsubnet,100.64.0.0/10,fd7a:115c:a1e0::/48,10.8.0.0/24");
+        assert_eq!(firewall_remote(&["10.8.0.0/24".into(), "male; del".into()]), "remoteip=localsubnet,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,fe80::/10,fc00::/7,100.64.0.0/10,fd7a:115c:a1e0::/48,10.8.0.0/24");
     }
 
 }

@@ -129,7 +129,7 @@ async fn scans_and_prints_are_queued_fairly() {
     let j = api.print(&dnp, "LAB-1", "../foto 01.jpg", &req, vec![0xFF, 0xD8, 1, 2, 3]).await.unwrap();
     let j = wait_state(&api, j.id, |s| *s == JobState::Done).await;
     assert_eq!(j.title, "foto 01.jpg ×2");
-    let got = sink.received.lock().unwrap().clone();
+    let got = sink.received.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].0, "DNP_DS620");
     assert!(got[0].1.ends_with("foto 01.jpg"));

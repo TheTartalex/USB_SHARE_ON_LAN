@@ -71,12 +71,44 @@ struct Facts {
     host: HostFacts,
     installed: Vec<CatalogMatch>,
     at: Option<std::time::Instant>,
+    /// Quando è finita l'ultima ricerca (anche di un avvio precedente).
+    searched_at: Option<std::time::SystemTime>,
+    /// Ricerca dei programmi in corso (in un thread a parte).
+    searching: bool,
+    /// Ricerca chiesta dall'utente («Cerca di nuovo»).
+    rescan: bool,
     /// Ultimo profilo visto con il dispositivo in mano al PC (quando è
     /// condiviso i driver locali non si vedono).
     last_local: HashMap<DeviceKey, DeviceProfile>,
 }
 
 const FACTS_REFRESH: Duration = Duration::from_secs(300);
+
+/// Programmi trovati, salvati per averli subito al prossimo avvio.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedPrograms {
+    at: u64,
+    programs: Vec<lanusb_core::software::InstalledApp>,
+}
+
+fn programs_file(dir: &std::path::Path) -> PathBuf {
+    dir.join("programmi.json")
+}
+
+fn save_programs(dir: &std::path::Path, list: &[lanusb_core::software::InstalledApp]) {
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if let Ok(j) = serde_json::to_vec(&SavedPrograms { at, programs: list.to_vec() }) {
+        let tmp = programs_file(dir).with_extension("tmp");
+        if std::fs::write(&tmp, j).is_ok() {
+            let _ = std::fs::rename(tmp, programs_file(dir));
+        }
+    }
+}
+
+fn load_programs(dir: &std::path::Path) -> Option<(Vec<lanusb_core::software::InstalledApp>, std::time::SystemTime)> {
+    let s: SavedPrograms = serde_json::from_slice(&std::fs::read(programs_file(dir)).ok()?).ok()?;
+    Some((s.programs, std::time::UNIX_EPOCH + Duration::from_secs(s.at)))
+}
 
 struct DeviceEntry {
     info: UsbDeviceInfo,
@@ -124,6 +156,12 @@ pub struct Server {
     clock: Clock,
     inner: Mutex<Inner>,
     facts: Mutex<Facts>,
+    /// Effetti sui dispositivi applicati uno alla volta.
+    apply_turn: Mutex<()>,
+    /// AutoShare Bluetooth: invii in coda e file ricevuti.
+    bluetooth: Arc<crate::bluetooth::Bluetooth>,
+    /// AutoShare Wi‑Fi: connessione del server condivisa con le postazioni.
+    internet: Arc<crate::internet::Sharing>,
     updater: Option<Arc<crate::updater::Updater>>,
     launches: Mutex<Launches>,
     launch_ready: tokio::sync::Notify,
@@ -234,6 +272,9 @@ impl Server {
                 awake: Default::default(),
             }),
             facts: Mutex::new(Facts::default()),
+            apply_turn: Mutex::new(()),
+            bluetooth: crate::bluetooth::Bluetooth::new(&cfg.data_dir),
+            internet: crate::internet::Sharing::new(&cfg.data_dir),
             updater: if cfg.updates { Some(crate::updater::Updater::new(&cfg.data_dir, None)?) } else { None },
             launches: Mutex::new(Launches::default()),
             volumes: Mutex::new(HashMap::new()),
@@ -252,6 +293,8 @@ impl Server {
             .route("/api/v1/devices/{key}/settings", get(get_settings).put(put_settings))
             .route("/api/v1/devices/{key}/use", post(use_device))
             .route("/api/v1/devices/{key}/profile", get(device_profile))
+            .route("/api/v1/programs", get(programs_status))
+            .route("/api/v1/programs/rescan", post(programs_rescan))
             .route("/api/v1/requests/{id}", get(poll).delete(cancel))
             .route("/api/v1/sessions/{id}/heartbeat", post(heartbeat))
             .route("/api/v1/sessions/{id}/extend", post(extend))
@@ -285,6 +328,15 @@ impl Server {
             .route("/api/v1/devices/{key}/dav/{vol}/", axum::routing::any(storage_dav).layer(axum::extract::DefaultBodyLimit::disable()))
             .route("/api/v1/devices/{key}/dav/{vol}/{*rest}", axum::routing::any(storage_dav).layer(axum::extract::DefaultBodyLimit::disable()))
             .route("/api/v1/devices/{key}/snapshot", get(video_snapshot))
+            .route("/api/v1/network", get(net_status))
+            .route("/api/v1/network/scan", post(net_scan))
+            .route("/api/v1/network/connect", post(net_connect))
+            .route("/api/v1/network/disconnect", post(net_disconnect))
+            .route("/api/v1/network/settings", axum::routing::put(net_settings))
+            .route("/api/v1/devices/{key}/bluetooth", get(bt_status))
+            .route("/api/v1/devices/{key}/bluetooth/scan", post(bt_scan))
+            .route("/api/v1/devices/{key}/bluetooth/send", post(bt_send).layer(axum::extract::DefaultBodyLimit::max(crate::bluetooth::MAX_SEND)))
+            .route("/api/v1/devices/{key}/bluetooth/inbox/{name}", get(bt_inbox_get).delete(bt_inbox_delete))
             .route("/api/v1/exchange", get(exchange_list))
             .route("/api/v1/print-wizard", post(print_wizard))
             .route(
@@ -303,6 +355,7 @@ impl Server {
             .route("/api/v1/clients/{id}/reject", post(reject_client))
             .route("/api/v1/clients/{id}/rename", post(rename_client))
             .layer(axum::middleware::from_fn_with_state(self.clone(), require_auth))
+            .layer(axum::middleware::from_fn(crate::guard::layer))
             .with_state(self.clone())
     }
 
@@ -319,7 +372,6 @@ impl Server {
                     if last_refresh.is_none_or(|t| t.elapsed() >= me.cfg.refresh) {
                         me.refresh_devices();
                         me.refresh_shared_status();
-                        me.refresh_facts(false);
                         // Dispositivi condivisi: niente sospensione del PC né
                         // spegnimento dei dispositivi USB (solo con dispositivi veri).
                         if me.cfg.gather_facts {
@@ -338,7 +390,7 @@ impl Server {
 
     /// Porte USB dei dispositivi collegati e condivisi (non disattivati).
     pub fn shared_busids(&self) -> Vec<String> {
-        let g = self.inner.lock().unwrap();
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.devices.values().filter(|e| e.online && e.settings.mode != Mode::Disabled).map(|e| e.info.busid.clone()).collect()
     }
 
@@ -360,7 +412,7 @@ impl Server {
         let mut effects = Vec::new();
         let mut awake = Vec::new();
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let inner = &mut *g;
             let seen: Vec<DeviceKey> = list.iter().map(UsbDeviceInfo::key).collect();
             for info in list {
@@ -432,7 +484,7 @@ impl Server {
     /// AutoShare: stato delle code di stampa → arbitro.
     fn refresh_shared_status(&self) {
         let queues: Vec<(DeviceKey, String)> = {
-            let g = self.inner.lock().unwrap();
+            let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             g.devices
                 .iter()
                 .filter(|(_, e)| e.online && e.settings.mode == Mode::AutoShare)
@@ -448,7 +500,7 @@ impl Server {
                 }
             };
             let now = self.now();
-            if let Some(e) = self.inner.lock().unwrap().devices.get_mut(&key) {
+            if let Some(e) = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).devices.get_mut(&key) {
                 e.arbiter.set_shared_busy(busy, now);
             }
         }
@@ -460,7 +512,7 @@ impl Server {
         let locals = self.locals();
         let mut effects = Vec::new();
         {
-            let mut g = self.inner.lock().unwrap();
+            let mut g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let inner = &mut *g;
             for e in inner.devices.values_mut() {
                 let acts = e.arbiter.tick(now);
@@ -482,6 +534,12 @@ impl Server {
     }
 
     fn apply(&self, effects: Vec<Effect>) {
+        if effects.is_empty() {
+            return;
+        }
+        // Uno alla volta e nell'ordine: rilascio e nuova concessione dello
+        // stesso dispositivo non si accavallano.
+        let _turn = self.apply_turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for eff in effects {
             let b = &self.cfg.backend;
             if let Effect::Share(busid) = &eff {
@@ -495,34 +553,112 @@ impl Server {
                 Effect::ResumeQueue(q) => self.cfg.spooler.resume(q),
             };
             match res {
-                Ok(()) => tracing::debug!("eseguito {eff:?}"),
+                Ok(()) => tracing::info!("dispositivo: {eff:?} eseguito"),
                 Err(e) => tracing::warn!("{eff:?} non riuscito: {e}"),
             }
         }
     }
 
     /// Rilegge driver, code, scanner e programmi installati (lento: fuori
-    /// dal lucchetto dello stato).
+    /// dal lucchetto dello stato, in un thread a parte).
     pub fn refresh_facts(&self, force: bool) {
         if !self.cfg.gather_facts {
             return;
         }
-        let due = self.facts.lock().unwrap().at.is_none_or(|t| t.elapsed() >= FACTS_REFRESH);
-        if !(due || force) {
+        {
+            let mut f = self.facts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let due = f.at.is_none_or(|t| t.elapsed() >= FACTS_REFRESH);
+            if !(due || force || f.rescan) || f.searching {
+                return;
+            }
+            f.searching = true;
+            f.rescan = false;
+        }
+        let t0 = std::time::Instant::now();
+        let host = recognize::gather::host_facts();
+        let raw = software::installed();
+        let mut f = self.facts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        f.host = host;
+        match raw {
+            Ok(list) => {
+                f.installed = software::match_catalog(&list);
+                f.searched_at = Some(std::time::SystemTime::now());
+                save_programs(&self.cfg.data_dir, &list);
+                tracing::info!("ricerca programmi finita in {} ms: {} installati, {} noti per i dispositivi", t0.elapsed().as_millis(), list.len(), f.installed.len());
+            }
+            Err(e) => tracing::warn!("ricerca programmi non riuscita: {e}"),
+        }
+        f.at = Some(std::time::Instant::now());
+        f.searching = false;
+    }
+
+    /// Thread della ricerca: subito i risultati salvati dall'ultima volta,
+    /// poi una ricerca nuova ogni pochi minuti o quando la si chiede.
+    pub fn spawn_facts(self: &Arc<Self>, stop: Arc<std::sync::atomic::AtomicBool>) {
+        if !self.cfg.gather_facts {
             return;
         }
-        let host = recognize::gather::host_facts();
-        let installed = software::installed().map(|i| software::match_catalog(&i)).unwrap_or_default();
-        let mut f = self.facts.lock().unwrap();
-        f.host = host;
-        f.installed = installed;
-        f.at = Some(std::time::Instant::now());
+        if let Some((list, at)) = load_programs(&self.cfg.data_dir) {
+            let mut f = self.facts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            f.installed = software::match_catalog(&list);
+            f.searched_at = Some(at);
+        }
+        let me = self.clone();
+        let _ = std::thread::Builder::new().name("lanusb-programmi".into()).spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                // Un errore qui non deve fermare il servizio.
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| me.refresh_facts(false))).is_err() {
+                    me.facts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).searching = false;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+    }
+
+    /// Stato della ricerca programmi, per la finestra.
+    pub fn programs_status(&self) -> serde_json::Value {
+        let f = self.facts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        serde_json::json!({
+            "searching": f.searching || f.rescan,
+            "searched_at": f.searched_at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| lanusb_core::time::rfc3339(d.as_secs())),
+            "found": f.installed.len(),
+            "available": self.cfg.gather_facts,
+        })
+    }
+
+    pub fn request_rescan(&self) {
+        self.facts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).rescan = true;
     }
 
     /// Profilo di riconoscimento di un dispositivo.
     pub fn profile(&self, key: &DeviceKey) -> Option<DeviceProfile> {
-        let info = self.inner.lock().unwrap().devices.get(key)?.info.clone();
-        let mut f = self.facts.lock().unwrap();
+        let (info, settings) = {
+            let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let e = g.devices.get(key)?;
+            (e.info.clone(), e.settings.clone())
+        };
+        let mut p = self.profile_found(key, info)?;
+        // Scelte a mano: programmi tolti e programmi aggiunti.
+        p.apps.retain(|a| !settings.hidden_programs.iter().any(|h| h == a.id.as_ref()));
+        for (i, m) in settings.programs.iter().enumerate() {
+            p.apps.insert(
+                i,
+                recognize::AppSuggestion {
+                    id: format!("manual:{}", m.exe).into(),
+                    name: m.name.clone().into(),
+                    installed: true,
+                    version: None,
+                    role: lanusb_core::catalog::AppRole::Main,
+                    remote_app: false,
+                    processes: vec![m.process()],
+                },
+            );
+        }
+        Some(p)
+    }
+
+    fn profile_found(&self, key: &DeviceKey, info: lanusb_core::model::UsbDeviceInfo) -> Option<DeviceProfile> {
+        let mut f = self.facts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut p = recognize::profile(&info, &f.host, &f.installed);
         let held = p.access.contains(&recognize::Access::HeldBySharing);
         if held {
@@ -575,6 +711,8 @@ fn services(e: &DeviceEntry) -> Vec<String> {
         DeviceKind::Scanner => v.push("scan"),
         DeviceKind::Webcam => v.push("video"),
         DeviceKind::Storage => v.push("files"),
+        DeviceKind::Bluetooth => v.push("bluetooth"),
+        DeviceKind::Network => v.push("internet"),
         _ => {}
     }
     v.into_iter().map(String::from).collect()
@@ -727,7 +865,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
-    let g = s.inner.lock().unwrap();
+    let g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     Json(g.devices.iter().map(|(k, e)| s.device_view(k, e, now)).collect())
 }
 
@@ -738,8 +876,17 @@ async fn device_profile(State(s): State<Arc<Server>>, Path(key): Path<String>) -
     }
 }
 
+async fn programs_status(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
+    Json(s.programs_status())
+}
+
+async fn programs_rescan(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
+    s.request_rescan();
+    Json(s.programs_status())
+}
+
 async fn get_settings(State(s): State<Arc<Server>>, Path(key): Path<String>) -> ApiResult<DeviceSettings> {
-    let g = s.inner.lock().unwrap();
+    let g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     match g.devices.get(&DeviceKey(key)) {
         Some(e) => Ok(Json(e.settings.clone())),
         None => err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device")),
@@ -760,7 +907,7 @@ async fn put_settings(
     let now = s.now();
     let mut effects = Vec::new();
     let view = {
-        let mut g = s.inner.lock().unwrap();
+        let mut g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let inner = &mut *g;
         let Some(e) = inner.devices.get_mut(&key) else {
             return err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device"));
@@ -816,7 +963,7 @@ async fn use_device(
     let key = DeviceKey(key);
     let now = s.now();
     {
-        let mut l = s.local_clients.lock().unwrap();
+        let mut l = s.local_clients.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Lo stesso PC: chiede da 127.0.0.1 con il nome del server.
         if addr.ip().is_loopback() && client.eq_ignore_ascii_case(&s.cfg.name) {
             l.insert(client.clone());
@@ -824,7 +971,7 @@ async fn use_device(
             l.remove(&client);
         }
     }
-    let mut g = s.inner.lock().unwrap();
+    let mut g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let inner = &mut *g;
     inner.client_ips.insert(client.clone(), addr.ip());
     let Some(e) = inner.devices.get_mut(&key) else {
@@ -843,7 +990,7 @@ async fn use_device(
             Ok(Json(UseResponse::Queued { request_id: id }))
         }
         Ok(RequestOutcome::AlreadyHolding(session)) => {
-            Ok(Json(UseResponse::AlreadyHolding { session, busid: e.info.busid.clone(), usbip_port: USBIP_PORT, tunnel_port: s.tunnel_port(), local: s.local_clients.lock().unwrap().contains(&client) }))
+            Ok(Json(UseResponse::AlreadyHolding { session, busid: e.info.busid.clone(), usbip_port: USBIP_PORT, tunnel_port: s.tunnel_port(), local: s.local_clients.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&client) }))
         }
         Err(x) => err(StatusCode::CONFLICT, x.to_string()),
     }
@@ -852,7 +999,7 @@ async fn use_device(
 async fn poll(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> ApiResult<PollResponse> {
     let id = RequestId(id);
     let now = s.now();
-    let mut g = s.inner.lock().unwrap();
+    let mut g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let inner = &mut *g;
     let Some(key) = inner.requests.get(&id).cloned() else {
         return Ok(Json(PollResponse { status: PollStatus::Unknown, busid: None, usbip_port: None, tunnel_port: None, mode: None, local: false }));
@@ -871,13 +1018,13 @@ async fn poll(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> ApiRe
         usbip_port: granted.then_some(USBIP_PORT),
         tunnel_port: if granted { s.tunnel_port() } else { None },
         mode: Some(e.settings.mode),
-        local: granted && e.arbiter.holder_client().is_some_and(|c| s.local_clients.lock().unwrap().contains(c)),
+        local: granted && e.arbiter.holder_client().is_some_and(|c| s.local_clients.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(c)),
     }))
 }
 
 async fn cancel(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> StatusCode {
     let id = RequestId(id);
-    let mut g = s.inner.lock().unwrap();
+    let mut g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let inner = &mut *g;
     if let Some(key) = inner.requests.remove(&id) {
         if let Some(e) = inner.devices.get_mut(&key) {
@@ -890,7 +1037,7 @@ async fn cancel(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> Sta
 fn with_session<T>(s: &Server, id: uuid::Uuid, f: impl FnOnce(&mut DeviceEntry, SessionId, Millis) -> T) -> Option<T> {
     let session = SessionId(id);
     let now = s.now();
-    let mut g = s.inner.lock().unwrap();
+    let mut g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let inner = &mut *g;
     let key = inner.sessions.get(&session)?.clone();
     let e = inner.devices.get_mut(&key)?;
@@ -920,8 +1067,10 @@ async fn release(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> St
         out
     })
     .unwrap_or_default();
+    // Si risponde subito: il dispositivo torna al server dietro le quinte
+    // (usbipd può metterci qualche secondo) e chi rilascia non aspetta.
     let s2 = s.clone();
-    tokio::task::spawn_blocking(move || s2.apply(effects)).await.ok();
+    tokio::task::spawn_blocking(move || s2.apply(effects));
     StatusCode::NO_CONTENT
 }
 
@@ -947,17 +1096,17 @@ struct ClientQuery {
 impl Server {
     /// Programmi offerti a una postazione.
     pub fn app_offers(&self, client: &str) -> Vec<RemoteAppOffer> {
-        let g = self.inner.lock().unwrap();
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         shortcuts::offers_for(g.devices.iter().map(|(k, e)| (k.0.as_str(), e.info.description.as_str(), &e.settings)), client)
     }
 
     /// Configurazione di un programma offerto (qualunque postazione).
     fn app_config(&self, id: &str) -> Option<(String, RemoteAppConfig, DeviceSettings)> {
-        if let Some(a) = self.adhoc_apps.lock().unwrap().get(id) {
+        if let Some(a) = self.adhoc_apps.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(id) {
             let settings = DeviceSettings { mode: lanusb_core::model::Mode::AutoShare, ..DeviceSettings::default() };
             return Some((String::new(), a.clone(), settings));
         }
-        let g = self.inner.lock().unwrap();
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.devices.iter().find_map(|(k, e)| {
             e.settings.remote_apps.iter().find(|a| shortcuts::offer_id(&k.0, &a.name) == id).map(|a| (k.0.clone(), a.clone(), e.settings.clone()))
         })
@@ -1009,7 +1158,7 @@ async fn open_app(State(s): State<Arc<Server>>, who: Option<axum::Extension<Auth
     }
     if s.cfg.launch_via_agent {
         let rx = {
-            let mut l = s.launches.lock().unwrap();
+            let mut l = s.launches.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             l.next_id += 1;
             let id = l.next_id;
             l.pending.push_back((id, app));
@@ -1051,7 +1200,7 @@ async fn agent_next_launch(State(s): State<Arc<Server>>, ConnectInfo(addr): Conn
     let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
     loop {
         let notified = s.launch_ready.notified();
-        if let Some((id, app)) = s.launches.lock().unwrap().pending.pop_front() {
+        if let Some((id, app)) = s.launches.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pending.pop_front() {
             return Json(serde_json::json!({ "id": id, "app": app })).into_response();
         }
         if tokio::time::timeout_at(deadline, notified).await.is_err() {
@@ -1069,7 +1218,7 @@ async fn agent_launch_result(
     if loopback_only(&addr).is_err() {
         return StatusCode::FORBIDDEN;
     }
-    if let Some(tx) = s.launches.lock().unwrap().waiting.remove(&id) {
+    if let Some(tx) = s.launches.lock().unwrap_or_else(std::sync::PoisonError::into_inner).waiting.remove(&id) {
         let _ = tx.send(r);
     }
     StatusCode::NO_CONTENT
@@ -1188,7 +1337,7 @@ async fn agent_next_stream(State(s): State<Arc<Server>>, ConnectInfo(addr): Conn
     let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
     loop {
         let notified = s.stream_ready.notified();
-        if let Some(r) = s.streams.lock().unwrap().pop_front() {
+        if let Some(r) = s.streams.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop_front() {
             return Json(r).into_response();
         }
         if tokio::time::timeout_at(deadline, notified).await.is_err() {
@@ -1259,7 +1408,7 @@ impl Server {
             return;
         }
         let gen = hub.host_starting();
-        self.streams.lock().unwrap().push_back(StreamRequest { hub: hub.id.clone(), gen, app: hub.app.clone() });
+        self.streams.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(StreamRequest { hub: hub.id.clone(), gen, app: hub.app.clone() });
         self.stream_ready.notify_waiters();
         let hub = hub.clone();
         tokio::spawn(async move {
@@ -1272,7 +1421,7 @@ impl Server {
 
     /// Input ricevuto dalla finestra finta (prove).
     pub fn remote_mock_input(&self, id: &str) -> Vec<crate::remote::ViewerMsg> {
-        self.remote.get(id).map(|h| h.mock_log.lock().unwrap().clone()).unwrap_or_default()
+        self.remote.get(id).map(|h| h.mock_log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()).unwrap_or_default()
     }
 
     /// Programmi trasmessi ora e quante postazioni li guardano.
@@ -1284,7 +1433,7 @@ impl Server {
 impl Server {
     /// Nessuna postazione sta usando un dispositivo (per aggiornare).
     pub fn is_idle(&self) -> bool {
-        self.inner.lock().unwrap().devices.values().all(|e| e.arbiter.holder_client().is_none()) && !self.jobs.busy() && self.remote.status().is_empty()
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).devices.values().all(|e| e.arbiter.holder_client().is_none()) && !self.jobs.busy() && self.remote.status().is_empty()
     }
 }
 
@@ -1359,7 +1508,7 @@ impl Server {
 
     /// Dispositivi che eseguono lavori adesso (collegati, in AutoShare).
     fn job_devices(&self) -> Vec<JobDevice> {
-        let g = self.inner.lock().unwrap();
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.devices
             .iter()
             .filter(|(_, e)| e.online && e.settings.mode == Mode::AutoShare && matches!(e.kind, DeviceKind::Scanner | DeviceKind::Printer))
@@ -1368,7 +1517,7 @@ impl Server {
     }
 
     fn job_target(&self, key: &str, client: &str, kind: JobKind) -> Result<(JobDevice, lanusb_core::model::Priority), (StatusCode, Json<ApiError>)> {
-        let g = self.inner.lock().unwrap();
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let key = DeviceKey(key.to_string());
         let fail = |c: StatusCode, m: String| (c, Json(ApiError { error: m }));
         let e = g.devices.get(&key).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device").into()))?;
@@ -1643,7 +1792,7 @@ async fn print_wizard(State(s): State<Arc<Server>>, who: Option<axum::Extension<
     };
     let id = format!("print-{}", &lanusb_core::identity::random_nonce()[..12]);
     tracing::info!("Stampa immagini di {} per {client}", r.name);
-    s.adhoc_apps.lock().unwrap().insert(id.clone(), app);
+    s.adhoc_apps.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id.clone(), app);
     Ok(Json(serde_json::json!({ "id": id })))
 }
 
@@ -1765,7 +1914,7 @@ impl Server {
             return;
         }
         let info = {
-            let g = self.inner.lock().unwrap();
+            let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             g.devices.values().find(|e| e.info.busid == busid && e.kind == DeviceKind::Storage).map(|e| e.info.clone())
         };
         if let Some(info) = info {
@@ -1773,14 +1922,14 @@ impl Server {
                 Ok(done) => tracing::info!("{}: smontato prima del passaggio ({done})", info.description),
                 Err(e) => tracing::warn!("{}: smontaggio prima del passaggio non riuscito: {e}", info.description),
             }
-            self.volumes.lock().unwrap().clear();
+            self.volumes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
         }
     }
 
     /// Disco `key` in AutoShare per la postazione `client`; `write`: per
     /// modificare (non in sola lettura). Restituisce dispositivo e sola lettura.
     fn disk(&self, key: &str, client: Option<&str>, write: bool) -> Result<(UsbDeviceInfo, bool), ApiErr> {
-        let g = self.inner.lock().unwrap();
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device")))?;
         if e.kind != DeviceKind::Storage {
             return Err(api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è una chiavetta o un disco", e.info.description), format!("{} is not a USB drive or disk", e.info.description))));
@@ -1807,7 +1956,7 @@ impl Server {
         if !self.cfg.gather_facts {
             return vec![crate::storage::mock_volume(&self.cfg.data_dir, &info.busid)];
         }
-        if let Some((t, v)) = self.volumes.lock().unwrap().get(key) {
+        if let Some((t, v)) = self.volumes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(key) {
             if t.elapsed() < Duration::from_secs(15) && v.iter().all(|v| v.mount.exists()) && !v.is_empty() {
                 return v
                     .iter()
@@ -1822,7 +1971,7 @@ impl Server {
             }
         }
         let v = crate::storage::volumes(&crate::storage::Ident::host(info), true);
-        self.volumes.lock().unwrap().insert(key.to_string(), (std::time::Instant::now(), v.clone()));
+        self.volumes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key.to_string(), (std::time::Instant::now(), v.clone()));
         v
     }
 
@@ -2035,7 +2184,7 @@ async fn storage_dav(
     let write = !matches!(req.method().as_str(), "GET" | "HEAD" | "OPTIONS" | "PROPFIND" | "LOCK" | "UNLOCK");
     let resp = dav.handle(req).await;
     if write && resp.status().is_success() {
-        s.volumes.lock().unwrap().remove(&key);
+        s.volumes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&key);
     }
     resp.map(axum::body::Body::new)
 }
@@ -2043,7 +2192,7 @@ async fn storage_dav(
 async fn storage_eject(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> Result<Json<serde_json::Value>, ApiErr> {
     let client = requester(&who, q.client.as_deref());
     let (info, _) = s.disk(&key, client.as_deref(), false)?;
-    s.volumes.lock().unwrap().remove(&key);
+    s.volumes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&key);
     if !s.cfg.gather_facts {
         return Ok(Json(serde_json::json!({ "done": "mock" })));
     }
@@ -2071,7 +2220,7 @@ impl Server {
     fn watch_camera(&self, key: &str, client: Option<&str>) -> Result<crate::video::Viewer, (StatusCode, Json<ApiError>)> {
         let fail = |c: StatusCode, m: String| (c, Json(ApiError { error: m }));
         let (desc, busid, camera_id) = {
-            let g = self.inner.lock().unwrap();
+            let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device").into()))?;
             if e.kind != DeviceKind::Webcam {
                 return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è una webcam", e.info.description), format!("{} is not a webcam", e.info.description))));
@@ -2101,9 +2250,17 @@ impl Server {
     }
 }
 
+/// La ricerca della videocamera lancia ffmpeg: fuori dal thread delle richieste.
+async fn watch_blocking(s: &Arc<Server>, key: &str, client: Option<String>) -> Result<crate::video::Viewer, (StatusCode, Json<ApiError>)> {
+    let (s, key) = (s.clone(), key.to_string());
+    tokio::task::spawn_blocking(move || s.watch_camera(&key, client.as_deref()))
+        .await
+        .unwrap_or_else(|e| Err((StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: format!("errore interno: {e}") }))))
+}
+
 async fn video_stream(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>) -> axum::response::Response {
     let client = requester(&who, q.client.as_deref());
-    let viewer = match s.watch_camera(&key, client.as_deref()) {
+    let viewer = match watch_blocking(&s, &key, client.clone()).await {
         Ok(v) => v,
         Err(e) => return e.into_response(),
     };
@@ -2132,11 +2289,11 @@ async fn video_stream(State(s): State<Arc<Server>>, who: Option<axum::Extension<
 
 async fn video_snapshot(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>) -> axum::response::Response {
     let client = requester(&who, q.client.as_deref());
-    let mut viewer = match s.watch_camera(&key, client.as_deref()) {
+    let mut viewer = match watch_blocking(&s, &key, client.clone()).await {
         Ok(v) => v,
         Err(e) => return e.into_response(),
     };
-    match tokio::time::timeout(Duration::from_secs(10), viewer.next()).await {
+    match tokio::time::timeout(Duration::from_secs(18), viewer.next()).await {
         Ok(Some(f)) => ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], f).into_response(),
         _ => {
             let msg = viewer.error().unwrap_or_else(|| lanusb_core::tr!("nessuna immagine dalla webcam", "no image from the webcam").into());
@@ -2168,7 +2325,7 @@ async fn require_auth(
         .map(str::to_string);
     match token.and_then(|t| s.check_token(&t, addr.ip())) {
         Some(who) => {
-            s.inner.lock().unwrap().client_ips.insert(who.name.clone(), addr.ip());
+            s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).client_ips.insert(who.name.clone(), addr.ip());
             req.extensions_mut().insert(who);
             next.run(req).await
         }
@@ -2183,7 +2340,7 @@ impl Server {
 
     fn check_token(&self, token: &str, ip: IpAddr) -> Option<AuthClient> {
         let now = std::time::Instant::now();
-        let mut a = self.auth.lock().unwrap();
+        let mut a = self.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let a = &mut *a;
         let t = a.tokens.get_mut(token)?;
         if t.expires < now || t.ip != ip {
@@ -2204,7 +2361,7 @@ impl Server {
         let challenge = identity::random_nonce();
         let now = std::time::Instant::now();
         {
-            let mut a = self.auth.lock().unwrap();
+            let mut a = self.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             a.challenges.retain(|_, t| now.duration_since(*t) < CHALLENGE_TTL);
             if a.challenges.len() > 10_000 {
                 a.challenges.clear();
@@ -2237,13 +2394,13 @@ impl Server {
 
     /// Postazioni conosciute (per l'agente e la riga di comando del principale).
     pub fn clients(&self) -> Vec<ClientRecord> {
-        self.auth.lock().unwrap().registry.list()
+        self.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner).registry.list()
     }
 
     /// Approva una postazione (identificativo, inizio o nome); restituisce
     /// quelle sostituite perché con lo stesso nome.
     pub fn approve_client(&self, q: &str) -> Option<Vec<ClientRecord>> {
-        let mut a = self.auth.lock().unwrap();
+        let mut a = self.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let id = a.registry.find(q)?.id.clone();
         let removed = a.registry.approve(&id).unwrap_or_default();
         for r in &removed {
@@ -2257,7 +2414,7 @@ impl Server {
 
     /// Rifiuta: gli accessi in corso finiscono subito.
     pub fn reject_client(&self, q: &str) -> bool {
-        let mut a = self.auth.lock().unwrap();
+        let mut a = self.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(id) = a.registry.find(q).map(|c| c.id.clone()) else { return false };
         a.registry.reject(&id);
         Self::revoke_tokens(&mut a, &id);
@@ -2284,7 +2441,7 @@ async fn hello(State(s): State<Arc<Server>>, Query(q): Query<HelloQuery>) -> Api
 
 async fn pair(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Json(r): Json<PairRequest>) -> ApiResult<PairResponse> {
     let now = lanusb_core::time::now_rfc3339();
-    let out = s.auth.lock().unwrap().registry.pair(&s.identity, &r.client_id, &r.public_key, &r.name, &r.signature, &addr.ip().to_string(), &now);
+    let out = s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner).registry.pair(&s.identity, &r.client_id, &r.public_key, &r.name, &r.signature, &addr.ip().to_string(), &now);
     match out {
         Ok(PairOutcome::New(c)) => {
             tracing::info!("nuovo client «{}» ({}, {}) chiede di collegarsi · codice {}", c.name, c.id, c.last_ip, c.code);
@@ -2297,7 +2454,7 @@ async fn pair(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<Socke
 
 async fn auth(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Json(r): Json<AuthRequest>) -> ApiResult<AuthResponse> {
     let now = std::time::Instant::now();
-    let mut a = s.auth.lock().unwrap();
+    let mut a = s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // La sfida vale una volta sola.
     match a.challenges.remove(&r.challenge) {
         Some(t) if now.duration_since(t) < CHALLENGE_TTL => {}
@@ -2330,7 +2487,7 @@ async fn list_clients(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectIn
 }
 
 fn find_client(s: &Server, q: &str) -> Result<String, (StatusCode, Json<ApiError>)> {
-    s.auth.lock().unwrap().registry.find(q).map(|c| c.id.clone()).ok_or((StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!(format!("nessun client «{q}»"), format!("no client «{q}»")) })))
+    s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner).registry.find(q).map(|c| c.id.clone()).ok_or((StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!(format!("nessun client «{q}»"), format!("no client «{q}»")) })))
 }
 
 async fn approve_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(q): Path<String>) -> ApiResult<Vec<ClientRecord>> {
@@ -2357,7 +2514,7 @@ async fn remove_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
         return StatusCode::FORBIDDEN;
     }
     let Ok(id) = find_client(&s, &q) else { return StatusCode::NOT_FOUND };
-    let mut a = s.auth.lock().unwrap();
+    let mut a = s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     a.registry.remove(&id);
     Server::revoke_tokens(&mut a, &id);
     tracing::info!("client {id} dimenticato");
@@ -2377,7 +2534,7 @@ async fn rename_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
         return StatusCode::BAD_REQUEST;
     }
     let Ok(id) = find_client(&s, &q) else { return StatusCode::NOT_FOUND };
-    s.auth.lock().unwrap().registry.rename(&id, &r.name);
+    s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner).registry.rename(&id, &r.name);
     StatusCode::NO_CONTENT
 }
 
@@ -2385,7 +2542,7 @@ async fn rename_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
 
 impl Server {
     fn locals(&self) -> std::collections::HashSet<String> {
-        self.local_clients.lock().unwrap().clone()
+        self.local_clients.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     fn tunnel_port(&self) -> Option<u16> {
@@ -2412,7 +2569,7 @@ struct TunnelGuard {
 
 impl Drop for TunnelGuard {
     fn drop(&mut self) {
-        let mut g = self.server.inner.lock().unwrap();
+        let mut g = self.server.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(v) = g.tunnels.get_mut(&self.busid) {
             v.retain(|t| t.id != self.id);
             if v.is_empty() {
@@ -2431,7 +2588,7 @@ impl crate::tunnel::Gate for TunnelGate {
         let s = &self.0;
         // Chi è: postazione approvata, firma con la chiave dell'abbinamento.
         let name = {
-            let a = s.auth.lock().unwrap();
+            let a = s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let rec = a.registry.get(&p.id).filter(|r| r.status == ClientStatus::Approved).ok_or_else(|| lanusb_core::tr!("client non abbinato o non approvato", "client not paired or not approved").to_string())?;
             let key = identity::public_from_hex(&rec.public_key).ok_or("chiave del client non valida")?;
             let msg = crate::tunnel::client_message(&s.identity.id(), &p.id, &p.session, &p.busid, hash);
@@ -2441,7 +2598,7 @@ impl crate::tunnel::Gate for TunnelGate {
             rec.name.clone()
         };
         // Cosa: il dispositivo deve essere suo in questo momento.
-        let mut g = s.inner.lock().unwrap();
+        let mut g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let inner = &mut *g;
         let e = inner.devices.values().find(|e| e.info.busid == p.busid && e.online).ok_or_else(|| lanusb_core::tr!("dispositivo non collegato al server", "device not plugged into the server").to_string())?;
         if e.arbiter.holder_session() != Some(p.session) || e.arbiter.holder_client() != Some(name.as_str()) {
@@ -2464,6 +2621,9 @@ impl crate::tunnel::Gate for TunnelGate {
 pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutdown: impl std::future::Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let worker = server.spawn_reconciler(stop.clone());
+    server.spawn_facts(stop.clone());
+    server.spawn_bluetooth(stop.clone());
+    tokio::spawn(server.clone().keep_internet(stop.clone()));
     let update_task = server.updater.as_ref().map(|u| {
         let s2 = server.clone();
         u.spawn(move || s2.is_idle())
@@ -2506,4 +2666,288 @@ mod dav_tests {
         assert_eq!(super::dav_split("/api/v1/devices/1-6/dav/0/Foto/a%20b.jpg"), Some(("/api/v1/devices/1-6/dav/0", "/Foto/a%20b.jpg")));
         assert_eq!(super::dav_split("/x"), None);
     }
+}
+
+// ------------------------------------------------------------ Bluetooth
+
+#[derive(serde::Deserialize)]
+struct BtQuery {
+    client: Option<String>,
+    to: Option<String>,
+    name: Option<String>,
+}
+
+impl Server {
+    /// Adattatore Bluetooth `key` in AutoShare per la postazione `client`.
+    fn bt_adapter(&self, key: &str, client: Option<&str>) -> Result<String, ApiErr> {
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device")))?;
+        if e.kind != DeviceKind::Bluetooth {
+            return Err(api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è un adattatore Bluetooth", e.info.description), format!("{} is not a Bluetooth adapter", e.info.description))));
+        }
+        if e.settings.mode == Mode::Disabled {
+            return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("l'adattatore non è condiviso dal server", "the adapter is not shared by the server")));
+        }
+        if !e.online {
+            return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("l'adattatore non è collegato al server", "the adapter is not plugged into the server")));
+        }
+        if let Some(h) = e.arbiter.holder_client() {
+            return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!(format!("l'adattatore è in USB fisico su {h}: torna disponibile quando lo rilascia"), format!("the adapter is in physical USB use on {h}: available again once released"))));
+        }
+        if let Some(c) = client {
+            if !e.settings.is_allowed(c) {
+                return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {c} non è ammesso per questo adattatore"), format!("client {c} is not allowed for this adapter"))));
+            }
+        }
+        Ok(e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone()))
+    }
+
+    /// Ricezione Bluetooth accesa finché un adattatore è condiviso e
+    /// collegato; i file arrivati finiscono nel registro.
+    pub fn spawn_bluetooth(self: &Arc<Self>, stop: Arc<std::sync::atomic::AtomicBool>) {
+        if !self.cfg.gather_facts {
+            return;
+        }
+        let me = self.clone();
+        let events = self.events.clone();
+        self.bluetooth.set_on_done(Arc::new(move |j: &crate::bluetooth::SendJob| {
+            use crate::events::EventKind;
+            let title = format!("{} → {}", j.file, j.to_name);
+            let kind = match &j.error {
+                None => EventKind::JobDone { client: j.client.clone(), job: j.id.clone(), title, scan: false },
+                Some(e) => EventKind::JobFailed { client: j.client.clone(), job: j.id.clone(), title, error: e.clone() },
+            };
+            events.push("bluetooth", "Bluetooth", kind);
+        }));
+        let _ = std::thread::Builder::new().name("lanusb-bluetooth".into()).spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let active = {
+                    let g = me.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    g.devices.values().any(|e| e.kind == DeviceKind::Bluetooth && e.online && e.settings.mode != Mode::Disabled && e.arbiter.holder_client().is_none())
+                };
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    me.bluetooth.set_receiving(active);
+                    for f in me.bluetooth.new_arrivals() {
+                        tracing::info!("Bluetooth: nuovo file ricevuto «{f}»");
+                    }
+                }));
+                if r.is_err() {
+                    tracing::error!("Bluetooth: errore interno nel controllo della ricezione");
+                }
+                std::thread::sleep(Duration::from_secs(5));
+            }
+            me.bluetooth.set_receiving(false);
+        });
+    }
+}
+
+async fn bt_status(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<BtQuery>) -> Result<Json<serde_json::Value>, ApiErr> {
+    let client = requester(&who, q.client.as_deref());
+    let name = s.bt_adapter(&key, client.as_deref())?;
+    let bt = s.bluetooth.clone();
+    // Prima volta: elenco dei dispositivi abbinati (veloce, senza ricerca).
+    let known = if bt.known().is_empty() && s.cfg.gather_facts {
+        let b = bt.clone();
+        tokio::task::spawn_blocking(move || b.devices(false)).await.ok().and_then(|r| r.ok()).unwrap_or_default()
+    } else {
+        bt.known()
+    };
+    let radio = if s.cfg.gather_facts { tokio::task::spawn_blocking(crate::bluetooth::Bluetooth::radio).await.ok().flatten() } else { None };
+    Ok(Json(serde_json::json!({
+        "adapter": name,
+        "radio": radio,
+        "receiving": bt.receiving(),
+        "receive_error": bt.receive_error(),
+        "devices": known,
+        "inbox": bt.inbox(),
+        "jobs": bt.jobs(),
+        "max_send": crate::bluetooth::MAX_SEND,
+    })))
+}
+
+async fn bt_scan(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<BtQuery>) -> Result<Json<Vec<crate::bluetooth::BtDevice>>, ApiErr> {
+    let client = requester(&who, q.client.as_deref());
+    s.bt_adapter(&key, client.as_deref())?;
+    let bt = s.bluetooth.clone();
+    let r = tokio::task::spawn_blocking(move || bt.devices(true)).await.map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    r.map(Json).map_err(|e| api_err(StatusCode::SERVICE_UNAVAILABLE, e))
+}
+
+async fn bt_send(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<BtQuery>, body: axum::body::Bytes) -> Result<Json<crate::bluetooth::SendJob>, ApiErr> {
+    let client = requester(&who, q.client.as_deref());
+    s.bt_adapter(&key, client.as_deref())?;
+    let to = q.to.as_deref().ok_or_else(|| api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!("manca il destinatario", "recipient missing")))?;
+    let name = q.name.as_deref().unwrap_or("file");
+    s.bluetooth.enqueue(client.as_deref().unwrap_or("server"), to, name, body.to_vec()).map(Json).map_err(|e| api_err(StatusCode::BAD_REQUEST, e))
+}
+
+async fn bt_inbox_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((key, name)): Path<(String, String)>, Query(q): Query<BtQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    if let Err(e) = s.bt_adapter(&key, client.as_deref()) {
+        return e.into_response();
+    }
+    let Some(p) = s.bluetooth.inbox_file(&name) else {
+        return api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("file non trovato", "file not found")).into_response();
+    };
+    match tokio::fs::read(&p).await {
+        Ok(b) => (
+            [
+                (axum::http::header::CONTENT_TYPE, "application/octet-stream".to_string()),
+                (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{}\"; filename*=UTF-8''{}", name.chars().map(|c| if c.is_ascii_graphic() && c != '"' || c == ' ' { c } else { '_' }).collect::<String>(), pct(&name))),
+            ],
+            b,
+        )
+            .into_response(),
+        Err(e) => api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn bt_inbox_delete(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((key, name)): Path<(String, String)>, Query(q): Query<BtQuery>) -> Result<StatusCode, ApiErr> {
+    let client = requester(&who, q.client.as_deref());
+    s.bt_adapter(&key, client.as_deref())?;
+    let p = s.bluetooth.inbox_file(&name).ok_or_else(|| api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("file non trovato", "file not found")))?;
+    tokio::fs::remove_file(&p).await.map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    tracing::info!("Bluetooth: «{name}» cancellato da {}", client.as_deref().unwrap_or("server"));
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ------------------------------------------------------------ internet condiviso
+
+#[derive(serde::Deserialize, Default)]
+struct NetRequest {
+    #[serde(default)]
+    ssid: String,
+    password: Option<String>,
+    interface: Option<String>,
+    share_internal: Option<bool>,
+    client: Option<String>,
+}
+
+impl Server {
+    /// Schede Wi‑Fi USB in AutoShare (collegate e non prestate) e se la
+    /// postazione `client` può usarle.
+    fn net_adapters(&self, client: Option<&str>) -> (bool, bool) {
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let shared: Vec<&DeviceEntry> = g.devices.values().filter(|e| e.kind == DeviceKind::Network && e.online && e.settings.mode != Mode::Disabled && e.arbiter.holder_client().is_none()).collect();
+        let allowed = client.is_none_or(|c| shared.iter().any(|e| e.settings.is_allowed(c)));
+        (!shared.is_empty(), allowed)
+    }
+
+    /// Condivisione attiva (scheda USB in AutoShare o connessione interna
+    /// condivisa) e permessa a `client`.
+    fn net_access(&self, client: Option<&str>) -> Result<(), ApiErr> {
+        let (usb, allowed) = self.net_adapters(client);
+        if self.internet.share_internal() || (usb && allowed) {
+            return Ok(());
+        }
+        if usb {
+            return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("questa postazione non è ammessa per la scheda Wi‑Fi del server", "this workstation is not allowed for the server's Wi‑Fi adapter")));
+        }
+        Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il server non condivide la sua connessione: metti la scheda Wi‑Fi in condivisione o attiva «Condividi la connessione del server» sul server", "the server does not share its connection: share the Wi‑Fi adapter or turn on «Share the server's connection» on the server")))
+    }
+
+    fn known_client_ip(&self, ip: IpAddr) -> bool {
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        g.client_ips.values().any(|x| *x == ip || x.to_canonical() == ip.to_canonical())
+    }
+
+    /// Proxy acceso finché c'è qualcosa da condividere.
+    async fn keep_internet(self: Arc<Self>, stop: Arc<std::sync::atomic::AtomicBool>) {
+        if !self.cfg.gather_facts {
+            return;
+        }
+        let me = self.clone();
+        let allowed: crate::internet::proxy::Allowed = Arc::new(move |ip: IpAddr| ip.is_loopback() || me.known_client_ip(ip));
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            let on = self.internet.share_internal() || self.net_adapters(None).0;
+            self.internet.set_active(on, allowed.clone()).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        self.internet.set_active(false, allowed).await;
+    }
+}
+
+async fn net_status(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Query(q): Query<BtQuery>) -> Result<Json<serde_json::Value>, ApiErr> {
+    let client = requester(&who, q.client.as_deref());
+    let local = who.is_none();
+    let (usb, allowed) = s.net_adapters(client.as_deref());
+    let access = s.net_access(client.as_deref());
+    let net = s.internet.clone();
+    let (interfaces, networks, online) = if s.cfg.gather_facts {
+        let n = net.clone();
+        tokio::task::spawn_blocking(move || (crate::internet::wifi::interfaces(), n.networks(false), n.online())).await.map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    } else {
+        (Ok(vec![]), Ok(vec![]), false)
+    };
+    Ok(Json(serde_json::json!({
+        "sharing": s.internet.running(),
+        "share_internal": s.internet.share_internal(),
+        "usb_adapter": usb,
+        "allowed": access.is_ok() || (local && !usb) || allowed,
+        "access_error": access.err().map(|e| e.1.0.error),
+        "port": crate::internet::PORT,
+        "proxy_error": s.internet.error(),
+        "online": online,
+        "connections": s.internet.stats.open.load(std::sync::atomic::Ordering::Relaxed),
+        "interfaces": interfaces.as_ref().ok(),
+        "networks": networks.as_ref().ok(),
+        "wifi_error": interfaces.err().or(networks.err()),
+        "local": local,
+    })))
+}
+
+async fn net_scan(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Query(q): Query<BtQuery>) -> Result<Json<Vec<crate::internet::wifi::Network>>, ApiErr> {
+    let client = requester(&who, q.client.as_deref());
+    if who.is_some() {
+        s.net_access(client.as_deref())?;
+    }
+    let n = s.internet.clone();
+    let r = tokio::task::spawn_blocking(move || n.networks(true)).await.map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    r.map(Json).map_err(|e| api_err(StatusCode::SERVICE_UNAVAILABLE, e))
+}
+
+async fn net_connect(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Json(r): Json<NetRequest>) -> Result<StatusCode, ApiErr> {
+    let client = requester(&who, r.client.as_deref());
+    if who.is_some() {
+        s.net_access(client.as_deref())?;
+    }
+    tracing::info!("Wi‑Fi: {} chiede la rete «{}»", client.as_deref().unwrap_or("server"), r.ssid);
+    let n = s.internet.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let x = crate::internet::wifi::connect(&r.ssid, r.password.as_deref(), r.interface.as_deref());
+        n.forget_networks();
+        x
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    res.map(|_| StatusCode::NO_CONTENT).map_err(|e| api_err(StatusCode::BAD_GATEWAY, e))
+}
+
+async fn net_disconnect(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Json(r): Json<NetRequest>) -> Result<StatusCode, ApiErr> {
+    let client = requester(&who, r.client.as_deref());
+    if who.is_some() {
+        s.net_access(client.as_deref())?;
+    }
+    tracing::info!("Wi‑Fi: {} scollega il Wi‑Fi del server", client.as_deref().unwrap_or("server"));
+    let n = s.internet.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let x = crate::internet::wifi::disconnect(r.interface.as_deref());
+        n.forget_networks();
+        x
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    res.map(|_| StatusCode::NO_CONTENT).map_err(|e| api_err(StatusCode::BAD_GATEWAY, e))
+}
+
+/// Solo dal server stesso: condividere la connessione interna.
+async fn net_settings(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Json(r): Json<NetRequest>) -> Result<StatusCode, ApiErr> {
+    if who.is_some() || !addr.ip().is_loopback() {
+        return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("si cambia solo dal server", "can only be changed on the server")));
+    }
+    if let Some(on) = r.share_internal {
+        s.internet.set_share_internal(on).map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        tracing::info!("internet condiviso: connessione del server condivisa {}", if on { "sì" } else { "no" });
+    }
+    Ok(StatusCode::NO_CONTENT)
 }

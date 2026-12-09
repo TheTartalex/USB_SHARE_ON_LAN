@@ -77,7 +77,7 @@ impl HandoffPolicy {
                 ..base
             },
             DeviceKind::StillCamera => base,
-            DeviceKind::Storage | DeviceKind::Audio | DeviceKind::Input | DeviceKind::Other => Self {
+            DeviceKind::Storage | DeviceKind::Audio | DeviceKind::Input | DeviceKind::Bluetooth | DeviceKind::Network | DeviceKind::Other => Self {
                 idle_release_alone: Some(Dur::mins(30)),
                 ..base
             },

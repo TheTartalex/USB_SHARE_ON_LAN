@@ -70,6 +70,10 @@ pub fn support(kind: DeviceKind, os: HostOs) -> Support {
         (Storage, Windows | Linux) => s(Ready, crate::tr!("cartella condivisa", "shared folder"), crate::tr!("file della chiavetta visibili a tutti i client insieme (anche in sola lettura)", "files on the drive visible to all clients at once (read-only too)")),
         (Storage, MacOs) => s(Planned, crate::tr!("cartella condivisa", "shared folder"), crate::tr!("file della chiavetta visibili a tutti i client insieme", "files on the drive visible to all clients at once")),
         (Audio, _) => s(Planned, crate::tr!("microfono virtuale", "virtual microphone"), crate::tr!("microfono trasmesso ai client", "microphone broadcast to the clients")),
+        (Bluetooth, Windows | Linux) => s(Ready, "OBEX", crate::tr!("file inviati e ricevuti via Bluetooth da tutti i client insieme", "files sent and received over Bluetooth by all clients at once")),
+        (Bluetooth, MacOs) => s(Planned, "OBEX", crate::tr!("file inviati e ricevuti via Bluetooth da tutti i client insieme", "files sent and received over Bluetooth by all clients at once")),
+        (Network, Windows | Linux) => s(Ready, crate::tr!("proxy sulla rete locale", "local network proxy"), crate::tr!("internet del server per tutti i client, con la scelta della rete Wi‑Fi", "the server's internet for all clients, with Wi‑Fi network choice")),
+        (Network, MacOs) => s(Planned, crate::tr!("proxy sulla rete locale", "local network proxy"), crate::tr!("internet del server per tutti i client", "the server's internet for all clients")),
         (Other, _) => s(None, "-", crate::tr!("solo USB fisico", "physical USB only")),
     }
 }

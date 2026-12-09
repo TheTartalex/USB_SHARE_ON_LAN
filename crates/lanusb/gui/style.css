@@ -1,3 +1,5 @@
+/* «hidden» vince anche sulle classi che impostano display (pulsanti). */
+[hidden] { display: none !important; }
 :root {
   --bg: #F3F3F3; --panel: #FFFFFF; --line: #E5E5E5; --text: #1B1B1B; --muted: #5C5C5C;
   --accent: #005FB8; --accent-h: #004A8F; --accent-soft: #EAF2FB; --nav-sel: #E5EBF2;
@@ -159,6 +161,7 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 6px; paddi
 .tile .big.ok { color: var(--ok); }
 .tile .big.warn { color: var(--warn); }
 .tile .big.bad { color: var(--bad); }
+span.bad, p .bad { color: var(--bad); }
 .fix-cell { width: 1%; white-space: nowrap; text-align: right; }
 
 /* Chiavette e dischi */

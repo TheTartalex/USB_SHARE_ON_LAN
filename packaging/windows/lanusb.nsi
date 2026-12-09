@@ -277,6 +277,15 @@ FunctionEnd
   DeleteRegKey HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\LanUSB.Print"
 !macroend
 
+;; File che può essere in uso: si sposta da parte (.old) e si cancella
+;; appena possibile, così al suo posto si può scrivere quello nuovo.
+!macro MoveAside FILE
+  Delete "${FILE}.old"
+  IfFileExists "${FILE}" 0 +3
+    Rename "${FILE}" "${FILE}.old"
+    Delete /REBOOTOK "${FILE}.old"
+!macroend
+
 !macro RegisterWebcam
   nsExec::Exec '"$WINDIR\Sysnative\regsvr32.exe" /s "$INSTDIR\vcam\UnityCaptureFilter64.dll" "/i:UnityCaptureName=LanUSB Webcam" /i:UnityCaptureDevices=2'
   Pop $0
@@ -312,7 +321,13 @@ Section "LanUSB" SecMain
     SetOutPath "$INSTDIR"
   !endif
   ; Webcam virtuale "LanUSB Webcam" (filtro DirectShow Unity Capture, MIT).
+  ; Qualsiasi programma che usa le webcam (browser, Teams, Zoom…) tiene
+  ; caricate le DLL: non si possono sovrascrivere («Errore nell'apertura del
+  ; file in scrittura»), ma si possono spostare. Quelle vecchie si
+  ; cancellano subito se libere, altrimenti al riavvio.
   SetOutPath "$INSTDIR\vcam"
+  !insertmacro MoveAside "$INSTDIR\vcam\UnityCaptureFilter64.dll"
+  !insertmacro MoveAside "$INSTDIR\vcam\UnityCaptureFilter32.dll"
   File "vcam\UnityCaptureFilter64.dll"
   File "vcam\UnityCaptureFilter32.dll"
   File "vcam\LICENSE-UnityCapture.txt"
@@ -444,7 +459,12 @@ Section "Uninstall"
   Pop $0
   nsExec::Exec '"$WINDIR\SysWOW64\regsvr32.exe" /u /s "$INSTDIR\vcam\UnityCaptureFilter32.dll"'
   Pop $0
-  RMDir /r "$INSTDIR\vcam"
+  ; Se un programma le tiene ancora caricate spariscono al riavvio.
+  Delete /REBOOTOK "$INSTDIR\vcam\UnityCaptureFilter64.dll"
+  Delete /REBOOTOK "$INSTDIR\vcam\UnityCaptureFilter32.dll"
+  Delete /REBOOTOK "$INSTDIR\vcam\UnityCaptureFilter64.dll.old"
+  Delete /REBOOTOK "$INSTDIR\vcam\UnityCaptureFilter32.dll.old"
+  RMDir /r /REBOOTOK "$INSTDIR\vcam"
 
   RMDir /r "$INSTDIR\deps"
   RMDir /r "$INSTDIR\vdd"
@@ -463,7 +483,7 @@ Section "Uninstall"
   Delete "$INSTDIR\license.txt"
   Delete "$INSTDIR\LICENZE-TERZE-PARTI.txt"
   Delete "$INSTDIR\${UNINSTALLER}"
-  RMDir "$INSTDIR"
+  RMDir /REBOOTOK "$INSTDIR"
   ; Dati di sistema (nel caso il programma non sia riuscito a cancellarli).
   RMDir /r "$APPDATA\LanUSB"
 

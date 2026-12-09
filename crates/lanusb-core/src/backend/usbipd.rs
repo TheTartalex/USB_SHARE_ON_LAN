@@ -29,14 +29,14 @@ impl UsbipdBackend {
     /// scanner, disco o webcam collegati.
     fn enrich(&self, devs: &mut [(UsbDeviceInfo, Option<String>)]) {
         let missing: Vec<String> = {
-            let cache = self.names.lock().unwrap();
+            let cache = self.names.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             devs.iter().filter_map(|(_, id)| id.clone()).filter(|id| !cache.contains_key(id)).collect()
         };
         if !missing.is_empty() && cfg!(windows) {
             match run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &pnp_names_script(&missing)]) {
                 Ok(out) => {
                     let found = parse_pnp_names(&out);
-                    let mut cache = self.names.lock().unwrap();
+                    let mut cache = self.names.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     for id in missing {
                         let n = found.get(&id.to_ascii_uppercase()).cloned().unwrap_or_default();
                         cache.insert(id, n);
@@ -45,7 +45,7 @@ impl UsbipdBackend {
                 Err(e) => tracing::debug!("nomi da Gestione dispositivi non letti: {e}"),
             }
         }
-        let cache = self.names.lock().unwrap();
+        let cache = self.names.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (info, id) in devs.iter_mut() {
             if let Some(n) = id.as_ref().and_then(|id| cache.get(id)) {
                 apply_names(info, n);

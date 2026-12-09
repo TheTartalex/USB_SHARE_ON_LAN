@@ -71,6 +71,7 @@ pub fn fix_info(id: &str) -> Option<Fix> {
     let (label, admin) = match id {
         "setup" => (tr!("Ripara l'installazione", "Repair the installation"), true),
         "service" | "usbipd" => (tr!("Avvia", "Start"), true),
+        "agent" => (tr!("Avvia", "Start"), false),
         "autostart" => (tr!("Riaccendi", "Switch on"), true),
         "clock" => (tr!("Sincronizza", "Synchronise"), true),
         "virtual-display" if win && virtual_display_files().is_some() => (tr!("Installa", "Install"), true),
@@ -171,6 +172,15 @@ pub fn apply_fix(id: &str) -> Result<String, String> {
                 Ok(log.join("\n"))
             } else {
                 Err(failed.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n"))
+            }
+        }
+        "agent" => {
+            crate::gui::ensure_agent();
+            std::thread::sleep(Duration::from_secs(2));
+            if crate::single::running("agente") {
+                Ok(tr!("agente avviato", "agent started").into())
+            } else {
+                Err(tr!("l'agente non è partito: vedi il log", "the agent did not start: see the log").into())
             }
         }
         "service" => {
@@ -382,6 +392,22 @@ pub async fn run_all() -> Vec<Check> {
         )
         .fix("pkg:browser"),
     });
+
+    if cfg.role.is_some() {
+        let name = tr!("Agente (icona, notifiche, richieste)", "Agent (icon, notifications, requests)");
+        out.push(if crate::single::running("agente") {
+            check(pc, name, Status::Ok, tr!("attivo", "running"), None)
+        } else {
+            check(
+                pc,
+                name,
+                Status::Warn,
+                tr!("non attivo: niente icona nell'area di notifica, notifiche e domande per i nuovi client", "not running: no notification area icon, notifications or questions for new clients"),
+                Some(tr!("parte da solo all'accesso; avvialo ora", "it starts by itself at sign-in; start it now").into()),
+            )
+            .fix("agent")
+        });
+    }
 
     // ---------------------------------------------------------- principale
     if is_server {
@@ -609,6 +635,13 @@ pub async fn run_all() -> Vec<Check> {
         let profile = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", "(Get-NetFirewallRule -DisplayName 'LanUSB' -ErrorAction SilentlyContinue | Select-Object -First 1).Profile"]).unwrap_or_default();
         let public = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", "@(Get-NetConnectionProfile | Where-Object NetworkCategory -eq 'Public').Count"]).ok().and_then(|o| o.trim().parse::<u32>().ok()).unwrap_or(0) > 0;
         let profile = profile.trim();
+        let ps_count = |script: &str| run("powershell", &["-NoProfile", "-NonInteractive", "-Command", script]).ok().and_then(|o| o.trim().parse::<u32>().ok()).unwrap_or(0);
+        let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_string_lossy().into_owned())).unwrap_or_default();
+        let blocked = ps_count(&format!(
+            "@(Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue | Where-Object {{ $_.Program -like '{}\\lanusb*.exe' }} | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' -and $_.Enabled -eq 'True' -and $_.DisplayName -notlike 'LanUSB*' }}).Count",
+            exe_dir.replace('\'', "''")
+        ));
+        let ports = ps_count(&format!("@(Get-NetFirewallRule -DisplayName '{}' -ErrorAction SilentlyContinue).Count", lanusb_core::system_changes::FIREWALL_RULE_TCP)) > 0;
         out.push(if profile.is_empty() {
             check(net, "Firewall", Status::Warn, tr!("regola «LanUSB» assente: i client non trovano questo PC", "«LanUSB» rule missing: clients cannot find this PC"), None).fix("setup")
         } else if profile != "Any" && public {
@@ -620,6 +653,17 @@ pub async fn run_all() -> Vec<Check> {
                 None,
             )
             .fix("setup")
+        } else if blocked > 0 {
+            check(
+                net,
+                "Firewall",
+                Status::Warn,
+                tr!(format!("{blocked} regole del firewall bloccano LanUSB (create da Windows quando si è risposto «Annulla»)"), format!("{blocked} firewall rules block LanUSB (created by Windows when someone answered «Cancel»)")),
+                None,
+            )
+            .fix("setup")
+        } else if !ports {
+            check(net, "Firewall", Status::Warn, tr!("mancano le regole per porte di LanUSB (7340, 7343, 7345, 7341-7342)", "LanUSB port rules missing (7340, 7343, 7345, 7341-7342)"), None).fix("setup")
         } else {
             check(net, "Firewall", Status::Ok, tr!("regole di LanUSB presenti (solo dalla rete locale)", "LanUSB rules present (local network only)"), None)
         });
