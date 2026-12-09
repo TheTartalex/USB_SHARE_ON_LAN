@@ -56,6 +56,9 @@ pub enum UseResponse {
         /// Tunnel USB/IP cifrato (principali dalla 0.4).
         #[serde(default)]
         tunnel_port: Option<u16>,
+        /// Il server è lo stesso PC: niente USB/IP (dalla 0.3.5).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        local: bool,
     },
 }
 
@@ -70,6 +73,9 @@ pub struct PollResponse {
     #[serde(default)]
     pub tunnel_port: Option<u16>,
     pub mode: Option<Mode>,
+    /// Con `granted`: il server è lo stesso PC, niente USB/IP (dalla 0.3.5).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

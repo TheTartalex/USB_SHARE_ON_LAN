@@ -27,6 +27,9 @@ pub enum BackendError {
     Io(#[from] std::io::Error),
     #[error("dispositivo {0} non trovato")]
     NotFound(String),
+    /// Programma necessario assente: il messaggio dice già cosa fare.
+    #[error("{0}")]
+    Unavailable(String),
 }
 
 pub type Result<T> = std::result::Result<T, BackendError>;

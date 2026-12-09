@@ -6,7 +6,8 @@
 
 #![allow(clippy::upper_case_acronyms)]
 
-use super::{to_pixels, windows_vk, Surface, ViewerMsg, WindowInfo};
+use super::{to_pixels, windows_vk, RemoteWindow, Surface, ViewerMsg, WindowInfo};
+use std::collections::HashMap;
 use bytes::Bytes;
 use lanusb_core::autoshare::remoteapp::{bring_onto, needs_move, route_input, virtual_monitor_origin, InputMethod, InputRoute, Rect, RemoteAppConfig, RemoteAppMode};
 use std::time::{Duration, Instant};
@@ -19,8 +20,8 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, GetLastInputInfo, MapVirtualKeyW, SendInput, INPUT, INPUT_0, KEYBDINPUT, LASTINPUTINFO, MOUSEINPUT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    ChildWindowFromPointEx, EnumWindows, GetGUIThreadInfo, GetSystemMetrics, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW, SetForegroundWindow,
-    ShowWindow, GUITHREADINFO,
+    ChildWindowFromPointEx, EnumWindows, GetClassNameW, GetGUIThreadInfo, GetSystemMetrics, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, MenuItemFromPoint, PostMessageW, SendMessageW, SetForegroundWindow, ShowWindow, GUITHREADINFO,
 };
 
 const PW_RENDERFULLCONTENT: u32 = 2;
@@ -31,6 +32,14 @@ const WM_KEYUP: u32 = 0x0101;
 const WM_CHAR: u32 = 0x0102;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_MOUSEWHEEL: u32 = 0x020A;
+const WM_CLOSE: u32 = 0x0010;
+const VK_RETURN: usize = 0x0D;
+const VK_ESCAPE: usize = 0x1B;
+/// Messaggi (non documentati ma stabili) delle finestre dei menu.
+const MN_GETHMENU: u32 = 0x01E1;
+const MN_SELECTITEM: u32 = 0x01E5;
+const WS_CAPTION: isize = 0x00C0_0000;
+const GW_OWNER: u32 = 4;
 const INPUT_MOUSE: u32 = 0;
 const INPUT_KEYBOARD: u32 = 1;
 const KEYEVENTF_EXTENDEDKEY: u32 = 0x0001;
@@ -69,12 +78,6 @@ struct Find<'a> {
     iconic: isize,
 }
 
-impl Find<'_> {
-    fn found(&self) -> isize {
-        self.all.first().copied().unwrap_or(0)
-    }
-}
-
 unsafe extern "system" fn enum_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
     let f = &mut *(lp as *mut Find);
     if IsWindowVisible(hwnd) == 0 {
@@ -92,11 +95,97 @@ unsafe extern "system" fn enum_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
         return 1;
     }
     if let Some(r) = rect_of(hwnd) {
-        if r.right - r.left >= 50 && r.bottom - r.top >= 30 {
+        let (w, hh) = (r.right - r.left, r.bottom - r.top);
+        if (w >= 50 && hh >= 30) || (w >= 8 && hh >= 8 && is_popup(hwnd)) {
             f.all.push(hwnd as isize);
         }
     }
     1
+}
+
+fn class_of(hwnd: HWND) -> String {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+fn owner_of(hwnd: HWND) -> isize {
+    unsafe { GetWindow(hwnd, GW_OWNER) as isize }
+}
+
+fn title_of(hwnd: HWND) -> String {
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+/// Menu, tendine, suggerimenti: finestre senza barra del titolo che si
+/// disegnano sopra un'altra finestra del programma.
+fn is_popup(hwnd: HWND) -> bool {
+    if class_of(hwnd) == "#32768" {
+        return true;
+    }
+    let style = unsafe { GetWindowLongPtrW(hwnd, -16) }; // GWL_STYLE
+    style & WS_CAPTION != WS_CAPTION && owner_of(hwnd) != 0
+}
+
+#[derive(Clone)]
+struct Win {
+    hwnd: isize,
+    rect: RECT,
+    overlay: bool,
+    menu: bool,
+    parent: Option<isize>,
+}
+
+/// Classifica le finestre (dall'alto in basso, come le dà `EnumWindows`):
+/// la principale per prima, poi le altre finestre vere, poi menu e tendine
+/// dal basso verso l'alto (così chi le disegna mette sopra l'ultima).
+fn classify(all: &[isize], sticky_main: isize) -> Vec<Win> {
+    let mut wins: Vec<Win> = Vec::new();
+    for &w in all {
+        let Some(rect) = rect_of(h(w)) else { continue };
+        let menu = class_of(h(w)) == "#32768";
+        wins.push(Win { hwnd: w, rect, overlay: is_popup(h(w)), menu, parent: None });
+    }
+    let area = |r: &RECT| (r.right - r.left) as i64 * (r.bottom - r.top) as i64;
+    let main = wins
+        .iter()
+        .find(|x| x.hwnd == sticky_main && !x.overlay)
+        .or_else(|| wins.iter().filter(|x| !x.overlay && owner_of(h(x.hwnd)) == 0).max_by_key(|x| area(&x.rect)))
+        .or_else(|| wins.iter().find(|x| !x.overlay))
+        .or(wins.first())
+        .map(|x| x.hwnd)
+        .unwrap_or(0);
+    // Se l'unica finestra è un popup, diventa lei la principale.
+    if let Some(m) = wins.iter_mut().find(|x| x.hwnd == main) {
+        m.overlay = false;
+        m.menu = false;
+    }
+    let roots: Vec<(isize, RECT)> = wins.iter().filter(|x| !x.overlay).map(|x| (x.hwnd, x.rect)).collect();
+    for x in wins.iter_mut().filter(|x| x.overlay) {
+        // Il proprietario (risalendo la catena) se è una finestra vera,
+        // altrimenti la prima finestra vera che contiene l'angolo in alto.
+        let mut o = owner_of(h(x.hwnd));
+        let mut parent = None;
+        for _ in 0..8 {
+            if o == 0 {
+                break;
+            }
+            if roots.iter().any(|(r, _)| *r == o) {
+                parent = Some(o);
+                break;
+            }
+            o = owner_of(h(o));
+        }
+        let inside = |r: &RECT| x.rect.left >= r.left && x.rect.left < r.right && x.rect.top >= r.top && x.rect.top < r.bottom;
+        x.parent = parent.or_else(|| roots.iter().find(|(_, r)| inside(r)).map(|(h, _)| *h)).or(Some(main));
+    }
+    let mut out: Vec<Win> = Vec::with_capacity(wins.len());
+    out.extend(wins.iter().filter(|x| x.hwnd == main).cloned());
+    out.extend(wins.iter().filter(|x| x.hwnd != main && !x.overlay).cloned());
+    out.extend(wins.iter().rev().filter(|x| x.overlay).cloned());
+    out
 }
 
 // ------------------------------------------------------------ schermo virtuale
@@ -189,10 +278,15 @@ pub struct WinSurface {
     exe: String,
     pid: Option<u32>,
     method: InputMethod,
+    /// Finestra principale (o quella che riceve il comando in corso).
     hwnd: isize,
     rect: RECT,
-    last_hash: u64,
-    last_sent: Option<Instant>,
+    /// Il comando in corso va a un menu o a una tendina.
+    target_overlay: bool,
+    main: isize,
+    wins: Vec<Win>,
+    /// Ultima immagine mandata per ogni finestra (hash, quando).
+    sent: HashMap<isize, (u64, Instant)>,
     /// Tasti del mouse premuti (MK_*), per i messaggi di movimento.
     buttons: usize,
     last_down: Option<(u8, i32, i32, u32)>,
@@ -212,8 +306,10 @@ impl WinSurface {
             method: app.input,
             hwnd: 0,
             rect: RECT { left: 0, top: 0, right: 0, bottom: 0 },
-            last_hash: 0,
-            last_sent: None,
+            target_overlay: false,
+            main: 0,
+            wins: Vec::new(),
+            sent: HashMap::new(),
             buttons: 0,
             last_down: None,
             injected_at: 0,
@@ -239,7 +335,7 @@ impl WinSurface {
     /// Nascosto: riporta sullo schermo virtuale le finestre del programma
     /// comparse altrove e le toglie dalla barra delle applicazioni.
     fn keep_on_virtual(&mut self, windows: &[isize]) {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindow, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, SetWindowPos};
         let Some(vm) = self.virtual_mon else { return };
         for &w in windows {
             let Some(r) = rect_of(h(w)) else { continue };
@@ -285,7 +381,7 @@ impl WinSurface {
         now.wrapping_sub(li.dwTime) as u64
     }
 
-    fn capture(&self) -> Option<(Vec<u8>, u32, u32)> {
+    fn capture(&self, overlay: bool) -> Option<(Vec<u8>, u32, u32)> {
         let (w, hh) = self.size();
         unsafe {
             let screen = GetDC(std::ptr::null_mut());
@@ -309,7 +405,9 @@ impl WinSurface {
             let mut out = None;
             if !bmp.is_null() && !bits.is_null() {
                 let old = SelectObject(mem, bmp);
-                let mut ok = PrintWindow(h(self.hwnd), mem, PW_RENDERFULLCONTENT) != 0;
+                // Menu e tendine stanno sopra a tutto: si prendono dallo
+                // schermo (PrintWindow spesso li disegna vuoti).
+                let mut ok = !overlay && PrintWindow(h(self.hwnd), mem, PW_RENDERFULLCONTENT) != 0;
                 if !ok {
                     // Ripiego: la parte visibile sullo schermo.
                     ok = BitBlt(mem, 0, 0, w as i32, hh as i32, screen, self.rect.left, self.rect.top, SRCCOPY) != 0;
@@ -424,6 +522,40 @@ impl WinSurface {
         }
     }
 
+    /// Menu aperto e input con i messaggi: il menu non guarda le
+    /// coordinate dei clic mandati, quindi si sceglie la voce sotto il
+    /// punto e la si conferma con Invio (come da tastiera).
+    fn menu_via_messages(&mut self, m: &ViewerMsg) {
+        let item_at = |me: &Self, x: f64, y: f64| -> Option<usize> {
+            let (sx, sy) = me.screen_point(x, y);
+            let hmenu = unsafe { SendMessageW(h(me.hwnd), MN_GETHMENU, 0, 0) };
+            if hmenu == 0 {
+                return None;
+            }
+            let i = unsafe { MenuItemFromPoint(std::ptr::null_mut(), hmenu as _, POINT { x: sx, y: sy }) };
+            (i >= 0).then_some(i as usize)
+        };
+        match m {
+            ViewerMsg::Move { x, y } | ViewerMsg::Down { x, y, .. } => {
+                if let Some(i) = item_at(self, *x, *y) {
+                    unsafe { SendMessageW(h(self.hwnd), MN_SELECTITEM, i, 0) };
+                }
+            }
+            ViewerMsg::Up { b: 0, x, y } => {
+                if let Some(i) = item_at(self, *x, *y) {
+                    unsafe { SendMessageW(h(self.hwnd), MN_SELECTITEM, i, 0) };
+                    self.post(h(self.hwnd), WM_KEYDOWN, VK_RETURN, 1);
+                    self.post(h(self.hwnd), WM_KEYUP, VK_RETURN, (1 | (1 << 30) | (1 << 31)) as isize);
+                }
+            }
+            ViewerMsg::Close => {
+                self.post(h(self.hwnd), WM_KEYDOWN, VK_ESCAPE, 1);
+            }
+            ViewerMsg::Key { .. } | ViewerMsg::Text { .. } => self.via_messages(m),
+            _ => {}
+        }
+    }
+
     fn send(&mut self, inputs: &[INPUT]) {
         unsafe {
             SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32);
@@ -465,7 +597,10 @@ impl WinSurface {
                 self.send(&[i]);
             }
             ViewerMsg::Down { b, x, y } => {
-                unsafe { SetForegroundWindow(h(self.hwnd)) };
+                if !self.target_overlay {
+                    // Su un menu aperto lo chiuderebbe.
+                    unsafe { SetForegroundWindow(h(self.hwnd)) };
+                }
                 let i = [move_to(*x, *y, self), Self::mouse(0, 0, 0, button(*b, true))];
                 self.send(&i);
             }
@@ -515,7 +650,7 @@ impl Surface for WinSurface {
         self.notice.take()
     }
 
-    fn locate(&mut self) -> Result<Option<WindowInfo>, String> {
+    fn list(&mut self) -> Result<Vec<RemoteWindow>, String> {
         dpi();
         let pids = lanusb_core::apphost::related_pids(&self.exe, self.pid);
         let mut f = Find { pids: &pids, all: Vec::new(), iconic: 0 };
@@ -523,58 +658,111 @@ impl Surface for WinSurface {
             EnumWindows(Some(enum_cb), &mut f as *mut Find as LPARAM);
         }
         if f.all.is_empty() && f.iconic != 0 {
-            // Ridotto a icona sul principale: lo si rimette a posto senza
+            // Ridotto a icona sul server: lo si rimette a posto senza
             // rubare il primo piano.
             unsafe { ShowWindow(h(f.iconic), SW_SHOWNOACTIVATE) };
             f.all.push(f.iconic);
         }
         if f.all.is_empty() {
             self.hwnd = 0;
-            return Ok(None);
+            self.main = 0;
+            self.wins.clear();
+            self.sent.clear();
+            return Ok(Vec::new());
         }
         if self.hidden {
-            self.keep_on_virtual(&f.all);
+            let real: Vec<isize> = f.all.iter().copied().filter(|&w| !is_popup(h(w))).collect();
+            self.keep_on_virtual(&real);
         }
-        self.hwnd = f.found();
-        let Some(r) = rect_of(h(self.hwnd)) else { return Ok(None) };
-        self.rect = r;
-        let mut buf = [0u16; 512];
-        let n = unsafe { GetWindowTextW(h(self.hwnd), buf.as_mut_ptr(), buf.len() as i32) };
-        let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
-        let (w, hh) = self.size();
-        Ok(Some(WindowInfo { title, w, h: hh }))
+        self.wins = classify(&f.all, self.main);
+        self.main = self.wins[0].hwnd;
+        self.hwnd = self.main;
+        self.rect = self.wins[0].rect;
+        let live: Vec<isize> = self.wins.iter().map(|w| w.hwnd).collect();
+        self.sent.retain(|k, _| live.contains(k));
+        Ok(self
+            .wins
+            .iter()
+            .map(|w| {
+                let r = to_rect(&w.rect);
+                RemoteWindow { id: w.hwnd as u64, title: title_of(h(w.hwnd)), x: r.x, y: r.y, w: r.w.max(1), h: r.h.max(1), overlay: w.overlay, parent: w.parent.map(|p| p as u64) }
+            })
+            .collect())
+    }
+
+    fn locate(&mut self) -> Result<Option<WindowInfo>, String> {
+        let list = self.list()?;
+        Ok(list.first().map(|w| WindowInfo { title: w.title.clone(), w: w.w, h: w.h }))
     }
 
     fn grab(&mut self) -> Result<Option<Bytes>, String> {
+        let id = self.main as u64;
+        self.grab_window(id)
+    }
+
+    fn grab_window(&mut self, id: u64) -> Result<Option<Bytes>, String> {
         dpi();
-        if self.hwnd == 0 || unsafe { IsWindow(h(self.hwnd)) } == 0 {
+        let hwnd = id as isize;
+        let Some(w) = self.wins.iter().find(|w| w.hwnd == hwnd).cloned() else { return Ok(None) };
+        if unsafe { IsWindow(h(hwnd)) } == 0 {
             return Ok(None);
         }
-        if let Some(r) = rect_of(h(self.hwnd)) {
-            self.rect = r;
-        }
-        let (px, w, hh) = self.capture().ok_or(lanusb_core::tr!("cattura della finestra non riuscita", "window capture failed"))?;
+        self.hwnd = hwnd;
+        self.rect = rect_of(h(hwnd)).unwrap_or(w.rect);
+        let shot = self.capture(w.overlay);
+        self.hwnd = self.main;
+        let (px, cw, ch) = shot.ok_or(lanusb_core::tr!("cattura della finestra non riuscita", "window capture failed"))?;
         let hash = pixels_hash(&px);
-        if hash == self.last_hash && self.last_sent.is_some_and(|t| t.elapsed() < KEEPALIVE) {
+        if self.sent.get(&hwnd).is_some_and(|(hs, t)| *hs == hash && t.elapsed() < KEEPALIVE) {
             return Ok(None);
         }
-        self.last_hash = hash;
-        self.last_sent = Some(Instant::now());
+        self.sent.insert(hwnd, (hash, Instant::now()));
         let mut out = Vec::with_capacity(px.len() / 10);
         jpeg_encoder::Encoder::new(&mut out, 75)
-            .encode(&px, w.min(65535) as u16, hh.min(65535) as u16, jpeg_encoder::ColorType::Bgra)
+            .encode(&px, cw.min(65535) as u16, ch.min(65535) as u16, jpeg_encoder::ColorType::Bgra)
             .map_err(|e| lanusb_core::tr!(format!("codifica JPEG: {e}"), format!("JPEG encoding: {e}")))?;
         Ok(Some(Bytes::from(out)))
     }
 
     fn inject(&mut self, m: &ViewerMsg) -> Result<(), String> {
+        self.inject_window(None, m)
+    }
+
+    fn inject_window(&mut self, id: Option<u64>, m: &ViewerMsg) -> Result<(), String> {
         dpi();
-        if self.hwnd == 0 || unsafe { IsWindow(h(self.hwnd)) } == 0 {
+        let target = id.map(|i| i as isize).filter(|&i| i != 0).unwrap_or(self.main);
+        let win = self.wins.iter().find(|w| w.hwnd == target).cloned();
+        if target == 0 || unsafe { IsWindow(h(target)) } == 0 {
             return Err(lanusb_core::tr!("finestra del programma non trovata", "program window not found").into());
         }
+        let (overlay, menu) = win.as_ref().map(|w| (w.overlay, w.menu)).unwrap_or((false, false));
+        if matches!(m, ViewerMsg::Close) && !menu {
+            // Finestra chiusa sul client: la si chiude anche qui (come con la X).
+            self.post(h(target), WM_CLOSE, 0, 0);
+            return Ok(());
+        }
+        self.hwnd = target;
+        self.rect = rect_of(h(target)).or(win.map(|w| w.rect)).unwrap_or(self.rect);
+        self.target_overlay = overlay;
+        let r = self.deliver(m, menu);
+        self.hwnd = self.main;
+        self.target_overlay = false;
+        if let Some(w) = self.wins.first() {
+            self.rect = rect_of(h(w.hwnd)).unwrap_or(w.rect);
+        }
+        r
+    }
+}
+
+impl WinSurface {
+    fn deliver(&mut self, m: &ViewerMsg, menu: bool) -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match route_input(self.method, None, self.local_idle_ms(), LOCAL_IDLE_MS) {
+                InputRoute::Messages if menu => {
+                    self.menu_via_messages(m);
+                    return Ok(());
+                }
                 InputRoute::Messages => {
                     self.via_messages(m);
                     return Ok(());

@@ -532,7 +532,10 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
         }
     }
     for p in prereqs {
-        let r = if arp_installed(&installed, p.installed_name) { Ok(None) } else { install_prereq(sys, &inst.dir.join("deps"), &p) };
+        // usbip-win2: conta che ci sia `usbip.exe`, non la voce in «Programmi»
+        // (versioni vecchie o installazioni a metà la lasciano senza il programma).
+        let present = if p.installed_name == USBIP_WIN2.installed_name && cfg!(windows) && !cfg!(test) { usbip_win2_exe().is_file() } else { arp_installed(&installed, p.installed_name) };
+        let r = if present { Ok(None) } else { install_prereq(sys, &inst.dir.join("deps"), &p) };
         step(journal, &mut log, p.winget_id, r);
     }
 

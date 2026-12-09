@@ -127,6 +127,9 @@ pub struct Server {
     volumes: Mutex<HashMap<String, (std::time::Instant, Vec<crate::storage::Volume>)>>,
     /// Porta del tunnel USB/IP cifrato, se attivo (0 = spento).
     tunnel_port: std::sync::atomic::AtomicU16,
+    /// Client che girano su questo stesso PC (chiedono da 127.0.0.1): per
+    /// loro «Usa su questo PC» ridà il dispositivo a Windows, senza USB/IP.
+    local_clients: Mutex<std::collections::HashSet<String>>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -216,6 +219,7 @@ impl Server {
             launches: Mutex::new(Launches::default()),
             volumes: Mutex::new(HashMap::new()),
             tunnel_port: std::sync::atomic::AtomicU16::new(0),
+            local_clients: Mutex::new(Default::default()),
             launch_ready: tokio::sync::Notify::new(),
             cfg,
         }))
@@ -324,6 +328,7 @@ impl Server {
 
     /// Rilegge i dispositivi dal backend e allinea lo stato.
     pub fn refresh_devices(&self) {
+        let locals = self.locals();
         let list = match self.cfg.backend.list() {
             Ok(l) => l,
             Err(e) => {
@@ -371,13 +376,13 @@ impl Server {
                     tracing::info!("{} scollegato dal server", e.info.description);
                     e.online = false;
                     let acts = e.arbiter.device_removed(now);
-                    collect_effects(e, &acts, self.cfg.share_keeps_local_access, &mut effects);
+                    collect_effects(e, &acts, self.cfg.share_keeps_local_access, &locals, &mut effects);
                 }
             }
             close_stale_tunnels(&inner.devices, &mut inner.tunnels);
             for e in inner.devices.values() {
                 if e.online {
-                    desired_share_state(e, self.cfg.share_keeps_local_access, &mut effects);
+                    desired_share_state(e, self.cfg.share_keeps_local_access, &locals, &mut effects);
                     enforce_attachment(e, &inner.client_ips, &inner.tunnels, &mut effects);
                 }
             }
@@ -413,6 +418,7 @@ impl Server {
     /// Valuta le regole di tutti i dispositivi ed esegue le conseguenze.
     pub fn tick(&self) {
         let now = self.now();
+        let locals = self.locals();
         let mut effects = Vec::new();
         {
             let mut g = self.inner.lock().unwrap();
@@ -420,7 +426,7 @@ impl Server {
             for e in inner.devices.values_mut() {
                 let acts = e.arbiter.tick(now);
                 log_actions(e, &acts, &self.events);
-                collect_effects(e, &acts, self.cfg.share_keeps_local_access, &mut effects);
+                collect_effects(e, &acts, self.cfg.share_keeps_local_access, &locals, &mut effects);
             }
             // Ricorda quali sessioni appartengono a quale dispositivo.
             let mut new_sessions = Vec::new();
@@ -540,10 +546,22 @@ fn log_actions(e: &DeviceEntry, acts: &[Action], events: &crate::events::EventLo
     }
 }
 
-fn collect_effects(e: &DeviceEntry, acts: &[Action], keeps_local: bool, out: &mut Vec<Effect>) {
+fn collect_effects(e: &DeviceEntry, acts: &[Action], keeps_local: bool, locals: &std::collections::HashSet<String>, out: &mut Vec<Effect>) {
     let busid = e.info.busid.clone();
     for a in acts {
         match a {
+            // Chi è su questo stesso PC usa il dispositivo direttamente:
+            // USB fisico lo toglie a usbipd, AutoShare non cambia nulla.
+            Action::Granted { client, .. } if locals.contains(client) => {
+                if e.settings.mode == Mode::Physical && e.online && e.info.shared {
+                    out.push(Effect::Unshare(busid.clone()));
+                }
+            }
+            Action::Revoked { client, .. } if locals.contains(client) => {
+                if e.settings.mode == Mode::Physical && e.online {
+                    out.push(Effect::Share(busid.clone()));
+                }
+            }
             Action::Granted { .. } => {
                 if e.settings.mode == Mode::AutoShare && !keeps_local && e.online {
                     out.push(Effect::Share(busid.clone()));
@@ -573,13 +591,14 @@ fn collect_effects(e: &DeviceEntry, acts: &[Action], keeps_local: bool, out: &mu
 }
 
 /// Esportazione USB/IP coerente con la modalità.
-fn desired_share_state(e: &DeviceEntry, keeps_local: bool, out: &mut Vec<Effect>) {
+fn desired_share_state(e: &DeviceEntry, keeps_local: bool, locals: &std::collections::HashSet<String>, out: &mut Vec<Effect>) {
+    let local = e.arbiter.holder_client().is_some_and(|c| locals.contains(c));
     let want = match e.settings.mode {
         Mode::Disabled => false,
-        Mode::Physical => true,
+        Mode::Physical => !local,
         // In AutoShare il server usa il dispositivo: esportato solo
         // durante un prestito, oppure sempre se il backend lo lascia usabile.
-        Mode::AutoShare => keeps_local || e.arbiter.holder_client().is_some(),
+        Mode::AutoShare => keeps_local || (e.arbiter.holder_client().is_some() && !local),
     };
     if want && !e.info.shared {
         out.push(Effect::Share(e.info.busid.clone()));
@@ -710,7 +729,7 @@ async fn put_settings(
         e.arbiter.set_policy(e.settings.policy.clone());
         let acts = e.arbiter.set_mode(e.settings.mode, now);
         log_actions(e, &acts, &s.events);
-        collect_effects(e, &acts, s.cfg.share_keeps_local_access, &mut effects);
+        collect_effects(e, &acts, s.cfg.share_keeps_local_access, &s.locals(), &mut effects);
         tracing::info!("impostazioni di {} aggiornate: {}", e.info.description, e.settings.mode.label_it());
         s.device_view(&key, e, now)
     };
@@ -734,6 +753,15 @@ async fn use_device(
     }
     let key = DeviceKey(key);
     let now = s.now();
+    {
+        let mut l = s.local_clients.lock().unwrap();
+        // Lo stesso PC: chiede da 127.0.0.1 con il nome del server.
+        if addr.ip().is_loopback() && client.eq_ignore_ascii_case(&s.cfg.name) {
+            l.insert(client.clone());
+        } else {
+            l.remove(&client);
+        }
+    }
     let mut g = s.inner.lock().unwrap();
     let inner = &mut *g;
     inner.client_ips.insert(client.clone(), addr.ip());
@@ -753,7 +781,7 @@ async fn use_device(
             Ok(Json(UseResponse::Queued { request_id: id }))
         }
         Ok(RequestOutcome::AlreadyHolding(session)) => {
-            Ok(Json(UseResponse::AlreadyHolding { session, busid: e.info.busid.clone(), usbip_port: USBIP_PORT, tunnel_port: s.tunnel_port() }))
+            Ok(Json(UseResponse::AlreadyHolding { session, busid: e.info.busid.clone(), usbip_port: USBIP_PORT, tunnel_port: s.tunnel_port(), local: s.local_clients.lock().unwrap().contains(&client) }))
         }
         Err(x) => err(StatusCode::CONFLICT, x.to_string()),
     }
@@ -765,10 +793,10 @@ async fn poll(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> ApiRe
     let mut g = s.inner.lock().unwrap();
     let inner = &mut *g;
     let Some(key) = inner.requests.get(&id).cloned() else {
-        return Ok(Json(PollResponse { status: PollStatus::Unknown, busid: None, usbip_port: None, tunnel_port: None, mode: None }));
+        return Ok(Json(PollResponse { status: PollStatus::Unknown, busid: None, usbip_port: None, tunnel_port: None, mode: None, local: false }));
     };
     let Some(e) = inner.devices.get_mut(&key) else {
-        return Ok(Json(PollResponse { status: PollStatus::Unknown, busid: None, usbip_port: None, tunnel_port: None, mode: None }));
+        return Ok(Json(PollResponse { status: PollStatus::Unknown, busid: None, usbip_port: None, tunnel_port: None, mode: None, local: false }));
     };
     let status = e.arbiter.poll(id, now);
     let granted = matches!(status, PollStatus::Granted { .. });
@@ -781,6 +809,7 @@ async fn poll(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> ApiRe
         usbip_port: granted.then_some(USBIP_PORT),
         tunnel_port: if granted { s.tunnel_port() } else { None },
         mode: Some(e.settings.mode),
+        local: granted && e.arbiter.holder_client().is_some_and(|c| s.local_clients.lock().unwrap().contains(c)),
     }))
 }
 
@@ -819,12 +848,13 @@ async fn extend(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> Jso
 
 async fn release(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> StatusCode {
     let keeps_local = s.cfg.share_keeps_local_access;
+    let locals = s.locals();
     let events = s.events.clone();
     let effects = with_session(&s, id, |e, session, now| {
         let acts = e.arbiter.release(session, now);
         log_actions(e, &acts, &events);
         let mut out = Vec::new();
-        collect_effects(e, &acts, keeps_local, &mut out);
+        collect_effects(e, &acts, keeps_local, &locals, &mut out);
         out
     })
     .unwrap_or_default();
@@ -985,6 +1015,9 @@ async fn agent_launch_result(
 struct ViewQuery {
     #[serde(default)]
     client: String,
+    /// Il client sa mostrare più finestre (dalla 0.3.5).
+    #[serde(default)]
+    multi: bool,
 }
 
 /// Una postazione apre la finestra di un programma (WebSocket): riceve le
@@ -1008,10 +1041,11 @@ async fn view_app(
     if hub.needs_host() {
         s.start_remote_host(&hub);
     }
-    ws.on_upgrade(move |sock| remote_viewer(s, hub, client, sock))
+    let multi = q.multi;
+    ws.on_upgrade(move |sock| remote_viewer(s, hub, client, multi, sock))
 }
 
-async fn remote_viewer(s: Arc<Server>, hub: Arc<crate::remote::RemoteHub>, client: String, sock: axum::extract::ws::WebSocket) {
+async fn remote_viewer(s: Arc<Server>, hub: Arc<crate::remote::RemoteHub>, client: String, multi: bool, sock: axum::extract::ws::WebSocket) {
     use axum::extract::ws::Message;
     use futures_util::{SinkExt, StreamExt};
     use tokio::sync::broadcast::error::RecvError;
@@ -1020,14 +1054,22 @@ async fn remote_viewer(s: Arc<Server>, hub: Arc<crate::remote::RemoteHub>, clien
     let (mut tx, mut rx) = sock.split();
     let state = |hub: &crate::remote::RemoteHub| Message::Text(serde_json::to_string(&hub.state_for(vid)).unwrap_or_default().into());
     let mut ok = tx.send(state(&hub)).await.is_ok();
+    // Ai client di prima solo la finestra principale, senza numero.
+    let pass = |f: bytes::Bytes| if multi { Some(f) } else { crate::remote::legacy_frame(&f, hub.main_window()) };
     for f in std::mem::take(&mut sub.first) {
-        ok = ok && tx.send(Message::Binary(f)).await.is_ok();
+        if let Some(f) = pass(f) {
+            ok = ok && tx.send(Message::Binary(f)).await.is_ok();
+        }
     }
     sub.changed.borrow_and_update();
     while ok {
         tokio::select! {
             f = sub.frames.recv() => match f {
-                Ok(f) => ok = tx.send(Message::Binary(f)).await.is_ok(),
+                Ok(f) => {
+                    if let Some(f) = pass(f) {
+                        ok = tx.send(Message::Binary(f)).await.is_ok();
+                    }
+                }
                 Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => break,
             },
@@ -2235,6 +2277,10 @@ async fn rename_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
 // ------------------------------------------------- tunnel USB/IP cifrato
 
 impl Server {
+    fn locals(&self) -> std::collections::HashSet<String> {
+        self.local_clients.lock().unwrap().clone()
+    }
+
     fn tunnel_port(&self) -> Option<u16> {
         Some(self.tunnel_port.load(std::sync::atomic::Ordering::Relaxed)).filter(|p| *p != 0)
     }

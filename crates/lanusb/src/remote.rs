@@ -116,6 +116,16 @@ pub fn split_frame(b: &[u8]) -> (u64, &[u8]) {
     }
 }
 
+/// Immagine per un client che conosce una finestra sola (0.3.4 e prima):
+/// solo la principale, come JPEG puro.
+pub fn legacy_frame(f: &Bytes, main: u64) -> Option<Bytes> {
+    match split_frame(f) {
+        (0, _) => Some(f.clone()),
+        (id, _) if id == main => Some(f.slice(8..)),
+        _ => None,
+    }
+}
+
 /// Dall'agente al servizio (oltre alle immagini, mandate come binario).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -357,6 +367,11 @@ impl RemoteHub {
             notice: st.notice.clone(),
             windows: st.windows.clone(),
         }
+    }
+
+    /// Numero della finestra principale (0 = una finestra sola, modo di prima).
+    pub fn main_window(&self) -> u64 {
+        self.st.lock().unwrap().windows.first().map(|w| w.id).unwrap_or(0)
     }
 
     /// Serve una cattura? (nessuna collegata né in partenza)
@@ -1008,6 +1023,29 @@ pub fn to_pixels(x: f64, y: f64, w: u32, h: u32) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_carry_the_window() {
+        let jpeg = [0xFF, 0xD8, 1, 2, 3];
+        assert_eq!(&tag_frame(0, &jpeg)[..], &jpeg);
+        let t = tag_frame(0x1234, &jpeg);
+        assert_eq!(split_frame(&t), (0x1234, &jpeg[..]));
+        assert_eq!(split_frame(&jpeg), (0, &jpeg[..]));
+        // Ai client di prima: la principale senza numero, le altre no.
+        assert_eq!(legacy_frame(&t, 0x1234).as_deref(), Some(&jpeg[..]));
+        assert_eq!(legacy_frame(&t, 7), None);
+        assert_eq!(legacy_frame(&Bytes::copy_from_slice(&jpeg), 7).as_deref(), Some(&jpeg[..]));
+    }
+
+    #[test]
+    fn input_names_the_window() {
+        let i: Input = serde_json::from_str(r#"{"t":"down","b":0,"x":0.5,"y":0.25,"win":42}"#).unwrap();
+        assert_eq!(i, Input { msg: ViewerMsg::Down { b: 0, x: 0.5, y: 0.25 }, win: Some(42) });
+        let old: Input = serde_json::from_str(r#"{"t":"take"}"#).unwrap();
+        assert_eq!(old, ViewerMsg::Take.into());
+        let c: Input = serde_json::from_str(r#"{"t":"close","win":9}"#).unwrap();
+        assert_eq!(c.msg, ViewerMsg::Close);
+    }
 
     #[test]
     fn keys() {

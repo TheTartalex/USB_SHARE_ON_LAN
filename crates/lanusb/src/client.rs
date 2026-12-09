@@ -687,6 +687,9 @@ pub enum UseEvent {
     Waiting { position: usize, holder: Option<String> },
     Granted,
     Attached { port: u32 },
+    /// Il server è questo stesso PC: il dispositivo torna a Windows,
+    /// niente USB/IP.
+    Local,
     AttachRetry { attempt: u32, error: String },
     /// `session` serve ai pulsanti della notifica (cedi ora, proroga).
     HandoffRequested { to: String, remaining: Dur, can_extend: bool, extension: Dur, session: SessionId },
@@ -748,8 +751,8 @@ pub async fn run_use(
     let host = api.host();
 
     // 1. Richiesta e attesa del turno.
-    let (session, busid, tunnel_port) = match api.use_device(&key, &opts.client_name, opts.urgent).await? {
-        UseResponse::AlreadyHolding { session, busid, tunnel_port, .. } => (session, busid, tunnel_port),
+    let (session, busid, tunnel_port, local) = match api.use_device(&key, &opts.client_name, opts.urgent).await? {
+        UseResponse::AlreadyHolding { session, busid, tunnel_port, local, .. } => (session, busid, tunnel_port, local),
         UseResponse::Queued { request_id } => {
             let mut last: Option<(usize, Option<String>)> = None;
             loop {
@@ -761,7 +764,7 @@ pub async fn run_use(
                     }
                 };
                 match r.status {
-                    PollStatus::Granted { session } => break (session, r.busid.unwrap_or_else(|| device.busid.clone()), r.tunnel_port),
+                    PollStatus::Granted { session } => break (session, r.busid.unwrap_or_else(|| device.busid.clone()), r.tunnel_port, r.local),
                     PollStatus::Waiting { position, holder } => {
                         let now = (position, holder);
                         if last.as_ref() != Some(&now) {
@@ -783,6 +786,12 @@ pub async fn run_use(
     };
     on_event(UseEvent::Granted);
 
+    // Il server è questo PC: lo sgancia da usbipd (USB fisico) e Windows
+    // lo usa con il suo driver; qui restano solo i segni di vita.
+    if local {
+        on_event(UseEvent::Local);
+    }
+
     // 2. Collegamento USB/IP (chi l'aveva prima potrebbe non aver ancora
     //    scollegato: si riprova per qualche secondo).
     //    Con un principale abbinato che lo offre si passa dal tunnel
@@ -791,6 +800,9 @@ pub async fn run_use(
     let mut endpoint: Option<crate::tunnel::LocalEndpoint> = None;
     let mut port = None;
     for attempt in 1..=opts.attach_attempts {
+        if local {
+            break;
+        }
         let target = match (&peer, tunnel_port) {
             (Some(peer), Some(tp)) => {
                 if endpoint.is_none() {
@@ -826,10 +838,10 @@ pub async fn run_use(
             }
         }
     }
-    let Some(port) = port else {
+    if port.is_none() && !local {
         api.release(session).await.ok();
         lanusb_core::tr!(bail!("collegamento USB/IP a {host} ({busid}) non riuscito"), bail!("USB/IP connection to {host} ({busid}) failed"));
-    };
+    }
 
     // 3. Segni di vita con lo stato di lavoro, fino a fine uso.
     let mut handoff_shown = false;
@@ -871,9 +883,11 @@ pub async fn run_use(
             Err(e) => tracing::warn!("rimozione sicura non riuscita prima di scollegare: {e}"),
         }
     }
-    let b = backend.clone();
-    if let Err(e) = tokio::task::spawn_blocking(move || b.detach(port)).await? {
-        tracing::warn!("scollegamento non riuscito: {e}");
+    if let Some(port) = port {
+        let b = backend.clone();
+        if let Err(e) = tokio::task::spawn_blocking(move || b.detach(port)).await? {
+            tracing::warn!("scollegamento non riuscito: {e}");
+        }
     }
     drop(endpoint);
     if end == UseEnd::Released {

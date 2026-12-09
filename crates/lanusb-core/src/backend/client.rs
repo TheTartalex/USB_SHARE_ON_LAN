@@ -50,18 +50,48 @@ impl UsbipClient {
     fn run(&self, args: &[&str]) -> Result<String> {
         let exe = self.exe();
         match run(&exe, args) {
-            Err(BackendError::Spawn { .. }) if cfg!(windows) => Err(BackendError::Failed {
-                cmd: exe,
-                code: None,
-                stderr: crate::tr!(
-                    "usbip-win2 non è installato su questo PC: apri Diagnostica e premi «Installa» accanto a usbip-win2 (poi riavvia il PC)",
-                    "usbip-win2 is not installed on this PC: open Diagnostics and press «Install» next to usbip-win2 (then restart the PC)"
-                )
-                .into(),
-            }),
+            Err(BackendError::Spawn { .. }) if cfg!(windows) && self.exe.is_empty() => {
+                // usbip-win2 manca: lo si reinstalla dall'installer incluso in
+                // LanUSB (al massimo una volta ogni 10 minuti) e si riprova.
+                match repair_usbip_win2() {
+                    Ok(()) => run(&crate::system_changes::usbip_win2_exe().to_string_lossy(), args).map_err(|e| match e {
+                        BackendError::Spawn { .. } => missing_usbip_win2(""),
+                        e => e,
+                    }),
+                    Err(why) => Err(missing_usbip_win2(&why)),
+                }
+            }
             r => r,
         }
     }
+}
+
+fn missing_usbip_win2(why: &str) -> BackendError {
+    let why = if why.is_empty() { String::new() } else { format!(" ({why})") };
+    BackendError::Unavailable(crate::tr!(
+        format!("usbip-win2 non è installato su questo PC{why}: apri Diagnostica e premi «Installa» accanto a usbip-win2, poi riavvia il PC"),
+        format!("usbip-win2 is not installed on this PC{why}: open Diagnostics and press «Install» next to usbip-win2, then restart the PC")
+    ))
+}
+
+/// Reinstalla usbip-win2 dall'installer accanto a LanUSB (`deps`).
+fn repair_usbip_win2() -> std::result::Result<(), String> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST.lock().unwrap();
+        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(600)) {
+            return Err(crate::tr!("riparazione già tentata da poco", "repair tried recently").into());
+        }
+        *last = Some(Instant::now());
+    }
+    let deps = std::env::current_exe().map_err(|e| e.to_string())?.parent().map(|d| d.join("deps")).ok_or("deps")?;
+    if !deps.join("usbip-win2.exe").is_file() {
+        return Err(crate::tr!("installer non incluso in questa copia di LanUSB", "installer not included in this copy of LanUSB").into());
+    }
+    tracing::warn!("usbip-win2 assente: lo reinstallo da {}", deps.display());
+    crate::system_changes::install_prereq(&crate::system_changes::RealSys, &deps, &crate::system_changes::USBIP_WIN2).map(drop).map_err(|e| e.to_string())
 }
 
 impl ClientBackend for UsbipClient {

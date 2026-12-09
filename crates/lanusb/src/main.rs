@@ -1914,6 +1914,7 @@ fn print_event(e: UseEvent) {
         },
         UseEvent::Granted => lanusb_core::tr!(println!("Tocca a te."), println!("Your turn.")),
         UseEvent::Attached { port } => lanusb_core::tr!(println!("Collegato a questo PC (porta virtuale {port}). CTRL+C per rilasciarlo."), println!("Attached to this PC (virtual port {port}). CTRL+C to release it.")),
+        UseEvent::Local => lanusb_core::tr!(println!("Il dispositivo è collegato a questo PC: lo usa Windows direttamente. CTRL+C per rimetterlo in condivisione."), println!("The device is plugged into this PC: Windows uses it directly. CTRL+C to share it again.")),
         UseEvent::AttachRetry { attempt, error } => lanusb_core::tr!(println!("Collegamento, tentativo {attempt}: {error}"), println!("Connecting, attempt {attempt}: {error}")),
         UseEvent::HandoffRequested { to, remaining, can_extend, .. } => lanusb_core::tr!(println!(
             "{to} chiede il dispositivo: passerà a {to} tra {} (o a lavoro finito){}.",
