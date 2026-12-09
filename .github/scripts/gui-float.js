@@ -141,8 +141,9 @@ const state = (windows) => JSON.stringify({ t: 'state', windows, you: true, cont
   });
   const o = await ctx2.newPage();
   await o.goto(`${base}/#/float/notepad/main`);
-  await o.waitForTimeout(900);
-  ok(is(await pix(o, 10, 10), 'lime'), 'server vecchio: immagine disegnata');
+  let drawn = false;
+  for (let i = 0; i < 30 && !drawn; i++) { await o.waitForTimeout(200); drawn = is(await pix(o, 10, 10), 'lime'); }
+  ok(drawn, 'server vecchio: immagine disegnata');
   const ob = await o.locator('#v-canvas').boundingBox();
   await o.mouse.click(ob.x + 5, ob.y + 5);
   await o.waitForTimeout(300);

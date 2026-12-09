@@ -1,4 +1,4 @@
-# Scarica dalle fonti ufficiali i programmi da includere nell'installer di
+﻿# Scarica dalle fonti ufficiali i programmi da includere nell'installer di
 # Windows, così LanUSB si installa anche senza Internet:
 #   deps\usbipd-win.msi   server USB/IP                     GPL-3.0
 #   deps\usbip-win2.exe   client USB/IP firmato             BSD-2-Clause

@@ -48,6 +48,23 @@ pub trait HostBackend: Send + Sync {
 
 /// Avviato da PowerShell 7, Windows PowerShell 5 erediterebbe i percorsi
 /// dei moduli della 7 e non caricherebbe i propri (Get-PnpDevice...).
+/// PowerShell scrive in UTF-8 (senza BOM) invece che nella codifica OEM,
+/// così i nomi con lettere accentate (o fuori dalla codepage) arrivano interi.
+pub(crate) const PS_UTF8: &str = "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}; ";
+
+/// Argomenti con [`PS_UTF8`] davanti allo script di `-Command`.
+fn ps_args(program: &str, args: &[&str]) -> Vec<String> {
+    let p = program.to_ascii_lowercase();
+    let ps = p.ends_with("powershell.exe") || p.ends_with("powershell") || p.ends_with("pwsh") || p.ends_with("pwsh.exe");
+    let mut out = Vec::with_capacity(args.len());
+    let mut next_is_script = false;
+    for a in args {
+        out.push(if next_is_script { format!("{PS_UTF8}{a}") } else { (*a).to_string() });
+        next_is_script = ps && a.eq_ignore_ascii_case("-Command");
+    }
+    out
+}
+
 fn clean_env(c: &mut Command, program: &str) {
     if program.to_ascii_lowercase().ends_with("powershell.exe") {
         c.env_remove("PSModulePath");
@@ -61,7 +78,7 @@ pub(crate) fn run_limited(program: &str, args: &[&str], secs: u64) -> Result<Str
     use std::process::Stdio;
     let cmd = format!("{program} {}", args.join(" "));
     let mut c = Command::new(program);
-    c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    c.args(ps_args(program, args)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -76,7 +93,7 @@ pub(crate) fn run_limited(program: &str, args: &[&str], secs: u64) -> Result<Str
             if let Some(mut r) = r {
                 let _ = r.read_to_end(&mut v);
             }
-            String::from_utf8_lossy(&v).into_owned()
+            crate::text::decode(&v).into_owned()
         })
     };
     let out = pipe(child.stdout.take().map(|r| Box::new(r) as _));
@@ -104,7 +121,7 @@ pub(crate) fn run_limited(program: &str, args: &[&str], secs: u64) -> Result<Str
 pub(crate) fn run(program: &str, args: &[&str]) -> Result<String> {
     let cmd = format!("{program} {}", args.join(" "));
     let mut c = Command::new(program);
-    c.args(args);
+    c.args(ps_args(program, args));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -117,8 +134,20 @@ pub(crate) fn run(program: &str, args: &[&str]) -> Result<String> {
         return Err(BackendError::Failed {
             cmd,
             code: out.status.code(),
-            stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            stderr: crate::text::decode(&out.stderr).trim().to_string(),
         });
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(crate::text::decode(&out.stdout).into_owned())
+}
+
+#[cfg(test)]
+mod ps_tests {
+    use super::{ps_args, PS_UTF8};
+
+    #[test]
+    fn utf8_prefix_only_on_powershell_script() {
+        let a = ps_args("powershell.exe", &["-NoProfile", "-Command", "Get-Printer"]);
+        assert_eq!(a, vec!["-NoProfile".to_string(), "-Command".into(), format!("{PS_UTF8}Get-Printer")]);
+        assert_eq!(ps_args("pnputil", &["-Command", "x"]), vec!["-Command".to_string(), "x".into()]);
+    }
 }

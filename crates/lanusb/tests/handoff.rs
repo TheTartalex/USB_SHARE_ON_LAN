@@ -81,7 +81,9 @@ async fn devices_are_classified_and_settings_persist() {
     let devs = api.devices().await.unwrap();
     let v700 = client::find_device(&devs, "V700").unwrap();
     assert_eq!(v700.kind, lanusb_core::model::DeviceKind::Scanner);
-    assert_eq!(v700.mode, Mode::Physical);
+    // Condiviso fin dall'inizio: USB fisico e coda li sceglie il client.
+    assert_eq!(v700.mode, Mode::AutoShare);
+    assert_eq!(v700.services, vec!["physical".to_string(), "scan".to_string()]);
     let dnp = client::find_device(&devs, "DS620").unwrap();
     assert_eq!(dnp.kind, lanusb_core::model::DeviceKind::Printer);
 
@@ -90,6 +92,10 @@ async fn devices_are_classified_and_settings_persist() {
     s.printer_queue = Some("DNP DS620".into());
     let view = api.put_settings(&dnp.key.0, &s).await.unwrap();
     assert_eq!(view.mode, Mode::AutoShare);
+    assert_eq!(view.services, vec!["physical".to_string(), "print".to_string()]);
+    // Le impostazioni di prima «USB fisico» valgono come condiviso.
+    s.mode = Mode::Physical;
+    assert_eq!(api.put_settings(&dnp.key.0, &s).await.unwrap().mode, Mode::AutoShare);
     let saved = std::fs::read_to_string(dir.path().join("devices.json")).unwrap();
     assert!(saved.contains("\"DNP DS620\""));
     assert!(client::shared_usage_hint(&view, "pc-stampa").unwrap().contains(r"\\pc-stampa\DNP DS620"));

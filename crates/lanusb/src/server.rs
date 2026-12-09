@@ -118,6 +118,9 @@ pub struct Server {
     jobs: crate::jobs::JobsService,
     video: Arc<crate::video::VideoHubs>,
     remote: crate::remote::RemoteHubs,
+    /// Programmi aperti per una sola volta («Stampa immagini» di una foto),
+    /// per numero, con il client che li ha chiesti.
+    adhoc_apps: Mutex<HashMap<String, RemoteAppConfig>>,
     /// Trasmissioni da avviare nell'agente della sessione utente.
     streams: Mutex<std::collections::VecDeque<StreamRequest>>,
     stream_ready: tokio::sync::Notify,
@@ -199,6 +202,7 @@ impl Server {
             jobs,
             video: Arc::new(crate::video::VideoHubs::default()),
             remote: crate::remote::RemoteHubs::default(),
+            adhoc_apps: Mutex::new(HashMap::new()),
             streams: Mutex::new(Default::default()),
             stream_ready: tokio::sync::Notify::new(),
             events: Arc::default(),
@@ -267,6 +271,7 @@ impl Server {
             .route("/api/v1/devices/{key}/dav/{vol}/{*rest}", axum::routing::any(storage_dav).layer(axum::extract::DefaultBodyLimit::disable()))
             .route("/api/v1/devices/{key}/snapshot", get(video_snapshot))
             .route("/api/v1/exchange", get(exchange_list))
+            .route("/api/v1/print-wizard", post(print_wizard))
             .route(
                 "/api/v1/exchange/{name}",
                 get(exchange_get).put(exchange_put).delete(exchange_delete).layer(axum::extract::DefaultBodyLimit::max(crate::exchange::MAX_UPLOAD)),
@@ -515,8 +520,28 @@ impl Server {
             vid: e.info.vid,
             pid: e.info.pid,
             serial: e.info.serial.clone(),
+            services: services(e),
         }
     }
+}
+
+/// Modi d'uso che il server offre ai client per un dispositivo condiviso.
+fn services(e: &DeviceEntry) -> Vec<String> {
+    if e.settings.mode == Mode::Disabled {
+        return Vec::new();
+    }
+    let mut v = Vec::new();
+    if e.settings.policy.allow_exclusive_borrow {
+        v.push("physical");
+    }
+    match e.kind {
+        DeviceKind::Printer if e.settings.printer_queue.is_some() => v.push("print"),
+        DeviceKind::Scanner => v.push("scan"),
+        DeviceKind::Webcam => v.push("video"),
+        DeviceKind::Storage => v.push("files"),
+        _ => {}
+    }
+    v.into_iter().map(String::from).collect()
 }
 
 fn log_actions(e: &DeviceEntry, acts: &[Action], events: &crate::events::EventLog) {
@@ -725,7 +750,7 @@ async fn put_settings(
             }
             None => {}
         }
-        e.settings = new;
+        e.settings = DeviceSettings { mode: new.mode.normalized(), ..new };
         e.arbiter.set_policy(e.settings.policy.clone());
         let acts = e.arbiter.set_mode(e.settings.mode, now);
         log_actions(e, &acts, &s.events);
@@ -891,6 +916,10 @@ impl Server {
 
     /// Configurazione di un programma offerto (qualunque postazione).
     fn app_config(&self, id: &str) -> Option<(String, RemoteAppConfig, DeviceSettings)> {
+        if let Some(a) = self.adhoc_apps.lock().unwrap().get(id) {
+            let settings = DeviceSettings { mode: lanusb_core::model::Mode::AutoShare, ..DeviceSettings::default() };
+            return Some((String::new(), a.clone(), settings));
+        }
         let g = self.inner.lock().unwrap();
         g.devices.iter().find_map(|(k, e)| {
             e.settings.remote_apps.iter().find(|a| shortcuts::offer_id(&k.0, &a.name) == id).map(|a| (k.0.clone(), a.clone(), e.settings.clone()))
@@ -1015,9 +1044,15 @@ async fn agent_launch_result(
 struct ViewQuery {
     #[serde(default)]
     client: String,
-    /// Il client sa mostrare più finestre (dalla 0.3.5).
-    #[serde(default)]
+    /// Il client sa mostrare più finestre (dalla 0.3.5): `multi=1` o `true`.
+    #[serde(default, deserialize_with = "flag")]
     multi: bool,
+}
+
+/// Interruttore nell'indirizzo: 1/0, true/false, yes/no.
+fn flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let s = <String as serde::Deserialize>::deserialize(d)?;
+    Ok(matches!(s.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
 /// Una postazione apre la finestra di un programma (WebSocket): riceve le
@@ -1301,7 +1336,7 @@ impl Server {
         let fail = |c: StatusCode, m: String| (c, Json(ApiError { error: m }));
         let e = g.devices.get(&key).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device").into()))?;
         if e.settings.mode != Mode::AutoShare {
-            return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è in AutoShare: usalo in USB fisico", "the device is not in AutoShare: use it as physical USB").into()));
+            return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è condiviso dal server", "the device is not shared by the server").into()));
         }
         let ok_kind = match kind {
             JobKind::Scan => e.kind == DeviceKind::Scanner,
@@ -1540,6 +1575,41 @@ impl Server {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct PrintWizardReq {
+    /// File già caricato nella cartella di scambio del client.
+    name: String,
+}
+
+/// «Stampa con LanUSB»: la finestra «Stampa immagini» di Windows per una
+/// foto della cartella di scambio, come programma remoto per quel client.
+async fn print_wizard(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Query(q): Query<ExchangeQuery>, Json(r): Json<PrintWizardReq>) -> ApiResult<serde_json::Value> {
+    if !cfg!(windows) && s.cfg.gather_facts {
+        return err(StatusCode::NOT_IMPLEMENTED, lanusb_core::tr!("«Stampa immagini» è di Windows: il server non è un PC Windows", "\"Print Pictures\" is a Windows feature: the server is not a Windows PC"));
+    }
+    let client = requester(&who, q.client.as_deref()).unwrap_or_default();
+    let dir = s.exchange_dir(&who, &q)?;
+    let file = exchange_file(&dir, &r.name)?;
+    if !file.is_file() {
+        return err(StatusCode::NOT_FOUND, lanusb_core::tr!("file non trovato nella cartella di scambio", "file not found in the exchange folder"));
+    }
+    let me = std::env::current_exe().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: e.to_string() })))?;
+    // Senza console: lanusbw.exe accanto a lanusb.exe.
+    let exe = Some(me.with_file_name("lanusbw.exe")).filter(|p| p.is_file()).unwrap_or(me);
+    let app = RemoteAppConfig {
+        name: lanusb_core::tr!("Stampa immagini", "Print Pictures").into(),
+        exe: exe.to_string_lossy().into_owned(),
+        args: vec!["print-wizard".into(), file.to_string_lossy().into_owned()],
+        mode: lanusb_core::autoshare::remoteapp::RemoteAppMode::Hidden,
+        allowed_clients: vec![client.clone()],
+        ..RemoteAppConfig::default()
+    };
+    let id = format!("print-{}", &lanusb_core::identity::random_nonce()[..12]);
+    tracing::info!("Stampa immagini di {} per {client}", r.name);
+    s.adhoc_apps.lock().unwrap().insert(id.clone(), app);
+    Ok(Json(serde_json::json!({ "id": id })))
+}
+
 fn exchange_file(dir: &std::path::Path, name: &str) -> Result<PathBuf, (StatusCode, Json<ApiError>)> {
     crate::exchange::safe_file_name(name)
         .map(|n| dir.join(n))
@@ -1679,7 +1749,7 @@ impl Server {
             return Err(api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è una chiavetta o un disco", e.info.description), format!("{} is not a USB drive or disk", e.info.description))));
         }
         if e.settings.mode != Mode::AutoShare {
-            return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il disco non è in AutoShare: usalo in USB fisico", "the disk is not in AutoShare: use it as physical USB")));
+            return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il disco non è condiviso dal server", "the disk is not shared by the server")));
         }
         if !e.online {
             return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il disco non è collegato al server", "the disk is not plugged into the server")));
@@ -1970,7 +2040,7 @@ impl Server {
                 return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è una webcam", e.info.description), format!("{} is not a webcam", e.info.description))));
             }
             if e.settings.mode != Mode::AutoShare {
-                return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("la webcam non è in AutoShare: usala in USB fisico", "the webcam is not in AutoShare: use it as physical USB").into()));
+                return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("la webcam non è condivisa dal server", "the webcam is not shared by the server").into()));
             }
             if !e.online {
                 return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("la webcam non è collegata al server", "the webcam is not plugged into the server").into()));

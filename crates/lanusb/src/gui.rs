@@ -388,7 +388,7 @@ async fn doctor_fix(State(g): State<Arc<Gui>>, Json(r): Json<FixReq>) -> Respons
             }
             match cmd.output() {
                 Ok(o) if o.status.success() => {}
-                Ok(o) => errors.push(String::from_utf8_lossy(&o.stdout).lines().filter(|l| l.starts_with('✗')).collect::<Vec<_>>().join("\n")),
+                Ok(o) => errors.push(lanusb_core::text::decode(&o.stdout).lines().filter(|l| l.starts_with('✗')).collect::<Vec<_>>().join("\n")),
                 Err(e) => errors.push(e.to_string()),
             }
         }
@@ -436,7 +436,7 @@ fn run_as_admin(exe: &std::path::Path, args: &[&str]) -> Result<(), String> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let root = Command::new("id").arg("-u").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "0");
+        let root = Command::new("id").arg("-u").output().is_ok_and(|o| lanusb_core::text::decode(&o.stdout).trim() == "0");
         let o = if root { Command::new(exe).args(args).output() } else { Command::new("pkexec").arg(exe).args(args).output() }.map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 lanusb_core::tr!("manca pkexec (apt install pkexec)", "pkexec is missing (apt install pkexec)").to_string()
@@ -448,7 +448,7 @@ fn run_as_admin(exe: &std::path::Path, args: &[&str]) -> Result<(), String> {
         return match o.status.code() {
             Some(0) => Ok(()),
             Some(126 | 127) => Err(denied()),
-            _ => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+            _ => Err(lanusb_core::text::decode(&o.stderr).trim().to_string()),
         };
     }
     #[allow(unreachable_code)]

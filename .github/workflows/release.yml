@@ -38,7 +38,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release -p lanusb
+      - run: cargo build --release -p lanusb -p lanusb-shell
+      # Menu breve di Windows 11: pacchetto «sparse» firmato con un certificato nuovo.
+      # Se non riesce, l'installer esce lo stesso (senza il menu breve).
+      - continue-on-error: true
+        run: pwsh packaging/windows/build-shell-menu.ps1 -Version ${{ needs.version.outputs.version }} -Arch ${{ matrix.arch }}
       # Programmi di terze parti dentro l'installer (installazione senza Internet).
       - run: pwsh packaging/windows/fetch-deps.ps1 -Arch ${{ matrix.arch }}
         env: { GH_TOKEN: "${{ github.token }}" }

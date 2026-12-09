@@ -634,7 +634,7 @@ pub fn default_places(platform: Platform) -> Option<Places> {
                 .arg("DESKTOP")
                 .output()
                 .ok()
-                .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
+                .map(|o| PathBuf::from(crate::text::decode(&o.stdout).trim()))
                 .filter(|p| !p.as_os_str().is_empty() && *p != home)
                 .or_else(|| Some(home.join("Desktop")))
                 .filter(|p| p.is_dir());

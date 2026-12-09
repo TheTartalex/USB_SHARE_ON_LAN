@@ -50,10 +50,10 @@ enum BackendChoice {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum ModeArg {
-    /// USB fisico: un client alla volta, passaggio automatico.
-    Physical,
-    /// AutoShare: più client insieme.
-    AutoShare,
+    /// Condiviso: ogni client sceglie USB fisico o AutoShare.
+    #[value(alias = "physical", alias = "auto-share")]
+    Shared,
+    /// Non condiviso.
     Disabled,
 }
 
@@ -105,9 +105,9 @@ enum Cmd {
         /// Richiesta urgente: chi lo usa ha metà del tempo per cederlo.
         #[arg(long)]
         urgent: bool,
-        /// Dispositivo in AutoShare: prendilo comunque in USB fisico
-        /// (prestito per manutenzione).
-        #[arg(long)]
+        /// Ignorato (comandi di prima della 0.3.5): «use» collega sempre in
+        /// USB fisico.
+        #[arg(long, hide = true)]
         borrow: bool,
         /// Programmi che indicano che il dispositivo è in uso (oltre a quelli
         /// configurati sul server).
@@ -142,7 +142,7 @@ enum Cmd {
         /// Programmi che indicano "in uso" (sostituisce l'elenco; "" per svuotare).
         #[arg(long = "process")]
         processes: Option<Vec<String>>,
-        /// Consenti il prestito in USB fisico in AutoShare.
+        /// I client possono usarlo in USB fisico.
         #[arg(long)]
         allow_borrow: Option<bool>,
         /// Secondi concessi dopo una richiesta di passaggio.
@@ -385,6 +385,11 @@ enum Cmd {
         action: UpdateAction,
         #[arg(long, default_value = "localhost", global = true)]
         server: String,
+    },
+    /// Apre «Stampa immagini» di Windows per una foto (lo usa il server
+    /// per «Stampa con LanUSB»: la finestra arriva sul client).
+    PrintWizard {
+        file: PathBuf,
     },
     /// Apre un'App remota (è il comando delle icone sul desktop): la
     /// finestra del programma arriva su questo PC.
@@ -630,7 +635,7 @@ mod cli_en {
         ("Nome, parte del nome, chiave o busid del dispositivo", "Name, part of the name, key or busid of the device"),
         ("Nome di questo client (predefinito: nome del PC)", "Name of this client (default: PC name)"),
         ("Richiesta urgente: chi lo usa ha metà del tempo per cederlo", "Urgent request: whoever uses it gets half the time to hand it over"),
-        ("Dispositivo in AutoShare: prendilo comunque in USB fisico (prestito per manutenzione)", "Device in AutoShare: take it as physical USB anyway (loan for maintenance)"),
+        ("Ignorato (comandi di prima della 0.3.5): «use» collega sempre in USB fisico", "Ignored (commands from before 0.3.5): \"use\" always attaches as physical USB"),
         ("Programmi che indicano che il dispositivo è in uso (oltre a quelli configurati sul server)", "Programs that show the device is in use (besides those configured on the server)"),
         ("Coda di stampa locale del dispositivo: lavori presenti = lavoro in corso", "Local print queue of the device: jobs present = work in progress"),
         ("Non collegare davvero (prove senza driver USB/IP)", "Do not really attach (tests without USB/IP drivers)"),
@@ -640,7 +645,9 @@ mod cli_en {
         ("Tipo di dispositivo (se riconosciuto male)", "Device type (if recognised wrongly)"),
         ("Coda di stampa del server per AutoShare (\"\" per togliere)", "Server print queue for AutoShare (\"\" to remove)"),
         ("Programmi che indicano \"in uso\" (sostituisce l'elenco; \"\" per svuotare)", "Programs that mean \"in use\" (replaces the list; \"\" to empty it)"),
-        ("Consenti il prestito in USB fisico in AutoShare", "Allow borrowing as physical USB in AutoShare"),
+        ("I client possono usarlo in USB fisico", "Clients can use it as physical USB"),
+        ("Condiviso: ogni client sceglie USB fisico o AutoShare", "Shared: each client chooses physical USB or AutoShare"),
+        ("Non condiviso", "Not shared"),
         ("Secondi concessi dopo una richiesta di passaggio", "Seconds granted after a hand-over request"),
         ("Secondi di inattività dopo cui passa a chi aspetta", "Seconds of inactivity after which it passes to whoever is waiting"),
         ("Secondi di inattività senza coda dopo cui si libera (0 = mai)", "Seconds of inactivity with no queue after which it is freed (0 = never)"),
@@ -709,6 +716,7 @@ mod cli_en {
         ("Chiedi prima di installare (altrimenti automatico)", "Ask before installing (otherwise automatic)"),
         ("Token GitHub in sola lettura (\"\" per toglierlo; serve solo con repository privato)", "Read-only GitHub token (\"\" to remove it; only needed with a private repository)"),
         ("Installa anche mentre i dispositivi sono in uso", "Install even while devices are in use"),
+        ("Apre «Stampa immagini» di Windows per una foto (lo usa il server per «Stampa con LanUSB»: la finestra arriva sul client)", "Opens the Windows \"Print Pictures\" window for a photo (used by the server for \"Print with LanUSB\": the window comes to the client)"),
         ("Apre un'App remota (è il comando delle icone sul desktop): la finestra del programma arriva su questo PC", "Opens a remote app (it is the command of the desktop icons): the program's window comes to this PC"),
         ("Identificativo o nome del programma", "ID or name of the program"),
         ("Apri il programma sullo schermo del server invece di trasmetterlo qui", "Open the program on the server's screen instead of streaming it here"),
@@ -1241,12 +1249,9 @@ async fn run() -> anyhow::Result<()> {
             let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
             let devs = api.devices().await?;
             let d = client::find_device(&devs, &device)?.clone();
-            if let Some(hint) = client::shared_usage_hint(&d, &api.host()) {
-                if !borrow {
-                    println!("{hint}");
-                    return Ok(());
-                }
-            }
+            // Dalla 0.3.5 «use» è la scelta dell'USB fisico, sempre possibile
+            // su un dispositivo condiviso: --borrow resta per i comandi di prima.
+            let _ = borrow;
             let settings = api.settings(&d.key.0).await.ok();
             let mut probes = ProbeSet::default();
             let mut names = processes;
@@ -1319,8 +1324,7 @@ async fn run() -> anyhow::Result<()> {
             let before = s.clone();
             if let Some(m) = mode {
                 s.mode = match m {
-                    ModeArg::Physical => Mode::Physical,
-                    ModeArg::AutoShare => Mode::AutoShare,
+                    ModeArg::Shared => Mode::AutoShare,
                     ModeArg::Disabled => Mode::Disabled,
                 };
             }
@@ -1457,6 +1461,8 @@ async fn run() -> anyhow::Result<()> {
         }
         Cmd::Gui { page, server, no_window, print } => lanusb::gui::run(page, server, !no_window, print).await?,
 
+        Cmd::PrintWizard { file } => lanusb::printwiz::run(&file)?,
+
         Cmd::OpenApp { app, server, name, on_server } => {
             let name = name.unwrap_or_else(client::default_client_name);
             if let Err(e) = open_app(&app, server.as_deref(), &name, on_server).await {
@@ -1533,6 +1539,18 @@ async fn run_agent() -> anyhow::Result<()> {
         lanusb::tray::spawn(if launcher.exists() { launcher } else { exe.clone() });
     }
     let places = default_places(platform);
+
+    // Windows 11: «Stampa con LanUSB» nel menu breve anche per questo utente
+    // (il setup registra il pacchetto solo per chi installa).
+    if work && cfg!(windows) {
+        if let Some(dir) = exe.parent().map(std::path::Path::to_path_buf) {
+            tokio::task::spawn_blocking(move || match lanusb_core::system_changes::register_shell_menu_for_user(&lanusb_core::system_changes::RealSys, &dir) {
+                Ok(true) => tracing::info!("menu di Windows 11 registrato per questo utente"),
+                Ok(false) => {}
+                Err(e) => tracing::warn!("menu di Windows 11 non registrato: {e}"),
+            });
+        }
+    }
 
     // Postazione: notifiche dei lavori AutoShare (scansione pronta, stampa
     // completata, originale da posizionare) da ogni principale abbinato.

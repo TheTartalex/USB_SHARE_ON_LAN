@@ -202,7 +202,7 @@ pub fn camera_source(description: &str, busid: &str, camera_id: Option<&str>, mo
     let exe = ffmpeg.ok_or(lanusb_core::tr!("ffmpeg non trovato sul server (si installa con LanUSB; su Debian: apt install ffmpeg)", "ffmpeg not found on the server (installed with LanUSB; on Debian: apt install ffmpeg)"))?;
     let list = |format: &str, input: &str| -> Vec<String> {
         let out = std::process::Command::new(&exe).args(["-hide_banner", "-list_devices", "true", "-f", format, "-i", input]).output();
-        out.map(|o| parse_camera_list(&String::from_utf8_lossy(&o.stderr))).unwrap_or_default()
+        out.map(|o| parse_camera_list(&lanusb_core::text::decode(&o.stderr))).unwrap_or_default()
     };
     if cfg!(windows) {
         let name = match camera_id {
@@ -507,7 +507,7 @@ mod tests {
         let p = d.path().join("f.jpg");
         std::fs::write(&p, test_jpeg(7)).unwrap();
         let out = std::process::Command::new(ff).args(["-v", "error", "-i"]).arg(&p).args(["-f", "null", "-"]).output().unwrap();
-        assert!(out.status.success() && out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && out.stderr.is_empty(), "{}", lanusb_core::text::decode(&out.stderr));
     }
 
     #[test]

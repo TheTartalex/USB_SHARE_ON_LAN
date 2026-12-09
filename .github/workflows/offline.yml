@@ -33,5 +33,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: pwsh packaging/windows/fetch-deps.ps1 -Arch ${{ matrix.arch }}
         env: { GH_TOKEN: "${{ github.token }}" }
-      - run: cargo build -p lanusb
+      - run: cargo build -p lanusb -p lanusb-shell
+      - shell: pwsh
+        run: packaging/windows/build-shell-menu.ps1 -Version (Select-String '^version = "(.*)"' Cargo.toml).Matches[0].Groups[1].Value -Arch ${{ matrix.arch }}
       - run: ./.github/scripts/offline-windows.ps1 -Arch ${{ matrix.arch }}

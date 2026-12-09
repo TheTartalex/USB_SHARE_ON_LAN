@@ -20,6 +20,21 @@ const S = { me: { name: '', id: '' }, local: false, current: null, known: [], de
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const enc = encodeURIComponent;
+// Nome di file accettato da Windows (come exchange::fix_file_name sul server):
+// i file che arrivano da Linux o macOS possono avere : ? " < > | * o chiamarsi
+// CON, NUL, COM1… Le lettere accentate e gli altri caratteri restano.
+function fixName(n) {
+  let s = String(n).split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f-\u009f:*?"<>|]/g, '_').trim().replace(/^\.+/, '').replace(/[. ]+$/, '');
+  const bytes = (t) => new TextEncoder().encode(t).length;
+  if (bytes(s) > 200) {
+    const m = /^(.*?)(\.[^.]{1,10})?$/.exec(s), ext = m[2] || '';
+    let stem = [...m[1]];
+    while (stem.length && bytes(stem.join('') + ext) > 200) stem.pop();
+    s = stem.join('').trimEnd() + ext;
+  }
+  if (!s) return 'file';
+  return /^(con|prn|aux|nul|conin\$|conout\$|com\d|lpt\d)$/i.test(s.split('.')[0].trimEnd()) ? `_${s}` : s;
+}
 
 async function call(path, opts = {}) {
   const o = { credentials: 'same-origin', ...opts, headers: { ...(opts.headers || {}) } };
@@ -63,7 +78,6 @@ async function act(fn, ok) {
 const KIND = IT
   ? { printer: 'Stampante', scanner: 'Scanner', webcam: 'Webcam', still_camera: 'Fotocamera', storage: 'Memoria', audio: 'Audio', input: 'Mouse/tastiera', other: 'Dispositivo' }
   : { printer: 'Printer', scanner: 'Scanner', webcam: 'Webcam', still_camera: 'Camera', storage: 'Storage', audio: 'Audio', input: 'Mouse/keyboard', other: 'Device' };
-const MODE = { physical: [L('USB fisico', 'Physical USB'), 'purple'], auto_share: ['AutoShare', 'blue'], disabled: [L('Non condiviso', 'Not shared'), ''] };
 const ICONS = {
   printer: '<path d="M7 8V3h10v5M6 17H4v-7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7h-2M7 14h10v7H7z"/>',
   scanner: '<rect x="3" y="9" width="18" height="10" rx="2"/><path d="M3 13h18M7 9l2-4h6l2 4"/>',
@@ -219,6 +233,24 @@ async function pageDevices(main, _arg, alive) {
   every(2500, () => { if (!document.hidden && !$('#dlg').open) draw(); });
 }
 
+// Dalla 0.3.5 il server dice solo se un dispositivo è condiviso: come
+// usarlo (USB fisico o le funzioni AutoShare) lo sceglie il client.
+const SHARE_OPTS = () => [['auto_share', L('Condiviso', 'Shared')], ['disabled', L('Non condiviso', 'Not shared')]];
+const isShared = (d) => d.mode !== 'disabled';
+
+// Modi d'uso offerti (server di prima: dedotti dalla modalità).
+function servicesOf(d) {
+  if (Array.isArray(d.services)) return d.services;
+  if (d.mode === 'physical') return ['physical'];
+  if (d.mode !== 'auto_share') return [];
+  const v = ['physical'];
+  if (d.kind === 'printer') v.push('print');
+  if (d.kind === 'scanner') v.push('scan');
+  if (d.kind === 'webcam') v.push('video');
+  if (d.kind === 'storage') v.push('files');
+  return v;
+}
+
 function deviceCard(d, own) {
   const st = d.state || {};
   const holder = st.holder && st.holder.client;
@@ -226,62 +258,65 @@ function deviceCard(d, own) {
   const queue = st.queue || [];
   const use = S.uses.find((u) => u.key === d.key);
   const using = use && use.running;
-  const [modeLabel, modeCls] = MODE[d.mode] || [d.mode, ''];
-  const pills = [`<span class="pill ${modeCls}">${esc(modeLabel)}</span>`];
+  const sv = servicesOf(d);
+  const pills = [];
+  const k = esc(d.key);
   let text = '';
   const btn = [];
+  if (!isShared(d)) pills.push(`<span class="pill">${L('Non condiviso', 'Not shared')}</span>`);
+  else if (holder) pills.push(`<span class="pill ${mine ? 'ok' : 'warn'}">${mine ? L('In USB fisico su questo PC', 'Physical USB on this PC') : L(`In USB fisico su ${esc(holder)}`, `Physical USB on ${esc(holder)}`)}</span>`);
+  else pills.push(`<span class="pill ok">${L('Libero, sul server', 'Free, on the server')}</span>`);
   if (!d.online) pills.push(`<span class="pill bad">${L('Scollegato dal server', 'Unplugged from the server')}</span>`);
-  if (d.mode === 'physical') {
-    if (holder) pills.push(`<span class="pill ${mine ? 'ok' : 'bad'}">${mine ? L('Collegato a questo PC', 'Attached to this PC') : L('In uso da ', 'In use by ') + esc(holder)}</span>`);
-    else pills.push(`<span class="pill ok">${L('Libero', 'Free')}</span>`);
-    const myPos = queue.findIndex((w) => w.client === S.me.name);
-    if (holder && !mine) text = myPos >= 0 ? L(`Sei <b>${nth(myPos + 1)} in coda</b>: passa a te appena ${esc(holder)} ha finito.`, `You are <b>${nth(myPos + 1)} in the queue</b>: it comes to you as soon as ${esc(holder)} is done.`) : L(`In uso da ${esc(holder)} da ${dur((st.holder.held_for || 0) * 1000)}`, `In use by ${esc(holder)} for ${dur((st.holder.held_for || 0) * 1000)}`) + (st.holder.busy ? ` · ${esc(st.holder.busy)}` : '');
-    else if (mine) text = L('Usalo come se fosse collegato qui. Rilascialo quando hai finito: passa da solo a chi aspetta.', 'Use it as if it were plugged in here. Release it when you are done: it passes on to whoever is waiting.');
-    else text = L('Pronto: si collega a questo PC come un dispositivo USB.', 'Ready: it attaches to this PC as a USB device.');
-    if (d.kind === 'storage') text += `<br><span class="meta">${L('Rilasciando, LanUSB la espelle in sicurezza prima di scollegarla.', 'When released, LanUSB ejects it safely before detaching it.')}</span>`;
-    if (queue.length) text += `<br><span class="meta">${L('In coda', 'Queue')}: ${queue.map((w) => esc(w.client)).join(', ')}</span>`;
-    if (using) btn.push(`<button class="btn" type="button" data-act="release" data-key="${esc(d.key)}">${L('Rilascia', 'Release')}</button>`);
-    else {
-      btn.push(`<button class="btn p" type="button" data-act="use" data-key="${esc(d.key)}">${L('Usa su questo PC', 'Use on this PC')}</button>`);
-      if (holder && !mine) btn.push(`<button class="btn" type="button" data-act="urgent" data-key="${esc(d.key)}">${L('Urgente', 'Urgent')}</button>`);
-    }
-  } else if (d.mode === 'auto_share') {
-    if (d.kind === 'scanner') {
-      text = L('Scansioni dalla coda condivisa: ognuno al suo turno, senza prendere lo scanner.', 'Scans from the shared queue: everyone in turn, without taking the scanner.');
-      btn.push(`<button class="btn p" type="button" data-act="scan" data-key="${esc(d.key)}">${L('Scansiona…', 'Scan…')}</button>`);
-    } else if (d.kind === 'printer') {
-      text = L('Stampa dalla coda condivisa del server.', 'Prints through the shared queue of the server.') + (d.printer_queue ? `<br><span class="meta">${L('Coda', 'Queue')}: ${esc(d.printer_queue)}</span>` : '');
-      btn.push(`<button class="btn p" type="button" data-act="print" data-key="${esc(d.key)}">${L('Stampa foto…', 'Print photo…')}</button>`);
-    } else if (d.kind === 'webcam') {
-      const vc = S.uses.find((u) => u.key === 'vcam:' + d.key && u.running);
-      text = L('Video condiviso: più client possono guardarlo insieme.', 'Shared video: several clients can watch it together.')
-        + (vc ? `<br><b>${L('Attiva come «LanUSB Webcam» su questo PC', 'Active as «LanUSB Webcam» on this PC')}</b>: ${L('sceglila in Zoom, Teams o nel programma di acquisizione.', 'pick it in Zoom, Teams or the capture program.')}` : '');
-      btn.push(`<button class="btn p" type="button" data-act="watch" data-key="${esc(d.key)}">${L('Guarda', 'Watch')}</button>`);
-      btn.push(vc ? `<button class="btn" type="button" data-act="vcam-stop" data-key="${esc(d.key)}">${L('Ferma webcam virtuale', 'Stop virtual webcam')}</button>`
-        : `<button class="btn" type="button" data-act="vcam" data-key="${esc(d.key)}" title="${L('Appare ai programmi di questo PC come «LanUSB Webcam»', 'Shows up to the programs on this PC as «LanUSB Webcam»')}">${L('Usa come webcam di questo PC', 'Use as webcam on this PC')}</button>`);
-      if (vc && vc.log && vc.log.length) text += `<div class="log">${esc(vc.log.slice(-1).join(''))}</div>`;
-    } else if (d.kind === 'storage') {
-      text = L('File condivisi: tutti i client vedono, scaricano e caricano i file insieme, senza staccare la chiavetta.', 'Shared files: all clients see, download and upload files together, without unplugging the drive.');
-      const dv = S.uses.find((u) => u.key === 'drive:' + d.key && u.running);
-      if (dv) text += `<br><b>${L('Collegato come unità di rete su questo PC', 'Connected as a network drive on this PC')}</b>`;
-      btn.push(`<button class="btn p" type="button" data-act="files" data-key="${esc(d.key)}">${L('Apri file', 'Open files')}</button>`);
-      btn.push(dv ? `<button class="btn" type="button" data-act="drive-stop" data-key="${esc(d.key)}">${L('Scollega unità', 'Disconnect drive')}</button>`
-        : `<button class="btn" type="button" data-act="drive" data-key="${esc(d.key)}" title="${L('Il disco compare tra le unità di questo PC (Esplora file, Finder), come un’unità di rete', 'The disk shows up among the drives of this PC (File Explorer, Finder), like a network drive')}">${L('Collega come unità', 'Connect as drive')}</button>`);
-      if (dv && dv.log && dv.log.length) text += `<div class="log">${esc(dv.log.slice(-1).join(''))}</div>`;
-    } else {
-      text = L('Condiviso dal server.', 'Shared by the server.');
-    }
-    btn.push(`<button class="btn" type="button" data-act="borrow" data-key="${esc(d.key)}" title="${L('Prende il dispositivo intero in USB fisico (manutenzione)', 'Takes the whole device as physical USB (maintenance)')}">${L('Prestito USB', 'Borrow USB')}</button>`);
-    if (using) btn.splice(0, btn.length, `<button class="btn" type="button" data-act="release" data-key="${esc(d.key)}">${L('Restituisci', 'Give back')}</button>`);
+
+  if (!isShared(d)) {
+    text = L('Il server non lo condivide.', 'The server does not share it.');
   } else {
-    text = L('Non condiviso.', 'Not shared.');
+    // USB fisico: intero su questo PC, uno alla volta, con passaggio automatico.
+    if (sv.includes('physical')) {
+      const myPos = queue.findIndex((w) => w.client === S.me.name);
+      if (holder && !mine) text = myPos >= 0 ? L(`Sei <b>${nth(myPos + 1)} in coda</b> per l'USB fisico: passa a te appena ${esc(holder)} ha finito.`, `You are <b>${nth(myPos + 1)} in the queue</b> for physical USB: it comes to you as soon as ${esc(holder)} is done.`) : L(`In uso da ${esc(holder)} da ${dur((st.holder.held_for || 0) * 1000)}`, `In use by ${esc(holder)} for ${dur((st.holder.held_for || 0) * 1000)}`) + (st.holder.busy ? ` · ${esc(st.holder.busy)}` : '');
+      else if (mine) text = L('Collegato qui come un dispositivo USB. Rilascialo quando hai finito: torna al server o passa a chi aspetta.', 'Attached here as a USB device. Release it when you are done: it goes back to the server or on to whoever is waiting.');
+      else text = L('Nessuno lo sta usando: resta al server finché un client non lo sceglie.', 'Nobody is using it: it stays on the server until a client picks it.');
+      if (d.kind === 'storage' && mine) text += `<br><span class="meta">${L('Rilasciando, LanUSB la espelle in sicurezza prima di scollegarla.', 'When released, LanUSB ejects it safely before detaching it.')}</span>`;
+      if (queue.length) text += `<br><span class="meta">${L('In coda', 'Queue')}: ${queue.map((w) => esc(w.client)).join(', ')}</span>`;
+      if (using) btn.push(`<button class="btn" type="button" data-act="release" data-key="${k}">${L('Rilascia', 'Release')}</button>`);
+      else {
+        btn.push(`<button class="btn p" type="button" data-act="use" data-key="${k}" title="${L('Il dispositivo intero passa a questo PC, come se fosse collegato qui', 'The whole device passes to this PC, as if it were plugged in here')}">${L('Usa in USB fisico', 'Use as physical USB')}</button>`);
+        if (holder && !mine) btn.push(`<button class="btn" type="button" data-act="urgent" data-key="${k}">${L('Urgente', 'Urgent')}</button>`);
+      }
+    }
+    // AutoShare: il server tiene il dispositivo e lo usano tutti insieme.
+    const as = [];
+    if (sv.includes('scan')) as.push(`<button class="btn" type="button" data-act="scan" data-key="${k}">${L('Scansiona…', 'Scan…')}</button>`);
+    if (sv.includes('print')) as.push(`<button class="btn" type="button" data-act="print" data-key="${k}">${L('Stampa foto…', 'Print photo…')}</button>`);
+    if (sv.includes('video')) {
+      const vc = S.uses.find((u) => u.key === 'vcam:' + d.key && u.running);
+      as.push(`<button class="btn" type="button" data-act="watch" data-key="${k}">${L('Guarda', 'Watch')}</button>`);
+      as.push(vc ? `<button class="btn" type="button" data-act="vcam-stop" data-key="${k}">${L('Ferma webcam virtuale', 'Stop virtual webcam')}</button>`
+        : `<button class="btn" type="button" data-act="vcam" data-key="${k}" title="${L('Appare ai programmi di questo PC come «LanUSB Webcam»', 'Shows up to the programs on this PC as «LanUSB Webcam»')}">${L('Usa come webcam di questo PC', 'Use as webcam on this PC')}</button>`);
+      if (vc) text += `<br><b>${L('Attiva come «LanUSB Webcam» su questo PC', 'Active as «LanUSB Webcam» on this PC')}</b>: ${L('sceglila in Zoom, Teams o nel programma di acquisizione.', 'pick it in Zoom, Teams or the capture program.')}` + (vc.log && vc.log.length ? `<div class="log">${esc(vc.log.slice(-1).join(''))}</div>` : '');
+    }
+    if (sv.includes('files')) {
+      const dv = S.uses.find((u) => u.key === 'drive:' + d.key && u.running);
+      as.push(`<button class="btn" type="button" data-act="files" data-key="${k}">${L('Apri file', 'Open files')}</button>`);
+      as.push(dv ? `<button class="btn" type="button" data-act="drive-stop" data-key="${k}">${L('Scollega unità', 'Disconnect drive')}</button>`
+        : `<button class="btn" type="button" data-act="drive" data-key="${k}" title="${L('Il disco compare tra le unità di questo PC (Esplora file, Finder), come un’unità di rete', 'The disk shows up among the drives of this PC (File Explorer, Finder), like a network drive')}">${L('Collega come unità', 'Connect as drive')}</button>`);
+      if (dv) text += `<br><b>${L('Collegato come unità di rete su questo PC', 'Connected as a network drive on this PC')}</b>` + (dv.log && dv.log.length ? `<div class="log">${esc(dv.log.slice(-1).join(''))}</div>` : '');
+    }
+    if (as.length) {
+      text += `<div class="meta as-note">AutoShare: ${L('lo usano tutti insieme, senza prenderlo', 'everyone uses it together, without taking it')}${holder ? L(` · riprende quando ${esc(holder)} lo rilascia`, ` · resumes when ${esc(holder)} releases it`) : ''}</div>`;
+      btn.push(...as);
+    } else if (d.kind === 'printer') {
+      text += `<div class="meta">${L('AutoShare: il server non ha indicato la coda di stampa; si usa in USB fisico.', 'AutoShare: the server has not set the print queue; use it as physical USB.')}</div>`;
+    }
   }
   if (use && use.log && use.log.length) text += `<div class="log">${esc(use.log.slice(-2).join('\n'))}</div>`;
+  const cur = isShared(d) ? 'auto_share' : 'disabled';
   const modeSel = own
-    ? `<div class="row"><label class="meta">${L('Modalità', 'Mode')} <select data-mode="${esc(d.key)}">${Object.entries(MODE).map(([k, [l]]) => `<option value="${k}" ${k === d.mode ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-       <button class="btn" type="button" data-act="settings" data-key="${esc(d.key)}">${L('Impostazioni…', 'Settings…')}</button></div>`
+    ? `<div class="row"><label class="meta">${L('Sul server', 'On the server')} <select data-mode="${k}">${SHARE_OPTS().map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+       <button class="btn" type="button" data-act="settings" data-key="${k}">${L('Impostazioni…', 'Settings…')}</button></div>`
     : '';
-  return `<div class="card ${using || mine ? 'hl' : ''} ${d.mode === 'disabled' || !d.online ? 'off' : ''}">
+  return `<div class="card ${using || mine ? 'hl' : ''} ${!isShared(d) || !d.online ? 'off' : ''}">
     <div class="row"><div class="ico ${esc(d.kind)}">${icon(d.kind)}</div>
       <div style="flex:1;min-width:0"><div class="name" title="${esc(d.name)}">${esc(d.name)}</div><div class="meta">${esc(KIND[d.kind] || d.kind)} · USB ${esc(d.busid)}</div></div></div>
     <div class="pills">${pills.join('')}</div>
@@ -295,7 +330,7 @@ async function setMode(key, mode) {
     const s = await srv(`/devices/${enc(key)}/settings`);
     s.mode = mode;
     await srv(`/devices/${enc(key)}/settings`, { method: 'PUT', json: s });
-  }, L('Modalità cambiata', 'Mode changed'));
+  }, mode === 'disabled' ? L('Non più condiviso', 'No longer shared') : L('Condiviso', 'Shared'));
 }
 
 async function deviceAction(a, key) {
@@ -350,42 +385,29 @@ async function printDialog(d) {
   if (r) location.hash = '#/attivita';
 }
 
-// «Stampa con LanUSB» dal menu dei file: il file scelto, le stampanti
-// AutoShare del server, copie e adattamento.
+// «Stampa con LanUSB» dal menu dei file: la foto va nella cartella di
+// scambio sul server e lì si apre «Stampa immagini» di Windows, che arriva
+// qui come finestra a sé (stampanti, formati e carta del driver vero).
 async function pagePrint(main, id) {
   if (!(await ensureConnected())) return needServer(main);
+  const show = (h) => (main.innerHTML = `<div class="head"><div><h1>${L('Stampa con LanUSB', 'Print with LanUSB')}</h1>${h}</div></div>`);
   let f;
   try { f = await call(`/api/stage/${enc(id)}`); } catch (_) {
-    main.innerHTML = `<div class="empty">${L('File non più disponibile: sceglilo di nuovo con «Stampa con LanUSB».', 'File no longer available: choose it again with "Print with LanUSB".')}</div>`;
-    return;
+    return show(`<p class="sub">${L('File non più disponibile: sceglilo di nuovo con «Stampa con LanUSB».', 'File no longer available: choose it again with "Print with LanUSB".')}</p>`);
   }
-  const printers = (await srv('/devices')).filter((d) => d.kind === 'printer' && d.mode === 'auto_share');
-  const head = `<div class="head"><div><h1>${L('Stampa', 'Print')}</h1><p class="sub">${esc(f.name)} · ${size(f.size)} · ${L('server', 'server')} ${esc(S.current.name)}</p></div></div>`;
-  if (!printers.length) {
-    main.innerHTML = head + `<div class="empty">${L('Il server non ha stampanti in AutoShare. Sul server: Dispositivi → stampante → Impostazioni → modalità AutoShare.', 'The server has no AutoShare printers. On the server: Devices → printer → Settings → AutoShare mode.')}</div>`;
-    return;
+  show(`<p class="sub">${L(`Invio di ${esc(f.name)} a ${esc(S.current.name)}…`, `Sending ${esc(f.name)} to ${esc(S.current.name)}…`)}</p>`);
+  try {
+    const blob = await (await call(`/api/stage/${enc(id)}/data`)).blob();
+    const q = `?client=${enc(S.me.name)}`;
+    const name = fixName(f.name);
+    await srv(`/exchange/${enc(name)}${q}`, { method: 'PUT', body: blob, headers: { 'content-type': 'application/octet-stream' } });
+    const r = await srv(`/print-wizard${q}`, { method: 'POST', json: { name } });
+    // Questa stessa finestra diventa «Stampa immagini» del server.
+    location.hash = `#/float/${enc(r.id)}/main?close=1`;
+  } catch (e) {
+    const old = /404|not found/i.test(e.message);
+    show(`<p class="sub">${old ? L('Il server va aggiornato a LanUSB 0.3.5 o successiva per «Stampa con LanUSB».', 'The server needs LanUSB 0.3.5 or later for "Print with LanUSB".') : esc(e.message)}</p>`);
   }
-  main.innerHTML = head + `<form class="print-page" id="pf">
-    ${f.printable ? `<img class="print-preview" src="/api/stage/${enc(id)}/data" alt="">` : `<div class="notice">${L('Questo file non è un\'immagine: un server Windows stampa da sé solo JPEG, PNG, TIFF, BMP e GIF.', 'This file is not an image: a Windows server prints by itself only JPEG, PNG, TIFF, BMP and GIF.')}</div>`}
-    <label class="field">${L('Stampante', 'Printer')} <select name="dev">${printers.map((d) => `<option value="${esc(d.key)}">${esc(d.name)}</option>`).join('')}</select></label>
-    <div class="fields"><label class="field">${L('Copie', 'Copies')} <input type="number" name="copies" min="1" max="99" value="1"></label>
-    <label class="field">${L('Adattamento', 'Fit')} <select name="fit"><option value="fill">${L('Riempi il foglio (taglia i bordi)', 'Fill the sheet (crops the edges)')}</option><option value="fit">${L('Intera, senza tagliare', 'Whole, without cropping')}</option></select></label></div>
-    <div class="actions"><button class="btn p" type="submit" id="pf-go">${L('Stampa', 'Print')}</button></div></form>`;
-  $('#pf').onsubmit = async (e) => {
-    e.preventDefault();
-    const fm = e.target, d = printers.find((x) => x.key === fm.dev.value);
-    $('#pf-go').disabled = true;
-    try {
-      const blob = await (await call(`/api/stage/${enc(id)}/data`)).blob();
-      const settings = { copies: Math.max(1, +fm.copies.value || 1), fit: fm.fit.value };
-      const q = `?client=${enc(S.me.name)}&name=${enc(f.name)}&settings=${enc(JSON.stringify(settings))}`;
-      const r = await act(() => srv(`/devices/${enc(d.key)}/print${q}`, { method: 'POST', body: blob, headers: { 'content-type': 'application/octet-stream' } }), L(`${f.name} in coda su ${d.name}`, `${f.name} queued on ${d.name}`));
-      if (r) location.hash = '#/attivita';
-    } finally {
-      const b = $('#pf-go');
-      if (b) b.disabled = false;
-    }
-  };
 }
 
 // Impostazioni complete di un dispositivo (solo sul principale a cui è collegato).
@@ -418,7 +440,7 @@ async function settingsDialog(d) {
     <div class="fields">
       <label class="field">${L('Nome mostrato', 'Display name')} <input name="display_name" value="${esc(st.display_name || '')}" placeholder="${esc(d.name)}"></label>
       <label class="field">${L('Tipo', 'Type')} ${sel('kind', kinds, st.kind_override || '')}</label>
-      <label class="field">${L('Modalità', 'Mode')} ${sel('mode', Object.entries(MODE).map(([k, [l]]) => [k, l]), st.mode)}</label>
+      <label class="field">${L('Condivisione', 'Sharing')} ${sel('mode', SHARE_OPTS(), st.mode === 'disabled' ? 'disabled' : 'auto_share')}</label>
       ${d.kind === 'printer' ? `<label class="field">${L('Coda di stampa (AutoShare)', 'Print queue (AutoShare)')} ${sel('printer_queue', [['', '—'], ...queues.map((q) => [q, q])], st.printer_queue || '')}</label>` : ''}
       ${d.kind === 'scanner' ? `<label class="field">${L('Scanner (se non riconosciuto)', 'Scanner (if not recognised)')} <input name="scanner_id" value="${esc(st.scanner_id || '')}"></label>` : ''}
       ${d.kind === 'webcam' ? `<label class="field">${L('Videocamera (se non riconosciuta)', 'Camera (if not recognised)')} <input name="camera_id" value="${esc(st.camera_id || '')}"></label>` : ''}
@@ -432,7 +454,7 @@ async function settingsDialog(d) {
       ${num('idle_release_alone', p.idle_release_alone, L('Fermo senza nessuno in attesa (0 = mai)', 'Idle with nobody waiting (0 = never)'))}
       ${num('busy_max_wait', p.busy_max_wait, L('Attesa massima per un lavoro in corso', 'Maximum wait for a job in progress'))}
     </div>
-    <label class="check"><input type="checkbox" name="borrow" ${p.allow_exclusive_borrow ? 'checked' : ''}> ${L('AutoShare: permetti il prestito in USB fisico', 'AutoShare: allow borrowing as physical USB')}</label>
+    <label class="check"><input type="checkbox" name="borrow" ${p.allow_exclusive_borrow ? 'checked' : ''}> ${L('I client possono usarlo in USB fisico', 'Clients can use it as physical USB')}</label>
     ${clients.length ? `<h4>${L('Client', 'Clients')}</h4><p class="meta">${L('Nessuna spuntata = tutti i client abbinati.', 'None ticked = all paired clients.')}</p>
       <table><tbody>${clients.map((c) => `<tr><td><label class="check"><input type="checkbox" name="allow" value="${esc(c.name)}" ${(st.allowed_clients || []).includes(c.name) ? 'checked' : ''}> ${esc(c.name)}</label></td>
         <td>${L('Priorità', 'Priority')} ${sel('prio:' + c.name, PRIO, (st.client_priorities || {})[c.name] || 'normal')}</td></tr>`).join('')}</tbody></table>` : ''}
@@ -572,7 +594,7 @@ async function pageDisk(main, key, alive) {
   async function upload(files) {
     for (const [i, f] of files.entries()) {
       $('#dk-msg').textContent = L(`Invio ${f.name} (${i + 1} di ${files.length}, ${size(f.size)})…`, `Sending ${f.name} (${i + 1} of ${files.length}, ${size(f.size)})…`);
-      const r = await act(() => srv(`${base}/file?${cq()}&path=${enc(join(f.name))}`, { method: 'PUT', body: f, headers: { 'content-type': 'application/octet-stream' } }));
+      const r = await act(() => srv(`${base}/file?${cq()}&path=${enc(join(fixName(f.name)))}`, { method: 'PUT', body: f, headers: { 'content-type': 'application/octet-stream' } }));
       if (!r) break;
     }
     $('#dk-msg').textContent = '';
@@ -679,7 +701,7 @@ async function filesDialog() {
     const files = [...e.target.files];
     for (const [i, f] of files.entries()) {
       $('#xf-msg').textContent = L(`Invio ${f.name} (${i + 1} di ${files.length})…`, `Sending ${f.name} (${i + 1} of ${files.length})…`);
-      const r = await act(() => srv(`${base}/${enc(f.name)}${q}`, { method: 'PUT', body: f, headers: { 'content-type': 'application/octet-stream' } }));
+      const r = await act(() => srv(`${base}/${enc(fixName(f.name))}${q}`, { method: 'PUT', body: f, headers: { 'content-type': 'application/octet-stream' } }));
       if (!r) break;
     }
     $('#xf-msg').textContent = '';
@@ -883,6 +905,7 @@ class FloatHost extends FloatView {
   constructor(app) {
     super(app, 0);
     this.host = true;
+    this.autoClose = parseHash().q.get('close') === '1';
     this.opened = new Set();
     this.closed = false;
     this.connect();
@@ -929,6 +952,9 @@ class FloatHost extends FloatView {
     const n = $('#v-notice');
     n.hidden = !m.notice;
     n.textContent = m.notice || '';
+    if (windows.length || m.host.state === 'running') this.seen = true;
+    // Aperta per una sola cosa («Stampa immagini»): chiusa sul server, si chiude anche qui.
+    if (this.autoClose && this.seen && m.host.state === 'failed') { this.closed = true; this.bus({ t: 'end' }); window.close(); return; }
     if (m.host.state === 'failed') this.msg(m.host.msg);
     else if (m.host.state === 'starting') this.msg(L('Apertura del programma sul server…', 'Opening the program on the server…'));
     else if (!m.you && m.controller) this.msg(L(`Comanda ${m.controller}: puoi prendere il comando quando smette di usarlo.`, `${m.controller} is in control: you can take over when they stop using it.`));

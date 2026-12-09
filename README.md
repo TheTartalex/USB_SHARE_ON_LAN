@@ -15,9 +15,10 @@ consente.
 - [Rete: ricerca dei server, identità dei PC, abbinamento e approvazione](docs/RETE.md)
 - [Licenze dei componenti e permessi](docs/LICENZE.md)
 
-Due modalità per dispositivo, scelte sul PC a cui è collegato:
-**USB fisico** (un client alla volta, passaggio automatico) e
-**AutoShare** (più client insieme).
+Il server sceglie solo se un dispositivo è **condiviso**; ogni client
+sceglie come usarlo: **USB fisico** (un client alla volta, passaggio
+automatico) o **AutoShare** (più client insieme). Quando nessuno lo usa in
+USB fisico il dispositivo resta sul server, disponibile a tutti.
 
 Stato: servizio, riga di comando, **interfaccia grafica** (`lanusb gui`,
 collegamento «LanUSB»), installer/disinstallatori e aggiornamenti automatici
@@ -59,7 +60,7 @@ cargo run -- server --backend mock --bind 127.0.0.1:7340 --data-dir ./demo
 cargo run -- devices
 cargo run -- use V700 --name Banco-1 --mock-client
 cargo run -- identify V700
-cargo run -- settings DS620 --mode auto-share --printer-queue "DNP DS620"
+cargo run -- settings DS620 --mode shared --printer-queue "DNP DS620"
 cargo run -- gui            # finestra di LanUSB (o --no-window per l'indirizzo)
 cargo test
 ```

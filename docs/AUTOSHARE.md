@@ -1,15 +1,33 @@
 # AutoShare: uso contemporaneo da più client, tipo per tipo
 
-Ogni dispositivo ha due modalità, scelte sul PC a cui è collegato:
+Dalla 0.3.5 **il server decide solo se un dispositivo è condiviso**; il
+modo di usarlo lo sceglie **ogni client**, volta per volta:
 
-* **USB fisico**: il dispositivo passa intero a un client alla volta
-  (USB/IP), con passaggio automatico basato su richieste, lavoro in corso e
-  uso reale. Funziona con qualunque dispositivo e programma.
-* **AutoShare**: il PC a cui è collegato (il "server") tiene il
-  dispositivo e lo offre a tutti i client **insieme**, con un servizio
-  studiato per quel tipo di dispositivo. Quando serve, un client può
-  prenderlo in prestito in USB fisico: l'AutoShare si mette in pausa a
-  lavoro finito e riparte al rilascio.
+* sul server: **Condiviso** (predefinito) o **Non condiviso**;
+* sul client, per un dispositivo condiviso:
+  * **USB fisico**: il dispositivo passa intero a quel client (USB/IP),
+    con coda, «Urgente» e passaggio automatico basati su richieste,
+    lavoro in corso e uso reale. Funziona con qualunque dispositivo e
+    programma;
+  * **AutoShare**: il server tiene il dispositivo e lo offre a tutti i
+    client **insieme**, con un servizio studiato per quel tipo
+    (scansione, stampa, webcam, file). Se un client lo sta usando in USB
+    fisico, l'AutoShare si mette in pausa a lavoro finito e riparte al
+    rilascio.
+
+**Quando nessun client lo usa in USB fisico, il dispositivo resta sul
+server**, disponibile in AutoShare a tutti, senza fare nulla: non serve
+rilasciarlo né cambiare impostazioni. Sulla scheda del dispositivo il
+client vede «Libero, sul server», «In USB fisico su …» o «Non condiviso»
+e i pulsanti dei servizi disponibili. Il server può togliere il USB
+fisico a un dispositivo («I client possono usarlo in USB fisico» nelle
+impostazioni), per esempio a una stampante che deve restare sempre in coda.
+
+Le versioni precedenti avevano la scelta «USB fisico / AutoShare» sul
+server: aggiornando, entrambe diventano «Condiviso» e la scelta passa ai
+client. Da riga di comando: `lanusb settings NOME --mode shared` oppure
+`--mode disabled`; `physical` e `auto-share` restano accettati come
+sinonimi di `shared`.
 
 ## Principi comuni
 
@@ -73,13 +91,22 @@ Tre modi di mandare lavori, **una sola coda** sul server:
 | **Cartelle calde** (hot folder) | Flussi photo lab, software che esporta in cartella | Una cartella di rete per preset: le foto lasciate lì si stampano in ordine |
 
 **«Stampa con LanUSB»** (dalla 0.3.5): clic destro su una foto (JPEG,
-PNG, TIFF, BMP, GIF) in Esplora file di Windows (su Windows 11 sotto
-«Mostra altre opzioni») o in "Apri con" su Debian. Si apre LanUSB con
-l'anteprima, la scelta tra le stampanti AutoShare del server, le copie e
-l'adattamento (riempi il foglio o intera); il lavoro va nella coda e si
-segue da "Attività e code". Da riga di comando:
-`lanusb gui --print foto.jpg`. L'installer aggiunge la voce e la
-disinstallazione la toglie.
+PNG, TIFF, BMP, GIF) in Esplora file di Windows (su Windows 11 anche nel
+menu breve, oltre che sotto «Mostra altre opzioni») o in "Apri con" su
+Debian. LanUSB copia la foto nella cartella di scambio del client sul
+server e apre **la finestra «Stampa immagini» di Windows del server** in
+una finestra flottante sul client: stampante, formato, qualità, tipo di
+carta, copie, «Adatta immagine al fotogramma» e Opzioni sono quelli veri
+del driver sul server. Si comanda con mouse e tastiera come un'App
+remota; la finestra si chiude da sola quando la stampa è partita o si
+annulla. Serve un server Windows con LanUSB 0.3.5 o successiva. Da riga
+di comando: `lanusb gui --print foto.jpg`. L'installer aggiunge la voce
+e la disinstallazione la toglie.
+
+I nomi dei file vengono adattati a quello che Windows accetta: le
+lettere accentate e gli altri caratteri restano, mentre `: * ? " < > |`,
+i caratteri di controllo, il punto o lo spazio finale e i nomi riservati
+(CON, NUL, COM1…) vengono corretti prima dell'invio.
 
 **La coda** (nella app, su ogni client):
 * lavori di tutti con miniatura, client, impostazioni, copie, stato e

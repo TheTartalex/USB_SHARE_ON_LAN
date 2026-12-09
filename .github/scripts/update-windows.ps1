@@ -1,4 +1,4 @@
-# Windows: l'aggiornamento automatico parte dal servizio di LanUSB, che
+﻿# Windows: l'aggiornamento automatico parte dal servizio di LanUSB, che
 # l'installer ferma (con tutti i processi figli). Qui si installa la 0.0.1,
 # poi un'attività pianificata nella cartella \LanUSB\ (come il servizio)
 # avvia l'installer della 0.0.2 come fa l'aggiornamento automatico, e si

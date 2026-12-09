@@ -297,6 +297,20 @@ Section "LanUSB" SecMain
   File "/oname=lanusb.png" "..\..\assets\icon\png\lanusb-256.png"
   File "license.txt"
   File "/oname=LICENZE-TERZE-PARTI.txt" "third-party.txt"
+  ; Menu breve di Windows 11 («Stampa con LanUSB»): pacchetto e certificato
+  ; creati da build-shell-menu.ps1; li registra «lanusb system setup».
+  !if /FileExists "shell\dist\LanUSB-menu.msix"
+    ; Esplora file può tenere caricata la DLL: quella vecchia si sposta
+    ; (si può anche se è in uso) e si cancella appena possibile.
+    Delete "$INSTDIR\lanusb_shell.dll.old"
+    Rename "$INSTDIR\lanusb_shell.dll" "$INSTDIR\lanusb_shell.dll.old"
+    Delete /REBOOTOK "$INSTDIR\lanusb_shell.dll.old"
+    File "${BINDIR}\lanusb_shell.dll"
+    SetOutPath "$INSTDIR\shell"
+    File "shell\dist\LanUSB-menu.msix"
+    File "shell\dist\LanUSB-menu.cer"
+    SetOutPath "$INSTDIR"
+  !endif
   ; Webcam virtuale "LanUSB Webcam" (filtro DirectShow Unity Capture, MIT).
   SetOutPath "$INSTDIR\vcam"
   File "vcam\UnityCaptureFilter64.dll"
@@ -440,6 +454,10 @@ Section "Uninstall"
   Delete "$DESKTOP\LanUSB.lnk"
   Delete "$INSTDIR\lanusb.exe"
   Delete "$INSTDIR\lanusbw.exe"
+  ; Il pacchetto del menu è già tolto da «system revert».
+  Delete /REBOOTOK "$INSTDIR\lanusb_shell.dll"
+  Delete /REBOOTOK "$INSTDIR\lanusb_shell.dll.old"
+  RMDir /r "$INSTDIR\shell"
   Delete "$INSTDIR\lanusb.ico"
   Delete "$INSTDIR\lanusb.png"
   Delete "$INSTDIR\license.txt"

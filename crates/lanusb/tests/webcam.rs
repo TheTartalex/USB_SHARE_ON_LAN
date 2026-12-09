@@ -62,11 +62,13 @@ async fn webcam_is_shared_with_all_clients() {
     let cam = client::find_device(&devs, "Futudent").unwrap().key.0.clone();
     let scanner = client::find_device(&devs, "V700").unwrap().key.0.clone();
 
-    // In USB fisico la webcam va a una postazione sola: niente flusso.
-    assert!(api.snapshot(&cam, "LAB-1").await.unwrap_err().to_string().contains("AutoShare"));
+    // Non condivisa: niente flusso.
+    let mut s = api.settings(&cam).await.unwrap();
+    s.mode = Mode::Disabled;
+    api.put_settings(&cam, &s).await.unwrap();
+    assert!(api.snapshot(&cam, "LAB-1").await.unwrap_err().to_string().contains("non è condivisa"));
     assert!(api.snapshot(&scanner, "LAB-1").await.is_err());
 
-    let mut s = api.settings(&cam).await.unwrap();
     s.mode = Mode::AutoShare;
     s.allowed_clients = vec!["LAB-1".into(), "LAB-2".into()];
     api.put_settings(&cam, &s).await.unwrap();

@@ -36,6 +36,11 @@ pub struct DeviceView {
     pub pid: Option<u16>,
     #[serde(default)]
     pub serial: Option<String>,
+    /// Come lo può usare un client (dalla 0.3.5): "physical" (collegato
+    /// in USB fisico) e le funzioni AutoShare offerte dal server: "print",
+    /// "scan", "video", "files".
+    #[serde(default)]
+    pub services: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

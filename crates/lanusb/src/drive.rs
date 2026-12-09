@@ -148,7 +148,7 @@ mod os {
         let target = format!("{letter}:");
         let out = quiet_command("net").args(["use", &target, &unc(port), "/persistent:no"]).output().await?;
         if !out.status.success() {
-            let msg = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            let msg = format!("{}{}", lanusb_core::text::decode(&out.stdout), lanusb_core::text::decode(&out.stderr));
             anyhow::bail!(lanusb_core::tr!(
                 format!("Windows non ha collegato l'unità {target}: {}. Controlla «Unità di rete (WebDAV)» in Diagnostica.", msg.trim()),
                 format!("Windows did not connect drive {target}: {}. Check «Network drives (WebDAV)» in Diagnostics.", msg.trim())
@@ -178,10 +178,10 @@ mod os {
         // Come «Vai › Connessione al server» del Finder: volume in /Volumes.
         let out = tokio::process::Command::new("osascript").args(["-e", &format!("mount volume \"{url}\"")]).output().await?;
         if !out.status.success() {
-            anyhow::bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+            anyhow::bail!("{}", lanusb_core::text::decode(&out.stderr).trim());
         }
         let mounts = tokio::process::Command::new("mount").output().await?;
-        let point = String::from_utf8_lossy(&mounts.stdout)
+        let point = lanusb_core::text::decode(&mounts.stdout)
             .lines()
             .find(|l| l.contains(&format!("127.0.0.1:{port}")))
             .and_then(|l| l.split(" on ").nth(1))

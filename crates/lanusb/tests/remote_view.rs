@@ -195,3 +195,30 @@ async fn capture_in_user_session_agent() {
     state_until(&mut a, |m| matches!(m, ServerMsg::State { host: HostStatus::Failed { .. }, .. })).await;
     let _ = stop.send(());
 }
+
+/// «Stampa con LanUSB»: la foto nella cartella di scambio, poi «Stampa
+/// immagini» del server come programma per quel solo client, guardato
+/// dalla finestra flottante (`multi=1`, immagini con il numero di finestra).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn print_wizard_for_one_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_srv, api, _, stop) = start(dir.path(), false).await;
+    let base = format!("http://{}/api/v1", api.host_port());
+    let http = reqwest::Client::new();
+    let r = http.put(format!("{base}/exchange/foto.jpg?client=Banco-1")).body(vec![0xFFu8, 0xD8, 0xFF, 0xD9]).send().await.unwrap();
+    assert!(r.status().is_success(), "{}", r.status());
+    let r = http.post(format!("{base}/print-wizard?client=Banco-1")).json(&serde_json::json!({ "name": "manca.jpg" })).send().await.unwrap();
+    assert_eq!(r.status(), 404, "file non caricato");
+    let r: serde_json::Value = http.post(format!("{base}/print-wizard?client=Banco-1")).json(&serde_json::json!({ "name": "foto.jpg" })).send().await.unwrap().json().await.unwrap();
+    let id = r["id"].as_str().unwrap().to_string();
+    assert!(id.starts_with("print-"), "{id}");
+
+    // Solo per chi l'ha chiesta.
+    assert!(api.ws_connect(&format!("/apps/{id}/view?client=Banco-2&multi=1")).await.is_err());
+    let mut ws = api.ws_connect(&format!("/apps/{id}/view?client=Banco-1&multi=1")).await.unwrap();
+    let st = state_until(&mut ws, |m| matches!(m, ServerMsg::State { host: HostStatus::Running, .. })).await;
+    let ServerMsg::State { title, .. } = st;
+    assert!(title.contains("Stampa immagini") || title.contains("Print Pictures"), "{title}");
+    frame(&mut ws).await;
+    let _ = stop.send(());
+}

@@ -37,6 +37,7 @@ pub mod shortcuts;
 pub mod software;
 pub mod spooler;
 pub mod system_changes;
+pub mod text;
 pub mod time;
 pub mod update;
 

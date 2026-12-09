@@ -1,4 +1,4 @@
-# Windows: installa usbipd-win e usbip-win2 dagli installer inclusi (non da
+﻿# Windows: installa usbipd-win e usbip-win2 dagli installer inclusi (non da
 # winget), controlla che ci siano, disinstalla e controlla che siano spariti.
 param([ValidateSet('x64', 'arm64')][string]$Arch = 'x64')
 $ErrorActionPreference = 'Stop'
@@ -6,6 +6,9 @@ $env:LANUSB_LANG = 'it'
 $dir = Join-Path $env:RUNNER_TEMP 'LanUSB'
 New-Item -ItemType Directory -Force $dir | Out-Null
 Copy-Item target\debug\lanusb.exe, target\debug\lanusbw.exe $dir
+# Menu breve di Windows 11: DLL e pacchetto firmato (build-shell-menu.ps1).
+Copy-Item target\debug\lanusb_shell.dll $dir
+Copy-Item -Recurse packaging\windows\shell\dist (Join-Path $dir 'shell')
 Copy-Item -Recurse packaging\windows\deps (Join-Path $dir 'deps')
 Copy-Item packaging\windows\deps\ffmpeg.exe $dir
 # Lo schermo virtuale sta accanto al programma, come nell'installer.
@@ -69,7 +72,18 @@ Get-CimInstance Win32_VideoController | ForEach-Object { Write-Host "scheda vide
 & (Join-Path $dir 'ffmpeg.exe') -hide_banner -version | Select-Object -First 1
 & (Join-Path $dir 'lanusb.exe') doctor | Select-String 'usbip|ffmpeg|USB/IP'
 
+# Menu di Windows 11: pacchetto registrato dal setup del client (solo da
+# Windows 11 in poi; Windows Server 2025 ha lo stesso numero di build).
+$build = [Environment]::OSVersion.Version.Build
+$menu = Get-AppxPackage -Name 'LanUSB.Menu'
+if ($build -ge 22000) {
+  if ($menu) { Write-Host "menu di Windows 11 registrato: $($menu.PackageFullName) in $($menu.InstallLocation)" }
+  elseif ($server -and $log -match 'menu di Windows 11|Windows 11 menu') { Write-Host 'menu di Windows 11: non registrato su Windows Server (il setup lo segnala)' }
+  else { throw 'menu di Windows 11 non registrato dal setup' }
+}
 & (Join-Path $dir 'lanusb.exe') system revert --purge 2>&1 | Write-Host
+if (Get-AppxPackage -AllUsers -Name 'LanUSB.Menu') { throw 'menu di Windows 11 non tolto' }
+if (Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object { $_.Subject -eq 'CN=LanUSB' }) { throw 'certificato del menu non tolto' }
 foreach ($n in 'usbipd-win', 'usbip-win2') { if (Installed $n) { throw "$n non è stato tolto" } }
 if (@(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.HardwareID -contains 'Root\MttVDD' })) { throw 'schermo virtuale non tolto' }
 Write-Host 'OK: dipendenze installate senza Internet e tolte alla disinstallazione'

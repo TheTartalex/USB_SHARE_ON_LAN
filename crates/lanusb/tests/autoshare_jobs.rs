@@ -77,11 +77,14 @@ async fn scans_and_prints_are_queued_fairly() {
     let v700 = client::find_device(&devs, "V700").unwrap().key.0.clone();
     let dnp = client::find_device(&devs, "DS620").unwrap().key.0.clone();
 
-    // In USB fisico niente coda.
-    let e = api.scan(&v700, "LAB-1", &ScanSettings::default()).await.unwrap_err().to_string();
-    assert!(e.contains("AutoShare"), "{e}");
-
+    // Non condiviso: niente coda.
     let mut s = api.settings(&v700).await.unwrap();
+    s.mode = Mode::Disabled;
+    api.put_settings(&v700, &s).await.unwrap();
+    let e = api.scan(&v700, "LAB-1", &ScanSettings::default()).await.unwrap_err().to_string();
+    assert!(e.contains("non è condiviso"), "{e}");
+
+    // Condiviso: ogni client sceglie la coda (AutoShare) o l'USB fisico.
     s.mode = Mode::AutoShare;
     api.put_settings(&v700, &s).await.unwrap();
 

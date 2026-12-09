@@ -91,7 +91,7 @@ fn system() -> Option<Lang> {
         // Le app avviate dal Finder spesso non hanno LANG.
         for key in ["AppleLanguages", "AppleLocale"] {
             if let Ok(o) = std::process::Command::new("defaults").args(["read", "-g", key]).output() {
-                let s = String::from_utf8_lossy(&o.stdout);
+                let s = crate::text::decode(&o.stdout);
                 let first = s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-')).find(|t| !t.is_empty());
                 if let Some(l) = first.and_then(from_locale) {
                     return Some(l);

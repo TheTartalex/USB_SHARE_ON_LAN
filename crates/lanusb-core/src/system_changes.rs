@@ -103,6 +103,12 @@ pub enum Change {
     /// Windows: certificato aggiunto agli editori attendibili (firma di un
     /// driver incluso, perché si installi senza domande).
     TrustedPublisher { thumbprint: String },
+    /// Windows: certificato aggiunto alle «Persone attendibili» del computer
+    /// (firma del pacchetto del menu di Windows 11, creato con LanUSB).
+    TrustedPeople { thumbprint: String },
+    /// Windows: pacchetto registrato (menu breve di Windows 11), per tutti
+    /// gli utenti che l'hanno ricevuto.
+    AppxPackage { name: String },
     /// File creato da LanUSB (es. impostazioni dello schermo virtuale): si
     /// cancella, e con lui la cartella se resta vuota.
     CreatedFile { path: PathBuf },
@@ -132,6 +138,8 @@ impl Change {
             Change::DriverPackage { published_name } => format!("driver {published_name}"),
             Change::DeviceNode { hardware_id } => crate::tr!(format!("dispositivo {hardware_id}"), format!("device {hardware_id}")),
             Change::TrustedPublisher { thumbprint } => crate::tr!(format!("editore attendibile {thumbprint}"), format!("trusted publisher {thumbprint}")),
+            Change::TrustedPeople { thumbprint } => crate::tr!(format!("certificato del menu di Windows 11 {thumbprint}"), format!("Windows 11 menu certificate {thumbprint}")),
+            Change::AppxPackage { name } => crate::tr!(format!("pacchetto {name} (menu di Windows 11)"), format!("package {name} (Windows 11 menu)")),
             Change::CreatedFile { path } => crate::tr!(format!("file {}", path.display()), format!("file {}", path.display())),
             Change::UfwRule { rule } => crate::tr!(format!("regola ufw «{rule}»"), format!("ufw rule «{rule}»")),
             Change::FirewalldPort { port } => crate::tr!(format!("porta firewalld {port}"), format!("firewalld port {port}")),
@@ -184,6 +192,15 @@ impl Change {
                 .map(drop),
             Change::TrustedPublisher { thumbprint } => sys
                 .powershell(&format!("Get-ChildItem Cert:\\LocalMachine\\TrustedPublisher | Where-Object {{ $_.Thumbprint -eq {} }} | Remove-Item", ps_quote(thumbprint)))
+                .map(drop),
+            Change::TrustedPeople { thumbprint } => sys
+                .powershell(&format!("Get-ChildItem Cert:\\LocalMachine\\TrustedPeople | Where-Object {{ $_.Thumbprint -eq {} }} | Remove-Item", ps_quote(thumbprint)))
+                .map(drop),
+            Change::AppxPackage { name } => sys
+                .powershell(&format!(
+                    "Get-AppxPackage -AllUsers -Name {n} | Remove-AppxPackage -AllUsers; if (Get-AppxPackage -AllUsers -Name {n}) {{ exit 1 }} else {{ exit 0 }}",
+                    n = ps_quote(name)
+                ))
                 .map(drop),
             Change::CreatedFile { path } => {
                 let _ = std::fs::remove_file(path);
@@ -576,6 +593,10 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
             }
         }
     }
+    // Menu breve di Windows 11: «Stampa con LanUSB» sulle foto (client).
+    if inst.role.client() {
+        shell_menu_setup(sys, &inst.dir, journal, &mut log);
+    }
     for p in prereqs {
         // usbip-win2: conta che ci sia `usbip.exe`, non la voce in «Programmi»
         // (versioni vecchie o installazioni a metà la lasciano senza il programma).
@@ -782,6 +803,97 @@ fn trust_signer_script(cat: &Path) -> String {
          if ($s.Certificates.Find('FindByThumbprint', $c.Thumbprint, $false).Count -eq 0) {{ $s.Add($c); 'added ' + $c.Thumbprint }}; $s.Close() }}",
         ps_quote(&cat.to_string_lossy())
     )
+}
+
+/// Nome del pacchetto del menu di Windows 11 (AppxManifest.xml).
+pub const SHELL_PACKAGE: &str = "LanUSB.Menu";
+
+/// Pacchetto e certificato del menu di Windows 11, se inclusi
+/// (`shell\LanUSB-menu.msix`, `shell\LanUSB-menu.cer`, `lanusb_shell.dll`).
+pub fn shell_menu_files(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let msix = dir.join("shell").join("LanUSB-menu.msix");
+    let cer = dir.join("shell").join("LanUSB-menu.cer");
+    (msix.is_file() && cer.is_file() && dir.join("lanusb_shell.dll").is_file()).then_some((msix, cer))
+}
+
+/// Versione del pacchetto (quattro numeri) di questa versione di LanUSB.
+fn shell_package_version() -> String {
+    let mut v: Vec<&str> = env!("CARGO_PKG_VERSION").split(['.', '-', '+']).take(3).collect();
+    v.resize(3, "0");
+    format!("{}.0", v.join("."))
+}
+
+fn windows_11(sys: &dyn Sys) -> bool {
+    sys.powershell("[Environment]::OSVersion.Version.Build").ok().and_then(|o| o.trim().parse::<u32>().ok()).is_some_and(|b| b >= 22000)
+}
+
+/// Registra il pacchetto per l'utente che esegue (`true` se l'ha fatto
+/// adesso, `false` se c'era già in questa versione o più nuova).
+fn register_shell_package(sys: &dyn Sys, msix: &Path, dir: &Path) -> Result<bool> {
+    let out = sys.powershell(&format!(
+        "$p = Get-AppxPackage -Name {n}; if ($p -and [version]$p.Version -ge [version]{v}) {{ 'present' }} else {{ Add-AppxPackage -Path {m} -ExternalLocation {d}; 'added' }}",
+        n = ps_quote(SHELL_PACKAGE),
+        v = ps_quote(&shell_package_version()),
+        m = ps_quote(&msix.to_string_lossy()),
+        d = ps_quote(&dir.to_string_lossy()),
+    ))?;
+    Ok(out.trim().ends_with("added"))
+}
+
+/// Setup: certificato del pacchetto tra le «Persone attendibili» e
+/// pacchetto registrato, entrambi annotati. I certificati delle versioni
+/// precedenti, annotati da noi, si tolgono.
+fn shell_menu_setup(sys: &dyn Sys, dir: &Path, journal: &mut Journal, log: &mut Vec<String>) {
+    let Some((msix, cer)) = shell_menu_files(dir) else { return };
+    let what = crate::tr!("menu di Windows 11", "Windows 11 menu");
+    if !windows_11(sys) {
+        log.push(crate::tr!(format!("· {what}: non serve (Windows 10)"), format!("· {what}: not needed (Windows 10)")));
+        return;
+    }
+    let script = format!(
+        "$c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2({}); \
+         $s = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPeople','LocalMachine'); $s.Open('ReadWrite'); \
+         if ($s.Certificates.Find('FindByThumbprint', $c.Thumbprint, $false).Count -eq 0) {{ $s.Add($c); 'added ' + $c.Thumbprint }} else {{ 'present ' + $c.Thumbprint }}; $s.Close()",
+        ps_quote(&cer.to_string_lossy())
+    );
+    let current = match sys.powershell(&script) {
+        Ok(out) => {
+            let out = out.trim().to_string();
+            if let Some(t) = out.strip_prefix("added ") {
+                journal.record(Change::TrustedPeople { thumbprint: t.trim().to_string() });
+            }
+            out.split_whitespace().nth(1).unwrap_or_default().to_string()
+        }
+        Err(e) => {
+            log.push(format!("✗ {what}: {e}"));
+            return;
+        }
+    };
+    match register_shell_package(sys, &msix, dir) {
+        Ok(added) => {
+            journal.record(Change::AppxPackage { name: SHELL_PACKAGE.into() });
+            log.push(if added { format!("✓ {what}") } else { crate::tr!(format!("· {what}: già a posto"), format!("· {what}: already fine")) });
+        }
+        Err(e) => log.push(format!("✗ {what}: {e}")),
+    }
+    let old: Vec<Change> = journal.changes.iter().filter(|c| matches!(c, Change::TrustedPeople { thumbprint } if !thumbprint.eq_ignore_ascii_case(&current))).cloned().collect();
+    for c in old {
+        if c.revert(sys).is_ok() {
+            journal.changes.retain(|x| x != &c);
+        }
+    }
+    journal.save();
+}
+
+/// Menu di Windows 11 per l'utente che ha aperto la sessione (l'agente lo
+/// chiama all'accesso): il setup lo registra solo per chi installa.
+/// Non chiede permessi da amministratore: il certificato c'è già.
+pub fn register_shell_menu_for_user(sys: &dyn Sys, dir: &Path) -> Result<bool> {
+    let Some((msix, _)) = shell_menu_files(dir) else { return Ok(false) };
+    if !windows_11(sys) {
+        return Ok(false);
+    }
+    register_shell_package(sys, &msix, dir)
 }
 
 /// File del driver dello schermo virtuale incluso in LanUSB (cartella `vdd`).
@@ -1075,4 +1187,36 @@ mod tests {
         let found = per_user_data_dirs(root.path(), crate::shortcuts::Platform::Linux);
         assert_eq!(found, vec![home.join(".local/share/lanusb")]);
     }
+
+    #[test]
+    fn windows_11_menu_package() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("Program Files àè").join("LanUSB");
+        std::fs::create_dir_all(dir.join("shell")).unwrap();
+        for f in ["shell/LanUSB-menu.msix", "shell/LanUSB-menu.cer", "lanusb_shell.dll"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let sys = Fake {
+            calls: RefCell::new(vec![]),
+            answers: vec![("OSVersion", Ok("22631")), ("TrustedPeople','LocalMachine'", Ok("added NEW1")), ("Add-AppxPackage", Ok("added"))],
+        };
+        let mut j = Journal::in_memory();
+        j.record(Change::TrustedPeople { thumbprint: "OLD0".into() });
+        let mut log = vec![];
+        shell_menu_setup(&sys, &dir, &mut j, &mut log);
+        assert!(log.iter().any(|l| l.starts_with('✓')), "{log:?}");
+        assert_eq!(j.changes, vec![Change::TrustedPeople { thumbprint: "NEW1".into() }, Change::AppxPackage { name: SHELL_PACKAGE.into() }]);
+        let calls = sys.calls.borrow();
+        assert!(calls.iter().any(|c| c.contains("Add-AppxPackage") && c.contains("Program Files àè") && c.contains(&shell_package_version())));
+        assert!(calls.iter().any(|c| c.contains("TrustedPeople") && c.contains("OLD0") && c.contains("Remove-Item")), "certificato vecchio tolto");
+
+        // Windows 10: niente.
+        let w10 = Fake { calls: RefCell::new(vec![]), answers: vec![("OSVersion", Ok("19045"))] };
+        let mut j = Journal::in_memory();
+        let mut log = vec![];
+        shell_menu_setup(&w10, &dir, &mut j, &mut log);
+        assert!(j.changes.is_empty() && log[0].starts_with('·'));
+        assert_eq!(shell_package_version().split('.').count(), 4);
+    }
+
 }

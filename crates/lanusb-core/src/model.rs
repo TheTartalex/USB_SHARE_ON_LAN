@@ -34,7 +34,12 @@ impl DeviceKind {
     }
 }
 
-/// Modalità di condivisione scelta sul PC server per ciascun dispositivo.
+/// Condivisione scelta sul PC server per ciascun dispositivo.
+///
+/// Dalla 0.3.5 sul server si sceglie solo se è condiviso: il modo d'uso
+/// (USB fisico o le funzioni AutoShare) lo sceglie ogni client quando lo
+/// usa, e un dispositivo che nessuno tiene resta al server. `Physical`
+/// resta per leggere le impostazioni di prima e vale come condiviso.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
@@ -53,10 +58,18 @@ pub enum Mode {
 }
 
 impl Mode {
+    /// Le impostazioni di prima: USB fisico e AutoShare sono «condiviso».
+    pub fn normalized(self) -> Mode {
+        match self {
+            Mode::Physical => Mode::AutoShare,
+            m => m,
+        }
+    }
+
     pub fn label_it(self) -> &'static str {
         match self {
             Mode::Physical => crate::tr!("USB fisico", "Physical USB"),
-            Mode::AutoShare => "AutoShare",
+            Mode::AutoShare => crate::tr!("Condiviso", "Shared"),
             Mode::Disabled => crate::tr!("Non condiviso", "Not shared"),
         }
     }

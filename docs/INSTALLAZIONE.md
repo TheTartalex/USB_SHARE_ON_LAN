@@ -61,6 +61,8 @@ Che cosa fa, **annotando ogni modifica con lo stato di prima**
 | Sospensione selettiva USB spenta; "consenti al computer di spegnere il dispositivo" tolto su hub USB e schede di rete | risparmio energetico | server |
 | Niente sospensione né ibernazione con l'alimentazione collegata | risparmio energetico | server, se scelto |
 | Driver dello schermo virtuale (firmato) | driver | solo attivando "Nascosto" per un'App remota |
+| «Stampa con LanUSB» sulle foto: voce del menu classico di Esplora file | registro `HKLM\Software\Classes\SystemFileAssociations` | sempre |
+| «Stampa con LanUSB» nel menu breve di Windows 11: certificato del pacchetto (creato con la versione, chiave privata buttata) tra le «Persone attendibili» del computer e pacchetto `LanUSB.Menu` registrato (i file restano in `C:\Program Files\LanUSB`; l'agente lo registra anche per gli altri utenti al loro accesso) | certificati, app | client su Windows 11 |
 
 **Non tocca mai**: SmartScreen, Controllo account utente, aggiornamenti di
 Windows, impostazioni generali di firewall e antivirus.

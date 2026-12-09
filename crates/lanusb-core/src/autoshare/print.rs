@@ -193,15 +193,15 @@ pub fn windows_printable(file: &Path) -> bool {
 
 fn powershell_env(script: &str, env: &[(&str, String)]) -> Result<String> {
     let mut cmd = std::process::Command::new("powershell.exe");
-    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]);
+    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &format!("{}{script}", crate::backend::PS_UTF8)]);
     for (k, v) in env {
         cmd.env(k, v);
     }
     let out = cmd.output().map_err(|e| BackendError::Failed { cmd: "powershell".into(), code: None, stderr: e.to_string() })?;
     if !out.status.success() {
-        return Err(BackendError::Failed { cmd: "powershell".into(), code: out.status.code(), stderr: String::from_utf8_lossy(&out.stderr).trim().to_string() });
+        return Err(BackendError::Failed { cmd: "powershell".into(), code: out.status.code(), stderr: crate::text::decode(&out.stderr).trim().to_string() });
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(crate::text::decode(&out.stdout).trim().to_string())
 }
 
 impl PrintSink for WindowsPrintSink {

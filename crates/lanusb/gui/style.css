@@ -178,7 +178,3 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 6px; paddi
 .bar i { display: block; height: 100%; background: var(--accent); }
 .bar i.bad { background: var(--bad); }
 
-/* Pagina «Stampa con LanUSB» */
-.print-page { max-width: 560px; display: grid; gap: 12px; }
-.print-page .fields { grid-template-columns: 110px 1fr; }
-.print-preview { max-width: 100%; max-height: 320px; object-fit: contain; border-radius: 8px; border: 1px solid var(--line, #ddd); background: #fff; justify-self: start; }

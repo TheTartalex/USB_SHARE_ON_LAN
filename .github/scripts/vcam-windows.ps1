@@ -1,4 +1,4 @@
-# Prova della webcam virtuale su Windows: filtro registrato dalla riparazione
+﻿# Prova della webcam virtuale su Windows: filtro registrato dalla riparazione
 # della Diagnostica, principale finto con la webcam "USB HD Webcam" in
 # AutoShare, `lanusb webcam --to virtual`, e ffmpeg che legge "LanUSB Webcam"
 # come una webcam qualsiasi (DirectShow). Il colore letto deve essere quello

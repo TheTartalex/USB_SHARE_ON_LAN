@@ -81,7 +81,7 @@ fn hidden_session_runs_on_its_own_screen() {
     }
     // Sullo schermo del principale (DISPLAY) non c'è.
     let main_screen = std::process::Command::new("xdotool").args(["search", "--onlyvisible", "--class", "xterm"]).output().unwrap();
-    assert!(String::from_utf8_lossy(&main_screen.stdout).trim().is_empty(), "xterm visibile sul server");
+    assert!(lanusb_core::text::decode(&main_screen.stdout).trim().is_empty(), "xterm visibile sul server");
     s.inject(&ViewerMsg::Down { b: 0, x: 0.5, y: 0.5 }).unwrap();
     s.inject(&ViewerMsg::Up { b: 0, x: 0.5, y: 0.5 }).unwrap();
     s.inject(&ViewerMsg::Text { text: "nascosto ok".into() }).unwrap();
@@ -107,5 +107,5 @@ fn hidden_session_runs_on_its_own_screen() {
     drop(s);
     std::thread::sleep(Duration::from_millis(300));
     let left = std::process::Command::new("pgrep").args(["-f", &out.display().to_string()]).output().unwrap();
-    assert!(String::from_utf8_lossy(&left.stdout).trim().is_empty(), "programma rimasto aperto");
+    assert!(lanusb_core::text::decode(&left.stdout).trim().is_empty(), "programma rimasto aperto");
 }

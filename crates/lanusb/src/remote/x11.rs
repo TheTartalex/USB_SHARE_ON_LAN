@@ -142,9 +142,9 @@ impl X11Surface {
     fn xdo(&self, args: &[String]) -> Result<String, String> {
         let out = Command::new(&self.xdotool).args(args).env("DISPLAY", &self.display).stdin(Stdio::null()).output().map_err(|e| format!("xdotool: {e}"))?;
         if !out.status.success() {
-            return Err(format!("xdotool {}: {}", args.first().map(String::as_str).unwrap_or(""), String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(format!("xdotool {}: {}", args.first().map(String::as_str).unwrap_or(""), lanusb_core::text::decode(&out.stderr).trim()));
         }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        Ok(lanusb_core::text::decode(&out.stdout).into_owned())
     }
 
     fn ids(out: &str) -> Vec<u64> {

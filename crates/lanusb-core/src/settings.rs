@@ -56,14 +56,12 @@ impl Default for DeviceSettings {
 impl DeviceSettings {
     /// Impostazioni proposte per un dispositivo appena collegato.
     ///
-    /// L'AutoShare richiede che il server abbia il driver e una
-    /// coda/flusso configurati, quindi si parte sempre da USB fisico (che
-    /// funziona con tutto) e l'utente passa ad AutoShare dalle
-    /// impostazioni.
+    /// Condiviso: ogni client sceglie USB fisico o AutoShare quando lo usa;
+    /// finché nessuno lo tiene resta al server.
     pub fn for_kind(kind: DeviceKind) -> Self {
         Self {
             display_name: None,
-            mode: Mode::Physical,
+            mode: Mode::AutoShare,
             kind_override: None,
             policy: HandoffPolicy::for_kind(kind),
             printer_queue: None,
@@ -109,7 +107,10 @@ impl SettingsStore {
         let devices = match std::fs::read(&path) {
             Ok(bytes) => {
                 let f: FileFormat = serde_json::from_slice(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {e}", path.display())))?;
-                f.devices
+                f.devices.into_iter().map(|(k, mut s)| {
+                    s.mode = s.mode.normalized();
+                    (k, s)
+                }).collect()
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
             Err(e) => return Err(e),
@@ -132,7 +133,8 @@ impl SettingsStore {
         Ok(s)
     }
 
-    pub fn set(&mut self, key: DeviceKey, settings: DeviceSettings) -> io::Result<()> {
+    pub fn set(&mut self, key: DeviceKey, mut settings: DeviceSettings) -> io::Result<()> {
+        settings.mode = settings.mode.normalized();
         self.devices.insert(key, settings);
         self.save()
     }
@@ -162,8 +164,8 @@ mod tests {
         {
             let mut st = SettingsStore::open(dir.path()).unwrap();
             let mut s = st.get_or_create(&key, DeviceKind::Scanner).unwrap();
-            assert_eq!(s.mode, Mode::Physical);
-            s.mode = Mode::AutoShare;
+            assert_eq!(s.mode, Mode::AutoShare, "condiviso fin dall'inizio");
+            s.mode = Mode::Physical;
             s.policy.request_grace = Dur::secs(90);
             s.busy_processes.push("EpsonScan2.exe".into());
             st.set(key.clone(), s).unwrap();

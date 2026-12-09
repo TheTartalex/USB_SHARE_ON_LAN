@@ -30,7 +30,8 @@ pub fn device_status(d: &DeviceView) -> String {
             parts.push(s);
         }
         None if st.shared_busy => parts.push(lanusb_core::tr!("lavoro in corso", "job in progress").into()),
-        None => parts.push(lanusb_core::tr!("libero", "free").into()),
+        None if d.mode == lanusb_core::model::Mode::Disabled => parts.push(lanusb_core::tr!("non condiviso", "not shared").into()),
+        None => parts.push(lanusb_core::tr!("libero, sul server", "free, on the server").into()),
     }
     if !st.queue.is_empty() {
         let names: Vec<String> = st.queue.iter().map(|w| if w.urgent { lanusb_core::tr!(format!("{} (urgente)", w.client), format!("{} (urgent)", w.client)) } else { w.client.clone() }).collect();

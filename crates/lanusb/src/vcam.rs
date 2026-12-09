@@ -164,7 +164,7 @@ pub fn install() -> Result<String, String> {
     {
         let run = |cmd: &str, args: &[&str]| -> Result<String, String> {
             let o = quiet(cmd, args).env("DEBIAN_FRONTEND", "noninteractive").output().map_err(|e| format!("{cmd}: {e}"))?;
-            let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            let text = format!("{}{}", lanusb_core::text::decode(&o.stdout), lanusb_core::text::decode(&o.stderr));
             if o.status.success() {
                 Ok(text)
             } else {

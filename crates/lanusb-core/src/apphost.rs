@@ -113,7 +113,7 @@ fn windows_icon(exe: &str) -> Option<Vec<u8>> {
     if !out.status.success() {
         return None;
     }
-    base64_decode(String::from_utf8_lossy(&out.stdout).trim())
+    base64_decode(crate::text::decode(&out.stdout).trim())
 }
 
 /// Debian: icona dal file `.desktop` del programma, cercata nel tema

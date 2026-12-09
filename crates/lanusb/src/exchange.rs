@@ -58,12 +58,44 @@ pub fn folder_name(client: &str) -> String {
 
 /// Nome di file accettato (niente percorsi, niente nascosti).
 pub fn safe_file_name(name: &str) -> Option<&str> {
+    // Nomi che Windows non accetta: caratteri vietati e di controllo, punto
+    // o spazio in fondo, nomi di periferica (CON, NUL, COM1, LPT1…) anche
+    // con estensione. Le lettere accentate e gli altri caratteri Unicode vanno bene.
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit());
     let ok = !name.is_empty()
         && name.len() <= 200
         && !name.starts_with('.')
-        && !name.contains(['/', '\\', ':', '\0', '*', '?', '"', '<', '>', '|'])
-        && name.trim() == name;
+        && !name.ends_with('.')
+        && !name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        && name.trim() == name
+        && !device;
     ok.then_some(name)
+}
+
+/// Nome accettabile da [`safe_file_name`] ricavato da uno qualsiasi (per i
+/// file che arrivano da Linux o macOS con caratteri che Windows non vuole).
+pub fn fix_file_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let mut s: String = base.chars().map(|c| if c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c }).collect();
+    s = s.trim().trim_start_matches('.').trim_end_matches(['.', ' ']).to_string();
+    while s.len() > 200 {
+        // Accorcia il nome tenendo l'estensione.
+        let (stem, ext) = s.rsplit_once('.').filter(|(_, e)| e.len() <= 10).map(|(a, b)| (a.to_string(), format!(".{b}"))).unwrap_or((s.clone(), String::new()));
+        let mut stem = stem;
+        while stem.len() + ext.len() > 200 {
+            stem.pop();
+        }
+        s = format!("{}{ext}", stem.trim_end());
+    }
+    if safe_file_name(&s).is_some() {
+        s
+    } else if s.is_empty() {
+        "file".into()
+    } else {
+        format!("_{s}")
+    }
 }
 
 /// Cartella della postazione (creata se manca; scrivibile da tutti gli
@@ -109,9 +141,18 @@ mod tests {
         assert_eq!(folder_name("../../etc"), "_.._etc");
         assert_eq!(folder_name(""), "client");
         assert!(safe_file_name("scansione 1.tif").is_some());
-        for bad in ["", "../x", "a/b", "a\\b", ".nascosto", "C:x", " spazio"] {
+        assert!(safe_file_name("Foto è già (1) – «mare» 日本.jpg").is_some());
+        for bad in ["", "../x", "a/b", "a\\b", ".nascosto", "C:x", " spazio", "fine.", "a\tb", "CON", "nul.txt", "com1.jpg", "LPT9"] {
             assert!(safe_file_name(bad).is_none(), "{bad}");
         }
+        assert!(safe_file_name("CONTO.pdf").is_some() && safe_file_name("com10.txt").is_some());
+        for (raw, want) in [("che?ora:è.jpg", "che_ora_è.jpg"), (" .x. ", "x"), ("NUL.png", "_NUL.png"), ("", "file"), ("a\nb.png", "a_b.png")] {
+            assert_eq!(fix_file_name(raw), want, "{raw}");
+            assert!(safe_file_name(&fix_file_name(raw)).is_some());
+        }
+        let long = format!("{}.jpeg", "à".repeat(150));
+        let f = fix_file_name(&long);
+        assert!(f.len() <= 200 && f.ends_with(".jpeg"), "{f}");
     }
 
     #[test]

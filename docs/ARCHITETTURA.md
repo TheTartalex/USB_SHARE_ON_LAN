@@ -9,8 +9,10 @@ limite di USB Redirector ("un PC alla volta, collega/scollega a mano").
 
 ## 0. Requisiti confermati (8 dicembre 2026)
 
-* **Due modalità per ogni dispositivo**, scelte dalle impostazioni sul PC a
-  cui il dispositivo è collegato e memorizzate lì:
+* **Due modi di usare ogni dispositivo**. Dalla 0.3.5 il PC a cui è
+  collegato decide solo se è condiviso (Condiviso / Non condiviso); il modo
+  lo sceglie ogni client, e quando nessuno lo usa in USB fisico il
+  dispositivo resta sul server, in AutoShare per tutti:
   * **USB fisico**: il dispositivo passa intero a un client alla volta;
   * **AutoShare**: il server tiene il dispositivo e lo offre a più
     client insieme con un servizio studiato per ogni tipo (coda

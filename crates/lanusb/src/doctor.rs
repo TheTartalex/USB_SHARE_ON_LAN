@@ -136,7 +136,7 @@ fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
         c.creation_flags(0x0800_0000);
     }
     let o = c.output().map_err(|e| format!("{cmd}: {e}"))?;
-    let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).trim().to_string();
+    let text = format!("{}{}", lanusb_core::text::decode(&o.stdout), lanusb_core::text::decode(&o.stderr)).trim().to_string();
     if o.status.success() {
         Ok(text)
     } else {
@@ -288,7 +288,7 @@ pub fn is_admin() -> bool {
     }
     #[cfg(not(windows))]
     {
-        std::process::Command::new("id").arg("-u").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+        std::process::Command::new("id").arg("-u").output().is_ok_and(|o| lanusb_core::text::decode(&o.stdout).trim() == "0")
     }
 }
 
@@ -635,7 +635,7 @@ pub async fn run_all() -> Vec<Check> {
     #[cfg(target_os = "linux")]
     {
         if let Ok(o) = std::process::Command::new("ufw").arg("status").output() {
-            let s = String::from_utf8_lossy(&o.stdout).to_lowercase();
+            let s = lanusb_core::text::decode(&o.stdout).to_lowercase();
             if s.contains("active") && !s.contains("inactive") {
                 out.push(if s.contains(&lanusb_core::CONTROL_PORT.to_string()) {
                     check(net, "ufw", Status::Ok, tr!("porte di LanUSB aperte", "LanUSB ports open"), None)

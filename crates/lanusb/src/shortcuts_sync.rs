@@ -156,7 +156,7 @@ pub fn ask(title: &str, text: &str, yes: &str, no: &str) -> Option<bool> {
             ])
             .output()
             .ok()?;
-        return match String::from_utf8_lossy(&o.stdout).trim() {
+        return match lanusb_core::text::decode(&o.stdout).trim() {
             "Yes" => Some(true),
             "No" => Some(false),
             _ => None,
@@ -168,7 +168,7 @@ pub fn ask(title: &str, text: &str, yes: &str, no: &str) -> Option<bool> {
             .args(["-e", &format!("button returned of (display dialog \"{}\" with title \"{}\" buttons {{\"{}\", \"{}\"}} default button \"{}\")", esc(text), esc(title), esc(no), esc(yes), esc(yes))])
             .output()
             .ok()?;
-        let b = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        let b = lanusb_core::text::decode(&o.stdout).trim().to_string();
         return if b == yes { Some(true) } else if b == no { Some(false) } else { None };
     }
     let o = std::process::Command::new("zenity")

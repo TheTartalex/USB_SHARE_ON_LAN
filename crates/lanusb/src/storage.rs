@@ -172,11 +172,11 @@ fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
         c.creation_flags(0x0800_0000);
     }
     let o = c.output().map_err(|e| format!("{cmd}: {e}"))?;
-    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    let out = lanusb_core::text::decode(&o.stdout).into_owned();
     if o.status.success() {
         Ok(out)
     } else {
-        Err(format!("{cmd}: {}", String::from_utf8_lossy(&o.stderr).trim().lines().last().unwrap_or_default()))
+        Err(format!("{cmd}: {}", lanusb_core::text::decode(&o.stderr).trim().lines().last().unwrap_or_default()))
     }
 }
 

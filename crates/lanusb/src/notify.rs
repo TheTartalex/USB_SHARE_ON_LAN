@@ -231,7 +231,7 @@ mod platform {
             .output();
         if let Ok(o) = &r {
             if !o.status.success() {
-                tracing::warn!("notifica non mostrata: {}", String::from_utf8_lossy(&o.stderr).trim());
+                tracing::warn!("notifica non mostrata: {}", lanusb_core::text::decode(&o.stderr).trim());
             }
         }
         // I pulsanti li esegue Windows aprendo lanusbw.exe con l'indirizzo.
@@ -276,7 +276,7 @@ mod platform {
             default
         );
         let o = std::process::Command::new("osascript").args(["-e", &script]).output().ok()?;
-        let chosen = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        let chosen = lanusb_core::text::decode(&o.stdout).trim().to_string();
         note.actions.iter().find(|a| a.label == chosen).map(|a| a.url.clone())
     }
 }
@@ -297,7 +297,7 @@ mod platform {
             cmd.args([&note.title, &note.body]);
             if let Ok(o) = cmd.output() {
                 if o.status.success() {
-                    let chosen = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                    let chosen = lanusb_core::text::decode(&o.stdout).trim().to_string();
                     return chosen.strip_prefix('a').and_then(|i| i.parse::<usize>().ok()).and_then(|i| note.actions.get(i)).map(|a| a.url.clone());
                 }
             }
