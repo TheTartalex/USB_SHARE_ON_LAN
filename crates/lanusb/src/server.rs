@@ -113,6 +113,8 @@ pub struct Server {
     stream_ready: tokio::sync::Notify,
     /// Avvenimenti per la cronologia e le notifiche delle postazioni.
     pub events: Arc<crate::events::EventLog>,
+    /// Volumi dei dischi in AutoShare (trovarli costa: si ricordano un po').
+    volumes: Mutex<HashMap<String, (std::time::Instant, Vec<crate::storage::Volume>)>>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -198,6 +200,7 @@ impl Server {
             facts: Mutex::new(Facts::default()),
             updater: if cfg.updates { Some(crate::updater::Updater::new(&cfg.data_dir, None)?) } else { None },
             launches: Mutex::new(Launches::default()),
+            volumes: Mutex::new(HashMap::new()),
             launch_ready: tokio::sync::Notify::new(),
             cfg,
         }))
@@ -234,6 +237,12 @@ impl Server {
             .route("/api/v1/devices/{key}/print", post(submit_print).layer(axum::extract::DefaultBodyLimit::max(crate::jobs::MAX_PRINT_BYTES)))
             .route("/api/v1/devices/{key}/jobs", get(list_jobs))
             .route("/api/v1/devices/{key}/video", get(video_stream))
+            .route("/api/v1/devices/{key}/storage", get(storage_info))
+            .route("/api/v1/devices/{key}/files", get(storage_list))
+            .route("/api/v1/devices/{key}/file", get(storage_get).put(storage_put).delete(storage_delete).layer(axum::extract::DefaultBodyLimit::disable()))
+            .route("/api/v1/devices/{key}/mkdir", post(storage_mkdir))
+            .route("/api/v1/devices/{key}/rename", post(storage_rename))
+            .route("/api/v1/devices/{key}/eject", post(storage_eject))
             .route("/api/v1/devices/{key}/snapshot", get(video_snapshot))
             .route("/api/v1/exchange", get(exchange_list))
             .route(
@@ -411,6 +420,9 @@ impl Server {
     fn apply(&self, effects: Vec<Effect>) {
         for eff in effects {
             let b = &self.cfg.backend;
+            if let Effect::Share(busid) = &eff {
+                self.release_disk(busid);
+            }
             let res = match &eff {
                 Effect::Share(busid) => b.share(busid),
                 Effect::Unshare(busid) => b.unshare(busid),
@@ -475,6 +487,9 @@ impl Server {
             attached_client: e.info.attached_client.clone(),
             printer_queue: e.settings.printer_queue.clone(),
             state: e.arbiter.snapshot(now),
+            vid: e.info.vid,
+            pid: e.info.pid,
+            serial: e.info.serial.clone(),
         }
     }
 }
@@ -1526,6 +1541,266 @@ async fn exchange_delete(State(s): State<Arc<Server>>, who: Option<axum::Extensi
     let path = exchange_file(&dir, &name)?;
     tokio::fs::remove_file(&path).await.map_err(|e| (StatusCode::NOT_FOUND, Json(ApiError { error: e.to_string() })))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ------------------------------------------------- chiavette e dischi
+
+#[derive(serde::Deserialize, Default)]
+struct FilesQuery {
+    #[serde(default)]
+    client: Option<String>,
+    /// Volume (partizione) del disco: 0 = il primo.
+    #[serde(default)]
+    vol: usize,
+    /// Percorso nel volume, con `/`.
+    #[serde(default)]
+    path: String,
+    /// Rinomina / sposta: nuovo percorso nel volume.
+    #[serde(default)]
+    to: Option<String>,
+    /// Elimina anche una cartella piena.
+    #[serde(default)]
+    recursive: bool,
+}
+
+type ApiErr = (StatusCode, Json<ApiError>);
+
+fn api_err(code: StatusCode, msg: impl Into<String>) -> ApiErr {
+    (code, Json(ApiError { error: msg.into() }))
+}
+
+impl Server {
+    /// Prima di passare un disco a una postazione in USB fisico: dati in
+    /// sospeso scritti e volumi smontati sul principale.
+    fn release_disk(&self, busid: &str) {
+        if !self.cfg.gather_facts {
+            return;
+        }
+        let info = {
+            let g = self.inner.lock().unwrap();
+            g.devices.values().find(|e| e.info.busid == busid && e.kind == DeviceKind::Storage).map(|e| e.info.clone())
+        };
+        if let Some(info) = info {
+            match crate::storage::eject(&crate::storage::Ident::host(&info), false) {
+                Ok(done) => tracing::info!("{}: smontato prima del passaggio ({done})", info.description),
+                Err(e) => tracing::warn!("{}: smontaggio prima del passaggio non riuscito: {e}", info.description),
+            }
+            self.volumes.lock().unwrap().clear();
+        }
+    }
+
+    /// Disco `key` in AutoShare per la postazione `client`; `write`: per
+    /// modificare (non in sola lettura). Restituisce dispositivo e sola lettura.
+    fn disk(&self, key: &str, client: Option<&str>, write: bool) -> Result<(UsbDeviceInfo, bool), ApiErr> {
+        let g = self.inner.lock().unwrap();
+        let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device")))?;
+        if e.kind != DeviceKind::Storage {
+            return Err(api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è una chiavetta o un disco", e.info.description), format!("{} is not a USB drive or disk", e.info.description))));
+        }
+        if e.settings.mode != Mode::AutoShare {
+            return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il disco non è in AutoShare: usalo in USB fisico", "the disk is not in AutoShare: use it as physical USB")));
+        }
+        if !e.online {
+            return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il disco non è collegato al principale", "the disk is not plugged into the main PC")));
+        }
+        if let Some(c) = client {
+            if !e.settings.is_allowed(c) {
+                return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("la postazione {c} non è ammessa per questo disco"), format!("workstation {c} is not allowed for this disk"))));
+            }
+        }
+        if write && e.settings.read_only {
+            return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("disco in sola lettura (impostazione del principale)", "read-only disk (setting of the main PC)")));
+        }
+        Ok((e.info.clone(), e.settings.read_only))
+    }
+
+    /// Volumi montati del disco (sul principale si montano se serve).
+    fn disk_volumes(&self, key: &str, info: &UsbDeviceInfo) -> Vec<crate::storage::Volume> {
+        if !self.cfg.gather_facts {
+            return vec![crate::storage::mock_volume(&self.cfg.data_dir, &info.busid)];
+        }
+        if let Some((t, v)) = self.volumes.lock().unwrap().get(key) {
+            if t.elapsed() < Duration::from_secs(15) && v.iter().all(|v| v.mount.exists()) && !v.is_empty() {
+                return v
+                    .iter()
+                    .cloned()
+                    .map(|mut v| {
+                        if let Some((total, free)) = crate::storage::space(&v.mount) {
+                            (v.total, v.free) = (total, free);
+                        }
+                        v
+                    })
+                    .collect();
+            }
+        }
+        let v = crate::storage::volumes(&crate::storage::Ident::host(info), true);
+        self.volumes.lock().unwrap().insert(key.to_string(), (std::time::Instant::now(), v.clone()));
+        v
+    }
+
+    /// Percorso sul principale per `q.path` (o `rel`) nel volume `q.vol`.
+    async fn disk_path(self: &Arc<Self>, key: &str, who: &Option<axum::Extension<AuthClient>>, q: &FilesQuery, write: bool, rel: Option<&str>, must_exist: bool) -> Result<(PathBuf, PathBuf), ApiErr> {
+        let client = requester(who, q.client.as_deref());
+        let (info, _) = self.disk(key, client.as_deref(), write)?;
+        let (me, key2) = (self.clone(), key.to_string());
+        let vols = tokio::task::spawn_blocking(move || me.disk_volumes(&key2, &info)).await.map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let vol = vols.get(q.vol).ok_or_else(|| {
+            api_err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                lanusb_core::tr!("nessun volume leggibile sul disco (formato non riconosciuto dal principale?)", "no readable volume on the disk (format not recognised by the main PC?)"),
+            )
+        })?;
+        let p = crate::storage::resolve(&vol.mount, rel.unwrap_or(&q.path), must_exist).ok_or_else(|| api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("percorso non trovato", "path not found")))?;
+        Ok((vol.mount.clone(), p))
+    }
+}
+
+async fn storage_info(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> ApiResult<crate::storage::StorageInfo> {
+    let client = requester(&who, q.client.as_deref());
+    let (info, read_only) = s.disk(&key, client.as_deref(), false)?;
+    let me = s.clone();
+    let volumes = tokio::task::spawn_blocking(move || me.disk_volumes(&key, &info)).await.map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(crate::storage::StorageInfo { volumes, read_only }))
+}
+
+async fn storage_list(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> ApiResult<crate::storage::Listing> {
+    let (_, p) = s.disk_path(&key, &who, &q, false, None, true).await?;
+    let entries = tokio::task::spawn_blocking(move || crate::storage::list(&p)).await.map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let entries = entries.map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let path = crate::storage::clean_rel(&q.path).unwrap_or_default().join("/");
+    Ok(Json(crate::storage::Listing { path, entries }))
+}
+
+async fn storage_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> axum::response::Response {
+    let p = match s.disk_path(&key, &who, &q, false, None, true).await {
+        Ok((_, p)) => p,
+        Err(e) => return e.into_response(),
+    };
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match tokio::fs::File::open(&p).await {
+        Ok(f) if f.metadata().await.is_ok_and(|m| m.is_file()) => {
+            let len = f.metadata().await.map(|m| m.len()).unwrap_or(0);
+            let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(f));
+            let ascii: String = name.chars().map(|c| if c.is_ascii_graphic() && c != '"' || c == ' ' { c } else { '_' }).collect();
+            (
+                [
+                    (axum::http::header::CONTENT_TYPE, "application/octet-stream".to_string()),
+                    (axum::http::header::CONTENT_LENGTH, len.to_string()),
+                    (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{}", pct(&name))),
+                ],
+                body,
+            )
+                .into_response()
+        }
+        _ => api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("file non trovato", "file not found")).into_response(),
+    }
+}
+
+async fn storage_put(
+    State(s): State<Arc<Server>>,
+    who: Option<axum::Extension<AuthClient>>,
+    Path(key): Path<String>,
+    Query(q): Query<FilesQuery>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Body,
+) -> ApiResult<crate::storage::Entry> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+    let (_, path) = s.disk_path(&key, &who, &q, true, None, false).await?;
+    if path.is_dir() {
+        return err(StatusCode::CONFLICT, lanusb_core::tr!("esiste già una cartella con questo nome", "a folder with this name already exists"));
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // Spazio: si controlla subito, se la dimensione è nota.
+    let len: Option<u64> = headers.get(axum::http::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+    if let (Some(len), Some((_, free))) = (len, path.parent().and_then(crate::storage::space)) {
+        if len > free {
+            return err(StatusCode::INSUFFICIENT_STORAGE, lanusb_core::tr!(format!("spazio insufficiente sul disco: liberi {} MB", free >> 20), format!("not enough space on the disk: {} MB free", free >> 20)));
+        }
+    }
+    let io = |e: std::io::Error| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    // Si scrive a parte e si rinomina alla fine: nessuno vede un file a metà.
+    let part = path.with_file_name(format!("{name}.lanusb-part"));
+    let mut f = tokio::fs::File::create(&part).await.map_err(io)?;
+    let mut stream = body.into_data_stream();
+    let mut size = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let r = match chunk {
+            Ok(c) => {
+                size += c.len() as u64;
+                f.write_all(&c).await.map_err(|e| e.to_string())
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(e) = r {
+            drop(f);
+            let _ = tokio::fs::remove_file(&part).await;
+            return err(StatusCode::BAD_REQUEST, e);
+        }
+    }
+    f.sync_all().await.map_err(io)?;
+    drop(f);
+    let _ = tokio::fs::remove_file(&path).await;
+    tokio::fs::rename(&part, &path).await.map_err(io)?;
+    let modified = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    Ok(Json(crate::storage::Entry { name, dir: false, size, modified }))
+}
+
+async fn storage_delete(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> Result<StatusCode, ApiErr> {
+    let (root, p) = s.disk_path(&key, &who, &q, true, None, true).await?;
+    if std::fs::canonicalize(&p).ok() == std::fs::canonicalize(&root).ok() {
+        return Err(api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!("non si può eliminare tutto il disco", "the whole disk cannot be deleted")));
+    }
+    let r = if p.is_dir() {
+        if q.recursive {
+            tokio::fs::remove_dir_all(&p).await
+        } else {
+            tokio::fs::remove_dir(&p).await.map_err(|e| {
+                if p.read_dir().is_ok_and(|mut d| d.next().is_some()) {
+                    std::io::Error::other(lanusb_core::tr!("la cartella non è vuota", "the folder is not empty"))
+                } else {
+                    e
+                }
+            })
+        }
+    } else {
+        tokio::fs::remove_file(&p).await
+    };
+    r.map_err(|e| api_err(StatusCode::CONFLICT, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn storage_mkdir(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> Result<StatusCode, ApiErr> {
+    let (_, p) = s.disk_path(&key, &who, &q, true, None, false).await?;
+    tokio::fs::create_dir(&p).await.map_err(|e| api_err(StatusCode::CONFLICT, e.to_string()))?;
+    Ok(StatusCode::CREATED)
+}
+
+async fn storage_rename(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> Result<StatusCode, ApiErr> {
+    let to = q.to.clone().ok_or_else(|| api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!("nuovo nome mancante", "new name missing")))?;
+    let (_, from) = s.disk_path(&key, &who, &q, true, None, true).await?;
+    let (_, dest) = s.disk_path(&key, &who, &q, true, Some(&to), false).await?;
+    if dest.exists() {
+        return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("esiste già un elemento con questo nome", "an item with this name already exists")));
+    }
+    tokio::fs::rename(&from, &dest).await.map_err(|e| api_err(StatusCode::CONFLICT, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Rimozione sicura dal principale: dopo si può staccare il disco.
+async fn storage_eject(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> Result<Json<serde_json::Value>, ApiErr> {
+    let client = requester(&who, q.client.as_deref());
+    let (info, _) = s.disk(&key, client.as_deref(), false)?;
+    s.volumes.lock().unwrap().remove(&key);
+    if !s.cfg.gather_facts {
+        return Ok(Json(serde_json::json!({ "done": "mock" })));
+    }
+    let done = tokio::task::spawn_blocking(move || crate::storage::eject(&crate::storage::Ident::host(&info), true))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::CONFLICT, e))?;
+    tracing::info!("rimozione sicura di {key} chiesta da {}: {done}", client.unwrap_or_default());
+    Ok(Json(serde_json::json!({ "done": done })))
 }
 
 // ------------------------------------------------------------ webcam

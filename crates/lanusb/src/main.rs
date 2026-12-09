@@ -270,6 +270,49 @@ enum Cmd {
         #[arg(long)]
         name: Option<String>,
     },
+    /// AutoShare: file di una chiavetta o di un disco collegato al
+    /// principale. Senza opzioni elenca la cartella indicata.
+    Files {
+        device: String,
+        /// Cartella sul disco (vuoto = principale); con --put è la
+        /// cartella dove caricare.
+        path: Option<String>,
+        /// Scarica un file del disco.
+        #[arg(long, value_name = "PERCORSO")]
+        get: Option<String>,
+        /// Dove salvare il file scaricato (predefinito: cartella attuale).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Carica file di questa postazione sul disco.
+        #[arg(long, num_args = 1.., value_name = "FILE")]
+        put: Vec<PathBuf>,
+        /// Elimina un file o una cartella vuota del disco.
+        #[arg(long, value_name = "PERCORSO")]
+        rm: Option<String>,
+        /// Con --rm: elimina anche una cartella piena.
+        #[arg(long)]
+        recursive: bool,
+        /// Crea una cartella sul disco.
+        #[arg(long, value_name = "PERCORSO")]
+        mkdir: Option<String>,
+        /// Rinomina o sposta (con --to).
+        #[arg(long, value_name = "PERCORSO")]
+        rename: Option<String>,
+        /// Nuovo percorso per --rename.
+        #[arg(long)]
+        to: Option<String>,
+        /// Rimozione sicura: dopo il disco si può staccare dal principale.
+        #[arg(long)]
+        eject: bool,
+        /// Volume (partizione) del disco: 1 = il primo.
+        #[arg(long, default_value_t = 1)]
+        vol: usize,
+        /// Principale (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+    },
     /// AutoShare: lavori in coda e recenti di un dispositivo.
     Jobs {
         device: String,
@@ -531,6 +574,18 @@ mod cli_en {
 
     const EN: &[(&str, &str)] = &[
         ("Condivisione di dispositivi USB in rete locale", "Sharing USB devices over the local network"),
+        ("AutoShare: file di una chiavetta o di un disco collegato al principale. Senza opzioni elenca la cartella indicata", "AutoShare: files on a USB drive or disk plugged into the main PC. Without options it lists the given folder"),
+        ("Cartella sul disco (vuoto = principale); con --put è la cartella dove caricare", "Folder on the disk (empty = top folder); with --put it is the folder to upload into"),
+        ("Scarica un file del disco", "Downloads a file from the disk"),
+        ("Dove salvare il file scaricato (predefinito: cartella attuale)", "Where to save the downloaded file (default: current folder)"),
+        ("Carica file di questa postazione sul disco", "Uploads files from this workstation to the disk"),
+        ("Elimina un file o una cartella vuota del disco", "Deletes a file or an empty folder on the disk"),
+        ("Con --rm: elimina anche una cartella piena", "With --rm: also deletes a folder that is not empty"),
+        ("Crea una cartella sul disco", "Creates a folder on the disk"),
+        ("Rinomina o sposta (con --to)", "Renames or moves (with --to)"),
+        ("Nuovo percorso per --rename", "New path for --rename"),
+        ("Rimozione sicura: dopo il disco si può staccare dal principale", "Safe removal: afterwards the disk can be unplugged from the main PC"),
+        ("Volume (partizione) del disco: 1 = il primo", "Volume (partition) of the disk: 1 = the first"),
         ("Avvia il servizio sul PC a cui sono collegati i dispositivi", "Starts the service on the PC the devices are plugged into"),
         ("Nome mostrato alle postazioni (predefinito: nome del PC)", "Name shown to the workstations (default: PC name)"),
         ("Elenca i dispositivi di un server e il loro stato", "Lists the devices of a server and their state"),
@@ -899,6 +954,69 @@ async fn run() -> anyhow::Result<()> {
             }
             drop(sink);
             lanusb_core::tr!(println!("Fermato dopo {frames} immagini."), println!("Stopped after {frames} frames."));
+        }
+
+        Cmd::Files { device, path, get, out, put, rm, recursive, mkdir, rename, to, eject, vol, server, name } => {
+            let me = name.unwrap_or_else(client::default_client_name);
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devs = api.devices().await?;
+            let d = client::find_device(&devs, &device)?.clone();
+            let key = d.key.0.as_str();
+            let v = vol.max(1) - 1;
+            let dir = path.clone().unwrap_or_default();
+            let join = |dir: &str, name: &str| if dir.trim_matches('/').is_empty() { name.to_string() } else { format!("{}/{name}", dir.trim_end_matches('/')) };
+            if eject {
+                api.eject(key, &me).await?;
+                lanusb_core::tr!(println!("✓ {}: si può staccare dal principale.", d.name), println!("✓ {}: it can be unplugged from the main PC.", d.name));
+            } else if let Some(p) = get {
+                let file = p.rsplit('/').next().unwrap_or(&p).to_string();
+                let dest = match out {
+                    Some(o) if o.is_dir() => o.join(&file),
+                    Some(o) => o,
+                    None => PathBuf::from(&file),
+                };
+                let n = api.file_get(key, &me, v, &p, &dest).await?;
+                println!("✓ {} ({} KB)", dest.display(), n.div_ceil(1024));
+            } else if !put.is_empty() {
+                for f in &put {
+                    let fname = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let e = api.file_put(key, &me, v, &join(&dir, &fname), f).await?;
+                    println!("✓ {} ({} KB)", join(&dir, &e.name), e.size.div_ceil(1024));
+                }
+            } else if let Some(p) = rm {
+                api.file_delete(key, &me, v, &p, recursive).await?;
+                println!("✓ {p}");
+            } else if let Some(p) = mkdir {
+                api.mkdir(key, &me, v, &p).await?;
+                println!("✓ {p}/");
+            } else if let Some(p) = rename {
+                let to = to.context(lanusb_core::tr!("manca --to con il nuovo nome", "--to with the new name is missing"))?;
+                api.rename(key, &me, v, &p, &to).await?;
+                println!("✓ {p} → {to}");
+            } else {
+                let info = api.storage(key, &me).await?;
+                let gb = |b: u64| format!("{:.1} GB", b as f64 / 1e9);
+                for (i, vl) in info.volumes.iter().enumerate() {
+                    let label = if vl.label.is_empty() { d.name.clone() } else { vl.label.clone() };
+                    let mark = if i == v { "▸" } else { " " };
+                    lanusb_core::tr!(
+                        println!("{mark} {} · {label} · {} · {} liberi su {}{}", i + 1, vl.fs, gb(vl.free), gb(vl.total), if info.read_only { " · sola lettura" } else { "" }),
+                        println!("{mark} {} · {label} · {} · {} free of {}{}", i + 1, vl.fs, gb(vl.free), gb(vl.total), if info.read_only { " · read-only" } else { "" })
+                    );
+                }
+                let l = api.files(key, &me, v, &dir).await?;
+                println!("/{}", l.path);
+                if l.entries.is_empty() {
+                    lanusb_core::tr!(println!("  (vuota)"), println!("  (empty)"));
+                }
+                for e in l.entries {
+                    if e.dir {
+                        println!("  📁 {}/", e.name);
+                    } else {
+                        println!("  📄 {}  ({} KB)", e.name, e.size.div_ceil(1024));
+                    }
+                }
+            }
         }
 
         Cmd::Jobs { device, server } => {

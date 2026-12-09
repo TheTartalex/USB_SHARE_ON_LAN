@@ -199,6 +199,95 @@ impl ApiClient {
         Ok(r.bytes().await?.to_vec())
     }
 
+    // ------------------------------------------------- chiavette e dischi
+
+    fn disk_query<'a>(client: &'a str, vol: usize, path: &'a str) -> [(&'static str, String); 3] {
+        [("client", client.to_string()), ("vol", vol.to_string()), ("path", path.to_string())]
+    }
+
+    async fn expect_ok(resp: reqwest::Response) -> anyhow::Result<()> {
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let msg = resp.json::<ApiError>().await.map(|e| e.error).unwrap_or_else(|_| status.to_string());
+        bail!("{msg}")
+    }
+
+    /// Volumi di un disco in AutoShare.
+    pub async fn storage(&self, key: &str, client: &str) -> anyhow::Result<crate::storage::StorageInfo> {
+        let r = self.send(self.http.get(self.url(&format!("/devices/{}/storage", enc(key)))).query(&[("client", client)]).timeout(Duration::from_secs(60))).await?;
+        Self::decode(r).await
+    }
+
+    pub async fn files(&self, key: &str, client: &str, vol: usize, path: &str) -> anyhow::Result<crate::storage::Listing> {
+        let r = self.send(self.http.get(self.url(&format!("/devices/{}/files", enc(key)))).query(&Self::disk_query(client, vol, path)).timeout(Duration::from_secs(60))).await?;
+        Self::decode(r).await
+    }
+
+    /// Scarica un file del disco in `dest`. Restituisce i byte scritti.
+    pub async fn file_get(&self, key: &str, client: &str, vol: usize, path: &str, dest: &std::path::Path) -> anyhow::Result<u64> {
+        use futures_util::StreamExt;
+        use tokio::io::AsyncWriteExt;
+        let r = self.send(self.http.get(self.url(&format!("/devices/{}/file", enc(key)))).query(&Self::disk_query(client, vol, path)).timeout(Duration::from_secs(24 * 3600))).await?;
+        if !r.status().is_success() {
+            Self::expect_ok(r).await?;
+            unreachable!();
+        }
+        let part = dest.with_extension("lanusb-part");
+        let mut f = tokio::fs::File::create(&part).await?;
+        let mut n = 0u64;
+        let mut st = r.bytes_stream();
+        while let Some(c) = st.next().await {
+            let c = c?;
+            n += c.len() as u64;
+            f.write_all(&c).await?;
+        }
+        f.flush().await?;
+        drop(f);
+        tokio::fs::rename(&part, dest).await?;
+        Ok(n)
+    }
+
+    /// Carica il file `src` nel disco, in `path` (percorso completo del file).
+    pub async fn file_put(&self, key: &str, client: &str, vol: usize, path: &str, src: &std::path::Path) -> anyhow::Result<crate::storage::Entry> {
+        let f = tokio::fs::File::open(src).await?;
+        let len = f.metadata().await?.len();
+        let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(f));
+        let r = self
+            .send(
+                self.http
+                    .put(self.url(&format!("/devices/{}/file", enc(key))))
+                    .query(&Self::disk_query(client, vol, path))
+                    .header(reqwest::header::CONTENT_LENGTH, len)
+                    .body(body)
+                    .timeout(Duration::from_secs(24 * 3600)),
+            )
+            .await?;
+        Self::decode(r).await
+    }
+
+    pub async fn file_delete(&self, key: &str, client: &str, vol: usize, path: &str, recursive: bool) -> anyhow::Result<()> {
+        let mut q = Self::disk_query(client, vol, path).to_vec();
+        q.push(("recursive", recursive.to_string()));
+        Self::expect_ok(self.send(self.http.delete(self.url(&format!("/devices/{}/file", enc(key)))).query(&q)).await?).await
+    }
+
+    pub async fn mkdir(&self, key: &str, client: &str, vol: usize, path: &str) -> anyhow::Result<()> {
+        Self::expect_ok(self.send(self.http.post(self.url(&format!("/devices/{}/mkdir", enc(key)))).query(&Self::disk_query(client, vol, path))).await?).await
+    }
+
+    pub async fn rename(&self, key: &str, client: &str, vol: usize, path: &str, to: &str) -> anyhow::Result<()> {
+        let mut q = Self::disk_query(client, vol, path).to_vec();
+        q.push(("to", to.to_string()));
+        Self::expect_ok(self.send(self.http.post(self.url(&format!("/devices/{}/rename", enc(key)))).query(&q)).await?).await
+    }
+
+    /// Rimozione sicura dal principale.
+    pub async fn eject(&self, key: &str, client: &str) -> anyhow::Result<()> {
+        Self::expect_ok(self.send(self.http.post(self.url(&format!("/devices/{}/eject", enc(key)))).query(&[("client", client)]).timeout(Duration::from_secs(60))).await?).await
+    }
+
     // ------------------------------------------------- lavori AutoShare
 
     pub async fn scan(&self, key: &str, client: &str, settings: &lanusb_core::autoshare::scan::ScanSettings) -> anyhow::Result<crate::jobs::JobView> {
@@ -722,7 +811,15 @@ pub async fn run_use(
         }
     };
 
-    // 4. Scollega e rilascia.
+    // 4. Scollega e rilascia. Chiavette e dischi: prima la rimozione
+    //    sicura, così nessun file resta a metà.
+    if device.kind == lanusb_core::model::DeviceKind::Storage {
+        let id = crate::storage::Ident { busid: None, vid: device.vid, pid: device.pid, serial: device.serial.clone() };
+        match tokio::task::spawn_blocking(move || crate::storage::eject(&id, false)).await? {
+            Ok(done) => tracing::info!("disco smontato prima di scollegarlo: {done}"),
+            Err(e) => tracing::warn!("rimozione sicura non riuscita prima di scollegare: {e}"),
+        }
+    }
     let b = backend.clone();
     if let Err(e) = tokio::task::spawn_blocking(move || b.detach(port)).await? {
         tracing::warn!("scollegamento non riuscito: {e}");

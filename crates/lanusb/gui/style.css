@@ -152,3 +152,20 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 6px; paddi
 .tile .big.warn { color: var(--warn); }
 .tile .big.bad { color: var(--bad); }
 .fix-cell { width: 1%; white-space: nowrap; text-align: right; }
+
+/* Chiavette e dischi */
+.crumbs { font-weight: 600; }
+.crumbs a { color: inherit; text-decoration: none; }
+.crumbs a:hover { text-decoration: underline; }
+.row.wrap { flex-wrap: wrap; gap: 8px; }
+.rw { display: inline-flex; gap: 8px; }
+.rw[hidden] { display: none; }
+.disk .name { font-weight: 600; color: inherit; text-decoration: none; }
+.disk a.name:hover { text-decoration: underline; }
+.drop { min-height: 120px; border-radius: 10px; transition: background .15s; }
+.drop.over { background: rgba(37, 99, 235, .08); outline: 2px dashed rgba(37, 99, 235, .5); }
+.tile.vol { text-align: left; cursor: pointer; font: inherit; color: inherit; }
+.tile.vol.sel { outline: 2px solid var(--accent); }
+.bar { height: 6px; border-radius: 3px; background: rgba(127, 127, 127, .2); overflow: hidden; margin: 6px 0 4px; }
+.bar i { display: block; height: 100%; background: var(--accent); }
+.bar i.bad { background: var(--bad); }

@@ -587,6 +587,9 @@ struct UseReq {
     borrow: bool,
 }
 
+/// Chiave dell'uso «webcam virtuale» di una webcam (accanto all'uso USB).
+const VCAM_PREFIX: &str = "vcam:";
+
 async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Option<Json<UseReq>>) -> Response {
     let r = body.map(|b| b.0).unwrap_or_default();
     let mut uses = g.uses.lock().await;
@@ -600,7 +603,12 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
         None => return fail(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("nessun principale collegato", "no main PC connected")),
     };
     let mut cmd = tokio::process::Command::new(&g.exe);
-    cmd.args(["use", &key, "--server", &server, "--release-on-stdin-close"]);
+    if let Some(dev) = key.strip_prefix(VCAM_PREFIX) {
+        // La webcam del principale come «LanUSB Webcam» di questo PC.
+        cmd.args(["webcam", dev, "--server", &server, "--to", "virtual"]);
+    } else {
+        cmd.args(["use", &key, "--server", &server, "--release-on-stdin-close"]);
+    }
     if r.urgent {
         cmd.arg("--urgent");
     }
@@ -643,7 +651,7 @@ async fn stop_use(State(g): State<Arc<Gui>>, Path(key): Path<String>) -> StatusC
     let mut uses = g.uses.lock().await;
     if let Some(mut u) = uses.remove(&key) {
         u.stdin = None; // il comando rilascia e chiude
-        if tokio::time::timeout(Duration::from_secs(10), u.child.wait()).await.is_err() {
+        if key.starts_with(VCAM_PREFIX) || tokio::time::timeout(Duration::from_secs(10), u.child.wait()).await.is_err() {
             let _ = u.child.kill().await;
         }
     }
