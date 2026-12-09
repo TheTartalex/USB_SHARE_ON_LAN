@@ -42,6 +42,9 @@ pub struct DeviceSettings {
     pub print_presets: BTreeMap<String, PrintSettings>,
     /// Programmi del produttore offerti come App remota (quanti se ne vuole).
     pub remote_apps: Vec<RemoteAppConfig>,
+    /// Chiavette e dischi in AutoShare: le postazioni possono solo leggere.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 impl Default for DeviceSettings {
@@ -71,6 +74,7 @@ impl DeviceSettings {
             camera_id: None,
             print_presets: BTreeMap::new(),
             remote_apps: Vec::new(),
+            read_only: false,
         }
     }
 

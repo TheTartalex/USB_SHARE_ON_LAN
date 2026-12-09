@@ -28,6 +28,14 @@ pub struct DeviceView {
     pub attached_client: Option<String>,
     pub printer_queue: Option<String>,
     pub state: Snapshot,
+    /// Per ritrovare il dispositivo sulla postazione (es. dischi da
+    /// espellere prima di scollegarli).
+    #[serde(default)]
+    pub vid: Option<u16>,
+    #[serde(default)]
+    pub pid: Option<u16>,
+    #[serde(default)]
+    pub serial: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

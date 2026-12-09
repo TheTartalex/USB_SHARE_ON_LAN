@@ -19,10 +19,14 @@ if ($LASTEXITCODE -ne 0) { throw "riparazione vcam non riuscita" }
 
 function Read-Pixel([string]$out) {
   Remove-Item $out -ErrorAction SilentlyContinue
-  & ffmpeg -hide_banner -loglevel error -f dshow -i "video=LanUSB Webcam" -frames:v 1 -vf scale=1:1:flags=area -f rawvideo -pix_fmt rgb24 -y $out
+  # Come un programma vero la webcam resta aperta qualche secondo (LanUSB
+  # si aggancia quando il filtro è attivo); conta l'ultima immagine.
+  & ffmpeg -hide_banner -loglevel error -rtbufsize 64M -f dshow -i "video=LanUSB Webcam" -t 6 -vf scale=1:1:flags=area -f rawvideo -pix_fmt rgb24 -y $out
   if ($LASTEXITCODE -ne 0) { throw "ffmpeg non legge LanUSB Webcam" }
   $b = [IO.File]::ReadAllBytes($out)
-  return @([int]$b[0], [int]$b[1], [int]$b[2])
+  $n = $b.Length
+  Write-Host "immagini lette: $($n / 3)"
+  return @([int]$b[$n - 3], [int]$b[$n - 2], [int]$b[$n - 1])
 }
 
 # Senza nessuno che trasmette il filtro mostra la sua immagine di attesa.
@@ -45,7 +49,7 @@ $w = [IO.File]::ReadAllBytes("$tmp\want.raw")
 $want = @([int]$w[0], [int]$w[1], [int]$w[2])
 
 $cam = Start-Process $exe -PassThru -NoNewWindow -ArgumentList 'webcam "USB HD Webcam" --server 127.0.0.1 --to virtual' -RedirectStandardOutput "$tmp\cam.log" -RedirectStandardError "$tmp\cam.err"
-Start-Sleep -Seconds 4
+Start-Sleep -Seconds 2
 $got = Read-Pixel "$tmp\live.raw"
 Write-Host "atteso: $want - letto da LanUSB Webcam: $got"
 Get-Content "$tmp\cam.log", "$tmp\cam.err"

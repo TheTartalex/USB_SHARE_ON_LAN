@@ -836,6 +836,7 @@ dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",
  "lanusb-core",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",

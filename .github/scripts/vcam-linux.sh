@@ -13,10 +13,12 @@ sudo apt-get install -y -qq ffmpeg v4l-utils >/dev/null
 sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null || true
 sudo env LANUSB_LANG=it "$exe" doctor --json --fix vcam
 for f in /sys/class/video4linux/*/name; do echo "$f: $(cat "$f")"; done
+# Sul desktop i permessi li dà la sessione dell'utente (uaccess); qui no.
+sudo chmod 666 /dev/video4*
 "$exe" doctor | grep -A1 'Webcam virtuale' || true
 
-pixel() { # file → "R G B" del colore medio
-  od -An -tu1 -N3 "$1" | xargs
+pixel() { # file → "R G B" dell'ultima immagine (1×1)
+  tail -c 3 "$1" | od -An -tu1 | xargs
 }
 
 "$exe" server --backend mock --data-dir "$tmp/srv" --name CI >"$tmp/srv.log" 2>&1 &
@@ -36,7 +38,7 @@ cam=$!
 sleep 4
 dev=$(grep -l "LanUSB Webcam$" /sys/class/video4linux/*/name | head -1 | xargs dirname | xargs basename)
 v4l2-ctl -d "/dev/$dev" --all | head -20 || true
-ffmpeg -hide_banner -loglevel error -f v4l2 -i "/dev/$dev" -frames:v 1 -vf scale=1:1:flags=area -f rawvideo -pix_fmt rgb24 -y "$tmp/live.raw"
+ffmpeg -hide_banner -loglevel error -f v4l2 -i "/dev/$dev" -t 3 -vf scale=1:1:flags=area -f rawvideo -pix_fmt rgb24 -y "$tmp/live.raw"
 got=$(pixel "$tmp/live.raw")
 cat "$tmp/cam.log"
 echo "atteso: $want - letto da /dev/$dev: $got"

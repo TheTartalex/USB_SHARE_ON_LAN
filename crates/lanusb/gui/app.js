@@ -145,7 +145,7 @@ function needServer(main) {
 
 // ------------------------------------------------------------ navigazione
 
-const PAGES = { dispositivi: pageDevices, programmi: pageApps, app: pageViewer, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor };
+const PAGES = { dispositivi: pageDevices, programmi: pageApps, app: pageViewer, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -238,6 +238,7 @@ function deviceCard(d, own) {
     if (holder && !mine) text = myPos >= 0 ? L(`Sei <b>${nth(myPos + 1)} in coda</b>: passa a te appena ${esc(holder)} ha finito.`, `You are <b>${nth(myPos + 1)} in the queue</b>: it comes to you as soon as ${esc(holder)} is done.`) : L(`In uso da ${esc(holder)} da ${dur((st.holder.held_for || 0) * 1000)}`, `In use by ${esc(holder)} for ${dur((st.holder.held_for || 0) * 1000)}`) + (st.holder.busy ? ` · ${esc(st.holder.busy)}` : '');
     else if (mine) text = L('Usalo come se fosse collegato qui. Rilascialo quando hai finito: passa da solo a chi aspetta.', 'Use it as if it were plugged in here. Release it when you are done: it passes on to whoever is waiting.');
     else text = L('Pronto: si collega a questo PC come un dispositivo USB.', 'Ready: it attaches to this PC as a USB device.');
+    if (d.kind === 'storage') text += `<br><span class="meta">${L('Rilasciando, LanUSB la espelle in sicurezza prima di scollegarla.', 'When released, LanUSB ejects it safely before detaching it.')}</span>`;
     if (queue.length) text += `<br><span class="meta">${L('In coda', 'Queue')}: ${queue.map((w) => esc(w.client)).join(', ')}</span>`;
     if (using) btn.push(`<button class="btn" type="button" data-act="release" data-key="${esc(d.key)}">${L('Rilascia', 'Release')}</button>`);
     else {
@@ -252,8 +253,16 @@ function deviceCard(d, own) {
       text = L('Stampa dalla coda condivisa del principale.', 'Prints through the shared queue of the main PC.') + (d.printer_queue ? `<br><span class="meta">${L('Coda', 'Queue')}: ${esc(d.printer_queue)}</span>` : '');
       btn.push(`<button class="btn p" type="button" data-act="print" data-key="${esc(d.key)}">${L('Stampa foto…', 'Print photo…')}</button>`);
     } else if (d.kind === 'webcam') {
-      text = L('Video condiviso: più postazioni possono guardarlo insieme.', 'Shared video: several workstations can watch it together.');
+      const vc = S.uses.find((u) => u.key === 'vcam:' + d.key && u.running);
+      text = L('Video condiviso: più postazioni possono guardarlo insieme.', 'Shared video: several workstations can watch it together.')
+        + (vc ? `<br><b>${L('Attiva come «LanUSB Webcam» su questo PC', 'Active as «LanUSB Webcam» on this PC')}</b>: ${L('sceglila in Zoom, Teams o nel programma di acquisizione.', 'pick it in Zoom, Teams or the capture program.')}` : '');
       btn.push(`<button class="btn p" type="button" data-act="watch" data-key="${esc(d.key)}">${L('Guarda', 'Watch')}</button>`);
+      btn.push(vc ? `<button class="btn" type="button" data-act="vcam-stop" data-key="${esc(d.key)}">${L('Ferma webcam virtuale', 'Stop virtual webcam')}</button>`
+        : `<button class="btn" type="button" data-act="vcam" data-key="${esc(d.key)}" title="${L('Appare ai programmi di questo PC come «LanUSB Webcam»', 'Shows up to the programs on this PC as «LanUSB Webcam»')}">${L('Usa come webcam di questo PC', 'Use as webcam on this PC')}</button>`);
+      if (vc && vc.log && vc.log.length) text += `<div class="log">${esc(vc.log.slice(-1).join(''))}</div>`;
+    } else if (d.kind === 'storage') {
+      text = L('File condivisi: tutte le postazioni vedono, scaricano e caricano i file insieme, senza staccare la chiavetta.', 'Shared files: all workstations see, download and upload files together, without unplugging the drive.');
+      btn.push(`<button class="btn p" type="button" data-act="files" data-key="${esc(d.key)}">${L('Apri file', 'Open files')}</button>`);
     } else {
       text = L('Condiviso dal principale.', 'Shared by the main PC.');
     }
@@ -295,6 +304,9 @@ async function deviceAction(a, key) {
   else if (a === 'print') return printDialog(d);
   else if (a === 'watch') return webcamDialog(d);
   else if (a === 'settings') return settingsDialog(d);
+  else if (a === 'files') { location.hash = '#/disco/' + enc(key); return; }
+  else if (a === 'vcam') await act(() => call(`/api/use/${enc('vcam:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: ora è «LanUSB Webcam» su questo PC`, `${d.name}: now «LanUSB Webcam» on this PC`));
+  else if (a === 'vcam-stop') await act(() => call(`/api/use/${enc('vcam:' + key)}`, { method: 'DELETE' }), L('Webcam virtuale fermata', 'Virtual webcam stopped'));
   route();
 }
 
@@ -366,6 +378,7 @@ async function settingsDialog(d) {
       ${d.kind === 'scanner' ? `<label class="field">${L('Scanner (se non riconosciuto)', 'Scanner (if not recognised)')} <input name="scanner_id" value="${esc(st.scanner_id || '')}"></label>` : ''}
       ${d.kind === 'webcam' ? `<label class="field">${L('Videocamera (se non riconosciuta)', 'Camera (if not recognised)')} <input name="camera_id" value="${esc(st.camera_id || '')}"></label>` : ''}
     </div>
+    ${d.kind === 'storage' ? `<label class="check"><input type="checkbox" name="read_only" ${st.read_only ? 'checked' : ''}> ${L('AutoShare: le postazioni possono solo leggere e scaricare i file', 'AutoShare: workstations can only read and download files')}</label>` : ''}
     <label class="field">${L('Programmi che indicano che è in uso (uno per riga)', 'Programs showing it is in use (one per line)')} <textarea name="busy" rows="2">${esc((st.busy_processes || []).join('\n'))}</textarea></label>
     <h4>${L('Passaggio automatico (secondi)', 'Automatic hand-over (seconds)')}</h4>
     <div class="fields">
@@ -400,6 +413,7 @@ async function settingsDialog(d) {
   if (f.elements.printer_queue) st.printer_queue = val('printer_queue') || null;
   if (f.elements.scanner_id) st.scanner_id = val('scanner_id') || null;
   if (f.elements.camera_id) st.camera_id = val('camera_id') || null;
+  if (f.elements.read_only) st.read_only = f.elements.read_only.checked;
   st.busy_processes = val('busy').split('\n').map((x) => x.trim()).filter(Boolean);
   p.request_grace = secs('request_grace');
   p.idle_handoff_with_queue = secs('idle_handoff_with_queue');
@@ -439,6 +453,106 @@ async function webcamDialog(d) {
   // Chiudendo si smette di guardare (il principale ferma la cattura).
   const img = $('#cam');
   if (img) img.src = 'about:blank';
+}
+
+// ------------------------------------------------------------ chiavette e dischi
+
+// File di una chiavetta o di un disco in AutoShare sul principale.
+async function pageDisk(main, key, alive) {
+  if (!(await ensureConnected())) return needServer(main);
+  const { q } = parseHash();
+  let path = q.get('path') || '';
+  let vol = +(q.get('vol') || 0);
+  const devs = S.devices.length ? S.devices : await srv('/devices');
+  const d = devs.find((x) => x.key === key) || { key, name: key };
+  const base = `/devices/${enc(key)}`;
+  const cq = () => `client=${enc(S.me.name)}&vol=${vol}`;
+  main.innerHTML = `<div class="head"><div><h1>${esc(d.name)}</h1><p class="sub" id="dk-sub">${L('File condivisi dal principale', 'Files shared by the main PC')}</p></div>
+      <div class="actions"><a class="btn" href="#/dispositivi">${L('Dispositivi', 'Devices')}</a><button class="btn danger" type="button" id="dk-eject" title="${L('Dopo si può staccare il disco dal principale', 'Afterwards the disk can be unplugged from the main PC')}">${L('Rimozione sicura', 'Safe removal')}</button></div></div>
+    <div id="dk-vols"></div>
+    <div class="card disk">
+      <div class="row wrap"><nav class="crumbs" id="dk-crumbs"></nav><span style="flex:1"></span>
+        <span class="rw"><label class="btn p">${L('Carica file…', 'Upload files…')}<input type="file" id="dk-up" multiple hidden></label>
+        <button class="btn" type="button" id="dk-mkdir">${L('Nuova cartella', 'New folder')}</button></span>
+        <button class="btn" type="button" id="dk-refresh">${L('Aggiorna', 'Refresh')}</button></div>
+      <p class="meta" id="dk-msg"></p>
+      <div id="dk-list" class="drop"><p class="meta">${L('Caricamento…', 'Loading…')}</p></div>
+    </div>`;
+  let info = { volumes: [], read_only: false };
+  async function drawVols() {
+    try { info = await srv(`${base}/storage?client=${enc(S.me.name)}`); } catch (e) { $('#dk-vols').innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
+    if (!alive()) return;
+    if (vol >= info.volumes.length) vol = 0;
+    main.querySelectorAll('.rw').forEach((x) => (x.hidden = info.read_only));
+    $('#dk-sub').innerHTML = esc(L('File condivisi dal principale', 'Files shared by the main PC')) + (info.read_only ? ` · <span class="pill">${L('Sola lettura', 'Read-only')}</span>` : '');
+    $('#dk-vols').innerHTML = `<div class="tiles">${info.volumes.map((v, i) => {
+      const used = v.total ? Math.round(((v.total - v.free) / v.total) * 100) : 0;
+      return `<button type="button" class="card tile vol ${i === vol ? 'sel' : ''}" data-vol="${i}"><div class="meta">${esc(v.label || L('Volume', 'Volume') + ' ' + (i + 1))} · ${esc(v.fs)}</div>
+        <div class="big">${size(v.free)} ${L('liberi', 'free')}</div><div class="bar"><i style="width:${used}%" class="${used > 90 ? 'bad' : ''}"></i></div><div class="meta">${L('su', 'of')} ${size(v.total)}</div></button>`;
+    }).join('')}</div>`;
+    $('#dk-vols').querySelectorAll('[data-vol]').forEach((b) => (b.onclick = () => { vol = +b.dataset.vol; path = ''; drawVols(); draw(); }));
+  }
+  const go = (p) => { path = p; history.replaceState(null, '', `#/disco/${enc(key)}?vol=${vol}&path=${enc(path)}`); draw(); };
+  const join = (n) => (path ? path + '/' + n : n);
+  async function draw() {
+    const box = $('#dk-list');
+    let l;
+    try { l = await srv(`${base}/files?${cq()}&path=${enc(path)}`); } catch (e) { if (alive()) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    if (!alive()) return;
+    const parts = l.path ? l.path.split('/') : [];
+    $('#dk-crumbs').innerHTML = [`<a href="#" data-go="">${esc((info.volumes[vol] || {}).label || d.name)}</a>`, ...parts.map((p, i) => `<a href="#" data-go="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</a>`)].join(' / ');
+    $('#dk-crumbs').querySelectorAll('[data-go]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); go(a.dataset.go); }));
+    const ro = info.read_only;
+    box.innerHTML = l.entries.length ? `<table><tbody>${l.entries.map((f) => `<tr>
+        <td>${f.dir ? `<a href="#" class="name" data-open="${esc(f.name)}">📁 ${esc(f.name)}</a>` : `<span class="name">📄 ${esc(f.name)}</span>`}
+          <div class="meta">${f.dir ? L('Cartella', 'Folder') : size(f.size)} · ${new Date(f.modified * 1000).toLocaleString(IT ? 'it-IT' : 'en-GB')}</div></td>
+        <td><div class="actions">${f.dir ? '' : `<a class="btn p" href="/api/p/s${base}/file?${cq()}&path=${enc(join(f.name))}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a>`}
+          ${ro ? '' : `<button class="btn" type="button" data-ren="${esc(f.name)}">${L('Rinomina', 'Rename')}</button><button class="btn danger" type="button" data-del="${esc(f.name)}" data-dir="${f.dir ? 1 : ''}">${L('Elimina', 'Delete')}</button>`}</div></td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty">${ro ? L('Cartella vuota.', 'Empty folder.') : L('Cartella vuota. Trascina qui i file da caricare.', 'Empty folder. Drag files here to upload them.')}</div>`;
+    box.querySelectorAll('[data-open]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); go(join(a.dataset.open)); }));
+    box.querySelectorAll('[data-ren]').forEach((b) => (b.onclick = async () => {
+      const n = prompt(L('Nuovo nome:', 'New name:'), b.dataset.ren);
+      if (!n || n === b.dataset.ren) return;
+      await act(() => srv(`${base}/rename?${cq()}&path=${enc(join(b.dataset.ren))}&to=${enc(join(n))}`, { method: 'POST' }));
+      draw();
+    }));
+    box.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
+      const dir = !!b.dataset.dir;
+      if (!confirm(dir ? L(`Eliminare la cartella ${b.dataset.del} con tutto quello che contiene? Il disco è condiviso: sparisce per tutte le postazioni.`, `Delete the folder ${b.dataset.del} with everything in it? The disk is shared: it disappears for all workstations.`)
+        : L(`Eliminare ${b.dataset.del}? Il disco è condiviso: sparisce per tutte le postazioni.`, `Delete ${b.dataset.del}? The disk is shared: it disappears for all workstations.`))) return;
+      await act(() => srv(`${base}/file?${cq()}&path=${enc(join(b.dataset.del))}&recursive=${dir}`, { method: 'DELETE' }));
+      draw(); drawVols();
+    }));
+  }
+  async function upload(files) {
+    for (const [i, f] of files.entries()) {
+      $('#dk-msg').textContent = L(`Invio ${f.name} (${i + 1} di ${files.length}, ${size(f.size)})…`, `Sending ${f.name} (${i + 1} of ${files.length}, ${size(f.size)})…`);
+      const r = await act(() => srv(`${base}/file?${cq()}&path=${enc(join(f.name))}`, { method: 'PUT', body: f, headers: { 'content-type': 'application/octet-stream' } }));
+      if (!r) break;
+    }
+    $('#dk-msg').textContent = '';
+    draw(); drawVols();
+  }
+  $('#dk-up').onchange = async (e) => { await upload([...e.target.files]); e.target.value = ''; };
+  const drop = $('#dk-list');
+  drop.ondragover = (e) => { if (info.read_only) return; e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); if (!info.read_only) upload([...e.dataTransfer.files]); };
+  $('#dk-mkdir').onclick = async () => {
+    const n = prompt(L('Nome della nuova cartella:', 'Name of the new folder:'));
+    if (!n) return;
+    await act(() => srv(`${base}/mkdir?${cq()}&path=${enc(join(n))}`, { method: 'POST' }));
+    draw();
+  };
+  $('#dk-refresh').onclick = () => { drawVols(); draw(); };
+  $('#dk-eject').onclick = async () => {
+    if (!confirm(L(`Rimozione sicura di ${d.name}: i dati vengono scritti e il disco smontato sul principale. Le postazioni non vedranno più i file finché non lo si ricollega. Continuare?`, `Safe removal of ${d.name}: data is written and the disk unmounted on the main PC. Workstations will not see the files until it is plugged in again. Continue?`))) return;
+    const r = await act(() => srv(`${base}/eject?client=${enc(S.me.name)}`, { method: 'POST' }));
+    if (r) { toast(L(`${d.name}: si può staccare dal principale`, `${d.name}: it can be unplugged from the main PC`)); location.hash = '#/dispositivi'; }
+  };
+  await drawVols();
+  await draw();
+  every(5000, () => { if (!document.hidden && !$('#dlg').open && !$('#dk-msg').textContent) { drawVols(); draw(); } });
 }
 
 // ------------------------------------------------------------ programmi

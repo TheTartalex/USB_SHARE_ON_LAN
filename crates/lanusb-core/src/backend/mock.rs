@@ -15,7 +15,8 @@ impl MockBackend {
         Self { devices: Mutex::new(devices) }
     }
 
-    /// Il laboratorio tipo: DNP DS620, Epson SL-D800, Epson V700, due webcam.
+    /// Il laboratorio tipo: DNP DS620, Epson SL-D800, Epson V700, due webcam,
+    /// una chiavetta.
     pub fn sample_lab() -> Self {
         let d = |busid: &str, vid: u16, pid: u16, serial: Option<&str>, desc: &str, ifaces: &[u8]| UsbDeviceInfo {
             busid: busid.into(),
@@ -36,6 +37,7 @@ impl MockBackend {
             d("1-4", 0x04b8, 0x012c, None, "EPSON Perfection V700", &[0xff]),
             d("1-2", 0x0001, 0x0001, None, "Futudent Camera", &[0x0e, 0x01]),
             d("2-3", 0x0002, 0x0002, Some("DEMO-CAM"), "USB HD Webcam", &[0x0e, 0x01]),
+            d("1-6", 0x0781, 0x5581, Some("DEMO-USB"), "SanDisk Ultra USB 3.0", &[0x08]),
         ])
     }
 
