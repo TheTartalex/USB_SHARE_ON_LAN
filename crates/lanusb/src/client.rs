@@ -220,6 +220,25 @@ impl ApiClient {
         Self::decode(r).await
     }
 
+    /// WebDAV del disco (per `lanusb drive`): inoltra una richiesta;
+    /// `path` parte dal volume ed è già codificato come nell'indirizzo.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn dav(&self, key: &str, client: &str, vol: usize, method: reqwest::Method, path: &str, headers: reqwest::header::HeaderMap, body: reqwest::Body) -> reqwest::Result<reqwest::Response> {
+        let mut rb = self
+            .http
+            .request(method, format!("{}{path}", self.url(&format!("/devices/{}/dav/{vol}", enc(key)))))
+            .query(&[("client", client)])
+            .headers(headers)
+            .body(body)
+            .timeout(Duration::from_secs(24 * 3600));
+        if let Some(sess) = &self.session {
+            if let Some(t) = sess.token.read().unwrap().clone() {
+                rb = rb.bearer_auth(t);
+            }
+        }
+        rb.send().await
+    }
+
     pub async fn files(&self, key: &str, client: &str, vol: usize, path: &str) -> anyhow::Result<crate::storage::Listing> {
         let r = self.send(self.http.get(self.url(&format!("/devices/{}/files", enc(key)))).query(&Self::disk_query(client, vol, path)).timeout(Duration::from_secs(60))).await?;
         Self::decode(r).await

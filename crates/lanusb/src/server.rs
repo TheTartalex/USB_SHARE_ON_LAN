@@ -243,6 +243,9 @@ impl Server {
             .route("/api/v1/devices/{key}/mkdir", post(storage_mkdir))
             .route("/api/v1/devices/{key}/rename", post(storage_rename))
             .route("/api/v1/devices/{key}/eject", post(storage_eject))
+            .route("/api/v1/devices/{key}/dav/{vol}", axum::routing::any(storage_dav).layer(axum::extract::DefaultBodyLimit::disable()))
+            .route("/api/v1/devices/{key}/dav/{vol}/", axum::routing::any(storage_dav).layer(axum::extract::DefaultBodyLimit::disable()))
+            .route("/api/v1/devices/{key}/dav/{vol}/{*rest}", axum::routing::any(storage_dav).layer(axum::extract::DefaultBodyLimit::disable()))
             .route("/api/v1/devices/{key}/snapshot", get(video_snapshot))
             .route("/api/v1/exchange", get(exchange_list))
             .route(
@@ -1788,6 +1791,70 @@ async fn storage_rename(State(s): State<Arc<Server>>, who: Option<axum::Extensio
 }
 
 /// Rimozione sicura dal principale: dopo si può staccare il disco.
+/// Divide `/api/v1/devices/K/dav/V/resto` in prefisso e `/resto`.
+fn dav_split(path: &str) -> Option<(&str, &str)> {
+    let i = path.find("/dav/")? + 5;
+    let end = path[i..].find('/').map_or(path.len(), |j| i + j);
+    Some((&path[..end], if end == path.len() { "/" } else { &path[end..] }))
+}
+
+/// AutoShare: il disco come cartella WebDAV, per collegarlo sulla
+/// postazione come unità di rete. La postazione ci arriva dal proprio
+/// LanUSB (`lanusb drive`), che aggiunge l'accesso: il volume si vede a
+/// partire da `/`.
+async fn storage_dav(
+    State(s): State<Arc<Server>>,
+    who: Option<axum::Extension<AuthClient>>,
+    Path(params): Path<HashMap<String, String>>,
+    Query(q): Query<HashMap<String, String>>,
+    mut req: axum::extract::Request,
+) -> axum::response::Response {
+    let key = params.get("key").cloned().unwrap_or_default();
+    let vol: usize = match params.get("vol").and_then(|v| v.parse().ok()) {
+        Some(v) => v,
+        None => return api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("volume sconosciuto", "unknown volume")).into_response(),
+    };
+    let client = requester(&who, q.get("client").map(String::as_str));
+    let (info, read_only) = match s.disk(&key, client.as_deref(), false) {
+        Ok(d) => d,
+        Err(e) => return e.into_response(),
+    };
+    let (me, key2) = (s.clone(), key.clone());
+    let vols = tokio::task::spawn_blocking(move || me.disk_volumes(&key2, &info)).await.unwrap_or_default();
+    let Some(mount) = vols.get(vol).map(|v| v.mount.clone()) else {
+        return api_err(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("nessun volume leggibile sul disco", "no readable volume on the disk")).into_response();
+    };
+    // Il volume parte da `/`: così i percorsi delle risposte sono quelli
+    // che vede la postazione.
+    let Some(rest) = dav_split(req.uri().path()).map(|(_, r)| r.to_string()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    *req.uri_mut() = match rest.parse() {
+        Ok(u) => u,
+        Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    if let Some(d) = req.headers().get("destination").and_then(|v| v.to_str().ok()) {
+        let path = d.split_once("://").map_or(d, |(_, r)| r.find('/').map_or("/", |i| &r[i..]));
+        let dest = dav_split(path).map_or(path, |(_, r)| r).to_string();
+        if let Ok(v) = axum::http::HeaderValue::from_str(&dest) {
+            req.headers_mut().insert("destination", v);
+        }
+    }
+    let methods = if read_only { dav_server::DavMethodSet::WEBDAV_RO } else { dav_server::DavMethodSet::WEBDAV_RW };
+    let dav = dav_server::DavHandler::builder()
+        .filesystem(dav_server::localfs::LocalFs::new(&mount, true, false, cfg!(target_os = "macos")))
+        .locksystem(dav_server::fakels::FakeLs::new())
+        .methods(methods)
+        .hide_symlinks(true)
+        .build_handler();
+    let write = !matches!(req.method().as_str(), "GET" | "HEAD" | "OPTIONS" | "PROPFIND" | "LOCK" | "UNLOCK");
+    let resp = dav.handle(req).await;
+    if write && resp.status().is_success() {
+        s.volumes.lock().unwrap().remove(&key);
+    }
+    resp.map(axum::body::Body::new)
+}
+
 async fn storage_eject(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> Result<Json<serde_json::Value>, ApiErr> {
     let client = requester(&who, q.client.as_deref());
     let (info, _) = s.disk(&key, client.as_deref(), false)?;
@@ -2165,4 +2232,14 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     job_watcher.abort();
     let _ = tokio::task::spawn_blocking(move || worker.join()).await;
     res.map_err(Into::into)
+}
+
+#[cfg(test)]
+mod dav_tests {
+    #[test]
+    fn dav_paths_start_at_the_volume() {
+        assert_eq!(super::dav_split("/api/v1/devices/1-6/dav/0"), Some(("/api/v1/devices/1-6/dav/0", "/")));
+        assert_eq!(super::dav_split("/api/v1/devices/1-6/dav/0/Foto/a%20b.jpg"), Some(("/api/v1/devices/1-6/dav/0", "/Foto/a%20b.jpg")));
+        assert_eq!(super::dav_split("/x"), None);
+    }
 }

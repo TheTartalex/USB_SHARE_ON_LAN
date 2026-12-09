@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+dav-server = { version = "0.12", default-features = false, features = ["localfs"] }
 lanusb-core = { path = "../lanusb-core" }
 serde.workspace = true
 serde_json.workspace = true

@@ -164,6 +164,20 @@ tutte, e i tasti premuti arrivano a tutte.
 * Il principale monta il dispositivo e lo condivide come **cartella di rete**
   (sola lettura di default, lettura e scrittura su richiesta), con
   espulsione sicura coordinata.
+* Sulla postazione i file si aprono nella finestra «Apri file» oppure con
+  **«Collega come unità»**: il disco compare tra le unità del PC come
+  un'unità di rete mappata (lettera di unità su Windows, volume nel Finder
+  su macOS, posizione di rete GVfs su Linux) e i programmi aprono e salvano
+  direttamente lì. Da riga di comando: `lanusb drive NOME [--letter Z]`.
+  * Come funziona: il principale offre il disco in WebDAV
+    (`/api/v1/devices/K/dav/V`) solo alle postazioni abbinate e ammesse;
+    LanUSB della postazione apre un inoltro su `127.0.0.1` che aggiunge
+    l'accesso, e il sistema collega quell'indirizzo. Si scollega quando si
+    preme «Scollega unità» o si chiude LanUSB.
+  * Windows: usa il servizio WebClient (incluso in Windows 10/11). La
+    Diagnostica controlla che sia acceso e alza il limite di 50 MB per file
+    (fino a 4 GB, il massimo di Windows); la disinstallazione rimette i
+    valori di prima.
 * Per i lettori di schede del laboratorio: importazione automatica in una
   cartella condivisa.
 
