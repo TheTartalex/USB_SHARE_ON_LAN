@@ -3,6 +3,8 @@ set -e
 case "$1" in
 remove|purge)
     rm -rf /etc/lanusb /var/lib/lanusb /var/log/lanusb
+    # Moduli del kernel e webcam virtuale attivati dalla Diagnostica.
+    rm -f /etc/modules-load.d/lanusb.conf /etc/modprobe.d/lanusb-webcam.conf
     rm -f /usr/share/icons/hicolor/256x256/apps/lanusb.png 2>/dev/null || true
     systemctl daemon-reload >/dev/null 2>&1 || true
     ;;

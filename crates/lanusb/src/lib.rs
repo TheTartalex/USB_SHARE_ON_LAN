@@ -16,4 +16,5 @@ pub mod server;
 pub mod shortcuts_sync;
 pub mod tray;
 pub mod updater;
+pub mod vcam;
 pub mod video;

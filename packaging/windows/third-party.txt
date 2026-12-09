@@ -10,4 +10,10 @@ Programmi installati dalla loro fonte ufficiale (non inclusi):
   usbip-win2  - BSD-2-Clause - https://github.com/vadimgrn/usbip-win2
   Virtual Display Driver - MIT - https://github.com/VirtualDrivers/Virtual-Display-Driver
 
+Incluso nell'installer per Windows:
+  Unity Capture (filtro DirectShow per la webcam virtuale "LanUSB Webcam")
+  - MIT - Copyright (c) 2018 Bernhard Schelling, basato su UnityCam
+  (c) 2016 MHD Yamen Saraiji - https://github.com/schellingb/UnityCapture
+  Testo della licenza: vcam\LICENSE-UnityCapture.txt
+
 Installer creato con NSIS (licenza zlib/libpng).
