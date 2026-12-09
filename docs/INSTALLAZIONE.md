@@ -135,9 +135,10 @@ pacchetto.
 * Su Windows l'installer avviato dall'aggiornamento si rilancia subito come
   attività pianificata temporanea (`LanUSB-Aggiornamento`, si cancella da
   sola): così non viene chiuso insieme al servizio che ferma. Fino alla
-  0.3.3 succedeva proprio questo e l'aggiornamento non arrivava in fondo: chi
-  ha una di quelle versioni installa **una volta a mano** la 0.3.4 (o
-  successiva), poi gli aggiornamenti tornano automatici.
+  0.3.3 succedeva proprio questo e l'aggiornamento non arrivava in fondo.
+  La correzione sta nell'installer nuovo, quindi anche un PC con la 0.3.1 o
+  la 0.3.3 passa da solo alla 0.3.4 (al prossimo controllo, o subito con
+  «Controlla adesso» nella pagina Aggiornamenti).
 * Dopo ogni aggiornamento si rifà la configurazione del sistema con il
   ruolo salvato (`lanusb system setup` senza `--role`): firewall e
   programmi necessari introdotti dalla nuova versione arrivano anche a chi
