@@ -450,6 +450,18 @@ pub async fn run_all() -> Vec<Check> {
                 )
                 .fix("usbipd")
             });
+            // Il tunnel lo apre il servizio di LanUSB.
+            out.push(if tcp_open(lanusb_core::TUNNEL_PORT) {
+                check(srv, tr!("Tunnel USB/IP cifrato", "Encrypted USB/IP tunnel"), Status::Ok, tr!("in ascolto sulla porta 7343: solo le postazioni abbinate collegano i dispositivi", "listening on port 7343: only paired workstations attach devices"), None)
+            } else {
+                check(
+                    srv,
+                    tr!("Tunnel USB/IP cifrato", "Encrypted USB/IP tunnel"),
+                    Status::Warn,
+                    tr!("porta 7343 chiusa: il servizio di LanUSB è avviato? (un altro programma la usa?)", "port 7343 closed: is the LanUSB service running? (is another program using it?)"),
+                    None,
+                )
+            });
         }
         out.push(tool(
             srv,
@@ -614,6 +626,14 @@ pub async fn run_all() -> Vec<Check> {
         } else {
             check(net, "Firewall", Status::Ok, tr!("regole di LanUSB presenti (solo dalla rete locale)", "LanUSB rules present (local network only)"), None)
         });
+        if crate::config::InstallConfig::load().role.is_some_and(|r| r.server()) {
+            let block = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &format!("@(Get-NetFirewallRule -DisplayName '{}' -ErrorAction SilentlyContinue).Count", lanusb_core::system_changes::FIREWALL_RULE_BLOCK_USBIP)]).ok().and_then(|o| o.trim().parse::<u32>().ok()).unwrap_or(0) > 0;
+            out.push(if block {
+                check(net, "USB/IP", Status::Ok, tr!("porta 3240 chiusa alla rete: si passa solo dal tunnel cifrato", "port 3240 closed to the network: only the encrypted tunnel gets through"), None)
+            } else {
+                check(net, "USB/IP", Status::Warn, tr!("porta 3240 aperta alla rete: chiunque può provare a collegarsi senza cifratura", "port 3240 open to the network: anyone can try to connect without encryption"), None).fix("setup")
+            });
+        }
     }
     #[cfg(target_os = "linux")]
     {
@@ -623,7 +643,7 @@ pub async fn run_all() -> Vec<Check> {
                 out.push(if s.contains(&lanusb_core::CONTROL_PORT.to_string()) {
                     check(net, "ufw", Status::Ok, tr!("porte di LanUSB aperte", "LanUSB ports open"), None)
                 } else {
-                    check(net, "ufw", Status::Warn, tr!("ufw attivo senza le porte di LanUSB", "ufw active without the LanUSB ports"), Some("sudo ufw allow 7340/tcp; sudo ufw allow 3240/tcp; sudo ufw allow 7341:7342/udp".into())).fix("setup")
+                    check(net, "ufw", Status::Warn, tr!("ufw attivo senza le porte di LanUSB", "ufw active without the LanUSB ports"), Some("sudo ufw allow 7340/tcp; sudo ufw allow 7343/tcp; sudo ufw allow 7341:7342/udp".into())).fix("setup")
                 });
             }
         }

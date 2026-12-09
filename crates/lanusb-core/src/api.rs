@@ -49,7 +49,14 @@ pub struct UseRequest {
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum UseResponse {
     Queued { request_id: RequestId },
-    AlreadyHolding { session: SessionId, busid: String, usbip_port: u16 },
+    AlreadyHolding {
+        session: SessionId,
+        busid: String,
+        usbip_port: u16,
+        /// Tunnel USB/IP cifrato (principali dalla 0.4).
+        #[serde(default)]
+        tunnel_port: Option<u16>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -59,6 +66,9 @@ pub struct PollResponse {
     /// Con `granted`: dove collegarsi.
     pub busid: Option<String>,
     pub usbip_port: Option<u16>,
+    /// Con `granted`: porta del tunnel USB/IP cifrato (principali dalla 0.4).
+    #[serde(default)]
+    pub tunnel_port: Option<u16>,
     pub mode: Option<Mode>,
 }
 

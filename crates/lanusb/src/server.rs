@@ -93,6 +93,16 @@ struct Inner {
     sessions: HashMap<SessionId, DeviceKey>,
     /// Ultimo indirizzo visto per ogni postazione.
     client_ips: HashMap<String, IpAddr>,
+    /// Tunnel USB/IP cifrati aperti, per bus id.
+    tunnels: HashMap<String, Vec<TunnelEntry>>,
+    next_tunnel: u64,
+}
+
+struct TunnelEntry {
+    id: u64,
+    client: String,
+    session: SessionId,
+    stop: tokio_util::sync::CancellationToken,
 }
 
 pub struct Server {
@@ -115,6 +125,8 @@ pub struct Server {
     pub events: Arc<crate::events::EventLog>,
     /// Volumi dei dischi in AutoShare (trovarli costa: si ricordano un po').
     volumes: Mutex<HashMap<String, (std::time::Instant, Vec<crate::storage::Volume>)>>,
+    /// Porta del tunnel USB/IP cifrato, se attivo (0 = spento).
+    tunnel_port: std::sync::atomic::AtomicU16,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -196,11 +208,14 @@ impl Server {
                 requests: HashMap::new(),
                 sessions: HashMap::new(),
                 client_ips: HashMap::new(),
+                tunnels: HashMap::new(),
+                next_tunnel: 0,
             }),
             facts: Mutex::new(Facts::default()),
             updater: if cfg.updates { Some(crate::updater::Updater::new(&cfg.data_dir, None)?) } else { None },
             launches: Mutex::new(Launches::default()),
             volumes: Mutex::new(HashMap::new()),
+            tunnel_port: std::sync::atomic::AtomicU16::new(0),
             launch_ready: tokio::sync::Notify::new(),
             cfg,
         }))
@@ -359,10 +374,11 @@ impl Server {
                     collect_effects(e, &acts, self.cfg.share_keeps_local_access, &mut effects);
                 }
             }
+            close_stale_tunnels(&inner.devices, &mut inner.tunnels);
             for e in inner.devices.values() {
                 if e.online {
                     desired_share_state(e, self.cfg.share_keeps_local_access, &mut effects);
-                    enforce_attachment(e, &inner.client_ips, &mut effects);
+                    enforce_attachment(e, &inner.client_ips, &inner.tunnels, &mut effects);
                 }
             }
         }
@@ -575,11 +591,13 @@ fn desired_share_state(e: &DeviceEntry, keeps_local: bool, out: &mut Vec<Effect>
 /// Solo chi ha il dispositivo può esserci collegato: chiunque altro
 /// (collegamento diretto alla porta 3240, o postazione che non ha ancora
 /// scollegato dopo un passaggio) viene scollegato.
-fn enforce_attachment(e: &DeviceEntry, client_ips: &HashMap<String, IpAddr>, out: &mut Vec<Effect>) {
+fn enforce_attachment(e: &DeviceEntry, client_ips: &HashMap<String, IpAddr>, tunnels: &HashMap<String, Vec<TunnelEntry>>, out: &mut Vec<Effect>) {
     let Some(attached) = &e.info.attached_client else { return };
     let legit = match e.arbiter.holder_client() {
         None => false,
         Some(holder) => match (attached.parse::<IpAddr>().ok(), client_ips.get(holder)) {
+            // Dal PC stesso: è il tunnel cifrato, e deve essere del titolare.
+            (Some(a), _) if a.is_loopback() => tunnels.get(&e.info.busid).is_some_and(|v| v.iter().any(|t| t.client == holder)),
             (Some(a), Some(h)) => same_host(a, *h),
             // Indirizzo non noto (es. Linux non lo espone): ci si fida del titolare.
             _ => true,
@@ -589,6 +607,23 @@ fn enforce_attachment(e: &DeviceEntry, client_ips: &HashMap<String, IpAddr>, out
         tracing::warn!("{}: collegamento non autorizzato da {attached}, scollego", e.info.description);
         out.push(Effect::Disconnect(e.info.busid.clone()));
     }
+}
+
+/// Chiude i tunnel di chi non ha più il dispositivo (passato ad altri,
+/// rilasciato, scollegato dal server).
+fn close_stale_tunnels(devices: &BTreeMap<DeviceKey, DeviceEntry>, tunnels: &mut HashMap<String, Vec<TunnelEntry>>) {
+    for (busid, list) in tunnels.iter_mut() {
+        let holder = devices.values().find(|e| &e.info.busid == busid && e.online).and_then(|e| e.arbiter.holder_session());
+        list.retain(|t| {
+            let keep = holder == Some(t.session);
+            if !keep {
+                tracing::info!("{busid}: chiudo il tunnel di {} (non ha più il dispositivo)", t.client);
+                t.stop.cancel();
+            }
+            keep
+        });
+    }
+    tunnels.retain(|_, v| !v.is_empty());
 }
 
 fn same_host(a: IpAddr, b: IpAddr) -> bool {
@@ -718,7 +753,7 @@ async fn use_device(
             Ok(Json(UseResponse::Queued { request_id: id }))
         }
         Ok(RequestOutcome::AlreadyHolding(session)) => {
-            Ok(Json(UseResponse::AlreadyHolding { session, busid: e.info.busid.clone(), usbip_port: USBIP_PORT }))
+            Ok(Json(UseResponse::AlreadyHolding { session, busid: e.info.busid.clone(), usbip_port: USBIP_PORT, tunnel_port: s.tunnel_port() }))
         }
         Err(x) => err(StatusCode::CONFLICT, x.to_string()),
     }
@@ -730,10 +765,10 @@ async fn poll(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> ApiRe
     let mut g = s.inner.lock().unwrap();
     let inner = &mut *g;
     let Some(key) = inner.requests.get(&id).cloned() else {
-        return Ok(Json(PollResponse { status: PollStatus::Unknown, busid: None, usbip_port: None, mode: None }));
+        return Ok(Json(PollResponse { status: PollStatus::Unknown, busid: None, usbip_port: None, tunnel_port: None, mode: None }));
     };
     let Some(e) = inner.devices.get_mut(&key) else {
-        return Ok(Json(PollResponse { status: PollStatus::Unknown, busid: None, usbip_port: None, mode: None }));
+        return Ok(Json(PollResponse { status: PollStatus::Unknown, busid: None, usbip_port: None, tunnel_port: None, mode: None }));
     };
     let status = e.arbiter.poll(id, now);
     let granted = matches!(status, PollStatus::Granted { .. });
@@ -744,6 +779,7 @@ async fn poll(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> ApiRe
         status,
         busid: granted.then(|| e.info.busid.clone()),
         usbip_port: granted.then_some(USBIP_PORT),
+        tunnel_port: if granted { s.tunnel_port() } else { None },
         mode: Some(e.settings.mode),
     }))
 }
@@ -2194,6 +2230,81 @@ async fn rename_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
     let Ok(id) = find_client(&s, &q) else { return StatusCode::NOT_FOUND };
     s.auth.lock().unwrap().registry.rename(&id, &r.name);
     StatusCode::NO_CONTENT
+}
+
+// ------------------------------------------------- tunnel USB/IP cifrato
+
+impl Server {
+    fn tunnel_port(&self) -> Option<u16> {
+        Some(self.tunnel_port.load(std::sync::atomic::Ordering::Relaxed)).filter(|p| *p != 0)
+    }
+}
+
+/// Accetta i tunnel USB/IP cifrati delle postazioni abbinate.
+pub async fn serve_tunnel(server: Arc<Server>, listener: tokio::net::TcpListener) {
+    if let Ok(a) = listener.local_addr() {
+        server.tunnel_port.store(a.port(), std::sync::atomic::Ordering::Relaxed);
+        tracing::info!("tunnel USB/IP cifrato sulla porta {}", a.port());
+    }
+    crate::tunnel::serve(Arc::new(TunnelGate(server)), listener).await
+}
+
+struct TunnelGate(Arc<Server>);
+
+struct TunnelGuard {
+    server: Arc<Server>,
+    busid: String,
+    id: u64,
+}
+
+impl Drop for TunnelGuard {
+    fn drop(&mut self) {
+        let mut g = self.server.inner.lock().unwrap();
+        if let Some(v) = g.tunnels.get_mut(&self.busid) {
+            v.retain(|t| t.id != self.id);
+            if v.is_empty() {
+                g.tunnels.remove(&self.busid);
+            }
+        }
+    }
+}
+
+impl crate::tunnel::Gate for TunnelGate {
+    fn identity(&self) -> &Identity {
+        &self.0.identity
+    }
+
+    fn admit(&self, p: &crate::tunnel::ClientProof, hash: &[u8], peer: IpAddr) -> Result<crate::tunnel::Admission, String> {
+        let s = &self.0;
+        // Chi è: postazione approvata, firma con la chiave dell'abbinamento.
+        let name = {
+            let a = s.auth.lock().unwrap();
+            let rec = a.registry.get(&p.id).filter(|r| r.status == ClientStatus::Approved).ok_or_else(|| lanusb_core::tr!("postazione non abbinata o non approvata", "workstation not paired or not approved").to_string())?;
+            let key = identity::public_from_hex(&rec.public_key).ok_or("chiave della postazione non valida")?;
+            let msg = crate::tunnel::client_message(&s.identity.id(), &p.id, &p.session, &p.busid, hash);
+            if !identity::verify(&key, &msg, &p.sig) {
+                return Err(lanusb_core::tr!("firma della postazione non valida", "invalid workstation signature").into());
+            }
+            rec.name.clone()
+        };
+        // Cosa: il dispositivo deve essere suo in questo momento.
+        let mut g = s.inner.lock().unwrap();
+        let inner = &mut *g;
+        let e = inner.devices.values().find(|e| e.info.busid == p.busid && e.online).ok_or_else(|| lanusb_core::tr!("dispositivo non collegato al principale", "device not plugged into the main PC").to_string())?;
+        if e.arbiter.holder_session() != Some(p.session) || e.arbiter.holder_client() != Some(name.as_str()) {
+            return Err(lanusb_core::tr!(format!("{} non è assegnato a {name} in questo momento", e.info.description), format!("{} is not assigned to {name} right now", e.info.description)));
+        }
+        inner.client_ips.insert(name.clone(), peer);
+        inner.next_tunnel += 1;
+        let id = inner.next_tunnel;
+        let stop = tokio_util::sync::CancellationToken::new();
+        inner.tunnels.entry(p.busid.clone()).or_default().push(TunnelEntry { id, client: name, session: p.session, stop: stop.clone() });
+        Ok(crate::tunnel::Admission {
+            usbip: SocketAddr::from(([127, 0, 0, 1], USBIP_PORT)),
+            stop,
+            guard: Box::new(TunnelGuard { server: s.clone(), busid: p.busid.clone(), id }),
+        })
+    }
 }
 
 /// Avvia server HTTP e riconciliatore sull'indirizzo indicato.

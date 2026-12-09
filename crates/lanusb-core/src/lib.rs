@@ -49,3 +49,6 @@ pub const DISCOVERY_PORT: u16 = 7341;
 /// ...e le postazioni ricevono le risposte qui (porta fissa per poterla
 /// aprire nel firewall; se è occupata se ne usa una qualsiasi).
 pub const DISCOVERY_REPLY_PORT: u16 = 7342;
+/// Tunnel USB/IP cifrato (TCP): le postazioni abbinate collegano i
+/// dispositivi da qui invece che dalla porta 3240.
+pub const TUNNEL_PORT: u16 = 7343;

@@ -79,14 +79,49 @@ A ogni collegamento:
 
 Ogni richiesta alle API senza un accesso valido riceve "postazione non riconosciuta". Fanno eccezione presentazione e abbinamento, e le richieste dallo stesso PC del principale (l'agente e la riga di comando locale).
 
+## Tunnel USB/IP cifrato (dalla 0.3.5)
+
+Il protocollo USB/IP (porta 3240) non è cifrato e non chiede chi si
+collega. Le postazioni abbinate non lo usano più direttamente:
+
+1. la postazione apre una connessione alla **porta TCP 7343** del principale
+   e i due PC concordano una chiave (protocollo Noise `NN`: X25519,
+   ChaCha20-Poly1305, SHA-256);
+2. ciascuno firma l'impronta della connessione con la propria chiave, quella
+   fissata all'abbinamento: la postazione è sicura di parlare con il suo
+   principale (un PC che si spaccia per lui non ha la chiave), il principale
+   accetta solo postazioni **approvate**;
+3. il principale controlla che la postazione abbia **in quel momento** il
+   dispositivo (sessione e bus id) e che la prima richiesta USB/IP sia
+   proprio l'importazione di quel dispositivo; solo allora apre il
+   collegamento verso il demone USB/IP locale (127.0.0.1:3240);
+4. sulla postazione `usbip` si collega a una porta locale (127.0.0.1) che
+   LanUSB inoltra nel tunnel (`usbip --tcp-port`);
+5. quando il dispositivo passa a un'altra postazione il principale chiude il
+   tunnel.
+
+Su Windows il principale **chiude la porta 3240 alla rete** con una regola
+del firewall («LanUSB USB-IP solo tunnel», tolta alla disinstallazione): il
+tunnel arriva da 127.0.0.1, che il firewall non filtra. Su Debian con `ufw`
+o `firewalld` attivi si apre la 7343 al posto della 3240. Resta comunque il
+controllo di sempre: un collegamento USB/IP che non è del titolare viene
+staccato.
+
+Un principale aggiornato e una postazione ancora vecchia: la postazione si
+allinea da sola entro un minuto; nel frattempo non può collegare in USB
+fisico. Un principale vecchio (che non offre il tunnel) e una postazione
+nuova: si usa il collegamento diretto di prima.
+
 ## Limiti da sapere
 
-- **Il traffico non è cifrato:**
-  - l'abbinamento impedisce a un PC non approvato di usare il sistema, ma non nasconde i dati in transito;
-  - lo stesso vale per il protocollo USB/IP (porta 3240), che per sua natura non è cifrato.
-
-  Per un laboratorio in una rete locale propria va bene. Su una rete condivisa con estranei serve una rete separata (VLAN) per i PC del laboratorio.
-- **Porta USB/IP 3240:** il principale condivide un dispositivo solo alla postazione a cui l'ha assegnato. Se si collega un altro indirizzo, lo stacca subito: è un controllo già presente prima di questa versione.
+- **Il traffico di controllo (porta 7340) non è cifrato:** l'abbinamento
+  impedisce a un PC non approvato di usare il sistema, ma richieste e
+  risposte (elenco dispositivi, code, file delle cartelle di scambio) si
+  vedono in rete. Il traffico USB dei dispositivi invece passa dal tunnel
+  cifrato. Su una rete condivisa con estranei conviene comunque una rete
+  separata (VLAN) per i PC del laboratorio.
+- **Debian come principale senza firewall attivo:** la porta 3240 resta
+  raggiungibile; vale il distacco dei collegamenti non autorizzati.
 - **Chiave del PC:** sta in `identity.json` nella cartella dati di LanUSB.
   - È leggibile dagli utenti del PC, perché la riga di comando e l'agente la usano. L'unità di fiducia è quindi il PC, non il singolo utente.
   - La disinstallazione la cancella con il resto.
@@ -123,7 +158,9 @@ L'installazione apre queste porte e le richiude alla disinstallazione:
   - valgono per ogni tipo di rete (nei laboratori Windows segna spesso la
     rete come «pubblica») ma accettano solo i PC della rete locale
     (`remoteip=localsubnet`); le regole delle versioni precedenti, solo per
-    reti private, si allargano da sole all'aggiornamento o con «Ripara».
+    reti private, si allargano da sole all'aggiornamento o con «Ripara»;
+  - sul principale una regola di **blocco** della porta USB/IP 3240 dalla
+    rete (si passa solo dal tunnel cifrato).
 - **Debian, se ufw o firewalld sono attivi:**
-  - principale: 7340/tcp, 3240/tcp, 7341/udp;
+  - principale: 7340/tcp, 7343/tcp (tunnel USB/IP), 7341/udp;
   - postazione: 7340/tcp, 7342/udp.

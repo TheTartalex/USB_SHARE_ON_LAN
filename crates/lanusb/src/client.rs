@@ -386,6 +386,14 @@ impl ApiClient {
         }
     }
 
+    /// Identità e chiave fissata del principale, per il tunnel USB/IP
+    /// cifrato (None senza abbinamento: PC locale o prove).
+    pub fn tunnel_peer(&self) -> Option<crate::tunnel::Peer> {
+        let s = self.session.as_ref()?;
+        let server_key = lanusb_core::identity::public_from_hex(&s.server_key)?;
+        Some(crate::tunnel::Peer { identity: s.identity.clone(), server_id: s.server_id.clone(), server_key })
+    }
+
     /// Nome host del server (per collegarsi via USB/IP).
     pub fn host(&self) -> String {
         let rest = self.base.split("://").nth(1).unwrap_or(&self.base);
@@ -740,8 +748,8 @@ pub async fn run_use(
     let host = api.host();
 
     // 1. Richiesta e attesa del turno.
-    let (session, busid) = match api.use_device(&key, &opts.client_name, opts.urgent).await? {
-        UseResponse::AlreadyHolding { session, busid, .. } => (session, busid),
+    let (session, busid, tunnel_port) = match api.use_device(&key, &opts.client_name, opts.urgent).await? {
+        UseResponse::AlreadyHolding { session, busid, tunnel_port, .. } => (session, busid, tunnel_port),
         UseResponse::Queued { request_id } => {
             let mut last: Option<(usize, Option<String>)> = None;
             loop {
@@ -753,7 +761,7 @@ pub async fn run_use(
                     }
                 };
                 match r.status {
-                    PollStatus::Granted { session } => break (session, r.busid.unwrap_or_else(|| device.busid.clone())),
+                    PollStatus::Granted { session } => break (session, r.busid.unwrap_or_else(|| device.busid.clone()), r.tunnel_port),
                     PollStatus::Waiting { position, holder } => {
                         let now = (position, holder);
                         if last.as_ref() != Some(&now) {
@@ -777,16 +785,40 @@ pub async fn run_use(
 
     // 2. Collegamento USB/IP (chi l'aveva prima potrebbe non aver ancora
     //    scollegato: si riprova per qualche secondo).
+    //    Con un principale abbinato che lo offre si passa dal tunnel
+    //    cifrato: `usbip` si collega a una porta locale.
+    let peer = tunnel_port.and_then(|_| api.tunnel_peer());
+    let mut endpoint: Option<crate::tunnel::LocalEndpoint> = None;
     let mut port = None;
     for attempt in 1..=opts.attach_attempts {
-        let (b, h, id) = (backend.clone(), host.clone(), busid.clone());
-        match tokio::task::spawn_blocking(move || b.attach(&h, &id)).await? {
+        let target = match (&peer, tunnel_port) {
+            (Some(peer), Some(tp)) => {
+                if endpoint.is_none() {
+                    let addr = if host.contains(':') { format!("[{host}]:{tp}") } else { format!("{host}:{tp}") };
+                    match crate::tunnel::LocalEndpoint::open(peer.clone(), addr, session, busid.clone()).await {
+                        Ok(ep) => endpoint = Some(ep),
+                        Err(e) => {
+                            on_event(UseEvent::AttachRetry { attempt, error: format!("{e:#}") });
+                            api.heartbeat(session, Default::default()).await.ok();
+                            tokio::time::sleep(Duration::from_secs(1)).await;
+                            continue;
+                        }
+                    }
+                }
+                ("127.0.0.1".to_string(), endpoint.as_ref().map(|e| e.port).unwrap_or(lanusb_core::USBIP_PORT))
+            }
+            _ => (host.clone(), lanusb_core::USBIP_PORT),
+        };
+        let (b, id) = (backend.clone(), busid.clone());
+        match tokio::task::spawn_blocking(move || b.attach(&target.0, target.1, &id)).await? {
             Ok(p) => {
                 port = Some(p.port);
                 on_event(UseEvent::Attached { port: p.port });
                 break;
             }
             Err(e) => {
+                // Il tunnel si riapre al prossimo tentativo (permesso nuovo).
+                endpoint = None;
                 on_event(UseEvent::AttachRetry { attempt, error: e.to_string() });
                 // Il segno di vita tiene viva la sessione durante i tentativi.
                 api.heartbeat(session, Default::default()).await.ok();
@@ -843,6 +875,7 @@ pub async fn run_use(
     if let Err(e) = tokio::task::spawn_blocking(move || b.detach(port)).await? {
         tracing::warn!("scollegamento non riuscito: {e}");
     }
+    drop(endpoint);
     if end == UseEnd::Released {
         api.release(session).await.ok();
     }

@@ -1489,7 +1489,24 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
     })?;
     let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| lanusb_core::tr!(format!("porta {bind} non disponibile"), format!("port {bind} not available")))?;
     tracing::info!("in ascolto su {bind}");
-    server::serve(srv, listener, stop).await
+    // Tunnel USB/IP cifrato per le postazioni abbinate, sulla stessa
+    // interfaccia del servizio.
+    let tunnel_bind = match listener.local_addr() {
+        Ok(a) => std::net::SocketAddr::new(a.ip(), lanusb_core::TUNNEL_PORT),
+        Err(_) => std::net::SocketAddr::from(([0, 0, 0, 0], lanusb_core::TUNNEL_PORT)),
+    };
+    let tunnel = match tokio::net::TcpListener::bind(tunnel_bind).await {
+        Ok(l) => Some(tokio::spawn(server::serve_tunnel(srv.clone(), l))),
+        Err(e) => {
+            tracing::warn!("tunnel USB/IP cifrato non attivo (porta {tunnel_bind}): {e}");
+            None
+        }
+    };
+    let r = server::serve(srv, listener, stop).await;
+    if let Some(t) = tunnel {
+        t.abort();
+    }
+    r
 }
 
 /// Agente nella sessione dell'utente. Si chiude da solo quando il

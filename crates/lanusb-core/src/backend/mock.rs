@@ -93,13 +93,13 @@ pub struct MockClient {
 }
 
 impl ClientBackend for MockClient {
-    fn attach(&self, host: &str, busid: &str) -> Result<ImportedPort> {
+    fn attach(&self, host: &str, tcp_port: u16, busid: &str) -> Result<ImportedPort> {
         let mut g = self.ports.lock().unwrap();
-        if let Some(p) = g.iter().find(|p| p.host == host && p.busid == busid) {
+        if let Some(p) = g.iter().find(|p| p.host == host && p.busid == busid && p.tcp_port == tcp_port) {
             return Ok(p.clone());
         }
         let port = (0..).find(|n| !g.iter().any(|p| p.port == *n)).unwrap_or(0);
-        let p = ImportedPort { port, host: host.into(), busid: busid.into() };
+        let p = ImportedPort { port, host: host.into(), tcp_port, busid: busid.into() };
         g.push(p.clone());
         Ok(p)
     }

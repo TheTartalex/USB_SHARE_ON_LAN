@@ -16,6 +16,7 @@ pub mod remote;
 pub mod server;
 pub mod shortcuts_sync;
 pub mod tray;
+pub mod tunnel;
 pub mod updater;
 pub mod storage;
 pub mod vcam;

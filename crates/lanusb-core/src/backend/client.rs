@@ -10,11 +10,15 @@ use super::{run, BackendError, Result};
 pub struct ImportedPort {
     pub port: u32,
     pub host: String,
+    /// Porta TCP del server USB/IP (3240, o la porta locale del tunnel).
+    pub tcp_port: u16,
     pub busid: String,
 }
 
 pub trait ClientBackend: Send + Sync {
-    fn attach(&self, host: &str, busid: &str) -> Result<ImportedPort>;
+    /// `tcp_port`: 3240 per il collegamento diretto, la porta locale per il
+    /// tunnel cifrato.
+    fn attach(&self, host: &str, tcp_port: u16, busid: &str) -> Result<ImportedPort>;
     fn detach(&self, port: u32) -> Result<()>;
     fn ports(&self) -> Result<Vec<ImportedPort>>;
 }
@@ -61,15 +65,22 @@ impl UsbipClient {
 }
 
 impl ClientBackend for UsbipClient {
-    fn attach(&self, host: &str, busid: &str) -> Result<ImportedPort> {
+    fn attach(&self, host: &str, tcp_port: u16, busid: &str) -> Result<ImportedPort> {
+        let same = |p: &ImportedPort| p.host == host && p.busid == busid && p.tcp_port == tcp_port;
         // Già collegato (es. dopo un riavvio del programma): riusa la porta.
-        if let Some(p) = self.ports()?.into_iter().find(|p| p.host == host && p.busid == busid) {
+        if let Some(p) = self.ports()?.into_iter().find(same) {
             return Ok(p);
         }
-        self.run(&["attach", "-r", host, "-b", busid])?;
+        let port = tcp_port.to_string();
+        if tcp_port == crate::USBIP_PORT {
+            self.run(&["attach", "-r", host, "-b", busid])?;
+        } else {
+            // Opzione globale, prima del comando (usbip-win2 e usbip di Linux).
+            self.run(&["--tcp-port", &port, "attach", "-r", host, "-b", busid])?;
+        }
         self.ports()?
             .into_iter()
-            .find(|p| p.host == host && p.busid == busid)
+            .find(same)
             .ok_or_else(|| BackendError::Parse { cmd: "usbip port".into(), detail: crate::tr!(format!("collegamento a {host}/{busid} non trovato dopo attach"), format!("connection to {host}/{busid} not found after attach")) })
     }
 
@@ -96,12 +107,12 @@ pub fn parse_ports(out: &str) -> Vec<ImportedPort> {
         if let (Some(port), Some(idx)) = (current, l.find("usbip://")) {
             let url = l[idx + "usbip://".len()..].split_whitespace().next().unwrap_or("");
             if let Some((hostport, busid)) = url.split_once('/') {
-                let host = match hostport.rsplit_once(':') {
-                    Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => h,
-                    _ => hostport,
+                let (host, tcp_port) = match hostport.rsplit_once(':') {
+                    Some((h, p)) if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => (h, p.parse().unwrap_or(crate::USBIP_PORT)),
+                    _ => (hostport, crate::USBIP_PORT),
                 };
                 let host = host.trim_start_matches('[').trim_end_matches(']');
-                res.push(ImportedPort { port, host: host.to_string(), busid: busid.to_string() });
+                res.push(ImportedPort { port, host: host.to_string(), tcp_port, busid: busid.to_string() });
                 current = None;
             }
         }
@@ -120,8 +131,8 @@ mod tests {
         assert_eq!(
             p,
             vec![
-                ImportedPort { port: 0, host: "192.168.1.10".into(), busid: "1-4".into() },
-                ImportedPort { port: 8, host: "pc-stampa".into(), busid: "2-1.3".into() },
+                ImportedPort { port: 0, host: "192.168.1.10".into(), tcp_port: 3240, busid: "1-4".into() },
+                ImportedPort { port: 8, host: "pc-stampa".into(), tcp_port: 3240, busid: "2-1.3".into() },
             ]
         );
     }
@@ -131,5 +142,8 @@ mod tests {
         assert!(parse_ports("Imported USB devices\n====================\n").is_empty());
         let p = parse_ports("Port 01: device in use\n  1-1 -> usbip://[fe80::1]:3240/1-4\n");
         assert_eq!(p[0].host, "fe80::1");
+        // Tunnel cifrato: porta locale.
+        let p = parse_ports("Port 00: <Port in Use> at High Speed(480Mbps)\n  1-1 -> usbip://127.0.0.1:50123/1-4\n");
+        assert_eq!((p[0].host.as_str(), p[0].tcp_port), ("127.0.0.1", 50123));
     }
 }

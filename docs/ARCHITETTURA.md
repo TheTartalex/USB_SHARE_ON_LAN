@@ -189,5 +189,7 @@ collegarsi a un dispositivo *condiviso*. Mitigazioni:
 * il coordinatore tiene i dispositivi `bind` ma usbipd-win accetta il
   collegamento solo quando serve; `lanusb` forza il distacco di qualunque
   client non titolare del lease (rilevato da `ClientIPAddress` in `usbipd state`);
-* firewall: porta 3240 limitata alla subnet delle postazioni;
-* Fase 1: token per le API del coordinatore e TLS.
+* firewall: porta 3240 chiusa alla rete sul principale Windows;
+* dalla 0.3.5 le postazioni abbinate passano da un **tunnel cifrato** (porta
+  7343, Noise NN + firme ed25519 dell'abbinamento) che il principale apre
+  solo per il titolare del dispositivo: vedi [RETE.md](RETE.md).
