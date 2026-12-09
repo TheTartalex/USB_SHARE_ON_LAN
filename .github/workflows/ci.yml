@@ -30,6 +30,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # La DLL del menu (solo cdylib) non viene costruita da cargo test.
+      - run: cargo build -p lanusb-shell
       - run: cargo test -p lanusb-core -p lanusb-shell
       - run: cargo build -p lanusb
       - run: ./.github/scripts/printwiz-windows.ps1
@@ -40,6 +42,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # La DLL del menu (solo cdylib) non viene costruita da cargo test.
+      - run: cargo build -p lanusb-shell
       - run: cargo test -p lanusb-core -p lanusb-shell
       - run: cargo build -p lanusb
   # Debian / Raspberry Pi OS a 32 bit (armhf): compilazione incrociata.
