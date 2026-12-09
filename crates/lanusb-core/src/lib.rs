@@ -35,6 +35,7 @@ pub mod recognize;
 pub mod settings;
 pub mod shortcuts;
 pub mod software;
+pub mod special;
 pub mod spooler;
 pub mod system_changes;
 pub mod text;
@@ -54,3 +55,6 @@ pub const DISCOVERY_REPLY_PORT: u16 = 7342;
 /// Tunnel USB/IP cifrato (TCP): le postazioni abbinate collegano i
 /// dispositivi da qui invece che dalla porta 3240.
 pub const TUNNEL_PORT: u16 = 7343;
+/// API locale di automazione della postazione (Home Assistant, script,
+/// server MCP): solo 127.0.0.1, salvo scelta diversa.
+pub const AUTOMATION_PORT: u16 = 7344;

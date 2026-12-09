@@ -41,6 +41,11 @@ pub struct DeviceView {
     /// "scan", "video", "files".
     #[serde(default)]
     pub services: Vec<String>,
+    /// Gaming o maker riconosciuto (dalla 0.3.7), con l'uso effettivo.
+    #[serde(default)]
+    pub special: Option<crate::special::Special>,
+    #[serde(default)]
+    pub usage: crate::special::Usage,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,0 +1,26 @@
+# LanUSB server con Docker Compose:
+#   docker compose -f docker/compose.yaml up -d --build
+# Rete dell'host (ricerca automatica dei server e porte 3240, 7340-7343)
+# e accesso privilegiato (moduli del kernel e dispositivi USB).
+services:
+  lanusb:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: lanusb:latest
+    container_name: lanusb
+    network_mode: host
+    privileged: true
+    restart: unless-stopped
+    environment:
+      - TZ=Europe/Rome
+    volumes:
+      - /lib/modules:/lib/modules:ro
+      - /dev/bus/usb:/dev/bus/usb
+      - /run/udev:/run/udev:ro
+      - lanusb-data:/var/lib/lanusb
+      - lanusb-config:/etc/lanusb
+
+volumes:
+  lanusb-data:
+  lanusb-config:

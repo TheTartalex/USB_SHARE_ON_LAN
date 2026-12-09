@@ -227,7 +227,17 @@ impl Channel {
     /// dei due non chiude (o `stop` scatta). `initial` va spedito subito a
     /// `plain` (dati già letti dal tunnel).
     pub async fn splice(self, plain: TcpStream, initial: Vec<u8>, stop: CancellationToken) -> std::io::Result<()> {
+        self.splice_counted(plain, initial, stop, None).await
+    }
+
+    /// Come [`Channel::splice`], contando i byte che passano in `traffic`.
+    pub async fn splice_counted(self, plain: TcpStream, initial: Vec<u8>, stop: CancellationToken, traffic: Option<Arc<Traffic>>) -> std::io::Result<()> {
         let _ = plain.set_nodelay(true);
+        let count = |n: usize| {
+            if let Some(t) = &traffic {
+                t.add(n);
+            }
+        };
         let (mut pr, mut pw) = plain.into_split();
         let Channel { mut reader, mut writer, mut tx, mut rx, .. } = self;
         // Ogni direzione, quando la sua sorgente chiude, chiude l'uscita
@@ -239,6 +249,7 @@ impl Channel {
                 if n == 0 {
                     return writer.shutdown().await;
                 }
+                count(n);
                 tx.send(&mut writer, &buf[..n]).await?;
             }
         };
@@ -247,6 +258,7 @@ impl Channel {
                 pw.write_all(&initial).await?;
             }
             while let Some(d) = rx.recv(&mut reader).await? {
+                count(d.len());
                 pw.write_all(d).await?;
             }
             pw.shutdown().await
@@ -380,6 +392,23 @@ pub async fn connect(peer: &Peer, addr: &str, session: SessionId, busid: &str) -
 }
 
 /// Porta locale (127.0.0.1) che inoltra nel tunnel: `usbip` si collega qui.
+/// Byte passati nel tunnel (in entrambe le direzioni): dicono se il
+/// dispositivo sta lavorando (G-code verso una stampante 3D, comandi di un
+/// controller).
+#[derive(Debug, Default)]
+pub struct Traffic {
+    bytes: std::sync::atomic::AtomicU64,
+}
+
+impl Traffic {
+    pub fn add(&self, n: usize) {
+        self.bytes.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+    pub fn total(&self) -> u64 {
+        self.bytes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 pub struct LocalEndpoint {
     pub port: u16,
     task: tokio::task::JoinHandle<()>,
@@ -396,7 +425,7 @@ impl Drop for LocalEndpoint {
 impl LocalEndpoint {
     /// Apre subito un primo tunnel (così un rifiuto si vede prima di
     /// lanciare `usbip`), poi ne apre uno nuovo per ogni connessione locale.
-    pub async fn open(peer: Peer, addr: String, session: SessionId, busid: String) -> anyhow::Result<Self> {
+    pub async fn open(peer: Peer, addr: String, session: SessionId, busid: String, traffic: Option<Arc<Traffic>>) -> anyhow::Result<Self> {
         let first = connect(&peer, &addr, session, &busid).await?;
         let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await?;
         let port = listener.local_addr()?.port();
@@ -426,8 +455,9 @@ impl LocalEndpoint {
                     },
                 };
                 let stop3 = stop2.clone();
+                let traffic = traffic.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = ch.splice(local, Vec::new(), stop3).await {
+                    if let Err(e) = ch.splice_counted(local, Vec::new(), stop3, traffic).await {
                         tracing::info!("tunnel USB/IP: {e}");
                     }
                 });
@@ -524,7 +554,8 @@ mod tests {
         tokio::spawn(serve(gate.clone(), l));
 
         let peer = Peer { identity: client.clone(), server_id: server.id(), server_key: server.public() };
-        let ep = LocalEndpoint::open(peer.clone(), addr.clone(), session, "1-4".into()).await.unwrap();
+        let traffic = Arc::new(Traffic::default());
+        let ep = LocalEndpoint::open(peer.clone(), addr.clone(), session, "1-4".into(), Some(traffic.clone())).await.unwrap();
         let mut s = TcpStream::connect(("127.0.0.1", ep.port)).await.unwrap();
         s.write_all(&import("1-4")).await.unwrap();
         let mut ok = [0u8; 2];
@@ -540,9 +571,11 @@ mod tests {
         writer.await.unwrap();
         assert_eq!(back, big);
         assert_eq!(gate.seen.lock().unwrap().len(), 1);
+        // Andata e ritorno contati (più la richiesta e la risposta iniziali).
+        assert!(traffic.total() >= 2 * big.len() as u64, "{}", traffic.total());
 
         // Un altro dispositivo: rifiutato dal principale prima di usbip.
-        let e = LocalEndpoint::open(peer.clone(), addr.clone(), session, "1-5".into()).await.err().unwrap();
+        let e = LocalEndpoint::open(peer.clone(), addr.clone(), session, "1-5".into(), None).await.err().unwrap();
         assert!(e.to_string().contains("non tua") || e.to_string().contains("refuses"), "{e}");
 
         // Una postazione sconosciuta: rifiutata.

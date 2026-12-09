@@ -96,6 +96,9 @@ sudo apt install ./lanusb_<versione>_amd64.deb      # o _arm64 / _armhf; chiede 
 sudo sh /usr/share/lanusb/disinstalla.sh            # rimozione completa
 ```
 
+In una riga, con verifica dell'impronta (anche Ubuntu e Raspberry Pi OS),
+oppure con Docker: vedi [HOMELAB](HOMELAB.md).
+
 **Senza Internet**: `lanusb-offline-debian13_<versione>_<architettura>.tar.gz`
 (amd64, arm64 o armhf) contiene il pacchetto e tutte le dipendenze (usbip, ffmpeg, xdotool, Xvfb,
 sane-utils, cups-client…) prese da Debian 13:

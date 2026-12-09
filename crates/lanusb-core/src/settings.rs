@@ -45,6 +45,10 @@ pub struct DeviceSettings {
     /// Chiavette e dischi in AutoShare: le postazioni possono solo leggere.
     #[serde(default)]
     pub read_only: bool,
+    /// Uso scelto dall'utente (gaming, lavori lunghi); vuoto = quello
+    /// riconosciuto (vedi [`crate::special`]).
+    #[serde(default)]
+    pub usage: Option<crate::special::Usage>,
 }
 
 impl Default for DeviceSettings {
@@ -73,6 +77,7 @@ impl DeviceSettings {
             print_presets: BTreeMap::new(),
             remote_apps: Vec::new(),
             read_only: false,
+            usage: None,
         }
     }
 

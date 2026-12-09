@@ -95,6 +95,10 @@ impl HostBackend for LinuxHostBackend {
         run(&self.usbip_exe, &["unbind", "-b", busid]).map(drop)
     }
 
+    fn keep_awake(&self, busid: &str) -> Result<bool> {
+        keep_awake_at(&self.sysfs_usb.join("devices").join(busid))
+    }
+
     fn disconnect(&self, busid: &str) -> Result<()> {
         // Ricollegare il driver chiude la connessione remota e lascia il
         // dispositivo di nuovo condiviso.
@@ -104,6 +108,17 @@ impl HostBackend for LinuxHostBackend {
             other => other,
         })
     }
+}
+
+/// `power/control` = "on": il kernel non sospende più il dispositivo
+/// (lo fa anche usbanywhere-ctl per i lavori lunghi di laser e stampanti).
+pub fn keep_awake_at(dev_dir: &Path) -> Result<bool> {
+    let p = dev_dir.join("power/control");
+    if read_trim(&p).as_deref() == Some("on") {
+        return Ok(false);
+    }
+    fs::write(&p, "on")?;
+    Ok(true)
 }
 
 /// "1-4", "2-1.3" sì; "usb1", "1-4:1.0" no.
@@ -197,6 +212,17 @@ mod tests {
         assert!(devs[1].shared);
         assert!(devs[1].attached_client.is_some());
         assert_eq!(devs[1].serial.as_deref(), Some("ABC123"));
+    }
+
+    #[test]
+    fn keep_awake_writes_power_control() {
+        let root = tempfile::tempdir().unwrap();
+        let b = LinuxHostBackend::with_sysfs(root.path());
+        let ctl = root.path().join("devices/1-2/power/control");
+        write(&ctl, "auto\n");
+        assert!(b.keep_awake("1-2").unwrap());
+        assert_eq!(fs::read_to_string(&ctl).unwrap(), "on");
+        assert!(!b.keep_awake("1-2").unwrap(), "già sveglio");
     }
 
     #[test]

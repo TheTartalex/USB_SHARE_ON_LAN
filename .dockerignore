@@ -1,0 +1,5 @@
+target/
+.git/
+**/node_modules/
+packaging/windows/shell/dist/
+dist/

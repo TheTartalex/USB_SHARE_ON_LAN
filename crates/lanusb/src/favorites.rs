@@ -4,6 +4,10 @@
 //! un nuovo giro ogni cinque minuti. «Scollega tutto» (menu dell'icona,
 //! Ctrl+Alt+Maiusc+U, `lanusb disconnect-all`, pulsante della finestra) li
 //! mette in pausa fino al prossimo accesso o a «Riprendi i preferiti».
+//!
+//! Un preferito «solo durante lo streaming» (volante, controller) si
+//! collega soltanto mentre è in corso una sessione di Sunshine, Apollo o di
+//! un altro programma di streaming (vedi [`crate::stream`]).
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -18,6 +22,34 @@ pub struct Favorite {
     pub key: String,
     #[serde(default)]
     pub name: String,
+    /// Quando collegarlo.
+    #[serde(default, skip_serializing_if = "When::is_always")]
+    pub when: When,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    /// Solo mentre è in corso una sessione di streaming.
+    Stream,
+    /// Sempre, dall'accesso (anche i valori di versioni più nuove).
+    #[default]
+    #[serde(other)]
+    Always,
+}
+
+impl When {
+    fn is_always(&self) -> bool {
+        *self == When::Always
+    }
+}
+
+/// I preferiti da tenere collegati adesso.
+pub fn wanted(all: Vec<Favorite>, paused: bool, streaming: bool) -> Vec<Favorite> {
+    if paused {
+        return Vec::new();
+    }
+    all.into_iter().filter(|f| f.when == When::Always || streaming).collect()
 }
 
 fn file() -> PathBuf {
@@ -110,23 +142,58 @@ struct Held {
     started: Instant,
 }
 
+/// Avvia `lanusb use` senza finestra; chiudendo il suo ingresso il
+/// dispositivo viene rilasciato.
+pub fn spawn_use(exe: &Path, server: &str, key: &str, client_name: &str) -> std::io::Result<(tokio::process::Child, Option<tokio::process::ChildStdin>)> {
+    let mut cmd = tokio::process::Command::new(exe);
+    cmd.args(["use", key, "--server", server, "--name", client_name, "--release-on-stdin-close"]);
+    cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn()?;
+    let stdin = child.stdin.take();
+    Ok((child, stdin))
+}
+
+/// Rilascia un dispositivo preso con [`spawn_use`].
+pub async fn stop_use(mut child: tokio::process::Child, stdin: Option<tokio::process::ChildStdin>) {
+    drop(stdin);
+    if tokio::time::timeout(Duration::from_secs(10), child.wait()).await.is_err() {
+        let _ = child.kill().await;
+    }
+}
+
+/// Preferiti collegati adesso (server, chiave), per lo stato dell'API.
+static CONNECTED: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn connected() -> Vec<(String, String)> {
+    CONNECTED.lock().map(|v| v.clone()).unwrap_or_default()
+}
+
 /// Agente: tiene collegati i preferiti finché il processo vive.
 pub async fn run(exe: PathBuf, client_name: String) {
     // Nuovo accesso: la pausa di «Scollega tutto» finisce.
     set_paused(false);
     let mut held: HashMap<(String, String), Held> = HashMap::new();
     let mut retry: HashMap<(String, String), (Retry, Instant)> = HashMap::new();
+    let mut was_streaming = false;
     loop {
-        let want: Vec<Favorite> = if paused() { Vec::new() } else { load() };
+        let all = load();
+        // Lo stato dello streaming serve solo se c'è un preferito che lo aspetta.
+        let streaming = all.iter().any(|f| f.when == When::Stream) && tokio::task::spawn_blocking(|| crate::stream::status().active).await.unwrap_or(false);
+        if streaming != was_streaming {
+            tracing::info!("streaming {}", if streaming { "iniziato: collego i preferiti dello streaming" } else { "finito: rilascio i preferiti dello streaming" });
+            was_streaming = streaming;
+        }
+        let want = wanted(all, paused(), streaming);
         let wanted = |k: &(String, String)| want.iter().any(|f| f.server == k.0 && f.key == k.1);
         // Tolti dai preferiti o in pausa: si rilasciano.
         let drop_keys: Vec<_> = held.keys().filter(|k| !wanted(k)).cloned().collect();
         for k in drop_keys {
-            if let Some(mut h) = held.remove(&k) {
-                h.stdin = None;
-                if tokio::time::timeout(Duration::from_secs(10), h.child.wait()).await.is_err() {
-                    let _ = h.child.kill().await;
-                }
+            if let Some(h) = held.remove(&k) {
+                stop_use(h.child, h.stdin).await;
             }
             retry.remove(&k);
         }
@@ -145,16 +212,8 @@ pub async fn run(exe: PathBuf, client_name: String) {
             if held.contains_key(&k) || retry.get(&k).is_some_and(|(_, at)| *at > Instant::now()) {
                 continue;
             }
-            let mut cmd = tokio::process::Command::new(&exe);
-            cmd.args(["use", &f.key, "--server", &f.server, "--name", &client_name, "--release-on-stdin-close"]);
-            cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true);
-            #[cfg(windows)]
-            {
-                cmd.creation_flags(0x0800_0000);
-            }
-            match cmd.spawn() {
-                Ok(mut child) => {
-                    let stdin = child.stdin.take();
+            match spawn_use(&exe, &f.server, &f.key, &client_name) {
+                Ok((child, stdin)) => {
                     tracing::info!("preferito {} sul server {}: collegamento", f.key, f.server);
                     held.insert(k, Held { child, stdin, started: Instant::now() });
                 }
@@ -163,6 +222,9 @@ pub async fn run(exe: PathBuf, client_name: String) {
                     retry.insert(k, (Retry { failures: 3 }, Instant::now() + Duration::from_secs(300)));
                 }
             }
+        }
+        if let Ok(mut c) = CONNECTED.lock() {
+            *c = held.keys().cloned().collect();
         }
         tokio::time::sleep(Duration::from_secs(3)).await;
     }
@@ -176,7 +238,7 @@ mod tests {
     fn add_remove_and_retry() {
         let t = tempfile::tempdir().unwrap();
         let p = t.path().join("f.json");
-        let f = |k: &str| Favorite { server: "10.0.0.1".into(), key: k.into(), name: k.into() };
+        let f = |k: &str| Favorite { server: "10.0.0.1".into(), key: k.into(), name: k.into(), when: When::Always };
         set_in(&p, f("a"), true).unwrap();
         set_in(&p, f("b"), true).unwrap();
         set_in(&p, f("a"), true).unwrap();
@@ -190,5 +252,19 @@ mod tests {
         assert_eq!(r.after(Duration::from_secs(1)), Duration::from_secs(300));
         assert_eq!(r.after(Duration::from_secs(600)), Duration::from_secs(10));
         assert_eq!(r.failures, 0);
+    }
+
+    #[test]
+    fn stream_only_favorites() {
+        let pad = Favorite { server: "s".into(), key: "pad".into(), name: String::new(), when: When::Stream };
+        let disk = Favorite { server: "s".into(), key: "disk".into(), name: String::new(), when: When::Always };
+        let all = vec![pad.clone(), disk.clone()];
+        assert_eq!(wanted(all.clone(), false, false), vec![disk.clone()]);
+        assert_eq!(wanted(all.clone(), false, true), all);
+        assert!(wanted(all, true, true).is_empty());
+        // File di prima: senza «when» vale «sempre».
+        let old: Favorite = serde_json::from_str(r#"{"server":"s","key":"k"}"#).unwrap();
+        assert_eq!(old.when, When::Always);
+        assert!(!serde_json::to_string(&old).unwrap().contains("when"));
     }
 }

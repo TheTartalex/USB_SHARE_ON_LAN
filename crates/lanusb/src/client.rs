@@ -694,6 +694,47 @@ pub enum UseEvent {
     /// `session` serve ai pulsanti della notifica (cedi ora, proroga).
     HandoffRequested { to: String, remaining: Dur, can_extend: bool, extension: Dur, session: SessionId },
     HandoffCleared,
+    /// Stampanti 3D, laser, CNC: porte seriali comparse su questo PC.
+    SerialPorts { ports: Vec<String> },
+}
+
+/// Dati nel tunnel negli ultimi 60 secondi: per i dispositivi gaming il
+/// dispositivo è «in uso», per i lavori lunghi c'è un «lavoro in corso»
+/// (G-code verso la stampante o il laser) da non interrompere.
+pub struct TrafficProbe {
+    traffic: Arc<crate::tunnel::Traffic>,
+    usage: lanusb_core::special::Usage,
+    samples: std::collections::VecDeque<(std::time::Instant, u64)>,
+}
+
+impl TrafficProbe {
+    pub const WINDOW: Duration = Duration::from_secs(60);
+    /// Sotto questa soglia è solo rumore di fondo (richieste in attesa).
+    pub const MIN_BYTES: u64 = 512;
+
+    pub fn new(traffic: Arc<crate::tunnel::Traffic>, usage: lanusb_core::special::Usage) -> Self {
+        Self { traffic, usage, samples: Default::default() }
+    }
+
+    fn sample_at(&mut self, now: std::time::Instant) -> lanusb_core::probe::ProbeSample {
+        let total = self.traffic.total();
+        self.samples.push_back((now, total));
+        while self.samples.len() > 1 && self.samples.front().is_some_and(|(t, _)| now.duration_since(*t) > Self::WINDOW) {
+            self.samples.pop_front();
+        }
+        let moved = total - self.samples.front().map(|(_, b)| *b).unwrap_or(total);
+        if moved < Self::MIN_BYTES {
+            return Default::default();
+        }
+        let busy = self.usage.traffic_is_job().then(|| lanusb_core::tr!("lavoro in corso (passano dati)", "job in progress (data flowing)").to_string());
+        lanusb_core::probe::ProbeSample { busy, active: true }
+    }
+}
+
+impl lanusb_core::probe::ActivityProbe for TrafficProbe {
+    fn sample(&mut self) -> lanusb_core::probe::ProbeSample {
+        self.sample_at(std::time::Instant::now())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -798,6 +839,11 @@ pub async fn run_use(
     //    cifrato: `usbip` si collega a una porta locale.
     let peer = tunnel_port.and_then(|_| api.tunnel_peer());
     let mut endpoint: Option<crate::tunnel::LocalEndpoint> = None;
+    // Gaming e lavori lunghi: il traffico nel tunnel dice se si sta lavorando.
+    let traffic = (peer.is_some() && device.usage != lanusb_core::special::Usage::Standard).then(|| Arc::new(crate::tunnel::Traffic::default()));
+    if let Some(t) = &traffic {
+        probes.push(TrafficProbe::new(t.clone(), device.usage));
+    }
     let mut port = None;
     for attempt in 1..=opts.attach_attempts {
         if local {
@@ -807,7 +853,7 @@ pub async fn run_use(
             (Some(peer), Some(tp)) => {
                 if endpoint.is_none() {
                     let addr = if host.contains(':') { format!("[{host}]:{tp}") } else { format!("{host}:{tp}") };
-                    match crate::tunnel::LocalEndpoint::open(peer.clone(), addr, session, busid.clone()).await {
+                    match crate::tunnel::LocalEndpoint::open(peer.clone(), addr, session, busid.clone(), traffic.clone()).await {
                         Ok(ep) => endpoint = Some(ep),
                         Err(e) => {
                             on_event(UseEvent::AttachRetry { attempt, error: format!("{e:#}") });
@@ -826,6 +872,14 @@ pub async fn run_use(
             Ok(p) => {
                 port = Some(p.port);
                 on_event(UseEvent::Attached { port: p.port });
+                if is_serial(device) {
+                    if let (Some(vid), Some(pid)) = (device.vid, device.pid) {
+                        let ports = tokio::task::spawn_blocking(move || crate::serial::find_ports(vid, pid, Duration::from_secs(15))).await.unwrap_or_default();
+                        if !ports.is_empty() {
+                            on_event(UseEvent::SerialPorts { ports });
+                        }
+                    }
+                }
                 break;
             }
             Err(e) => {
@@ -896,6 +950,12 @@ pub async fn run_use(
     Ok(end)
 }
 
+/// Scheda con porta seriale (stampante 3D, laser, CNC).
+fn is_serial(d: &DeviceView) -> bool {
+    use lanusb_core::special::Special;
+    matches!(d.special, Some(Special::Serial | Special::Printer3d | Special::Laser | Special::Cnc))
+}
+
 /// Il dispositivo si usa senza collegamento USB (AutoShare)?
 pub fn shared_usage_hint(d: &DeviceView, server_host: &str) -> Option<String> {
     if d.mode != Mode::AutoShare {
@@ -939,6 +999,29 @@ pub fn parse_http_date(s: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn traffic_marks_jobs_and_play() {
+        use lanusb_core::special::Usage;
+        let t0 = std::time::Instant::now();
+        let traffic = Arc::new(crate::tunnel::Traffic::default());
+        let mut job = TrafficProbe::new(traffic.clone(), Usage::LongJobs);
+        let mut pad = TrafficProbe::new(traffic.clone(), Usage::Gaming);
+        assert_eq!(job.sample_at(t0), Default::default());
+        pad.sample_at(t0);
+        // Poco traffico: solo rumore.
+        traffic.add(100);
+        assert_eq!(job.sample_at(t0 + Duration::from_secs(5)), Default::default());
+        // G-code che scorre: lavoro in corso; per un controller solo «in uso».
+        traffic.add(4000);
+        let s = job.sample_at(t0 + Duration::from_secs(10));
+        assert!(s.active && s.busy.is_some());
+        let s = pad.sample_at(t0 + Duration::from_secs(10));
+        assert!(s.active && s.busy.is_none());
+        // Più di un minuto fermo: di nuovo inattivo.
+        job.sample_at(t0 + Duration::from_secs(50));
+        assert_eq!(job.sample_at(t0 + Duration::from_secs(80)), Default::default());
+    }
 
     #[test]
     fn http_dates() {

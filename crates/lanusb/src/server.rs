@@ -18,6 +18,7 @@ use lanusb_core::api::*;
 use lanusb_core::arbiter::{Action, Arbiter, PollStatus, RequestId, RequestOutcome, SessionId};
 use lanusb_core::backend::HostBackend;
 use lanusb_core::classify::classify;
+use lanusb_core::special::{detect as detect_special, effective_policy, effective_usage, Special, Usage};
 use lanusb_core::model::{DeviceKey, DeviceKind, Mode, UsbDeviceInfo};
 use lanusb_core::recognize::{self, DeviceProfile, HostFacts};
 use lanusb_core::software::{self, CatalogMatch};
@@ -84,6 +85,17 @@ struct DeviceEntry {
     settings: DeviceSettings,
     arbiter: Arbiter,
     online: bool,
+    /// Gaming o maker (vedi [`lanusb_core::special`]).
+    special: Option<Special>,
+}
+
+impl DeviceEntry {
+    fn usage(&self) -> Usage {
+        effective_usage(self.settings.usage, self.special)
+    }
+    fn policy(&self) -> lanusb_core::policy::HandoffPolicy {
+        effective_policy(&self.settings.policy, self.usage())
+    }
 }
 
 struct Inner {
@@ -96,6 +108,8 @@ struct Inner {
     /// Tunnel USB/IP cifrati aperti, per bus id.
     tunnels: HashMap<String, Vec<TunnelEntry>>,
     next_tunnel: u64,
+    /// Dispositivi (bus id e chiave) con la sospensione USB già spenta.
+    awake: std::collections::HashSet<(String, DeviceKey)>,
 }
 
 struct TunnelEntry {
@@ -217,6 +231,7 @@ impl Server {
                 client_ips: HashMap::new(),
                 tunnels: HashMap::new(),
                 next_tunnel: 0,
+                awake: Default::default(),
             }),
             facts: Mutex::new(Facts::default()),
             updater: if cfg.updates { Some(crate::updater::Updater::new(&cfg.data_dir, None)?) } else { None },
@@ -343,6 +358,7 @@ impl Server {
         };
         let now = self.now();
         let mut effects = Vec::new();
+        let mut awake = Vec::new();
         {
             let mut g = self.inner.lock().unwrap();
             let inner = &mut *g;
@@ -370,9 +386,11 @@ impl Server {
                             Some(k) => (k, lanusb_core::tr!("scelto dall'utente", "chosen by the user").to_string()),
                             None => (detected, reason.to_string()),
                         };
-                        tracing::info!("nuovo dispositivo {} ({}) {key}: {}, {}", info.description, info.busid, kind.label_it(), settings.mode.label_it());
-                        let arbiter = Arbiter::new(settings.mode, settings.policy.clone());
-                        inner.devices.insert(key.clone(), DeviceEntry { info, kind, kind_reason, settings, arbiter, online: true });
+                        let special = detect_special(&info, kind);
+                        tracing::info!("nuovo dispositivo {} ({}) {key}: {}{}, {}", info.description, info.busid, kind.label_it(), special.map(|s| format!(" · {}", s.label())).unwrap_or_default(), settings.mode.label_it());
+                        let mut e = DeviceEntry { info, kind, kind_reason, settings, arbiter: Arbiter::new(Mode::Disabled, Default::default()), online: true, special };
+                        e.arbiter = Arbiter::new(e.settings.mode, e.policy());
+                        inner.devices.insert(key.clone(), e);
                     }
                 }
             }
@@ -385,11 +403,27 @@ impl Server {
                 }
             }
             close_stale_tunnels(&inner.devices, &mut inner.tunnels);
+            // Gaming e lavori lunghi: niente sospensione automatica USB.
+            inner.awake.retain(|(b, k)| inner.devices.get(k).is_some_and(|e| e.online && e.info.busid == *b && e.usage().keep_awake()));
+            for (k, e) in &inner.devices {
+                let id = (e.info.busid.clone(), k.clone());
+                if e.online && e.usage().keep_awake() && !inner.awake.contains(&id) {
+                    inner.awake.insert(id);
+                    awake.push(e.info.busid.clone());
+                }
+            }
             for e in inner.devices.values() {
                 if e.online {
                     desired_share_state(e, self.cfg.share_keeps_local_access, &locals, &mut effects);
                     enforce_attachment(e, &inner.client_ips, &inner.tunnels, &mut effects);
                 }
+            }
+        }
+        for busid in awake {
+            match self.cfg.backend.keep_awake(&busid) {
+                Ok(true) => tracing::info!("{busid}: sospensione automatica USB spenta"),
+                Ok(false) => {}
+                Err(e) => tracing::warn!("{busid}: sospensione automatica USB non spenta: {e}"),
             }
         }
         self.apply(effects);
@@ -521,6 +555,8 @@ impl Server {
             pid: e.info.pid,
             serial: e.info.serial.clone(),
             services: services(e),
+            special: e.special,
+            usage: e.usage(),
         }
     }
 }
@@ -750,8 +786,9 @@ async fn put_settings(
             }
             None => {}
         }
+        e.special = detect_special(&e.info, e.kind);
         e.settings = DeviceSettings { mode: new.mode.normalized(), ..new };
-        e.arbiter.set_policy(e.settings.policy.clone());
+        e.arbiter.set_policy(e.policy());
         let acts = e.arbiter.set_mode(e.settings.mode, now);
         log_actions(e, &acts, &s.events);
         collect_effects(e, &acts, s.cfg.share_keeps_local_access, &s.locals(), &mut effects);

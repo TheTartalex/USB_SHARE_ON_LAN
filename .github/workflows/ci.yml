@@ -24,6 +24,18 @@ jobs:
       - run: npm install --no-save --no-package-lock playwright@1 && npx playwright install --with-deps chromium
       - run: node .github/scripts/gui-float.js
       - run: sh .github/scripts/check-encoding.sh
+  # Homelab: immagine Docker del server e installazione con un comando.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh -n scripts/install.sh && sh -n docker/entrypoint.sh
+      - run: shellcheck -s sh scripts/install.sh docker/entrypoint.sh
+      - run: docker build -f docker/Dockerfile -t lanusb:ci .
+      - run: docker run --rm lanusb:ci --version
+      - name: Server MCP nel container
+        run: echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | docker run --rm -i --entrypoint lanusb lanusb:ci mcp | grep -q '"list_devices"'
+      - run: docker compose -f docker/compose.yaml config -q
   windows:
     runs-on: windows-latest
     steps:

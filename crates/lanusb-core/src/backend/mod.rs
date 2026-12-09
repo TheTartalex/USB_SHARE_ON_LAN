@@ -44,6 +44,12 @@ pub trait HostBackend: Send + Sync {
     fn unshare(&self, busid: &str) -> Result<()>;
     /// Scollega la postazione remota collegata al dispositivo, se c'è.
     fn disconnect(&self, busid: &str) -> Result<()>;
+    /// Spegne la sospensione automatica USB del dispositivo (controller,
+    /// stampanti 3D e laser: niente pause a metà lavoro). `Ok(false)`: il
+    /// sistema non ne ha bisogno o non lo permette da qui.
+    fn keep_awake(&self, _busid: &str) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 /// Avviato da PowerShell 7, Windows PowerShell 5 erediterebbe i percorsi

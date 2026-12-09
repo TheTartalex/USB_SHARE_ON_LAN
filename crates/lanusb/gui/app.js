@@ -87,6 +87,20 @@ const ICONS = {
   other: '<path d="M12 3v12M9 6l3-3 3 3M7 12v3a5 5 0 0 0 10 0v-3"/>',
 };
 const icon = (k) => `<svg viewBox="0 0 24 24">${ICONS[k] || ICONS.other}</svg>`;
+// Gaming e maker (dalla 0.3.7): categoria riconosciuta e uso.
+const SPECIAL = IT
+  ? { controller: '🎮 Controller', sim_rig: '🏎 Volante/simulatore', vr: '🥽 VR', printer3d: '🧱 Stampante 3D', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Porta seriale' }
+  : { controller: '🎮 Controller', sim_rig: '🏎 Wheel/sim gear', vr: '🥽 VR', printer3d: '🧱 3D printer', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Serial port' };
+const USAGE_OPTS = () => [
+  ['', L('Automatico', 'Automatic')],
+  ['standard', L('Normale', 'Standard')],
+  ['gaming', L('Gaming: sempre pronto, mai rilasciato per inattività', 'Gaming: always ready, never released for inactivity')],
+  ['long_jobs', L('Lavori lunghi: stampa 3D, laser, CNC non si interrompono', 'Long jobs: 3D printing, laser, CNC are not interrupted')],
+];
+const USAGE_HINT = {
+  gaming: () => L('Gaming: non viene rilasciato per inattività; sul server Linux niente sospensione USB.', 'Gaming: not released for inactivity; no USB suspend on a Linux server.'),
+  long_jobs: () => L('Lavori lunghi: finché passano dati il lavoro non viene interrotto (fino a 48 ore).', 'Long jobs: while data flows the job is not interrupted (up to 48 hours).'),
+};
 const dur = (ms) => { const s = Math.round((ms || 0) / 1000); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`; };
 
 // ------------------------------------------------------------ dialoghi
@@ -205,7 +219,8 @@ async function refreshUses() {
 }
 
 // Preferiti: collegati in USB fisico a ogni accesso (li tiene l'agente).
-const isFav = (d) => !!(S.fav && S.current && S.fav.favorites.some((f) => f.key === d.key && f.server === S.current.addr));
+const favOf = (d) => (S.fav && S.current ? S.fav.favorites.find((f) => f.key === d.key && f.server === S.current.addr) : null);
+const isFav = (d) => !!favOf(d);
 
 async function pageDevices(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
@@ -275,7 +290,12 @@ function deviceCard(d, own) {
   else pills.push(`<span class="pill ok">${L('Libero, sul server', 'Free, on the server')}</span>`);
   if (!d.online) pills.push(`<span class="pill bad">${L('Scollegato dal server', 'Unplugged from the server')}</span>`);
   const fav = isFav(d);
-  if (fav) pills.push(`<span class="pill ok" title="${L('Collegato in USB fisico a ogni accesso e ricollegato se cade', 'Connected as physical USB at every sign-in and reconnected if it drops')}">★ ${L('Preferito', 'Favorite')}${S.fav.paused ? L(' (in pausa)', ' (paused)') : ''}</span>`);
+  const favStream = fav && favOf(d).when === 'stream';
+  if (fav && favStream) {
+    const on = S.fav.stream && S.fav.stream.active;
+    pills.push(`<span class="pill ok" title="${L('Collegato solo durante lo streaming di giochi (Sunshine, Apollo o «lanusb stream on»)', 'Connected only while game streaming (Sunshine, Apollo or «lanusb stream on»)')}">★ ${L('Solo in streaming', 'Only while streaming')}${on ? L(' · streaming in corso', ' · streaming now') : ''}${S.fav.paused ? L(' (in pausa)', ' (paused)') : ''}</span>`);
+  } else if (fav) pills.push(`<span class="pill ok" title="${L('Collegato in USB fisico a ogni accesso e ricollegato se cade', 'Connected as physical USB at every sign-in and reconnected if it drops')}">★ ${L('Preferito', 'Favorite')}${S.fav.paused ? L(' (in pausa)', ' (paused)') : ''}</span>`);
+  if (d.special && SPECIAL[d.special]) pills.push(`<span class="pill" title="${esc(USAGE_HINT[d.usage] ? USAGE_HINT[d.usage]() : '')}">${SPECIAL[d.special]}</span>`);
 
   if (!isShared(d)) {
     text = L('Il server non lo condivide.', 'The server does not share it.');
@@ -294,6 +314,8 @@ function deviceCard(d, own) {
         if (holder && !mine) btn.push(`<button class="btn" type="button" data-act="urgent" data-key="${k}">${L('Urgente', 'Urgent')}</button>`);
       }
       btn.push(`<button class="btn" type="button" data-act="${fav ? 'unfav' : 'fav'}" data-key="${k}" title="${L('Preferito: questo PC lo collega in USB fisico a ogni accesso e lo ricollega se cade', 'Favorite: this PC connects it as physical USB at every sign-in and reconnects it if it drops')}">${fav ? L('★ Togli dai preferiti', '★ Remove from favorites') : L('☆ Preferito', '☆ Favorite')}</button>`);
+      if (!fav && d.usage === 'gaming') btn.push(`<button class="btn" type="button" data-act="fav-stream" data-key="${k}" title="${L('Si collega da solo quando inizia lo streaming (Sunshine, Apollo, Parsec con «lanusb stream on») e torna libero quando finisce', 'Connects by itself when streaming starts (Sunshine, Apollo, Parsec with «lanusb stream on») and is freed when it ends')}">${L('☆ Solo in streaming', '☆ Only while streaming')}</button>`);
+      if (d.usage === 'long_jobs' && mine) text += `<br><span class="meta">${L('Lavoro lungo: finché passano dati non viene tolto a questo PC. Nel programma (LightBurn, PrusaSlicer, OctoPrint) scegli la porta seriale indicata sotto.', 'Long job: while data flows it is not taken from this PC. In your program (LightBurn, PrusaSlicer, OctoPrint) choose the serial port shown below.')}</span>`;
     }
     // AutoShare: il server tiene il dispositivo e lo usano tutti insieme.
     const as = [];
@@ -348,8 +370,9 @@ async function deviceAction(a, key) {
   if (a === 'use' || a === 'urgent' || a === 'borrow') {
     if (a === 'borrow' && !confirm(L(`Prendere ${d.name} intero su questo PC? Gli altri client non potranno usarlo finché non lo restituisci.`, `Take the whole ${d.name} on this PC? Other clients cannot use it until you give it back.`))) return;
     await act(() => call(`/api/use/${enc(key)}`, { method: 'POST', json: { name: d.name, urgent: a === 'urgent', borrow: a === 'borrow' } }), L(`Richiesta di ${d.name} inviata`, `Request for ${d.name} sent`));
-  } else if (a === 'fav' || a === 'unfav') {
-    await act(() => call('/api/favorites', { method: 'POST', json: { key, name: d.name, on: a === 'fav' } }), a === 'fav' ? L(`${d.name}: si collegherà a ogni accesso`, `${d.name}: will connect at every sign-in`) : L(`${d.name} tolto dai preferiti`, `${d.name} removed from favorites`));
+  } else if (a === 'fav' || a === 'unfav' || a === 'fav-stream') {
+    const stream = a === 'fav-stream';
+    await act(() => call('/api/favorites', { method: 'POST', json: { key, name: d.name, on: a !== 'unfav', stream } }), a === 'unfav' ? L(`${d.name} tolto dai preferiti`, `${d.name} removed from favorites`) : stream ? L(`${d.name}: si collegherà durante lo streaming`, `${d.name}: will connect while streaming`) : L(`${d.name}: si collegherà a ogni accesso`, `${d.name}: will connect at every sign-in`));
   } else if (a === 'release') {
     await act(() => call(`/api/use/${enc(key)}`, { method: 'DELETE' }), L(`${d.name} rilasciato`, `${d.name} released`));
   } else if (a === 'scan') return scanDialog(d);
@@ -453,6 +476,7 @@ async function settingsDialog(d) {
       <label class="field">${L('Nome mostrato', 'Display name')} <input name="display_name" value="${esc(st.display_name || '')}" placeholder="${esc(d.name)}"></label>
       <label class="field">${L('Tipo', 'Type')} ${sel('kind', kinds, st.kind_override || '')}</label>
       <label class="field">${L('Condivisione', 'Sharing')} ${sel('mode', SHARE_OPTS(), st.mode === 'disabled' ? 'disabled' : 'auto_share')}</label>
+      <label class="field" title="${esc(d.special && SPECIAL[d.special] ? L('Riconosciuto: ', 'Detected: ') + SPECIAL[d.special] : '')}">${L('Uso', 'Usage')} ${sel('usage', USAGE_OPTS(), st.usage || '')}</label>
       ${d.kind === 'printer' ? `<label class="field">${L('Coda di stampa (AutoShare)', 'Print queue (AutoShare)')} ${sel('printer_queue', [['', '—'], ...queues.map((q) => [q, q])], st.printer_queue || '')}</label>` : ''}
       ${d.kind === 'scanner' ? `<label class="field">${L('Scanner (se non riconosciuto)', 'Scanner (if not recognised)')} <input name="scanner_id" value="${esc(st.scanner_id || '')}"></label>` : ''}
       ${d.kind === 'webcam' ? `<label class="field">${L('Videocamera (se non riconosciuta)', 'Camera (if not recognised)')} <input name="camera_id" value="${esc(st.camera_id || '')}"></label>` : ''}
@@ -489,6 +513,7 @@ async function settingsDialog(d) {
   st.display_name = val('display_name') || null;
   st.kind_override = val('kind') || null;
   st.mode = val('mode');
+  st.usage = val('usage') || null;
   if (f.elements.printer_queue) st.printer_queue = val('printer_queue') || null;
   if (f.elements.scanner_id) st.scanner_id = val('scanner_id') || null;
   if (f.elements.camera_id) st.camera_id = val('camera_id') || null;

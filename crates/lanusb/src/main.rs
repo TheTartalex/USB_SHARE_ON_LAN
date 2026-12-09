@@ -48,6 +48,27 @@ enum BackendChoice {
     Mock,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Toggle {
+    On,
+    Off,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum StreamAction {
+    On,
+    Off,
+    Status,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum UsageArg {
+    Auto,
+    Standard,
+    Gaming,
+    LongJobs,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum ModeArg {
     /// Condiviso: ogni client sceglie USB fisico o AutoShare.
@@ -160,6 +181,10 @@ enum Cmd {
         /// Priorità di un client: NOME=low|normal|high (ripetibile).
         #[arg(long = "priority", value_parser = parse_priority)]
         priorities: Vec<(String, Priority)>,
+        /// Uso: auto (riconosciuto), standard, gaming (sempre pronto),
+        /// long-jobs (stampa 3D, laser, CNC: il lavoro non si interrompe).
+        #[arg(long, value_enum)]
+        usage: Option<UsageArg>,
     },
     /// Code di stampa disponibili sul PC server.
     PrintQueues {
@@ -407,8 +432,36 @@ enum Cmd {
         /// Riprende i preferiti dopo «Scollega tutto».
         #[arg(long)]
         resume: bool,
+        /// Con --add: collegalo solo durante lo streaming (Sunshine, Apollo, `lanusb stream on`).
+        #[arg(long)]
+        stream_only: bool,
         #[arg(long)]
         server: Option<String>,
+    },
+    /// API locale di automazione (Home Assistant, script, MCP): mostra indirizzo
+    /// e token; con --lan on accetta richieste anche dalla rete.
+    Automation {
+        /// Accetta richieste anche da altri PC (on) o solo da questo (off).
+        #[arg(long)]
+        lan: Option<Toggle>,
+        /// Crea un token nuovo (quello vecchio smette di funzionare).
+        #[arg(long)]
+        new_token: bool,
+    },
+    /// Server MCP su stdio per assistenti come Claude Desktop (comando: lanusb mcp).
+    Mcp,
+    /// Streaming di giochi: i preferiti «solo durante lo streaming» si collegano
+    /// mentre è attivo. Sunshine e Apollo si riconoscono da soli; per gli altri
+    /// (Parsec, Steam Remote Play, Playnite) lo si segnala con on e off.
+    Stream {
+        #[arg(value_enum, default_value = "status")]
+        action: StreamAction,
+        /// Programma di streaming (solo per mostrarlo).
+        #[arg(long, default_value = "")]
+        provider: String,
+        /// Con on: si spegne da solo dopo questi minuti.
+        #[arg(long)]
+        minutes: Option<u64>,
     },
     /// Apre un'App remota (è il comando delle icone sul desktop): la
     /// finestra del programma arriva su questo PC.
@@ -676,6 +729,15 @@ mod cli_en {
         ("Secondi di inattività senza coda dopo cui si libera (0 = mai)", "Seconds of inactivity with no queue after which it is freed (0 = never)"),
         ("Secondi massimi di attesa per un lavoro in corso", "Maximum seconds of waiting for a job in progress"),
         ("Priorità di un client: NOME=low|normal|high (ripetibile)", "Priority of a client: NAME=low|normal|high (repeatable)"),
+        ("API locale di automazione (Home Assistant, script, MCP): mostra indirizzo e token; con --lan on accetta richieste anche dalla rete", "Local automation API (Home Assistant, scripts, MCP): shows address and token; with --lan on it also accepts requests from the network"),
+        ("Accetta richieste anche da altri PC (on) o solo da questo (off)", "Accept requests from other PCs too (on) or only from this one (off)"),
+        ("Crea un token nuovo (quello vecchio smette di funzionare)", "Creates a new token (the old one stops working)"),
+        ("Server MCP su stdio per assistenti come Claude Desktop (comando: lanusb mcp)", "MCP server on stdio for assistants such as Claude Desktop (command: lanusb mcp)"),
+        ("Con --add: collegalo solo durante lo streaming (Sunshine, Apollo, `lanusb stream on`)", "With --add: connect it only while streaming (Sunshine, Apollo, `lanusb stream on`)"),
+        ("Streaming di giochi: i preferiti «solo durante lo streaming» si collegano mentre è attivo. Sunshine e Apollo si riconoscono da soli; per gli altri (Parsec, Steam Remote Play, Playnite) lo si segnala con on e off", "Game streaming: favorites marked \"only while streaming\" connect while it is active. Sunshine and Apollo are recognised automatically; for the others (Parsec, Steam Remote Play, Playnite) signal it with on and off"),
+        ("Programma di streaming (solo per mostrarlo)", "Streaming program (only shown)"),
+        ("Con on: si spegne da solo dopo questi minuti", "With on: switches off by itself after these minutes"),
+        ("Uso: auto (riconosciuto), standard, gaming (sempre pronto), long-jobs (stampa 3D, laser, CNC: il lavoro non si interrompe)", "Usage: auto (recognised), standard, gaming (always ready), long-jobs (3D printing, laser, CNC: the job is not interrupted)"),
         ("Code di stampa disponibili sul PC server", "Print queues available on the server PC"),
         ("App remote offerte a questo client da un server", "Remote apps offered to this client by a server"),
         ("Crea, aggiorna o toglie le icone delle App remote (menu e desktop)", "Creates, updates or removes the icons of the remote apps (menu and desktop)"),
@@ -1257,7 +1319,11 @@ async fn run() -> anyhow::Result<()> {
             lanusb_core::tr!(println!("Server {} · LanUSB {} · {} · {} dispositivi\n", info.name, info.version, info.backend, devs.len()), println!("Server {} · LanUSB {} · {} · {} devices\n", info.name, info.version, info.backend, devs.len()));
             for d in &devs {
                 println!("{}  [{}]", d.name, d.key);
-                lanusb_core::tr!(println!("    {} · {} · porta {}", d.kind.label_it(), d.mode.label_it(), d.busid), println!("    {} · {} · port {}", d.kind.label_it(), d.mode.label_it(), d.busid));
+                let kind = match d.special {
+                    Some(sp) => format!("{} · {}", sp.label(), d.usage.label()),
+                    None => d.kind.label_it().to_string(),
+                };
+                lanusb_core::tr!(println!("    {} · {} · porta {}", kind, d.mode.label_it(), d.busid), println!("    {} · {} · port {}", kind, d.mode.label_it(), d.busid));
                 println!("    {}\n", format::device_status(d));
             }
         }
@@ -1345,6 +1411,7 @@ async fn run() -> anyhow::Result<()> {
             idle_alone,
             busy_max,
             priorities,
+            usage,
         } => {
             let api = ApiClient::new(&server)?;
             let devs = api.devices().await?;
@@ -1387,6 +1454,15 @@ async fn run() -> anyhow::Result<()> {
             }
             for (c, p) in priorities {
                 s.client_priorities.insert(c, p);
+            }
+            if let Some(u) = usage {
+                use lanusb_core::special::Usage;
+                s.usage = match u {
+                    UsageArg::Auto => None,
+                    UsageArg::Standard => Some(Usage::Standard),
+                    UsageArg::Gaming => Some(Usage::Gaming),
+                    UsageArg::LongJobs => Some(Usage::LongJobs),
+                };
             }
             if s != before {
                 api.put_settings(&d.key.0, &s).await?;
@@ -1495,7 +1571,7 @@ async fn run() -> anyhow::Result<()> {
             let n = lanusb::favorites::disconnect_all().await;
             lanusb_core::tr!(println!("Scollegati {n} dispositivi; preferiti in pausa fino al prossimo accesso."), println!("Disconnected {n} devices; favorites paused until the next sign-in."));
         }
-        Cmd::Favorites { add, remove, resume, server } => {
+        Cmd::Favorites { add, remove, resume, stream_only, server } => {
             if resume {
                 lanusb::favorites::set_paused(false);
             }
@@ -1505,7 +1581,8 @@ async fn run() -> anyhow::Result<()> {
                 for (q, on) in [(add, true), (remove, false)] {
                     let Some(q) = q else { continue };
                     let d = client::find_device(&devices, &q)?;
-                    lanusb::favorites::set(lanusb::favorites::Favorite { server: api.host(), key: d.key.0.clone(), name: d.name.clone() }, on)?;
+                    let when = if stream_only { lanusb::favorites::When::Stream } else { lanusb::favorites::When::Always };
+                    lanusb::favorites::set(lanusb::favorites::Favorite { server: api.host(), key: d.key.0.clone(), name: d.name.clone(), when }, on)?;
                 }
             }
             let favs = lanusb::favorites::load();
@@ -1513,10 +1590,54 @@ async fn run() -> anyhow::Result<()> {
                 lanusb_core::tr!(println!("Nessun preferito."), println!("No favorites."));
             }
             for f in favs {
-                println!("{}  ({} @ {})", f.name, f.key, f.server);
+                let when = if f.when == lanusb::favorites::When::Stream { lanusb_core::tr!(" · solo durante lo streaming", " · only while streaming") } else { "" };
+                println!("{}  ({} @ {}){when}", f.name, f.key, f.server);
             }
             if lanusb::favorites::paused() {
                 lanusb_core::tr!(println!("In pausa dopo «Scollega tutto» (riprendi con --resume)."), println!("Paused after \"Disconnect all\" (resume with --resume)."));
+            }
+        }
+
+        Cmd::Automation { lan, new_token } => {
+            let mut c = lanusb::automation::ensure()?;
+            let before = c.clone();
+            if let Some(l) = lan {
+                c.lan = l == Toggle::On;
+            }
+            if new_token {
+                c.token = lanusb::automation::new_token();
+            }
+            if c != before {
+                lanusb::automation::save(&c)?;
+                lanusb_core::tr!(println!("Salvato. Vale dal prossimo avvio dell'agente (esci e rientra in Windows, o riavvia LanUSB)."), println!("Saved. It applies from the next agent start (sign out and in again, or restart LanUSB)."));
+            }
+            let port = c.port.unwrap_or(lanusb_core::AUTOMATION_PORT);
+            let host = if c.lan { lanusb::client::default_client_name() } else { "127.0.0.1".into() };
+            println!("URL:   http://{host}:{port}/api/v1/status");
+            println!("Token: {}", c.token);
+            if c.lan {
+                lanusb_core::tr!(println!("Accetta richieste dalla rete: proteggi il token come una password."), println!("Accepts requests from the network: keep the token as safe as a password."));
+            } else {
+                lanusb_core::tr!(println!("Solo da questo PC (per Home Assistant su un altro PC: --lan on)."), println!("Only from this PC (for Home Assistant on another PC: --lan on)."));
+            }
+        }
+
+        Cmd::Mcp => lanusb::mcp::run().await?,
+
+        Cmd::Stream { action, provider, minutes } => {
+            match action {
+                StreamAction::On => lanusb::stream::set_manual(&provider, minutes)?,
+                StreamAction::Off => lanusb::stream::clear_manual(),
+                StreamAction::Status => {}
+            }
+            let st = lanusb::stream::status();
+            match (&st.provider, st.active) {
+                (Some(p), true) if st.detected => lanusb_core::tr!(println!("Streaming in corso (rilevato: {p})."), println!("Streaming in progress (detected: {p}).")),
+                (Some(p), true) => lanusb_core::tr!(println!("Streaming in corso (segnalato: {p})."), println!("Streaming in progress (signalled: {p}).")),
+                _ => lanusb_core::tr!(println!("Nessuno streaming in corso."), println!("No streaming in progress.")),
+            }
+            if matches!(action, StreamAction::Off) && st.detected {
+                lanusb_core::tr!(println!("Sunshine/Apollo sta ancora trasmettendo: i preferiti dello streaming restano collegati finché la sessione è aperta."), println!("Sunshine/Apollo is still streaming: streaming favorites stay connected while the session is open."));
             }
         }
 
@@ -1600,7 +1721,13 @@ async fn run_agent() -> anyhow::Result<()> {
     // Postazione: preferiti collegati in USB fisico e ricollegati se cadono.
     if work {
         let launcher = exe.with_file_name(if cfg!(windows) { "lanusbw.exe" } else { "lanusb" });
-        tokio::spawn(lanusb::favorites::run(if launcher.exists() { launcher } else { exe.clone() }, name.clone()));
+        let launcher = if launcher.exists() { launcher } else { exe.clone() };
+        tokio::spawn(lanusb::favorites::run(launcher.clone(), name.clone()));
+        // API locale per Home Assistant, script e il server MCP.
+        match lanusb::automation::serve(launcher, name.clone()).await {
+            Ok(port) => tracing::info!("API di automazione sulla porta {port}"),
+            Err(e) => tracing::warn!("API di automazione non avviata: {e:#}"),
+        }
     }
 
     // Windows 11: «Stampa con LanUSB» nel menu breve anche per questo utente
@@ -1971,6 +2098,11 @@ impl UseNotifier {
                     actions,
                 });
             }
+            UseEvent::SerialPorts { ports } => show(Note {
+                title: tr!(format!("{d}: {}", ports.join(", ")), format!("{d}: {}", ports.join(", "))),
+                body: tr!("Porta seriale pronta su questo PC: sceglila nel programma della stampante, del laser o della CNC.", "Serial port ready on this PC: choose it in the printer, laser or CNC program.").into(),
+                actions: vec![],
+            }),
             _ => {}
         }
     }
@@ -2015,5 +2147,9 @@ fn print_event(e: UseEvent) {
             if can_extend { "" } else { ", cannot be extended" }
         )),
         UseEvent::HandoffCleared => lanusb_core::tr!(println!("Richiesta di passaggio ritirata."), println!("Hand-over request withdrawn.")),
+        UseEvent::SerialPorts { ports } => lanusb_core::tr!(
+            println!("Porta seriale su questo PC: {} (sceglila nel programma: LightBurn, PrusaSlicer, Cura, OctoPrint...).", ports.join(", ")),
+            println!("Serial port on this PC: {} (choose it in your program: LightBurn, PrusaSlicer, Cura, OctoPrint...).", ports.join(", "))
+        ),
     }
 }

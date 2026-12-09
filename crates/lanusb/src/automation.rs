@@ -1,0 +1,406 @@
+//! API locale di automazione della postazione: Home Assistant, script,
+//! Stream Deck, il server MCP (`lanusb mcp`).
+//!
+//! La tiene aperta l'agente di LanUSB (parte all'accesso). Ascolta su
+//! 127.0.0.1, porta 7344 (o la prima libera dopo, se sullo stesso PC ci
+//! sono più utenti); con `lanusb automation --lan on` anche dalla rete, per
+//! un Home Assistant su un altro PC. Ogni richiesta deve portare il token:
+//! `Authorization: Bearer <token>` (lo mostra `lanusb automation`).
+//!
+//! | Metodo e percorso        | Cosa fa |
+//! |--------------------------|---------|
+//! | `GET /api/v1/status`     | versione, dispositivi collegati, preferiti, streaming |
+//! | `GET /api/v1/devices`    | dispositivi del server (`?server=`) |
+//! | `GET /api/v1/favorites`  | preferiti |
+//! | `POST /api/v1/favorites` | `{"device","on","stream_only","server"}` |
+//! | `POST /api/v1/connect`   | `{"device","server"}`: collega in USB fisico |
+//! | `POST /api/v1/disconnect`| `{"device","server"}` oppure `{"all":true}` |
+//! | `POST /api/v1/stream`    | `{"active":true,"provider":"apollo","minutes":240}` |
+
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+use tokio::sync::Mutex;
+
+/// Impostazioni dell'API (file `automation.json` nella cartella utente).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Config {
+    pub token: String,
+    /// Ascolta anche dalla rete (non solo da questo PC).
+    #[serde(default)]
+    pub lan: bool,
+    /// Porta in uso, scritta dall'agente (per `lanusb mcp` e i comandi).
+    #[serde(default)]
+    pub port: Option<u16>,
+}
+
+pub fn config_file() -> PathBuf {
+    crate::gui::user_dir().join("automation.json")
+}
+
+pub fn load() -> Config {
+    load_from(&config_file())
+}
+
+fn load_from(p: &Path) -> Config {
+    std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn save(c: &Config) -> std::io::Result<()> {
+    save_to(&config_file(), c)
+}
+
+fn save_to(p: &Path, c: &Config) -> std::io::Result<()> {
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::write(p, serde_json::to_vec_pretty(c).unwrap_or_default())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+pub fn new_token() -> String {
+    format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+}
+
+/// Le impostazioni, con un token nuovo se non c'era.
+pub fn ensure() -> std::io::Result<Config> {
+    let mut c = load();
+    if c.token.len() < 32 {
+        c.token = new_token();
+        save(&c)?;
+    }
+    Ok(c)
+}
+
+// ------------------------------------------------------------ servizio
+
+struct Use {
+    child: tokio::process::Child,
+    stdin: Option<tokio::process::ChildStdin>,
+    name: String,
+    since: SystemTime,
+}
+
+struct Api {
+    token: String,
+    exe: PathBuf,
+    client_name: String,
+    uses: Mutex<BTreeMap<(String, String), Use>>,
+}
+
+/// Avvia l'API nell'agente. Restituisce la porta su cui ascolta.
+pub async fn serve(exe: PathBuf, client_name: String) -> anyhow::Result<u16> {
+    let mut cfg = ensure()?;
+    let ip = if cfg.lan { IpAddr::V4(Ipv4Addr::UNSPECIFIED) } else { IpAddr::V4(Ipv4Addr::LOCALHOST) };
+    let mut listener = None;
+    for port in lanusb_core::AUTOMATION_PORT..lanusb_core::AUTOMATION_PORT + 20 {
+        if let Ok(l) = tokio::net::TcpListener::bind(SocketAddr::new(ip, port)).await {
+            listener = Some(l);
+            break;
+        }
+    }
+    let listener = listener.ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!("nessuna porta libera per l'API di automazione", "no free port for the automation API")))?;
+    let port = listener.local_addr()?.port();
+    cfg.port = Some(port);
+    save(&cfg)?;
+    let api = Arc::new(Api { token: cfg.token.clone(), exe, client_name, uses: Mutex::default() });
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router(api)).await;
+    });
+    Ok(port)
+}
+
+fn router(api: Arc<Api>) -> Router {
+    Router::new()
+        .route("/api/v1/status", get(status))
+        .route("/api/v1/devices", get(devices))
+        .route("/api/v1/favorites", get(favorites).post(set_favorite))
+        .route("/api/v1/connect", post(connect))
+        .route("/api/v1/disconnect", post(disconnect))
+        .route("/api/v1/stream", get(stream).post(set_stream))
+        .with_state(api)
+}
+
+fn authorized(api: &Api, h: &HeaderMap) -> bool {
+    let Some(v) = h.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else { return false };
+    let Some(t) = v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")) else { return false };
+    // Confronto a tempo costante.
+    t.len() == api.token.len() && t.bytes().zip(api.token.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
+}
+
+fn err(code: StatusCode, msg: impl std::fmt::Display) -> Response {
+    (code, Json(serde_json::json!({ "error": msg.to_string() }))).into_response()
+}
+
+macro_rules! check {
+    ($api:expr, $h:expr) => {
+        if !authorized(&$api, &$h) {
+            return err(StatusCode::UNAUTHORIZED, lanusb_core::tr!("token mancante o sbagliato", "missing or wrong token"));
+        }
+    };
+}
+
+#[derive(Serialize)]
+struct UseView {
+    server: String,
+    key: String,
+    name: String,
+    /// "api" o "favorite".
+    source: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    since: Option<String>,
+}
+
+async fn status(State(api): State<Arc<Api>>, h: HeaderMap) -> Response {
+    check!(api, h);
+    let mut uses = api.uses.lock().await;
+    // Comandi finiti da soli (dispositivo passato ad altri, server spento).
+    uses.retain(|_, u| u.child.try_wait().ok().flatten().is_none());
+    let mut list: Vec<UseView> = uses
+        .iter()
+        .map(|((s, k), u)| UseView {
+            server: s.clone(),
+            key: k.clone(),
+            name: u.name.clone(),
+            source: "api",
+            since: u.since.duration_since(SystemTime::UNIX_EPOCH).ok().map(|d| lanusb_core::time::rfc3339(d.as_secs())),
+        })
+        .collect();
+    drop(uses);
+    let favs = crate::favorites::load();
+    for (s, k) in crate::favorites::connected() {
+        let name = favs.iter().find(|f| f.server == s && f.key == k).map(|f| f.name.clone()).unwrap_or_default();
+        list.push(UseView { server: s, key: k, name, source: "favorite", since: None });
+    }
+    let stream = tokio::task::spawn_blocking(crate::stream::status).await.ok();
+    Json(serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "client": api.client_name,
+        "connected_count": list.len(),
+        "connected": list,
+        "favorites_count": favs.len(),
+        "favorites_paused": crate::favorites::paused(),
+        "stream": stream,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct ServerQ {
+    #[serde(default)]
+    server: Option<String>,
+}
+
+async fn devices(State(api): State<Arc<Api>>, h: HeaderMap, Query(q): Query<ServerQ>) -> Response {
+    check!(api, h);
+    let r = async {
+        let c = crate::net::Connector::system().connect(q.server.as_deref()).await?;
+        anyhow::Ok(serde_json::json!({ "server": c.host(), "devices": c.devices().await? }))
+    }
+    .await;
+    match r {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::BAD_GATEWAY, format!("{e:#}")),
+    }
+}
+
+/// Server e dispositivo da nome, parte del nome o chiave.
+async fn resolve(server: Option<&str>, device: &str) -> anyhow::Result<(String, lanusb_core::api::DeviceView)> {
+    let c = crate::net::Connector::system().connect(server).await?;
+    let devs = c.devices().await?;
+    let d = crate::client::find_device(&devs, device)?.clone();
+    Ok((c.host(), d))
+}
+
+async fn favorites(State(api): State<Arc<Api>>, h: HeaderMap) -> Response {
+    check!(api, h);
+    Json(serde_json::json!({ "favorites": crate::favorites::load(), "paused": crate::favorites::paused() })).into_response()
+}
+
+#[derive(Deserialize)]
+struct FavReq {
+    device: String,
+    #[serde(default = "yes")]
+    on: bool,
+    #[serde(default)]
+    stream_only: bool,
+    #[serde(default)]
+    server: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+async fn set_favorite(State(api): State<Arc<Api>>, h: HeaderMap, Json(r): Json<FavReq>) -> Response {
+    check!(api, h);
+    let (server, d) = match resolve(r.server.as_deref(), &r.device).await {
+        Ok(x) => x,
+        Err(e) => return err(StatusCode::NOT_FOUND, format!("{e:#}")),
+    };
+    let when = if r.stream_only { crate::favorites::When::Stream } else { crate::favorites::When::Always };
+    match crate::favorites::set(crate::favorites::Favorite { server, key: d.key.0.clone(), name: d.name.clone(), when }, r.on) {
+        Ok(()) => Json(serde_json::json!({ "favorites": crate::favorites::load() })).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+#[derive(Deserialize)]
+struct DevReq {
+    #[serde(default)]
+    device: Option<String>,
+    #[serde(default)]
+    server: Option<String>,
+    #[serde(default)]
+    all: bool,
+}
+
+async fn connect(State(api): State<Arc<Api>>, h: HeaderMap, Json(r): Json<DevReq>) -> Response {
+    check!(api, h);
+    let Some(device) = r.device else { return err(StatusCode::BAD_REQUEST, lanusb_core::tr!("manca «device»", "«device» is missing")) };
+    let (server, d) = match resolve(r.server.as_deref(), &device).await {
+        Ok(x) => x,
+        Err(e) => return err(StatusCode::NOT_FOUND, format!("{e:#}")),
+    };
+    let k = (server.clone(), d.key.0.clone());
+    let mut uses = api.uses.lock().await;
+    if let Some(u) = uses.get_mut(&k) {
+        if u.child.try_wait().ok().flatten().is_none() {
+            return (StatusCode::OK, Json(serde_json::json!({ "key": d.key.0, "name": d.name, "already": true }))).into_response();
+        }
+    }
+    match crate::favorites::spawn_use(&api.exe, &server, &d.key.0, &api.client_name) {
+        Ok((child, stdin)) => {
+            uses.insert(k, Use { child, stdin, name: d.name.clone(), since: SystemTime::now() });
+            (StatusCode::ACCEPTED, Json(serde_json::json!({ "key": d.key.0, "name": d.name, "server": server }))).into_response()
+        }
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn disconnect(State(api): State<Arc<Api>>, h: HeaderMap, Json(r): Json<DevReq>) -> Response {
+    check!(api, h);
+    let mut stopped: Vec<Use> = Vec::new();
+    let mut gui = 0;
+    {
+        let mut uses = api.uses.lock().await;
+        if r.all {
+            stopped.extend(std::mem::take(&mut *uses).into_values());
+        } else if let Some(q) = r.device.as_deref() {
+            let ql = q.to_lowercase();
+            let keys: Vec<_> = uses.iter().filter(|((s, k), u)| r.server.as_deref().is_none_or(|x| x == s) && (k == q || u.name.to_lowercase().contains(&ql))).map(|(k, _)| k.clone()).collect();
+            for k in keys {
+                if let Some(u) = uses.remove(&k) {
+                    stopped.push(u);
+                }
+            }
+        } else {
+            return err(StatusCode::BAD_REQUEST, lanusb_core::tr!("indica «device» oppure «all»", "give «device» or «all»"));
+        }
+    }
+    if r.all {
+        gui = crate::favorites::disconnect_all().await;
+    }
+    let n = stopped.len();
+    for u in stopped {
+        crate::favorites::stop_use(u.child, u.stdin).await;
+    }
+    Json(serde_json::json!({ "stopped": n + gui, "favorites_paused": crate::favorites::paused() })).into_response()
+}
+
+async fn stream(State(api): State<Arc<Api>>, h: HeaderMap) -> Response {
+    check!(api, h);
+    Json(tokio::task::spawn_blocking(crate::stream::status).await.ok()).into_response()
+}
+
+#[derive(Deserialize)]
+struct StreamReq {
+    active: bool,
+    #[serde(default)]
+    provider: String,
+    #[serde(default)]
+    minutes: Option<u64>,
+}
+
+async fn set_stream(State(api): State<Arc<Api>>, h: HeaderMap, Json(r): Json<StreamReq>) -> Response {
+    check!(api, h);
+    if r.active {
+        if let Err(e) = crate::stream::set_manual(&r.provider, r.minutes) {
+            return err(StatusCode::INTERNAL_SERVER_ERROR, e);
+        }
+    } else {
+        crate::stream::clear_manual();
+    }
+    Json(tokio::task::spawn_blocking(crate::stream::status).await.ok()).into_response()
+}
+
+// ------------------------------------------------------------ cliente
+
+/// Chiamata all'API dell'agente di questo PC (per `lanusb mcp`).
+pub async fn call(method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> anyhow::Result<serde_json::Value> {
+    let c = load();
+    let port = c.port.ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!("LanUSB non è in esecuzione su questo PC (l'agente parte all'accesso)", "LanUSB is not running on this PC (the agent starts at sign-in)")))?;
+    let mut req = reqwest::Client::new().request(method, format!("http://127.0.0.1:{port}{path}")).bearer_auth(&c.token).timeout(std::time::Duration::from_secs(60));
+    if let Some(b) = body {
+        req = req.json(&b);
+    }
+    let r = req.send().await.map_err(|_| anyhow::anyhow!(lanusb_core::tr!("LanUSB non risponde su questo PC: è in esecuzione?", "LanUSB does not answer on this PC: is it running?")))?;
+    let ok = r.status().is_success();
+    let v: serde_json::Value = r.json().await.unwrap_or(serde_json::Value::Null);
+    if !ok {
+        anyhow::bail!("{}", v["error"].as_str().unwrap_or("errore"));
+    }
+    Ok(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_roundtrip() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("a.json");
+        assert_eq!(load_from(&p), Config::default());
+        let c = Config { token: new_token(), lan: true, port: Some(7344) };
+        assert_eq!(c.token.len(), 64);
+        save_to(&p, &c).unwrap();
+        assert_eq!(load_from(&p), c);
+    }
+
+    #[tokio::test]
+    async fn token_is_required() {
+        let api = Arc::new(Api { token: "x".repeat(64), exe: PathBuf::from("lanusb"), client_name: "pc".into(), uses: Mutex::default() });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, router(api)).await.unwrap() });
+        let c = reqwest::Client::new();
+        let get = |auth: Option<String>| {
+            let mut r = c.get(format!("{base}/api/v1/favorites"));
+            if let Some(a) = auth {
+                r = r.header("authorization", a);
+            }
+            r.send()
+        };
+        assert_eq!(get(None).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(get(Some("Bearer sbagliato".into())).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        let good = format!("Bearer {}", "x".repeat(64));
+        assert_eq!(get(Some(good.clone())).await.unwrap().status(), StatusCode::OK);
+        // Senza dispositivo: richiesta sbagliata (e nessun programma avviato).
+        let r = c.post(format!("{base}/api/v1/disconnect")).header("authorization", &good).json(&serde_json::json!({})).send().await.unwrap();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    }
+}

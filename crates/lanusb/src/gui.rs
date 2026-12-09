@@ -742,7 +742,8 @@ async fn disconnect_all(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
 }
 
 async fn get_favorites() -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "favorites": crate::favorites::load(), "paused": crate::favorites::paused() }))
+    let stream = tokio::task::spawn_blocking(crate::stream::status).await.ok();
+    Json(serde_json::json!({ "favorites": crate::favorites::load(), "paused": crate::favorites::paused(), "stream": stream }))
 }
 
 #[derive(Deserialize)]
@@ -754,6 +755,9 @@ struct FavReq {
     /// Riprende i preferiti in pausa dopo «Scollega tutto».
     #[serde(default)]
     resume: bool,
+    /// Solo durante lo streaming di giochi.
+    #[serde(default)]
+    stream: bool,
 }
 
 async fn set_favorite(State(g): State<Arc<Gui>>, Json(r): Json<FavReq>) -> Response {
@@ -765,7 +769,8 @@ async fn set_favorite(State(g): State<Arc<Gui>>, Json(r): Json<FavReq>) -> Respo
         Some((_, c)) => c.addr.clone(),
         None => return fail(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("nessun server collegato", "no server connected")),
     };
-    match crate::favorites::set(crate::favorites::Favorite { server, key: r.key, name: r.name }, r.on) {
+    let when = if r.stream { crate::favorites::When::Stream } else { crate::favorites::When::Always };
+    match crate::favorites::set(crate::favorites::Favorite { server, key: r.key, name: r.name, when }, r.on) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
