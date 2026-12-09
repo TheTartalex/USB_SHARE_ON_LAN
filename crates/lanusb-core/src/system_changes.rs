@@ -24,6 +24,11 @@ pub trait Sys {
     fn powershell(&self, script: &str) -> Result<String> {
         self.run("powershell.exe", &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
     }
+
+    /// Come `run`, con un limite di tempo in secondi.
+    fn run_limited(&self, program: &str, args: &[&str], _secs: u64) -> Result<String> {
+        self.run(program, args)
+    }
 }
 
 pub struct RealSys;
@@ -31,6 +36,9 @@ pub struct RealSys;
 impl Sys for RealSys {
     fn run(&self, program: &str, args: &[&str]) -> Result<String> {
         crate::backend::run(program, args)
+    }
+    fn run_limited(&self, program: &str, args: &[&str], secs: u64) -> Result<String> {
+        crate::backend::run_limited(program, args, secs)
     }
 }
 
@@ -92,6 +100,9 @@ pub enum Change {
     DriverPackage { published_name: String },
     /// Dispositivo software creato (es. schermo virtuale `Root\MttVDD`).
     DeviceNode { hardware_id: String },
+    /// Windows: certificato aggiunto agli editori attendibili (firma di un
+    /// driver incluso, perché si installi senza domande).
+    TrustedPublisher { thumbprint: String },
     /// File creato da LanUSB (es. impostazioni dello schermo virtuale): si
     /// cancella, e con lui la cartella se resta vuota.
     CreatedFile { path: PathBuf },
@@ -120,6 +131,7 @@ impl Change {
             Change::Program { name } => crate::tr!(format!("programma {name}"), format!("program {name}")),
             Change::DriverPackage { published_name } => format!("driver {published_name}"),
             Change::DeviceNode { hardware_id } => crate::tr!(format!("dispositivo {hardware_id}"), format!("device {hardware_id}")),
+            Change::TrustedPublisher { thumbprint } => crate::tr!(format!("editore attendibile {thumbprint}"), format!("trusted publisher {thumbprint}")),
             Change::CreatedFile { path } => crate::tr!(format!("file {}", path.display()), format!("file {}", path.display())),
             Change::UfwRule { rule } => crate::tr!(format!("regola ufw «{rule}»"), format!("ufw rule «{rule}»")),
             Change::FirewalldPort { port } => crate::tr!(format!("porta firewalld {port}"), format!("firewalld port {port}")),
@@ -166,6 +178,9 @@ impl Change {
                     "Get-PnpDevice | Where-Object {{ $_.HardwareID -contains {} }} | ForEach-Object {{ pnputil /remove-device $_.InstanceId | Out-Null }}",
                     ps_quote(hardware_id)
                 ))
+                .map(drop),
+            Change::TrustedPublisher { thumbprint } => sys
+                .powershell(&format!("Get-ChildItem Cert:\\LocalMachine\\TrustedPublisher | Where-Object {{ $_.Thumbprint -eq {} }} | Remove-Item", ps_quote(thumbprint)))
                 .map(drop),
             Change::CreatedFile { path } => {
                 let _ = std::fs::remove_file(path);
@@ -719,7 +734,19 @@ pub fn set_registry_value(sys: &dyn Sys, journal: &mut Journal, key: &str, name:
 /// `nefcon` è lo strumento (firmato) per creare il dispositivo software.
 pub fn install_virtual_display(sys: &dyn Sys, journal: &mut Journal, inf: &Path, nefcon: &Path) -> Result<()> {
     const HWID: &str = "Root\\MttVDD";
-    let out = sys.run("pnputil", &["/add-driver", &inf.to_string_lossy(), "/install"])?;
+    // Il driver è firmato (SignPath) ma non da Microsoft: se il firmatario
+    // non è tra gli editori attendibili Windows chiede conferma con una
+    // finestra, e senza nessuno davanti (installazione silenziosa,
+    // servizio) pnputil resta fermo per sempre.
+    if let Some(cat) = std::fs::read_dir(inf.parent().unwrap_or(Path::new("."))).ok().and_then(|d| {
+        d.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("cat")))
+    }) {
+        let added = sys.powershell(&trust_signer_script(&cat))?;
+        if let Some(t) = added.trim().strip_prefix("added ") {
+            journal.record(Change::TrustedPublisher { thumbprint: t.trim().to_string() });
+        }
+    }
+    let out = sys.run_limited("pnputil", &["/add-driver", &inf.to_string_lossy(), "/install"], 180)?;
     if let Some(name) = parse_published_name(&out) {
         journal.record(Change::DriverPackage { published_name: name });
     }
@@ -736,10 +763,21 @@ pub fn install_virtual_display(sys: &dyn Sys, journal: &mut Journal, inf: &Path,
         }
     }
     if present.trim() == "0" {
-        sys.run(&nefcon.to_string_lossy(), &["--create-device-node", "--hardware-id", HWID, "--class-name", "Display", "--class-guid", "4d36e968-e325-11ce-bfc1-08002be10318"])?;
+        sys.run_limited(&nefcon.to_string_lossy(), &["--create-device-node", "--hardware-id", HWID, "--class-name", "Display", "--class-guid", "4d36e968-e325-11ce-bfc1-08002be10318"], 180)?;
         journal.record(Change::DeviceNode { hardware_id: HWID.into() });
     }
     Ok(())
+}
+
+/// Script PowerShell che aggiunge agli editori attendibili del computer chi
+/// ha firmato `cat`; scrive `added <impronta>` se l'ha aggiunto.
+fn trust_signer_script(cat: &Path) -> String {
+    format!(
+        "$c = (Get-AuthenticodeSignature -FilePath {}).SignerCertificate; \
+         if ($c) {{ $s = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPublisher','LocalMachine'); $s.Open('ReadWrite'); \
+         if ($s.Certificates.Find('FindByThumbprint', $c.Thumbprint, $false).Count -eq 0) {{ $s.Add($c); 'added ' + $c.Thumbprint }}; $s.Close() }}",
+        ps_quote(&cat.to_string_lossy())
+    )
 }
 
 /// File del driver dello schermo virtuale incluso in LanUSB (cartella `vdd`).

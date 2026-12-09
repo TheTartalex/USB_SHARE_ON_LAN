@@ -38,7 +38,17 @@ function Installed([string]$name) {
 }
 foreach ($n in 'usbipd-win', 'usbip-win2') { Write-Host "$n prima: $(Installed $n)" }
 
-$log = & (Join-Path $dir 'lanusb.exe') system setup --role server --install-dir $dir 2>&1 | Out-String
+# Con un limite di tempo: una finestra di conferma di Windows (driver non
+# attendibile) bloccherebbe il setup senza dire niente.
+$so = "$env:RUNNER_TEMP\setup.out"; $se = "$env:RUNNER_TEMP\setup.err"
+$p = Start-Process (Join-Path $dir 'lanusb.exe') -ArgumentList 'system', 'setup', '--role', 'server', '--install-dir', "`"$dir`"" -RedirectStandardOutput $so -RedirectStandardError $se -PassThru -NoNewWindow
+if (-not $p.WaitForExit(600000)) {
+  Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'pnputil|nefconc|msiexec|usbip|powershell|drvinst|rundll32' } | Format-Table ProcessId, Name, CommandLine -AutoSize | Out-String -Width 400 | Write-Host
+  $p.Kill()
+  Get-Content $so, $se -ErrorAction SilentlyContinue | Write-Host
+  throw 'setup del server fermo da oltre 10 minuti'
+}
+$log = (Get-Content $so, $se -Raw -ErrorAction SilentlyContinue) -join "`n"
 Write-Host $log
 if ($log -match 'winget') { throw 'ha usato winget invece degli installer inclusi' }
 if (-not (Installed 'usbipd-win')) { throw 'usbipd-win non installato' }

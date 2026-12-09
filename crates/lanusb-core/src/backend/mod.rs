@@ -46,6 +46,51 @@ pub trait HostBackend: Send + Sync {
     fn disconnect(&self, busid: &str) -> Result<()>;
 }
 
+/// Come [`run`], ma ferma il comando se supera `secs` secondi (per i
+/// programmi che potrebbero aspettare una risposta che nessuno darà).
+pub(crate) fn run_limited(program: &str, args: &[&str], secs: u64) -> Result<String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let cmd = format!("{program} {}", args.join(" "));
+    let mut c = Command::new(program);
+    c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = c.spawn().map_err(|source| BackendError::Spawn { cmd: cmd.clone(), source })?;
+    let pipe = |r: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut v = Vec::new();
+            if let Some(mut r) = r {
+                let _ = r.read_to_end(&mut v);
+            }
+            String::from_utf8_lossy(&v).into_owned()
+        })
+    };
+    let out = pipe(child.stdout.take().map(|r| Box::new(r) as _));
+    let err = pipe(child.stderr.take().map(|r| Box::new(r) as _));
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(st) = child.try_wait().map_err(|source| BackendError::Spawn { cmd: cmd.clone(), source })? {
+            break st;
+        }
+        if start.elapsed().as_secs() >= secs {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(BackendError::Failed { cmd, code: None, stderr: crate::tr!(format!("nessuna risposta dopo {secs} s"), format!("no answer after {secs} s")) });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    if !status.success() {
+        return Err(BackendError::Failed { cmd, code: status.code(), stderr: err.trim().to_string() });
+    }
+    Ok(out)
+}
+
 /// Esegue un comando esterno e ne restituisce lo standard output.
 pub(crate) fn run(program: &str, args: &[&str]) -> Result<String> {
     let cmd = format!("{program} {}", args.join(" "));
