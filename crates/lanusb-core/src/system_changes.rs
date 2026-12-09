@@ -92,6 +92,9 @@ pub enum Change {
     DriverPackage { published_name: String },
     /// Dispositivo software creato (es. schermo virtuale `Root\MttVDD`).
     DeviceNode { hardware_id: String },
+    /// File creato da LanUSB (es. impostazioni dello schermo virtuale): si
+    /// cancella, e con lui la cartella se resta vuota.
+    CreatedFile { path: PathBuf },
     /// Debian: regola di ufw aggiunta.
     UfwRule { rule: String },
     /// Debian: porta aperta in firewalld.
@@ -117,6 +120,7 @@ impl Change {
             Change::Program { name } => crate::tr!(format!("programma {name}"), format!("program {name}")),
             Change::DriverPackage { published_name } => format!("driver {published_name}"),
             Change::DeviceNode { hardware_id } => crate::tr!(format!("dispositivo {hardware_id}"), format!("device {hardware_id}")),
+            Change::CreatedFile { path } => crate::tr!(format!("file {}", path.display()), format!("file {}", path.display())),
             Change::UfwRule { rule } => crate::tr!(format!("regola ufw «{rule}»"), format!("ufw rule «{rule}»")),
             Change::FirewalldPort { port } => crate::tr!(format!("porta firewalld {port}"), format!("firewalld port {port}")),
             Change::SystemdUnit { name } => crate::tr!(format!("servizio {name}"), format!("service {name}")),
@@ -163,6 +167,13 @@ impl Change {
                     ps_quote(hardware_id)
                 ))
                 .map(drop),
+            Change::CreatedFile { path } => {
+                let _ = std::fs::remove_file(path);
+                if let Some(d) = path.parent() {
+                    let _ = std::fs::remove_dir(d);
+                }
+                Ok(())
+            }
             Change::UfwRule { rule } => {
                 let mut args = vec!["--force", "delete"];
                 args.extend(rule.split_whitespace());
@@ -531,6 +542,22 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
             Err(e) => log.push(format!("✗ {what}: {e}")),
         }
     }
+    // Schermo virtuale (App remote in modalità Nascosto): sul server, se il
+    // driver è incluso e non c'è già.
+    if inst.role.server() {
+        if let Some((inf, nefcon)) = virtual_display_files(&inst.dir) {
+            let what = crate::tr!("schermo virtuale", "virtual screen");
+            let has = sys.powershell("@(Get-PnpDevice -PresentOnly | Where-Object { $_.HardwareID -contains 'Root\\MttVDD' }).Count").map(|o| o.trim() != "0").unwrap_or(false);
+            if has {
+                log.push(crate::tr!(format!("· {what}: già presente"), format!("· {what}: already present")));
+            } else {
+                match install_virtual_display(sys, journal, &inf, &nefcon) {
+                    Ok(()) => log.push(format!("✓ {what}")),
+                    Err(e) => log.push(format!("✗ {what}: {e}")),
+                }
+            }
+        }
+    }
     for p in prereqs {
         // usbip-win2: conta che ci sia `usbip.exe`, non la voce in «Programmi»
         // (versioni vecchie o installazioni a metà la lasciano senza il programma).
@@ -697,11 +724,30 @@ pub fn install_virtual_display(sys: &dyn Sys, journal: &mut Journal, inf: &Path,
         journal.record(Change::DriverPackage { published_name: name });
     }
     let present = sys.powershell(&format!("@(Get-PnpDevice | Where-Object {{ $_.HardwareID -contains {} }}).Count", ps_quote(HWID)))?;
+    // Le versioni recenti del driver leggono le impostazioni (quanti
+    // schermi, risoluzioni) da C:\VirtualDisplayDriver.
+    if let (Some(src), true) = (inf.parent().map(|d| d.join("vdd_settings.xml")).filter(|p| p.is_file()), cfg!(windows) && !cfg!(test)) {
+        let dir = PathBuf::from(std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()) + "\\VirtualDisplayDriver");
+        let dest = dir.join("vdd_settings.xml");
+        if !dest.is_file() {
+            std::fs::create_dir_all(&dir)?;
+            std::fs::copy(&src, &dest)?;
+            journal.record(Change::CreatedFile { path: dest });
+        }
+    }
     if present.trim() == "0" {
         sys.run(&nefcon.to_string_lossy(), &["--create-device-node", "--hardware-id", HWID, "--class-name", "Display", "--class-guid", "4d36e968-e325-11ce-bfc1-08002be10318"])?;
         journal.record(Change::DeviceNode { hardware_id: HWID.into() });
     }
     Ok(())
+}
+
+/// File del driver dello schermo virtuale incluso in LanUSB (cartella `vdd`).
+pub fn virtual_display_files(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let vdd = dir.join("vdd");
+    let inf = std::fs::read_dir(&vdd).ok()?.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("inf")))?;
+    let nefcon = vdd.join("nefconc.exe");
+    nefcon.is_file().then_some((inf, nefcon))
 }
 
 // ------------------------------------------------------------ Debian

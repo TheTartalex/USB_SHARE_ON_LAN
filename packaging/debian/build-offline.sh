@@ -3,6 +3,7 @@
 # con tutte le dipendenze (e i programmi consigliati), scaricati in un
 # Debian 13 minimo, più installa.sh.
 #   build-offline.sh <lanusb_X_ARCH.deb> <cartella di uscita>   (serve docker)
+# PLATFORM=linux/arm/v7 per un'architettura diversa da quella del PC (con qemu).
 set -eu
 DEB=$(realpath "$1"); OUT=$(realpath -m "$2")
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -11,7 +12,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/$NAME/debs" "$OUT"
 cp "$DEB" "$WORK/$NAME/debs/"
-docker run --rm -v "$WORK/$NAME/debs:/debs" -e UID_GID="$(id -u):$(id -g)" debian:trixie sh -ec '
+docker run --rm ${PLATFORM:+--platform "$PLATFORM"} -v "$WORK/$NAME/debs:/debs" -e UID_GID="$(id -u):$(id -g)" debian:trixie sh -ec '
   export DEBIAN_FRONTEND=noninteractive
   index() { cd /debs; for f in *.deb; do dpkg-deb -f "$f"; echo "Filename: ./$f"; echo "Size: $(stat -c%s "$f")"; echo "SHA256: $(sha256sum "$f" | cut -d" " -f1)"; echo; done > Packages; gzip -9kf Packages; }
   index

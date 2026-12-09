@@ -22,6 +22,28 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p lanusb-core
       - run: cargo build -p lanusb
+  # Windows su ARM: compilazione e prove native.
+  windows-arm:
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p lanusb-core
+      - run: cargo build -p lanusb
+  # Debian / Raspberry Pi OS a 32 bit (armhf): compilazione incrociata.
+  linux-armhf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: armv7-unknown-linux-gnueabihf }
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-linux-gnueabihf
+      - run: cargo build -p lanusb --bin lanusb --target armv7-unknown-linux-gnueabihf
+        env:
+          CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc
+          CC_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-gcc
   # Webcam virtuale: un programma qualsiasi (ffmpeg) vede «LanUSB Webcam»
   # e riceve le immagini della webcam del principale.
   vcam-windows:

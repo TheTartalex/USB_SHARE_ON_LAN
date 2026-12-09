@@ -144,8 +144,8 @@ pub fn all_releases(json: &str, prereleases: bool) -> Vec<ReleaseInfo> {
 }
 
 /// Pacchetto per un sistema. Nomi prodotti dalla CI:
-/// `LanUSB-Setup-<ver>-x64.exe`, `lanusb_<ver>_amd64.deb` /
-/// `lanusb_<ver>_arm64.deb`, `LanUSB-<ver>-macos.pkg`.
+/// `LanUSB-Setup-<ver>-x64.exe` / `-arm64.exe`, `lanusb_<ver>_amd64.deb` /
+/// `_arm64.deb` / `_armhf.deb`, `LanUSB-<ver>-macos.pkg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PackageTarget {
@@ -153,16 +153,29 @@ pub enum PackageTarget {
     DebianAmd64,
     DebianArm64,
     MacOs,
+    /// Windows su ARM (driver ARM64).
+    WindowsArm64,
+    /// Debian / Raspberry Pi OS a 32 bit.
+    DebianArmhf,
 }
 
 impl PackageTarget {
-    pub const ALL: [PackageTarget; 4] = [PackageTarget::WindowsX64, PackageTarget::DebianAmd64, PackageTarget::DebianArm64, PackageTarget::MacOs];
+    pub const ALL: [PackageTarget; 6] = [PackageTarget::WindowsX64, PackageTarget::WindowsArm64, PackageTarget::DebianAmd64, PackageTarget::DebianArm64, PackageTarget::DebianArmhf, PackageTarget::MacOs];
 
+    /// Il pacchetto per questo PC: conta l'architettura del sistema, non
+    /// quella del programma (un LanUSB x64 emulato su Windows ARM passa al
+    /// pacchetto arm64, con i driver giusti).
     pub fn current() -> Option<Self> {
-        match (std::env::consts::OS, std::env::consts::ARCH) {
+        Self::for_system(std::env::consts::OS, &native_arch())
+    }
+
+    pub fn for_system(os: &str, arch: &str) -> Option<Self> {
+        match (os, arch) {
             ("windows", "x86_64") => Some(Self::WindowsX64),
+            ("windows", "aarch64") => Some(Self::WindowsArm64),
             ("linux", "x86_64") => Some(Self::DebianAmd64),
             ("linux", "aarch64") => Some(Self::DebianArm64),
+            ("linux", "arm") => Some(Self::DebianArmhf),
             ("macos", _) => Some(Self::MacOs),
             _ => None,
         }
@@ -171,6 +184,8 @@ impl PackageTarget {
     pub fn asset_name(&self, v: Version) -> String {
         match self {
             Self::WindowsX64 => format!("LanUSB-Setup-{v}-x64.exe"),
+            Self::WindowsArm64 => format!("LanUSB-Setup-{v}-arm64.exe"),
+            Self::DebianArmhf => format!("lanusb_{v}_armhf.deb"),
             Self::DebianAmd64 => format!("lanusb_{v}_amd64.deb"),
             Self::DebianArm64 => format!("lanusb_{v}_arm64.deb"),
             Self::MacOs => format!("LanUSB-{v}-macos.pkg"),
@@ -183,15 +198,32 @@ impl PackageTarget {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         match self {
             // NSIS: /S senza finestre, /UPDATE tiene ruolo e impostazioni.
-            Self::WindowsX64 => (package.to_string(), s(&["/S", "/UPDATE"])),
+            Self::WindowsX64 | Self::WindowsArm64 => (package.to_string(), s(&["/S", "/UPDATE"])),
             // systemd-run: l'installazione gira fuori dal servizio che riavvia.
-            Self::DebianAmd64 | Self::DebianArm64 => (
+            Self::DebianAmd64 | Self::DebianArm64 | Self::DebianArmhf => (
                 "systemd-run".into(),
                 s(&["--unit", "lanusb-update", "--collect", "--no-block", "--setenv=DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--allow-downgrades", package]),
             ),
             Self::MacOs => ("launchctl".into(), s(&["submit", "-l", "local.lanusb.update", "--", "/usr/sbin/installer", "-pkg", package, "-target", "/"])),
         }
     }
+}
+
+/// Architettura del sistema (nomi di Rust: x86_64, aarch64, arm).
+/// Su Windows la legge dal registro, che non cambia con l'emulazione.
+pub fn native_arch() -> String {
+    #[cfg(windows)]
+    {
+        let key = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE).open_subkey(r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment");
+        if let Ok(v) = key.and_then(|k| k.get_value::<String, _>("PROCESSOR_ARCHITECTURE")) {
+            match v.to_ascii_uppercase().as_str() {
+                "ARM64" => return "aarch64".into(),
+                "AMD64" => return "x86_64".into(),
+                _ => {}
+            }
+        }
+    }
+    std::env::consts::ARCH.into()
 }
 
 /// `SHA256SUMS.txt` (formato di `sha256sum`).
@@ -280,6 +312,11 @@ mod tests {
         assert_eq!(r.assets.len(), 2);
         assert_eq!(latest_release(RELEASES, true).unwrap().version, Version(0, 3, 0));
         assert_eq!(PackageTarget::WindowsX64.asset_name(r.version), "LanUSB-Setup-0.2.1-x64.exe");
+        assert_eq!(PackageTarget::WindowsArm64.asset_name(r.version), "LanUSB-Setup-0.2.1-arm64.exe");
+        assert_eq!(PackageTarget::DebianArmhf.asset_name(r.version), "lanusb_0.2.1_armhf.deb");
+        assert_eq!(PackageTarget::for_system("windows", "aarch64"), Some(PackageTarget::WindowsArm64));
+        assert_eq!(PackageTarget::for_system("linux", "arm"), Some(PackageTarget::DebianArmhf));
+        assert_eq!(PackageTarget::for_system("linux", "aarch64"), Some(PackageTarget::DebianArm64));
     }
 
     #[test]

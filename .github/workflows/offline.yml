@@ -4,7 +4,7 @@ name: Pacchetti senza Internet
 on:
   push:
     branches: ["**"]
-    paths: ["packaging/**", ".github/workflows/offline.yml", ".github/scripts/offline-*", "crates/lanusb-core/src/system_changes.rs"]
+    paths: ["packaging/**", ".github/workflows/offline.yml", ".github/scripts/offline-*", "crates/lanusb-core/src/system_changes.rs", "crates/lanusb/src/remote/win.rs", "crates/lanusb/src/doctor.rs"]
   workflow_dispatch:
 jobs:
   debian:
@@ -19,13 +19,19 @@ jobs:
       - run: sh packaging/debian/build-offline.sh dist/lanusb_0.0.1_amd64.deb dist
       - run: ./.github/scripts/offline-debian.sh dist/lanusb-offline-debian13_0.0.1_amd64.tar.gz
   windows:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: windows-latest }
+          - { arch: arm64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: pwsh packaging/windows/fetch-deps.ps1
+      - run: pwsh packaging/windows/fetch-deps.ps1 -Arch ${{ matrix.arch }}
         env: { GH_TOKEN: "${{ github.token }}" }
       - run: cargo build -p lanusb
-      - run: ./.github/scripts/offline-windows.ps1
+      - run: ./.github/scripts/offline-windows.ps1 -Arch ${{ matrix.arch }}

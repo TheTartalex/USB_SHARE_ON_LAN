@@ -24,25 +24,32 @@ jobs:
           echo "version=$V" >> "$GITHUB_OUTPUT"
           if gh release view "v$V" >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
 
+  # Un installer per architettura: programmi e driver inclusi devono essere
+  # quelli del PC (x64 o Windows su ARM).
   windows:
     needs: version
     if: needs.version.outputs.exists == 'false'
-    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - { arch: x64, os: windows-latest }
+          - { arch: arm64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release -p lanusb
       # Programmi di terze parti dentro l'installer (installazione senza Internet).
-      - run: pwsh packaging/windows/fetch-deps.ps1
+      - run: pwsh packaging/windows/fetch-deps.ps1 -Arch ${{ matrix.arch }}
         env: { GH_TOKEN: "${{ github.token }}" }
       - run: choco install nsis -y --no-progress
       - shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          & "C:\Program Files (x86)\NSIS\makensis.exe" /V2 "/DVERSION=${{ needs.version.outputs.version }}" "/DBINDIR=..\..\target\release" "/DOUTDIR=..\..\dist" packaging\windows\lanusb.nsi
+          & "C:\Program Files (x86)\NSIS\makensis.exe" /V2 "/DVERSION=${{ needs.version.outputs.version }}" "/DARCH=${{ matrix.arch }}" "/DBINDIR=..\..\target\release" "/DOUTDIR=..\..\dist" packaging\windows\lanusb.nsi
       # Firma (facoltativa): con i segreti per Azure Trusted Signing qui si firma l'installer.
       - uses: actions/upload-artifact@v4
-        with: { name: windows, path: dist/*.exe }
+        with: { name: "windows-${{ matrix.arch }}", path: dist/*.exe }
 
   debian:
     needs: version
@@ -50,16 +57,27 @@ jobs:
     strategy:
       matrix:
         include:
-          - { arch: amd64, os: ubuntu-latest }
-          - { arch: arm64, os: ubuntu-24.04-arm }
+          - { arch: amd64, os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { arch: arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          # Raspberry Pi OS / Debian a 32 bit: compilato sul runner x64.
+          - { arch: armhf, os: ubuntu-latest, target: armv7-unknown-linux-gnueabihf, cross: arm-linux-gnueabihf, platform: linux/arm/v7 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release -p lanusb --bin lanusb
-      - run: sh packaging/debian/build-deb.sh target/release/lanusb "${{ needs.version.outputs.version }}" ${{ matrix.arch }} dist
+        with: { targets: "${{ matrix.target }}" }
+      - if: matrix.cross
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-${{ matrix.cross }}
+      - if: matrix.platform
+        uses: docker/setup-qemu-action@v3
+      - run: cargo build --release -p lanusb --bin lanusb --target ${{ matrix.target }}
+        env:
+          CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc
+          CC_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-gcc
+      - run: sh packaging/debian/build-deb.sh target/${{ matrix.target }}/release/lanusb "${{ needs.version.outputs.version }}" ${{ matrix.arch }} dist
       # Pacchetto per installare senza Internet (Debian 13, con le dipendenze).
       - run: sh packaging/debian/build-offline.sh dist/lanusb_${{ needs.version.outputs.version }}_${{ matrix.arch }}.deb dist
+        env: { PLATFORM: "${{ matrix.platform }}" }
       - uses: actions/upload-artifact@v4
         with: { name: "debian-${{ matrix.arch }}", path: "dist/*.*" }
 

@@ -3,6 +3,7 @@
 ; Compilazione:  makensis -DVERSION=0.1.0 -DBINDIR=<cartella con lanusb.exe e lanusbw.exe> lanusb.nsi
 ;
 ; Uso:
+;   (arm64 al posto di x64 per Windows su ARM: makensis /DARCH=arm64)
 ;   LanUSB-Setup-x.y.z-x64.exe                          finestre: ruolo, principale, cartella
 ;   LanUSB-Setup-x.y.z-x64.exe /S /ROLE=client /SERVER=pc-lab     senza finestre
 ;   LanUSB-Setup-x.y.z-x64.exe /S /UPDATE               aggiornamento (tiene ruolo e impostazioni)
@@ -29,6 +30,10 @@ RequestExecutionLevel admin
 !ifndef OUTDIR
   !define OUTDIR "."
 !endif
+; Architettura dei programmi e dei driver inclusi: x64 o arm64.
+!ifndef ARCH
+  !define ARCH "x64"
+!endif
 
 !define APP "LanUSB"
 !define PUBLISHER "LanUSB"
@@ -36,7 +41,7 @@ RequestExecutionLevel admin
 !define UNINSTALLER "Disinstalla LanUSB.exe"
 
 Name "${APP}"
-OutFile "${OUTDIR}\LanUSB-Setup-${VERSION}-x64.exe"
+OutFile "${OUTDIR}\LanUSB-Setup-${VERSION}-${ARCH}.exe"
 InstallDir "$PROGRAMFILES64\LanUSB"
 InstallDirRegKey HKLM "${UNINST_KEY}" "InstallLocation"
 BrandingText "${APP} ${VERSION}"
@@ -97,6 +102,10 @@ LangString WelcomeText ${LANG_ENGLISH} "LanUSB shares scanners, printers, webcam
 LangString WelcomeText ${LANG_ITALIAN} "LanUSB condivide in rete locale scanner, stampanti, webcam e altri dispositivi USB tra il server e i client.$\r$\n$\r$\nTutte le modifiche al sistema vengono annotate e la disinstallazione le annulla."
 LangString Need64 ${LANG_ENGLISH} "LanUSB needs 64-bit Windows."
 LangString Need64 ${LANG_ITALIAN} "LanUSB richiede Windows a 64 bit."
+LangString NeedArm ${LANG_ENGLISH} "This PC runs Windows on ARM: use LanUSB-Setup-${VERSION}-arm64.exe (the drivers of this installer are for x64 PCs)."
+LangString NeedArm ${LANG_ITALIAN} "Questo PC ha Windows su ARM: usa LanUSB-Setup-${VERSION}-arm64.exe (i driver di questo installer sono per PC x64)."
+LangString NeedX64 ${LANG_ENGLISH} "This installer is for Windows on ARM: on this PC use LanUSB-Setup-${VERSION}-x64.exe."
+LangString NeedX64 ${LANG_ITALIAN} "Questo installer è per Windows su ARM: su questo PC usa LanUSB-Setup-${VERSION}-x64.exe."
 LangString NeedWin10 ${LANG_ENGLISH} "LanUSB needs Windows 10 or Windows 11."
 LangString NeedWin10 ${LANG_ITALIAN} "LanUSB richiede Windows 10 o Windows 11."
 LangString RoleTitle ${LANG_ENGLISH} "Role of this PC"
@@ -129,6 +138,18 @@ Function .onInit
     MessageBox MB_ICONSTOP "$(Need64)"
     Abort
   ${EndIf}
+  ; I driver (USB/IP, schermo virtuale) devono essere dell'architettura del PC.
+  !if "${ARCH}" == "arm64"
+    ${IfNot} ${IsNativeARM64}
+      MessageBox MB_ICONSTOP "$(NeedX64)" /SD IDOK
+      Abort
+    ${EndIf}
+  !else
+    ${If} ${IsNativeARM64}
+      MessageBox MB_ICONSTOP "$(NeedArm)" /SD IDOK
+      Abort
+    ${EndIf}
+  !endif
   ${IfNot} ${AtLeastWin10}
     MessageBox MB_ICONSTOP "$(NeedWin10)"
     Abort
@@ -336,7 +357,7 @@ Section "LanUSB" SecMain
 
   ; Copia di questo installer per le postazioni (si allineano alla versione del principale).
   CreateDirectory "$APPDATA\LanUSB\updates\${VERSION}"
-  CopyFiles /SILENT "$EXEPATH" "$APPDATA\LanUSB\updates\${VERSION}\LanUSB-Setup-${VERSION}-x64.exe"
+  CopyFiles /SILENT "$EXEPATH" "$APPDATA\LanUSB\updates\${VERSION}\LanUSB-Setup-${VERSION}-${ARCH}.exe"
 
   ${If} $IsUpdate == "1"
     DetailPrint "$(UpdateKeeps)"

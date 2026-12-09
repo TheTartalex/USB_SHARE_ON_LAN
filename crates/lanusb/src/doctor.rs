@@ -120,10 +120,7 @@ fn package_for(tool: &str) -> Option<&'static str> {
 
 /// Driver dello schermo virtuale accanto al programma (cartella `vdd`).
 fn virtual_display_files() -> Option<(PathBuf, PathBuf)> {
-    let dir = std::env::current_exe().ok()?.parent()?.join("vdd");
-    let inf = std::fs::read_dir(&dir).ok()?.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("inf")))?;
-    let nefcon = dir.join("nefconc.exe");
-    nefcon.is_file().then_some((inf, nefcon))
+    lanusb_core::system_changes::virtual_display_files(std::env::current_exe().ok()?.parent()?)
 }
 
 /// Comando eseguito da una riparazione: errore con l'uscita se non riesce.
