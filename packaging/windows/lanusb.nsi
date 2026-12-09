@@ -225,6 +225,14 @@ FunctionEnd
   Sleep 800
 !macroend
 
+!macro RegisterWebcam
+  nsExec::Exec '"$WINDIR\Sysnative\regsvr32.exe" /s "$INSTDIR\vcam\UnityCaptureFilter64.dll" "/i:UnityCaptureName=LanUSB Webcam" /i:UnityCaptureDevices=2'
+  Pop $0
+  nsExec::Exec '"$WINDIR\SysWOW64\regsvr32.exe" /s "$INSTDIR\vcam\UnityCaptureFilter32.dll" "/i:UnityCaptureName=LanUSB Webcam" /i:UnityCaptureDevices=2'
+  Pop $0
+  WriteRegStr HKLM "Software\LanUSB" "VirtualWebcam" "1"
+!macroend
+
 Section "LanUSB" SecMain
   SetShellVarContext all
   SetRegView 64
@@ -237,6 +245,12 @@ Section "LanUSB" SecMain
   File "/oname=lanusb.png" "..\..\assets\icon\png\lanusb-256.png"
   File "license.txt"
   File "/oname=LICENZE-TERZE-PARTI.txt" "third-party.txt"
+  ; Webcam virtuale "LanUSB Webcam" (filtro DirectShow Unity Capture, MIT).
+  SetOutPath "$INSTDIR\vcam"
+  File "vcam\UnityCaptureFilter64.dll"
+  File "vcam\UnityCaptureFilter32.dll"
+  File "vcam\LICENSE-UnityCapture.txt"
+  SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\${UNINSTALLER}"
 
   ; Finestra di LanUSB (interfaccia grafica) nel menu Start e sul desktop.
@@ -251,6 +265,20 @@ Section "LanUSB" SecMain
   WriteRegStr HKLM "Software\Classes\lanusb" "URL Protocol" ""
   WriteRegStr HKLM "Software\Classes\lanusb\DefaultIcon" "" "$INSTDIR\lanusb.ico"
   WriteRegStr HKLM "Software\Classes\lanusb\shell\open\command" "" '"$INSTDIR\lanusbw.exe" "%1"'
+
+  ; Le postazioni vedono le webcam del principale come "LanUSB Webcam" in
+  ; qualsiasi programma (Zoom, Teams, programmi di acquisizione...).
+  ReadRegStr $3 HKLM "Software\LanUSB" "VirtualWebcam"
+  ${If} $IsUpdate == "1"
+    StrCpy $4 $3
+  ${ElseIf} $Role != "server"
+    StrCpy $4 "1"
+  ${Else}
+    StrCpy $4 ""
+  ${EndIf}
+  ${If} $4 == "1"
+    !insertmacro RegisterWebcam
+  ${EndIf}
 
   ; Voce in "App installate" / "Programmi e funzionalità".
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${APP}"
@@ -306,6 +334,13 @@ Section "Uninstall"
   DetailPrint "$(Restoring)"
   nsExec::ExecToLog '"$INSTDIR\lanusb.exe" system revert --purge'
   Pop $0
+
+  ; Webcam virtuale: si toglie dal sistema prima di cancellare i file.
+  nsExec::Exec '"$WINDIR\Sysnative\regsvr32.exe" /u /s "$INSTDIR\vcam\UnityCaptureFilter64.dll"'
+  Pop $0
+  nsExec::Exec '"$WINDIR\SysWOW64\regsvr32.exe" /u /s "$INSTDIR\vcam\UnityCaptureFilter32.dll"'
+  Pop $0
+  RMDir /r "$INSTDIR\vcam"
 
   Delete "$SMPROGRAMS\LanUSB.lnk"
   Delete "$DESKTOP\LanUSB.lnk"

@@ -61,6 +61,7 @@ impl Check {
 /// * `autostart`: riaccende l'avvio automatico del principale;
 /// * `clock`: sincronizza l'orologio;
 /// * `virtual-display`: driver dello schermo virtuale (Windows);
+/// * `vcam`: webcam virtuale (filtro su Windows, v4l2loopback su Linux);
 /// * `page:NOME`: solo nell'interfaccia, apre la pagina indicata.
 pub fn fix_info(id: &str) -> Option<Fix> {
     let mac = cfg!(target_os = "macos");
@@ -71,6 +72,7 @@ pub fn fix_info(id: &str) -> Option<Fix> {
         "autostart" => (tr!("Riaccendi", "Switch on"), true),
         "clock" => (tr!("Sincronizza", "Synchronise"), true),
         "virtual-display" if win && virtual_display_files().is_some() => (tr!("Installa", "Install"), true),
+        "vcam" if crate::vcam::can_install() => (tr!("Installa", "Install"), true),
         "page:principali" => (tr!("Cerca in rete", "Search the network"), false),
         _ if id.starts_with("module:") && cfg!(target_os = "linux") => (tr!("Carica", "Load"), true),
         // Homebrew non si usa come amministratore.
@@ -213,6 +215,7 @@ pub fn apply_fix(id: &str) -> Result<String, String> {
             let r = sc::install_virtual_display(&RealSys, &mut journal, &inf, &nefcon).map_err(|e| e.to_string());
             r.map(|_| tr!("schermo virtuale installato", "virtual screen installed").into())
         }
+        "vcam" => crate::vcam::install(),
         _ if id.starts_with("module:") => {
             let m = &id[7..];
             run("modprobe", &[m])?;
@@ -487,6 +490,19 @@ pub async fn run_all() -> Vec<Check> {
                 check(cli, "vhci-hcd", Status::Warn, tr!("modulo del kernel non caricato (si carica al primo uso)", "kernel module not loaded (loaded at first use)"), Some("sudo modprobe vhci-hcd".into())).fix("module:vhci-hcd")
             });
         }
+        let vname = tr!("Webcam virtuale", "Virtual webcam");
+        out.push(match crate::vcam::status() {
+            Ok(d) => check(cli, vname, Status::Ok, d, None),
+            Err(e) if cfg!(target_os = "macos") => check(cli, vname, Status::Warn, e, Some(tr!("la webcam si guarda nella finestra di LanUSB", "the webcam can be watched in the LanUSB window").into())),
+            Err(e) => check(
+                cli,
+                vname,
+                Status::Warn,
+                e,
+                Some(tr!("serve per usare le webcam del principale in Zoom, Teams e nei programmi di acquisizione", "needed to use the main PC's webcams in Zoom, Teams and capture programs").into()),
+            )
+            .fix("vcam"),
+        });
         let known = connector.known();
         if known.servers.is_empty() {
             out.push(check(

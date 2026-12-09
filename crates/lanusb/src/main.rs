@@ -259,9 +259,9 @@ enum Cmd {
         /// Registra il video (MJPEG) finché non si preme CTRL+C.
         #[arg(long)]
         record: Option<PathBuf>,
-        /// Debian: manda il video a una webcam virtuale (v4l2loopback,
-        /// es. /dev/video10) che i programmi della postazione vedono come
-        /// una webcam vera.
+        /// Manda il video alla webcam virtuale «LanUSB Webcam», che i
+        /// programmi della postazione vedono come una webcam vera: virtual
+        /// (virtual2 per la seconda) o, su Linux, /dev/videoN.
         #[arg(long)]
         to: Option<PathBuf>,
         /// Immagini al secondo massime (rete lenta).
@@ -578,7 +578,7 @@ mod cli_en {
         ("AutoShare: webcam del principale su questa postazione", "AutoShare: webcam of the main PC on this workstation"),
         ("Salva un'immagine e termina", "Save one image and exit"),
         ("Registra il video (MJPEG) finché non si preme CTRL+C", "Record the video (MJPEG) until CTRL+C is pressed"),
-        ("Debian: manda il video a una webcam virtuale (v4l2loopback, es. /dev/video10) che i programmi della postazione vedono come una webcam vera", "Debian: send the video to a virtual webcam (v4l2loopback, e.g. /dev/video10) that the workstation's programs see as a real webcam"),
+        ("Manda il video alla webcam virtuale «LanUSB Webcam», che i programmi della postazione vedono come una webcam vera: virtual (virtual2 per la seconda) o, su Linux, /dev/videoN", "Sends the video to the virtual webcam «LanUSB Webcam», which the workstation's programs see as a real webcam: virtual (virtual2 for the second one) or, on Linux, /dev/videoN"),
         ("Immagini al secondo massime (rete lenta)", "Maximum frames per second (slow network)"),
         ("AutoShare: lavori in coda e recenti di un dispositivo", "AutoShare: queued and recent jobs of a device"),
         ("Cerca i principali LanUSB nella rete", "Searches the network for LanUSB main PCs"),
@@ -855,7 +855,7 @@ pub async fn main() -> anyhow::Result<()> {
                 return Ok(());
             }
             if record.is_none() && to.is_none() {
-                lanusb_core::tr!(bail!("indica --snapshot FILE, --record FILE oppure --to /dev/videoN (per vedere la webcam usa l'interfaccia: lanusb gui)"), bail!("give --snapshot FILE, --record FILE or --to /dev/videoN (to watch the webcam use the interface: lanusb gui)"));
+                lanusb_core::tr!(bail!("indica --snapshot FILE, --record FILE oppure --to virtual (per vedere la webcam usa l'interfaccia: lanusb gui)"), bail!("give --snapshot FILE, --record FILE or --to virtual (to watch the webcam use the interface: lanusb gui)"));
             }
             let mut rx = api.video(&d.key.0, &name, fps).await?;
             let mut file = match &record {
@@ -864,15 +864,9 @@ pub async fn main() -> anyhow::Result<()> {
             };
             let mut sink = match &to {
                 Some(dev) => {
-                    let ff = lanusb::video::find_ffmpeg().context(lanusb_core::tr!("serve ffmpeg (apt install ffmpeg)", "ffmpeg is needed (apt install ffmpeg)"))?;
-                    let child = std::process::Command::new(ff)
-                        .args(["-hide_banner", "-loglevel", "error", "-f", "mjpeg", "-i", "pipe:0", "-pix_fmt", "yuv420p", "-f", "v4l2"])
-                        .arg(dev)
-                        .stdin(std::process::Stdio::piped())
-                        .spawn()
-                        .context(lanusb_core::tr!("ffmpeg non parte", "ffmpeg does not start"))?;
-                    lanusb_core::tr!(println!("Webcam {} disponibile come {} (CTRL+C per fermare).", d.name, dev.display()), println!("Webcam {} available as {} (CTRL+C to stop).", d.name, dev.display()));
-                    Some(child)
+                    let s = lanusb::vcam::open(dev)?;
+                    lanusb_core::tr!(println!("Webcam {} disponibile come «{}» (CTRL+C per fermare).", d.name, s.label()), println!("Webcam {} available as «{}» (CTRL+C to stop).", d.name, s.label()));
+                    Some(s)
                 }
                 None => None,
             };
@@ -888,16 +882,11 @@ pub async fn main() -> anyhow::Result<()> {
                 if let Some(w) = file.as_mut() {
                     w.write_all(&f)?;
                 }
-                if let Some(c) = sink.as_mut() {
-                    if c.stdin.as_mut().map(|i| i.write_all(&f)).transpose().is_err() {
-                        lanusb_core::tr!(bail!("la webcam virtuale {} non accetta il video (modulo v4l2loopback caricato?)", to.as_ref().unwrap().display()), bail!("the virtual webcam {} does not accept the video (v4l2loopback module loaded?)", to.as_ref().unwrap().display()));
-                    }
+                if let Some(s) = sink.as_mut() {
+                    s.frame(&f)?;
                 }
             }
-            if let Some(mut c) = sink {
-                drop(c.stdin.take());
-                let _ = c.wait();
-            }
+            drop(sink);
             lanusb_core::tr!(println!("Fermato dopo {frames} immagini."), println!("Stopped after {frames} frames."));
         }
 
