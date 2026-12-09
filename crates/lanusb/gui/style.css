@@ -143,3 +143,12 @@ textarea { width: 100%; border: 1px solid var(--line); border-radius: 6px; paddi
 #dlg h4 { margin: 16px 0 6px; font-size: 14px; }
 .ra-row { margin: 8px 0; padding: 12px; }
 .code.small { font-size: 14px; letter-spacing: 0; padding: 8px 12px; text-align: left; word-break: break-all; }
+
+/* Diagnostica: riepilogo e pulsanti Ripara */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin: 12px 0 4px; }
+.tile { gap: 4px; }
+.tile .big { font-size: 20px; font-weight: 600; }
+.tile .big.ok { color: var(--ok); }
+.tile .big.warn { color: var(--warn); }
+.tile .big.bad { color: var(--bad); }
+.fix-cell { width: 1%; white-space: nowrap; text-align: right; }

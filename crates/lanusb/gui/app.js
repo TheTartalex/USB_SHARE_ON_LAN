@@ -882,20 +882,88 @@ async function pageSettings(main, _arg, alive) {
 // ------------------------------------------------------------ diagnostica
 
 async function pageDoctor(main, _arg, alive) {
-  main.innerHTML = `<div class="head"><div><h1>${L('Diagnostica', 'Diagnostics')}</h1><p class="sub">${L('Quello che serve a LanUSB su questo PC, e cosa fare quando manca qualcosa.', 'What LanUSB needs on this PC, and what to do when something is missing.')}</p></div>
-    <button class="btn" type="button" id="doc-again">${L('Ripeti', 'Run again')}</button></div><div id="doc"><p class="meta">${L('Controllo in corso (qualche secondo)…', 'Checking (a few seconds)…')}</p></div>`;
+  main.innerHTML = `<div class="head"><div><h1>${L('Diagnostica', 'Diagnostics')}</h1><p class="sub" id="doc-sub">${L('Quello che serve a LanUSB su questo PC, e cosa fare quando manca qualcosa.', 'What LanUSB needs on this PC, and what to do when something is missing.')}</p></div>
+    <button class="btn" type="button" id="doc-export" disabled>${L('Esporta pacchetto diagnostico', 'Export diagnostic package')}</button>
+    <button class="btn" type="button" id="doc-fixall" hidden></button>
+    <button class="btn" type="button" id="doc-again">${L('Ripeti controlli', 'Run checks again')}</button></div><div id="doc"><p class="meta">${L('Controllo in corso (qualche secondo)…', 'Checking (a few seconds)…')}</p></div>`;
   $('#doc-again').onclick = () => route();
+  const t0 = Date.now();
   const list = await call('/api/doctor');
   if (!alive()) return;
+  paintDoctor(list, (Date.now() - t0) / 1000);
+}
+
+function paintDoctor(list, secs) {
   const MARK = { ok: ['✓', 'ok'], warn: ['!', 'warn'], fail: ['✗', 'bad'] };
   const areas = [...new Set(list.map((c) => c.area))];
   const bad = list.filter((c) => c.status === 'fail').length;
   const warn = list.filter((c) => c.status === 'warn').length;
-  $('#doc').innerHTML = `<p><span class="pill ${bad ? 'bad' : warn ? 'warn' : 'ok'}">${bad || warn ? L(`Problemi: ${bad} · avvisi: ${warn}`, `Problems: ${bad} · warnings: ${warn}`) : L('Tutto a posto', 'All good')}</span></p>` +
+  const ok = list.length - bad - warn;
+  const fixes = [...new Map(list.filter((c) => c.status !== 'ok' && c.fix && !c.fix.id.startsWith('page:')).map((c) => [c.fix.id, c.fix])).values()];
+  const when = new Date().toLocaleTimeString(IT ? 'it-IT' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+  $('#doc-sub').textContent = L(`Ultimo controllo: oggi ${when} · durata ${secs.toFixed(1).replace('.', ',')} s · ${S.me.name}`, `Last check: today ${when} · took ${secs.toFixed(1)} s · ${S.me.name}`);
+  // Riepilogo come nel mockup: stato generale, rete verso il principale, versione.
+  const server = list.find((c) => / · \d+ ms$/.test(c.detail || ''));
+  const inst = list.find((c) => /^LanUSB \d/.test(c.detail || ''));
+  const tile = (title, big, small, cls) => `<div class="card tile"><div class="meta">${esc(title)}</div><div class="big ${cls || ''}">${esc(big)}</div><div class="meta">${esc(small)}</div></div>`;
+  const tiles = [
+    tile(L('Stato generale', 'Overall status'), bad ? L(`${bad} problemi`, `${bad} problems`) : warn ? L(`${warn} avvisi`, `${warn} warnings`) : L('Tutto a posto', 'All good'), L(`${ok} controlli ok, ${bad} errori, ${warn} avvisi`, `${ok} checks ok, ${bad} errors, ${warn} warnings`), bad ? 'bad' : warn ? 'warn' : 'ok'),
+    server ? tile(L('Rete verso il principale', 'Network to the main PC'), server.detail.split(' · ').pop(), server.name, server.status) : '',
+    inst ? tile(L('Versione LanUSB', 'LanUSB version'), inst.detail.split(' · ')[0].replace('LanUSB ', ''), inst.detail.split(' · ').slice(1).join(' · '), '') : '',
+  ].join('');
+  const fixAll = $('#doc-fixall');
+  fixAll.hidden = fixes.length < 2;
+  fixAll.className = 'btn p';
+  fixAll.textContent = L(`Ripara tutto (${fixes.length})`, `Repair all (${fixes.length})`);
+  fixAll.onclick = () => runFixes(fixes.map((f) => f.id), fixes.some((f) => f.admin));
+  const exp = $('#doc-export');
+  exp.disabled = false;
+  exp.onclick = () => exportDoctor(list);
+  $('#doc').innerHTML = `<div class="tiles">${tiles}</div>` +
     areas.map((a) => `<h2>${esc(a)}</h2><table><tbody>${list.filter((c) => c.area === a).map((c) => {
       const [m, cls] = MARK[c.status] || ['?', ''];
-      return `<tr><td style="width:2em"><span class="pill ${cls}">${m}</span></td><td><b>${esc(c.name)}</b><div class="meta">${esc(c.detail)}</div>${c.hint ? `<div class="hint">→ ${esc(c.hint)}</div>` : ''}</td></tr>`;
+      const fx = c.status !== 'ok' && c.fix ? `<button class="btn" type="button" data-fix="${esc(c.fix.id)}" data-admin="${c.fix.admin ? 1 : ''}" title="${c.fix.admin ? esc(L('Chiede i permessi di amministratore', 'Asks for administrator rights')) : ''}">${c.fix.admin ? '🛡 ' : ''}${esc(c.fix.label)}</button>` : '';
+      return `<tr><td style="width:2em"><span class="pill ${cls}">${m}</span></td><td><b>${esc(c.name)}</b><div class="meta">${esc(c.detail)}</div>${c.hint ? `<div class="hint">→ ${esc(c.hint)}</div>` : ''}</td><td class="fix-cell">${fx}</td></tr>`;
     }).join('')}</tbody></table>`).join('');
+  document.querySelectorAll('[data-fix]').forEach((b) => (b.onclick = () => {
+    const id = b.dataset.fix;
+    if (id.startsWith('page:')) { location.hash = '#/' + id.slice(5); return; }
+    runFixes([id], !!b.dataset.admin);
+  }));
+}
+
+async function runFixes(ids, admin) {
+  document.querySelectorAll('[data-fix], #doc-fixall, #doc-again').forEach((b) => (b.disabled = true));
+  toast(admin ? L('Riparazione in corso: conferma la richiesta di amministratore…', 'Repairing: confirm the administrator request…') : L('Riparazione in corso…', 'Repairing…'));
+  const t0 = Date.now();
+  try {
+    const r = await call('/api/doctor/fix', { method: 'POST', json: { ids } });
+    if (r.ok) toast(L('Riparato. Controlli ripetuti.', 'Repaired. Checks run again.'));
+    else toast(r.error || L('Riparazione non riuscita', 'Repair failed'), true);
+    if ($('#doc')) paintDoctor(r.checks, (Date.now() - t0) / 1000);
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    document.querySelectorAll('[data-fix], #doc-fixall, #doc-again').forEach((b) => (b.disabled = false));
+  }
+}
+
+function exportDoctor(list) {
+  const mark = { ok: '✓', warn: '!', fail: '✗' };
+  let txt = `LanUSB · ${L('pacchetto diagnostico', 'diagnostic package')}\n${new Date().toISOString()}\n${S.me.name} (${S.me.id})\n${navigator.userAgent}\n`;
+  let area = '';
+  for (const c of list) {
+    if (c.area !== area) { area = c.area; txt += `\n${area}\n`; }
+    txt += `  ${mark[c.status] || '?'} ${c.name}: ${c.detail}\n`;
+    if (c.hint) txt += `      → ${c.hint}\n`;
+    if (c.fix) txt += `      ⚙ lanusb doctor --fix ${c.fix.id}\n`;
+  }
+  txt += `\n--- JSON ---\n${JSON.stringify(list, null, 2)}\n`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([txt], { type: 'text/plain;charset=utf-8' }));
+  a.download = `lanusb-diagnostica-${(S.me.name || 'pc').replace(/[^\w.-]+/g, '_')}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
 // ------------------------------------------------------------ avvio

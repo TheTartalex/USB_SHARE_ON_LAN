@@ -420,6 +420,19 @@ impl ApiClient {
         Ok(())
     }
 
+    /// Differenza tra l'orologio del principale e questo (secondi, positiva
+    /// se il principale è avanti) e tempo di risposta in millisecondi.
+    pub async fn clock_and_latency(&self) -> anyhow::Result<(Option<i64>, u64)> {
+        let t0 = std::time::Instant::now();
+        let r = self.send(self.http.get(self.url("/info")).timeout(Duration::from_secs(4))).await?;
+        let ms = t0.elapsed().as_millis() as u64;
+        let skew = r.headers().get(reqwest::header::DATE).and_then(|v| v.to_str().ok()).and_then(parse_http_date).map(|server| {
+            let local = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+            server - local
+        });
+        Ok((skew, ms))
+    }
+
     pub async fn info(&self) -> anyhow::Result<ServerInfo> {
         Self::decode(self.send(self.http.get(self.url("/info"))).await.with_context(|| lanusb_core::tr!(format!("server {} non raggiungibile", self.base), format!("server {} unreachable", self.base)))?).await
     }
@@ -737,9 +750,40 @@ pub fn shared_usage_hint(d: &DeviceView, server_host: &str) -> Option<String> {
     })
 }
 
+/// Data HTTP ("Tue, 09 Dec 2026 07:12:00 GMT") in secondi dal 1970.
+pub fn parse_http_date(s: &str) -> Option<i64> {
+    let p: Vec<&str> = s.split_whitespace().collect();
+    if p.len() != 6 || p[5] != "GMT" {
+        return None;
+    }
+    let day: i64 = p[1].parse().ok()?;
+    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().position(|m| *m == p[2])? as i64 + 1;
+    let year: i64 = p[3].parse().ok()?;
+    let hms: Vec<i64> = p[4].split(':').map(|x| x.parse().ok()).collect::<Option<_>>()?;
+    if hms.len() != 3 {
+        return None;
+    }
+    // Giorni dal 1970 (algoritmo dei giorni civili).
+    let (y, m) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hms[0] * 3600 + hms[1] * 60 + hms[2])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_dates() {
+        assert_eq!(parse_http_date("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        assert_eq!(parse_http_date("Wed, 09 Dec 2026 07:12:00 GMT"), Some(1_796_800_320));
+        assert_eq!(parse_http_date("Sun, 29 Feb 2004 12:00:01 GMT"), Some(1_078_056_001));
+        assert_eq!(parse_http_date("ieri"), None);
+    }
 
     #[test]
     fn server_address_forms() {

@@ -40,11 +40,11 @@ struct Cli {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum BackendChoice {
-    /// Windows: usbipd-win; Linux/Debian: usbip del kernel.
+    /// Windows: usbipd-win · Linux: usbip (kernel)
     Auto,
     Usbipd,
     Linux,
-    /// Dispositivi finti per prove e demo.
+    /// test / demo
     Mock,
 }
 
@@ -344,6 +344,10 @@ enum Cmd {
         /// Risultato in JSON.
         #[arg(long)]
         json: bool,
+        /// Ripara i problemi trovati (tutti, o quelli indicati separati da
+        /// virgole, es. service,pkg:ffmpeg). Serve l'amministratore.
+        #[arg(long, num_args = 0..=1, default_missing_value = "all", value_name = "RIPARAZIONI")]
+        fix: Option<String>,
     },
     /// Interfaccia grafica (finestra di LanUSB).
     Gui {
@@ -617,6 +621,7 @@ mod cli_en {
         ("Apri il programma sullo schermo del principale invece di trasmetterlo qui", "Open the program on the main PC's screen instead of streaming it here"),
         ("Diagnostica: controlla quello che serve a LanUSB su questo PC e dice cosa fare", "Diagnostics: checks what LanUSB needs on this PC and says what to do"),
         ("Risultato in JSON", "Result as JSON"),
+        ("Ripara i problemi trovati (tutti, o quelli indicati separati da virgole, es. service,pkg:ffmpeg). Serve l'amministratore", "Repairs the problems found (all of them, or the ones given separated by commas, e.g. service,pkg:ffmpeg). Needs administrator rights"),
         ("Interfaccia grafica (finestra di LanUSB)", "Graphical interface (LanUSB window)"),
         ("Pagina da aprire: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, diagnostica, app/ID", "Page to open: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, diagnostica, app/ID"),
         ("Principale da usare", "Main PC to use"),
@@ -1222,7 +1227,45 @@ pub async fn main() -> anyhow::Result<()> {
             }
         }
 
-        Cmd::Doctor { json } => {
+        Cmd::Doctor { json, fix } => {
+            if let Some(which) = fix {
+                use lanusb::doctor;
+                let ids: Vec<String> = if which == "all" {
+                    doctor::pending_fixes(&doctor::run_all().await).into_iter().map(|f| f.id).collect()
+                } else {
+                    which.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+                };
+                if ids.is_empty() {
+                    lanusb_core::tr!(println!("Niente da riparare."), println!("Nothing to repair."));
+                }
+                let mut failed = 0;
+                for id in ids {
+                    let label = doctor::fix_info(&id).map(|f| f.label).unwrap_or_else(|| id.clone());
+                    match tokio::task::spawn_blocking({
+                        let id = id.clone();
+                        move || doctor::apply_fix(&id)
+                    })
+                    .await?
+                    {
+                        Ok(_) => println!("✓ {label} ({id})"),
+                        Err(e) => {
+                            failed += 1;
+                            println!("✗ {label} ({id}): {e}");
+                        }
+                    }
+                }
+                if failed > 0 && !doctor::is_admin() {
+                    lanusb_core::tr!(
+                        println!("Alcune riparazioni richiedono l'amministratore: riprova {}.", if cfg!(windows) { "da un terminale «Esegui come amministratore»" } else { "con sudo" }),
+                        println!("Some repairs need administrator rights: try again {}.", if cfg!(windows) { "from a terminal opened with «Run as administrator»" } else { "with sudo" })
+                    );
+                }
+                if json {
+                    // Dall'interfaccia: solo l'esito.
+                    std::process::exit(if failed > 0 { 1 } else { 0 });
+                }
+                println!();
+            }
             let checks = lanusb::doctor::run_all().await;
             if json {
                 println!("{}", serde_json::to_string_pretty(&checks)?);

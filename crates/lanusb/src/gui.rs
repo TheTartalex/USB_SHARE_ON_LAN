@@ -212,6 +212,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/uses", get(list_uses))
         .route("/api/settings", get(settings))
         .route("/api/doctor", get(|| async { Json(crate::doctor::run_all().await) }))
+        .route("/api/doctor/fix", post(doctor_fix))
         .route("/api/settings/autostart", post(set_autostart))
         .route("/api/use/{key}", post(start_use).delete(stop_use))
         .route("/api/p/{target}/{*rest}", any(proxy).layer(axum::extract::DefaultBodyLimit::max(crate::exchange::MAX_UPLOAD)))
@@ -326,6 +327,52 @@ async fn set_autostart(State(g): State<Arc<Gui>>, Json(r): Json<AutostartReq>) -
 
 /// Esegue LanUSB come amministratore (Windows: richiesta di Controllo
 /// account utente; Debian: pkexec; macOS: richiesta della password).
+#[derive(serde::Deserialize)]
+struct FixReq {
+    ids: Vec<String>,
+}
+
+/// "Ripara" / "Ripara tutto": esegue le riparazioni (chiedendo
+/// l'amministratore una volta sola se serve) e ripete i controlli.
+async fn doctor_fix(State(g): State<Arc<Gui>>, Json(r): Json<FixReq>) -> Response {
+    use crate::doctor;
+    let fixes: Vec<doctor::Fix> = r.ids.iter().filter_map(|id| doctor::fix_info(id)).filter(|f| !f.id.starts_with("page:")).collect();
+    if fixes.is_empty() {
+        return fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("niente da riparare", "nothing to repair"));
+    }
+    let (admin, user): (Vec<_>, Vec<_>) = fixes.into_iter().partition(|f| f.admin && !doctor::is_admin());
+    let exe = g.exe.clone();
+    let res = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let mut errors = Vec::new();
+        if !user.is_empty() {
+            let ids = user.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(",");
+            let mut cmd = std::process::Command::new(&exe);
+            cmd.args(["doctor", "--json", "--fix", &ids]);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            match cmd.output() {
+                Ok(o) if o.status.success() => {}
+                Ok(o) => errors.push(String::from_utf8_lossy(&o.stdout).lines().filter(|l| l.starts_with('✗')).collect::<Vec<_>>().join("\n")),
+                Err(e) => errors.push(e.to_string()),
+            }
+        }
+        if !admin.is_empty() {
+            let ids = admin.iter().map(|f| f.id.as_str()).collect::<Vec<_>>().join(",");
+            if let Err(e) = run_as_admin(&exe, &["doctor", "--json", "--fix", &ids]) {
+                errors.push(e);
+            }
+        }
+        if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    let checks = doctor::run_all().await;
+    Json(serde_json::json!({ "ok": res.is_ok(), "error": res.err(), "checks": checks })).into_response()
+}
+
 fn run_as_admin(exe: &std::path::Path, args: &[&str]) -> Result<(), String> {
     use std::process::Command;
     let denied = || lanusb_core::tr!("servono i permessi di amministratore: richiesta annullata o rifiutata", "administrator rights are needed: the request was cancelled or refused").to_string();
@@ -343,7 +390,7 @@ fn run_as_admin(exe: &std::path::Path, args: &[&str]) -> Result<(), String> {
         return match st.code() {
             Some(0) => Ok(()),
             Some(1223) => Err(denied()),
-            c => Err(format!("{} ({c:?})", lanusb_core::tr!("impostazione non salvata", "setting not saved"))),
+            c => Err(format!("{} ({c:?})", lanusb_core::tr!("operazione non riuscita", "operation failed"))),
         };
     }
     #[cfg(target_os = "macos")]
