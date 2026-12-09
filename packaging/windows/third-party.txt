@@ -5,10 +5,20 @@ BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0 e CDLA-Permissive-2.0.
 L'elenco completo con i testi delle licenze viene generato a ogni versione
 (cargo about) e aggiunto a questo file nei pacchetti ufficiali.
 
-Programmi installati dalla loro fonte ufficiale (non inclusi):
+Programmi inclusi, non modificati, così LanUSB si installa anche senza
+Internet (scaricati dalla loro fonte ufficiale quando si crea la versione;
+versione e indirizzo esatti in deps\FONTI.txt). Si installano solo se
+mancano e la disinstallazione toglie quelli installati da LanUSB.
   usbipd-win  - GPL-3.0      - https://github.com/dorssel/usbipd-win
   usbip-win2  - BSD-2-Clause - https://github.com/vadimgrn/usbip-win2
+  FFmpeg (build LGPL)  - LGPL-2.1 o successiva - https://ffmpeg.org
+      binario di https://github.com/BtbN/FFmpeg-Builds (sorgenti e script
+      di compilazione nello stesso indirizzo; licenza in deps\LICENSE-ffmpeg.txt)
   Virtual Display Driver - MIT - https://github.com/VirtualDrivers/Virtual-Display-Driver
+  nefcon      - BSD-3-Clause - https://github.com/nefarius/nefcon
+
+Pacchetto Debian senza Internet: contiene i pacchetti ufficiali di Debian 13
+delle dipendenze, ognuno con la sua licenza in /usr/share/doc/<pacchetto>.
 
 Incluso nell'installer per Windows:
   Unity Capture (filtro DirectShow per la webcam virtuale "LanUSB Webcam")
