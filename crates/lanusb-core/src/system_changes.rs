@@ -147,10 +147,13 @@ impl Change {
             Change::DefenderExclusion { process } => sys.powershell(&format!("Remove-MpPreference -ExclusionProcess {}", ps_quote(process))).map(drop),
             Change::ScheduledTask { path, name } => sys
                 .powershell(&format!(
-                    "Unregister-ScheduledTask -TaskPath {} -TaskName {} -Confirm:$false -ErrorAction SilentlyContinue; $s = New-Object -ComObject Schedule.Service; $s.Connect(); try {{ $s.GetFolder('\\').DeleteFolder({}, 0) }} catch {{}}",
+                    "Unregister-ScheduledTask -TaskPath {} -TaskName {} -Confirm:$false -ErrorAction SilentlyContinue; $s = New-Object -ComObject Schedule.Service; $s.Connect(); try {{ $s.GetFolder('\\').DeleteFolder({}, 0) }} catch {{}}; \
+                     if (Get-ScheduledTask -TaskPath {} -TaskName {} -ErrorAction SilentlyContinue) {{ exit 1 }} else {{ exit 0 }}",
                     ps_quote(path),
                     ps_quote(name),
-                    ps_quote(path.trim_matches('\\'))
+                    ps_quote(path.trim_matches('\\')),
+                    ps_quote(path),
+                    ps_quote(name)
                 ))
                 .map(drop),
             Change::RegistryValue { key, name, previous } => match previous {

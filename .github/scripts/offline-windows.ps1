@@ -41,7 +41,7 @@ foreach ($n in 'usbipd-win', 'usbip-win2') { Write-Host "$n prima: $(Installed $
 # Con un limite di tempo: una finestra di conferma di Windows (driver non
 # attendibile) bloccherebbe il setup senza dire niente.
 $so = "$env:RUNNER_TEMP\setup.out"; $se = "$env:RUNNER_TEMP\setup.err"
-$p = Start-Process (Join-Path $dir 'lanusb.exe') -ArgumentList 'system', 'setup', '--role', 'server', '--install-dir', "`"$dir`"" -RedirectStandardOutput $so -RedirectStandardError $se -PassThru -NoNewWindow
+$p = Start-Process (Join-Path $dir 'lanusb.exe') -ArgumentList 'system', 'setup', '--role', 'both', '--install-dir', "`"$dir`"" -RedirectStandardOutput $so -RedirectStandardError $se -PassThru -NoNewWindow
 if (-not $p.WaitForExit(600000)) {
   Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'pnputil|nefconc|msiexec|usbip|powershell|drvinst|rundll32' } | Format-Table ProcessId, Name, CommandLine -AutoSize | Out-String -Width 400 | Write-Host
   $p.Kill()
@@ -53,15 +53,12 @@ Write-Host $log
 if ($log -match 'winget') { throw 'ha usato winget invece degli installer inclusi' }
 if (-not (Installed 'usbipd-win')) { throw 'usbipd-win non installato' }
 
-# Postazione: usbip-win2 si installa solo su Windows 10/11, non su Windows
-# Server (la macchina di GitHub): qui si controlla che il rifiuto sia quello.
-$exe = Join-Path $dir 'deps\usbip-win2.exe'
-$p = Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$env:RUNNER_TEMP\usbip-win2.log`"" -Wait -PassThru
-$ilog = Get-Content "$env:RUNNER_TEMP\usbip-win2.log" -Raw
+# Client: il setup installa usbip-win2 dal pacchetto incluso. Windows
+# Server (la macchina di GitHub) può rifiutarlo: allora il setup lo dice.
 $server = (Get-CimInstance Win32_OperatingSystem).ProductType -ne 1
-if ($p.ExitCode -eq 0) { if (-not (Installed 'usbip-win2')) { throw 'usbip-win2 non installato' } ; Write-Host 'usbip-win2 installato' }
-elseif ($server -and $ilog -match 'does not support the version of Windows') { Write-Host "usbip-win2: rifiuta Windows Server come previsto (Inno Setup, opzioni silenziose accettate)" }
-else { Write-Host $ilog; throw "usbip-win2: uscita $($p.ExitCode)" }
+if (Installed 'usbip-win2') { Write-Host 'usbip-win2 installato dal setup' }
+elseif ($server -and $log -match 'usbip-win2') { Write-Host 'usbip-win2: non installato su Windows Server (il setup lo segnala)' }
+else { throw 'usbip-win2 non installato dal setup del client' }
 
 # Schermo virtuale: il setup del server lo installa (driver + dispositivo).
 $vdd = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.HardwareID -contains 'Root\MttVDD' })
