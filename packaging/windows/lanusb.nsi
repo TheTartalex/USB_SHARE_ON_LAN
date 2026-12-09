@@ -235,7 +235,7 @@ FunctionEnd
 
 ; Ferma LanUSB prima di sostituire i file.
 !macro StopLanUSB
-  nsExec::Exec 'powershell.exe -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskPath ''\LanUSB\'' -ErrorAction SilentlyContinue | Stop-ScheduledTask"'
+  nsExec::Exec `powershell.exe -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskPath '\LanUSB\' -ErrorAction SilentlyContinue | Stop-ScheduledTask"`
   Pop $0
   nsExec::Exec 'taskkill.exe /F /IM lanusbw.exe /T'
   Pop $0
@@ -342,7 +342,11 @@ Section "LanUSB" SecMain
     DetailPrint "$(UpdateKeeps)"
     nsExec::Exec `schtasks.exe /Delete /TN "${UPDATE_TASK}" /F`
     Pop $0
-    nsExec::Exec 'powershell.exe -NoProfile -NonInteractive -Command "Start-ScheduledTask -TaskPath ''\LanUSB\'' -TaskName ''Servizio''"'
+    ; Configurazione del sistema con il ruolo salvato: le novità della
+    ; versione (firewall, programmi necessari) valgono anche per chi aggiorna.
+    nsExec::ExecToLog '"$INSTDIR\lanusb.exe" system setup --install-dir "$INSTDIR"'
+    Pop $0
+    nsExec::Exec `powershell.exe -NoProfile -NonInteractive -Command "Start-ScheduledTask -TaskPath '\LanUSB\' -TaskName 'Servizio'"`
     Pop $0
   ${Else}
     StrCpy $1 ""

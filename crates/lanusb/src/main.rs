@@ -467,8 +467,9 @@ enum ClientsAction {
 enum SystemAction {
     /// Configura il sistema dopo la copia dei file, annotando ogni modifica.
     Setup {
+        /// Senza ruolo: quello salvato all'installazione (aggiornamenti).
         #[arg(long, value_enum)]
-        role: RoleArg,
+        role: Option<RoleArg>,
         /// Principale a cui collegare questa postazione (ripetibile).
         #[arg(long = "server")]
         servers: Vec<String>,
@@ -684,6 +685,7 @@ mod cli_en {
         ("Installazione e disinstallazione: modifiche al sistema (le usa l'installer)", "Installation and uninstallation: changes to the system (used by the installer)"),
         ("Configura il sistema dopo la copia dei file, annotando ogni modifica", "Configures the system after the files are copied, recording every change"),
         ("Principale a cui collegare questa postazione (ripetibile)", "Main PC to connect this workstation to (repeatable)"),
+        ("Senza ruolo: quello salvato all'installazione (aggiornamenti)", "Without a role: the one saved at installation (updates)"),
         ("Principale: niente sospensione con l'alimentazione collegata", "Main PC: no sleep while on mains power"),
         ("Cartella dell'installazione (predefinita: quella di questo programma)", "Installation folder (default: the folder of this program)"),
         ("Rimette il sistema com'era prima dell'installazione", "Puts the system back as it was before the installation"),
@@ -1697,13 +1699,19 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
     let data = default_data_dir();
     match action {
         SystemAction::Setup { role, servers, keep_awake, install_dir } => {
-            let role = match role {
-                RoleArg::Server => Role::Server,
-                RoleArg::Client => Role::Client,
-                RoleArg::Both => Role::Both,
+            let saved = lanusb::config::InstallConfig::load();
+            // Senza ruolo (aggiornamento): si rifà la configurazione con il
+            // ruolo, i principali e le scelte dell'installazione.
+            let (role, servers, keep_awake) = match role {
+                Some(RoleArg::Server) => (Role::Server, servers, keep_awake),
+                Some(RoleArg::Client) => (Role::Client, servers, keep_awake),
+                Some(RoleArg::Both) => (Role::Both, servers, keep_awake),
+                None => match saved.role.clone() {
+                    Some(r) => (r, if servers.is_empty() { saved.servers.clone() } else { servers }, keep_awake || saved.keep_awake),
+                    None => lanusb_core::tr!(anyhow::bail!("nessun ruolo salvato: indica --role"), anyhow::bail!("no saved role: pass --role")),
+                },
             };
-            let previous = lanusb::config::InstallConfig::load().autostart;
-            let cfg = lanusb::config::InstallConfig { role: Some(role.clone()), servers, keep_awake, autostart: previous };
+            let cfg = lanusb::config::InstallConfig { role: Some(role.clone()), servers, keep_awake, autostart: saved.autostart };
             cfg.save().context(lanusb_core::tr!("configurazione non salvata (serve l'amministratore)", "configuration not saved (administrator rights needed)"))?;
             let mut journal = Journal::load(&data);
             let log = if cfg!(windows) {

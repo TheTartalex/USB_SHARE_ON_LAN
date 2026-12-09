@@ -132,6 +132,16 @@ pacchetto.
   serve internet), verificano l'impronta, lo installano senza finestre; il
   servizio si riavvia e l'agente aperto si rilancia da solo con la nuova
   versione entro un minuto.
+* Su Windows l'installer avviato dall'aggiornamento si rilancia subito come
+  attività pianificata temporanea (`LanUSB-Aggiornamento`, si cancella da
+  sola): così non viene chiuso insieme al servizio che ferma. Fino alla
+  0.3.3 succedeva proprio questo e l'aggiornamento non arrivava in fondo: chi
+  ha una di quelle versioni installa **una volta a mano** la 0.3.4 (o
+  successiva), poi gli aggiornamenti tornano automatici.
+* Dopo ogni aggiornamento si rifà la configurazione del sistema con il
+  ruolo salvato (`lanusb system setup` senza `--role`): firewall e
+  programmi necessari introdotti dalla nuova versione arrivano anche a chi
+  aggiorna.
 * Repository **privato**: serve un token GitHub *fine-grained* in sola
   lettura ("Contents: Read-only" su questo repository), salvato solo sul
   principale in un file leggibile solo dagli amministratori e mai mostrato
