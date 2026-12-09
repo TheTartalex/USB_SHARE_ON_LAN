@@ -17,12 +17,14 @@ cargo build --release --target x86_64-apple-darwin -p lanusb --bin lanusb
 APP="$WORK/root/Applications/LanUSB.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 lipo -create -output "$APP/Contents/MacOS/lanusb" target/aarch64-apple-darwin/release/lanusb target/x86_64-apple-darwin/release/lanusb
-# Aprendo l'app dal Finder parte la finestra di LanUSB.
-cat > "$APP/Contents/MacOS/LanUSB" <<'SH'
+# Aprendo l'app dal Finder parte la finestra di LanUSB. Nome diverso da
+# «lanusb» anche ignorando maiuscole e minuscole: il disco del Mac non le
+# distingue e «LanUSB» sostituirebbe il programma.
+cat > "$APP/Contents/MacOS/lanusb-app" <<'SH'
 #!/bin/sh
 exec "$(dirname "$0")/lanusb" gui
 SH
-chmod 755 "$APP/Contents/MacOS/LanUSB"
+chmod 755 "$APP/Contents/MacOS/lanusb-app"
 cp "$HERE/local.lanusb.service.plist" "$HERE/local.lanusb.agent.plist" "$HERE/uninstall.sh" "$APP/Contents/Resources/"
 cp packaging/windows/license.txt "$APP/Contents/Resources/LICENZA.txt"
 cp packaging/windows/third-party.txt "$APP/Contents/Resources/LICENZE-TERZE-PARTI.txt"
@@ -32,7 +34,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>local.lanusb</string>
 <key>CFBundleName</key><string>LanUSB</string>
-<key>CFBundleExecutable</key><string>LanUSB</string>
+<key>CFBundleExecutable</key><string>lanusb-app</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundleVersion</key><string>$VERSION</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -54,3 +56,12 @@ if [ -n "${SIGN_PKG:-}" ]; then
 else
   productbuild --package "$WORK/lanusb.pkg" "$OUT/LanUSB-$VERSION-macos.pkg"
 fi
+
+# Controllo: nel pacchetto c'è il programma vero (Apple Silicon + Intel) e parte.
+CHECK="$WORK/check"
+pkgutil --expand-full "$OUT/LanUSB-$VERSION-macos.pkg" "$CHECK"
+BIN=$(find "$CHECK" -path '*LanUSB.app/Contents/MacOS/lanusb' -type f | head -1)
+lipo -info "$BIN"
+lipo "$BIN" -verify_arch arm64 x86_64
+"$BIN" --version
+ls -l "$OUT/LanUSB-$VERSION-macos.pkg"
