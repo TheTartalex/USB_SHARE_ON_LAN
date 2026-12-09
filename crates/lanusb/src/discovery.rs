@@ -177,7 +177,75 @@ pub async fn search_on(port: u16, wait: Duration) -> Vec<Found> {
             None => found.push(Found { reply, addr }),
         }
     }
+    // Nessuna risposta: router, switch o Wi-Fi che non lasciano passare il
+    // broadcast. Si chiede direttamente ai PC della propria rete.
+    if found.is_empty() && port == DISCOVERY_PORT {
+        found = scan_subnet(lanusb_core::CONTROL_PORT).await;
+    }
     found.sort_by_key(|f| f.reply.name.to_lowercase());
+    found
+}
+
+/// Indirizzi della rete locale di ogni scheda (al più 1022 per scheda; per
+/// reti più grandi le 254 vicine).
+fn subnet_hosts() -> Vec<Ipv4Addr> {
+    let mut v = Vec::new();
+    let Ok(ifs) = if_addrs::get_if_addrs() else { return v };
+    for i in ifs {
+        let if_addrs::IfAddr::V4(a) = i.addr else { continue };
+        let ip = a.ip;
+        // Solo reti private (niente VPN aziendali enormi o indirizzi pubblici).
+        if ip.is_loopback() || ip.is_link_local() || !ip.is_private() {
+            continue;
+        }
+        let mut prefix = u32::from(a.netmask).leading_ones();
+        if !(8..=30).contains(&prefix) {
+            continue;
+        }
+        if prefix < 22 {
+            prefix = 24;
+        }
+        let mask = u32::MAX << (32 - prefix);
+        let net = u32::from(ip) & mask;
+        for h in 1..(!mask) {
+            let cand = Ipv4Addr::from(net | h);
+            if cand != ip && !v.contains(&cand) {
+                v.push(cand);
+            }
+        }
+    }
+    v
+}
+
+/// Ricerca diretta: chi risponde sulla porta di LanUSB e firma la sfida
+/// come principale.
+async fn scan_subnet(http_port: u16) -> Vec<Found> {
+    use futures_util::StreamExt;
+    let hosts = subnet_hosts();
+    if hosts.is_empty() {
+        return vec![];
+    }
+    tracing::debug!("ricerca diretta su {} indirizzi", hosts.len());
+    let open: Vec<Ipv4Addr> = futures_util::stream::iter(hosts)
+        .map(|ip| async move {
+            let addr = SocketAddr::new(IpAddr::V4(ip), http_port);
+            matches!(tokio::time::timeout(Duration::from_millis(400), tokio::net::TcpStream::connect(addr)).await, Ok(Ok(_))).then_some(ip)
+        })
+        .buffer_unordered(128)
+        .filter_map(|x| async move { x })
+        .collect()
+        .await;
+    let mut found: Vec<Found> = Vec::new();
+    for ip in open {
+        let addr = SocketAddr::new(IpAddr::V4(ip), http_port);
+        let Ok(api) = crate::client::ApiClient::new(&addr.to_string()) else { continue };
+        // La firma della sfida è verificata da `hello`.
+        let Ok(h) = api.hello(None).await else { continue };
+        if found.iter().any(|f| f.reply.id == h.id) {
+            continue;
+        }
+        found.push(Found { reply: DiscoveryReply { id: h.id, name: h.name, public_key: h.public_key, port: http_port, version: h.version, signature: h.signature }, addr });
+    }
     found
 }
 
