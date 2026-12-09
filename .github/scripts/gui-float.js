@@ -136,8 +136,11 @@ const state = (windows) => JSON.stringify({ t: 'state', windows, you: true, cont
   const in2 = [];
   await ctx2.routeWebSocket(/\/ws\/s\/apps\//, (ws) => {
     ws.onMessage((m) => in2.push(JSON.parse(m)));
-    ws.send(JSON.stringify({ t: 'state', you: true, controller: 'STRYKERV2', viewers: ['STRYKERV2'], host: { state: 'running' }, title: 'Vecchio', w: 320, h: 200 }));
-    ws.send(jpg('dlg'));
+    // Come un server vero: stato e immagini dopo che la pagina è pronta, e
+    // l'immagine ripetuta (il server la rimanda a ogni cambiamento).
+    const st = JSON.stringify({ t: 'state', you: true, controller: 'STRYKERV2', viewers: ['STRYKERV2'], host: { state: 'running' }, title: 'Vecchio', w: 320, h: 200 });
+    let n = 0;
+    const tick = setInterval(() => { try { if (n === 0) ws.send(st); ws.send(jpg('dlg')); } catch (_) { clearInterval(tick); } if (++n > 15) clearInterval(tick); }, 300);
   });
   const o = await ctx2.newPage();
   await o.goto(`${base}/#/float/notepad/main`);

@@ -37,7 +37,9 @@ fn explorer_command() {
     unsafe {
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
         let exe = std::env::current_exe().unwrap();
-        let dll = exe.parent().unwrap().parent().unwrap().join("lanusb_shell.dll");
+        // target\debug\lanusb_shell.dll: la prova può essere in target\debug\deps
+        // o, con le versioni nuove di Cargo, in target\debug\build\...
+        let dll = exe.ancestors().map(|d| d.join("lanusb_shell.dll")).find(|p| p.is_file()).expect("lanusb_shell.dll non trovata");
         let h = LoadLibraryW(wide(&dll.to_string_lossy()).as_ptr());
         assert!(!h.is_null(), "{} non caricata", dll.display());
         let get = GetProcAddress(h, c"DllGetClassObject".as_ptr() as *const u8).expect("DllGetClassObject");
