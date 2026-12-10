@@ -21,6 +21,7 @@ pub mod internet;
 pub mod transfer;
 pub mod escl;
 pub mod supplies;
+pub mod camera;
 pub mod jobs;
 pub mod logfile;
 pub mod remote;

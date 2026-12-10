@@ -325,6 +325,10 @@ impl Server {
             .route("/api/v1/devices/{key}/print", post(submit_print).layer(axum::extract::DefaultBodyLimit::max(crate::jobs::MAX_PRINT_BYTES)))
             .route("/api/v1/devices/{key}/jobs", get(list_jobs))
             .route("/api/v1/devices/{key}/supplies", get(printer_supplies))
+            .route("/api/v1/devices/{key}/camera", get(camera_info))
+            .route("/api/v1/devices/{key}/camera/file", get(camera_file))
+            .route("/api/v1/devices/{key}/camera/capture", post(camera_capture))
+            .route("/api/v1/devices/{key}/camera/preview", get(camera_preview))
             .route("/api/v1/devices/{key}/video", get(video_stream))
             .route("/api/v1/devices/{key}/storage", get(storage_info))
             .route("/api/v1/devices/{key}/files", get(storage_list))
@@ -733,6 +737,7 @@ fn services(e: &DeviceEntry) -> Vec<String> {
         DeviceKind::Storage => v.push("files"),
         DeviceKind::Bluetooth => v.push("bluetooth"),
         DeviceKind::Network => v.push("internet"),
+        DeviceKind::StillCamera if e.settings.mode == Mode::AutoShare => v.push("camera"),
         _ => {}
     }
     if e.kind != DeviceKind::Scanner && e.can_scan() {
@@ -2339,6 +2344,93 @@ impl Server {
     /// Flussi video attivi e quante postazioni guardano.
     pub fn video_viewers(&self) -> Vec<(String, usize)> {
         self.video.viewers()
+    }
+}
+
+impl Server {
+    /// Fotocamera in AutoShare, con i controlli d'accesso.
+    fn camera_target(&self, key: &str, client: Option<&str>) -> Result<crate::camera::Target, (StatusCode, Json<ApiError>)> {
+        let fail = |c: StatusCode, m: String| (c, Json(ApiError { error: m }));
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device").into()))?;
+        if e.kind != DeviceKind::StillCamera {
+            return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è una fotocamera", e.info.description), format!("{} is not a camera", e.info.description))));
+        }
+        if e.settings.mode != Mode::AutoShare {
+            return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("la fotocamera non è condivisa in AutoShare", "the camera is not shared with AutoShare").into()));
+        }
+        if !e.online {
+            return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("la fotocamera non è collegata al server", "the camera is not plugged into the server").into()));
+        }
+        if let Some(c) = client {
+            if !e.settings.is_allowed(c) {
+                return Err(fail(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {c} non è ammesso per questa fotocamera"), format!("client {c} is not allowed for this camera"))));
+            }
+        }
+        // In USB fisico la fotocamera è sulla postazione, non sul server.
+        if let Some(h) = e.arbiter.snapshot(self.now()).holder {
+            return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!(format!("la fotocamera è in USB fisico su {}", h.client), format!("the camera is in physical USB on {}", h.client))));
+        }
+        Ok(crate::camera::target(&e.info.busid))
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+struct CameraQuery {
+    #[serde(default)]
+    client: Option<String>,
+    #[serde(default)]
+    path: String,
+}
+
+async fn camera_info(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<CameraQuery>) -> ApiResult<crate::camera::CameraInfo> {
+    let t = s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref())?;
+    Ok(Json(crate::camera::info(&t).await))
+}
+
+fn camera_fail(e: String) -> axum::response::Response {
+    (StatusCode::SERVICE_UNAVAILABLE, Json(ApiError { error: e })).into_response()
+}
+
+fn attachment(name: &str) -> String {
+    let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
+    format!("attachment; filename=\"{safe}\"")
+}
+
+async fn camera_file(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<CameraQuery>) -> axum::response::Response {
+    let t = match s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref()) {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
+    match crate::camera::file(&t, &q.path).await {
+        Ok((body, name)) => ([(axum::http::header::CONTENT_TYPE, crate::camera::mime_for(&name).to_string()), (axum::http::header::CONTENT_DISPOSITION, attachment(&name))], body).into_response(),
+        Err(e) => camera_fail(e),
+    }
+}
+
+async fn camera_capture(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<CameraQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    let t = match s.camera_target(&key, client.as_deref()) {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
+    match crate::camera::capture(&t).await {
+        Ok((bytes, name)) => {
+            tracing::info!("fotocamera {key}: scatto per {} ({name}, {} byte)", client.as_deref().unwrap_or("?"), bytes.len());
+            ([(axum::http::header::CONTENT_TYPE, crate::camera::mime_for(&name).to_string()), (axum::http::header::CONTENT_DISPOSITION, attachment(&name))], bytes).into_response()
+        }
+        Err(e) => camera_fail(e),
+    }
+}
+
+async fn camera_preview(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<CameraQuery>) -> axum::response::Response {
+    let t = match s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref()) {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
+    match crate::camera::preview(&t).await {
+        Ok(jpeg) => ([(axum::http::header::CONTENT_TYPE, "image/jpeg"), (axum::http::header::CACHE_CONTROL, "no-store")], jpeg).into_response(),
+        Err(e) => camera_fail(e),
     }
 }
 

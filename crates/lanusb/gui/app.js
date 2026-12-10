@@ -410,6 +410,7 @@ function deviceCard(d, own) {
     pills.push(`<span class="pill ok" title="${L('Collegato solo durante lo streaming di giochi (Sunshine, Apollo o «lanusb stream on»)', 'Connected only while game streaming (Sunshine, Apollo or «lanusb stream on»)')}">★ ${L('Solo in streaming', 'Only while streaming')}${on ? L(' · streaming in corso', ' · streaming now') : ''}${S.fav.paused ? L(' (in pausa)', ' (paused)') : ''}</span>`);
   } else if (fav) pills.push(`<span class="pill ok" title="${L('Collegato in USB fisico a ogni accesso e ricollegato se cade', 'Connected as physical USB at every sign-in and reconnected if it drops')}">★ ${L('Preferito', 'Favorite')}${S.fav.paused ? L(' (in pausa)', ' (paused)') : ''}</span>`);
   if (d.kind === 'printer') pills.push(...supplyPills(d));
+  if ((d.functions || []).includes('smart_card')) pills.push(`<span class="pill warn" title="${L('Firma digitale, CNS, CIE e token: il lettore va preso intero in USB fisico da una postazione alla volta; i tempi stretti delle smart card non reggono reti lente o Wi‑Fi instabile', 'Digital signature cards and tokens: the reader must be taken whole as physical USB by one workstation at a time; smart card timing does not tolerate slow networks or flaky Wi‑Fi')}">${L('Solo USB fisico, uso esclusivo', 'Physical USB only, exclusive use')}</span>`);
   if (d.special && SPECIAL[d.special]) pills.push(`<span class="pill" title="${esc(USAGE_HINT[d.usage] ? USAGE_HINT[d.usage]() : '')}">${SPECIAL[d.special]}</span>`);
 
   if (!isShared(d)) {
@@ -442,6 +443,9 @@ function deviceCard(d, own) {
       as.push(vc ? `<button class="btn" type="button" data-act="vcam-stop" data-key="${k}">${L('Ferma webcam virtuale', 'Stop virtual webcam')}</button>`
         : `<button class="btn" type="button" data-act="vcam" data-key="${k}" title="${L('Appare ai programmi di questo PC come «LanUSB Webcam»', 'Shows up to the programs on this PC as «LanUSB Webcam»')}">${L('Usa come webcam di questo PC', 'Use as webcam on this PC')}</button>`);
       if (vc) text += `<br><b>${L('Attiva come «LanUSB Webcam» su questo PC', 'Active as «LanUSB Webcam» on this PC')}</b>: ${L('sceglila in Zoom, Teams o nel programma di acquisizione.', 'pick it in Zoom, Teams or the capture program.')}` + (vc.log && vc.log.length ? `<div class="log">${esc(vc.log.slice(-1).join(''))}</div>` : '');
+    }
+    if (sv.includes('camera')) {
+      as.push(`<button class="btn" type="button" data-act="camera" data-key="${k}" title="${L('Foto sulla scheda, scatto e anteprima, dal server (serve gphoto2 sul server)', 'Photos on the card, shooting and preview, from the server (needs gphoto2 on the server)')}">${L('Foto e scatto…', 'Photos and shooting…')}</button>`);
     }
     if (sv.includes('files')) {
       const dv = S.uses.find((u) => u.key === 'drive:' + d.key && u.running);
@@ -495,6 +499,7 @@ async function deviceAction(a, key) {
   } else if (a === 'scan') return scanDialog(d);
   else if (a === 'print') return printDialog(d);
   else if (a === 'watch') return webcamDialog(d);
+  else if (a === 'camera') return cameraDialog(d);
   else if (a === 'settings') return settingsDialog(d);
   else if (a === 'files') { location.hash = '#/disco/' + enc(key); return; }
   else if (a === 'bt') { location.hash = '#/bluetooth/' + enc(key); return; }
@@ -727,6 +732,76 @@ function programsSection(d, progs, hidden) {
   };
   load();
   follow();
+}
+
+// Fotocamera in AutoShare: le foto della scheda, lo scatto e l'anteprima
+// passano dal server con gphoto2.
+async function cameraDialog(d) {
+  const base = `/api/p/s/devices/${enc(d.key)}/camera`;
+  const q = `client=${enc(S.me.name)}`;
+  let shot = null;
+  const show = (blob, name) => {
+    if (shot) URL.revokeObjectURL(shot);
+    shot = URL.createObjectURL(blob);
+    const img = $('#camimg');
+    if (!img) return;
+    img.hidden = false;
+    img.src = shot;
+    const a = $('#cam-save');
+    a.hidden = !name;
+    a.href = shot;
+    if (name) a.download = name;
+  };
+  const msg = (t) => { if ($('#cam-msg')) $('#cam-msg').textContent = t; };
+  const fail = async (r) => { const j = await r.json().catch(() => null); return (j && j.error) || `HTTP ${r.status}`; };
+  async function list() {
+    msg(L('Lettura della scheda…', 'Reading the card…'));
+    let info;
+    try { info = await (await fetch(`${base}?${q}`, { cache: 'no-store' })).json(); } catch (e) { return msg(L('Server non raggiungibile: ', 'Server not reachable: ') + e.message); }
+    if (!$('#cam-files')) return;
+    if (info.error && !info.files) return msg(info.error);
+    const files = (info.files || []).slice(0, 500);
+    $('#cam-model').textContent = info.model || '';
+    msg(info.error ? info.error : files.length ? L(`${info.files.length} file sulla scheda (i più recenti prima)`, `${info.files.length} files on the card (newest first)`) : L('Nessuna foto sulla scheda', 'No photos on the card'));
+    $('#cam-files').innerHTML = files.map((f) => `<tr><td>${esc(f.name)}</td><td class="meta">${size(f.size)}</td><td class="meta">${f.mtime ? new Date(f.mtime * 1000).toLocaleString(IT ? 'it-IT' : 'en-GB') : ''}</td><td><a class="btn" href="${base}/file?${q}&path=${enc(f.path)}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a></td></tr>`).join('');
+  }
+  await dialog(`<h3>${esc(d.name)} <span class="meta" id="cam-model"></span></h3>
+    <img class="cam" id="camimg" hidden alt="${L('Foto o anteprima', 'Photo or preview')}">
+    <p class="meta" id="cam-msg"></p>
+    <div class="dlg-actions" style="justify-content:flex-start">
+      <button class="btn p" type="button" id="cam-shot">${L('Scatta', 'Shoot')}</button>
+      <button class="btn" type="button" id="cam-prev" title="${L('Un fotogramma dal vivo (sulle reflex alza lo specchio)', 'One live frame (on DSLRs it raises the mirror)')}">${L('Anteprima', 'Preview')}</button>
+      <a class="btn" id="cam-save" hidden>${L('Salva la foto', 'Save the photo')}</a>
+      <button class="btn" type="button" id="cam-list">${L('Aggiorna elenco', 'Refresh list')}</button>
+    </div>
+    <div class="tablewrap" style="max-height:40vh;overflow:auto"><table><tbody id="cam-files"></tbody></table></div>
+    <div class="dlg-actions"><button class="btn" value="">${L('Chiudi', 'Close')}</button></div>`, {
+    wide: true,
+    onOpen: () => {
+      $('#cam-list').onclick = list;
+      $('#cam-prev').onclick = async () => {
+        msg(L('Anteprima…', 'Preview…'));
+        const r = await fetch(`${base}/preview?${q}`, { cache: 'no-store' }).catch((e) => ({ ok: false, json: async () => ({ error: e.message }) }));
+        if (!r.ok) return msg(await fail(r));
+        show(await r.blob(), '');
+        msg(L('Anteprima dal vivo', 'Live preview'));
+      };
+      $('#cam-shot').onclick = async (ev) => {
+        ev.target.disabled = true;
+        msg(L('Scatto in corso…', 'Shooting…'));
+        const r = await fetch(`${base}/capture?${q}`, { method: 'POST' }).catch((e) => ({ ok: false, json: async () => ({ error: e.message }) }));
+        if ($('#cam-shot')) $('#cam-shot').disabled = false;
+        if (!r.ok) return msg(await fail(r));
+        const cd = r.headers.get('content-disposition') || '';
+        const name = (cd.match(/filename="([^"]+)"/) || [])[1] || 'foto.jpg';
+        show(await r.blob(), name);
+        msg(L(`Scattata: ${name}`, `Taken: ${name}`));
+        list();
+      };
+      list();
+    },
+  });
+  if (shot) URL.revokeObjectURL(shot);
 }
 
 async function webcamDialog(d) {

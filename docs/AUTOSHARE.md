@@ -138,7 +138,11 @@ i caratteri di controllo, il punto o lo spazio finale e i nomi riservati
   tempo stimato;
 * ordine a turni tra client, priorità, annullamento dei propri lavori;
   l'operatore del server può sospendere, riprendere e riordinare;
-* **materiali**: nastro e carta rimanenti (dove il driver li espone),
+* **materiali**: nastro e carta rimanenti (dove il driver li espone;
+  **dalla 0.3.9** la scheda della stampante mostra i livelli e gli avvisi
+  — carta finita, coperchio aperto — che la coda di stampa del server
+  riporta, letti da CUPS al massimo una volta al minuto;
+  `GET /api/v1/devices/K/supplies`),
   avviso prima di accettare un lavoro più grande di quanto resta, pausa
   automatica e notifica a fine carta.
 
@@ -210,15 +214,35 @@ tutte, e i tasti premuti arrivano a tutte.
 
 ---
 
-## Fotocamere (PTP: tethering)
+## Fotocamere (PTP: Nikon, Canon, Sony, Fujifilm e altre)
 
-* Il server tiene la sessione con la fotocamera: libgphoto2 su Debian e
-  macOS, WPD/PTP su Windows.
-* **Live view** a tutti i client come per le webcam.
-* **Comandi** (scatta, ISO, tempi, diaframma) da un client alla volta,
-  con passaggio automatico; lo scatto si può chiedere da tutti (va in coda).
-* **Foto scaricate una volta** sul server e mandate a tutti i
-  client iscritti (o solo a chi ha scattato), più cartella condivisa.
+**Dalla 0.3.9**, con la fotocamera condivisa sul server, la scheda
+«Foto e scatto…» del client permette di:
+
+* vedere le foto e i video sulla scheda (i più recenti prima) e
+  **scaricarli**: il file passa dalla fotocamera al client mentre lo si
+  legge, senza restare in memoria sul server;
+* **scattare** dal client: la foto (il JPEG se la fotocamera salva
+  RAW+JPEG) arriva subito al client e resta anche sulla scheda;
+* chiedere un'**anteprima** dal vivo (un fotogramma; sulle reflex alza lo
+  specchio).
+
+Il lavoro lo fa **gphoto2**, che va installato sul server
+(`sudo apt install gphoto2`, `brew install gphoto2`): LanUSB lo avvia come
+programma esterno, non include la sua libreria. Un comando alla volta per
+fotocamera. Se la fotocamera è in **USB fisico** su una postazione, la
+scheda lo dice: in quel momento la usa il programma di quella postazione
+(Nikon NX Tether, EOS Utility, Lightroom, Capture One, digiCamControl).
+Sul desktop Linux gvfs tende a prendersi la fotocamera: LanUSB lo spiega
+nell'errore (chiudere il file manager o `pkill -f gvfs-gphoto2`).
+
+API: `GET /api/v1/devices/K/camera` (modello e file),
+`GET …/camera/file?path=…`, `POST …/camera/capture`,
+`GET …/camera/preview`.
+
+Più avanti: live view continuo (gphoto2 `--capture-movie` → video come per
+le webcam), comandi di scatto (ISO, tempi, diaframma) a un client alla
+volta, scarico automatico in una cartella condivisa.
 
 ## Chiavette e lettori di schede
 
@@ -247,6 +271,13 @@ tutte, e i tasti premuti arrivano a tutte.
 * **Microfoni**: trasmessi ai client come microfono virtuale (fase
   successiva).
 * **Cuffie e altoparlanti**: solo USB fisico.
+
+## Lettori di smart card (firma digitale, CNS, CIE, token)
+
+Riconosciuti dalla classe USB (CCID, 0x0B) **dalla 0.3.9**: solo USB
+fisico, una postazione alla volta. Le smart card hanno tempi di risposta
+stretti: in rete locale cablata funzionano, su Wi‑Fi instabile o VPN lente
+la firma può interrompersi. La scheda del dispositivo lo ricorda.
 
 ## Altri dispositivi
 

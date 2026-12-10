@@ -226,3 +226,21 @@ Piccoli difetti, testi, messaggi d'errore. Niente lavori grandi.
 - video H.264 con encoder hardware e WebCodecs;
 - vista dal vivo delle fotocamere come webcam;
 - nusb per gli eventi di collegamento.
+
+## Esito del Blocco D (finito alle 03:40 circa, in anticipo)
+
+- D1 fatto: `supplies.rs` (IPP Get-Printer-Attributes verso il CUPS locale),
+  `GET /api/v1/devices/K/supplies`, pillole nella scheda della stampante
+  (livelli con colore, avvisi carta/coperchio/consumabile), cache GUI 60 s.
+  Provato con CUPS vero (coda Prova_DNP) e nel test multifunzione.
+- D2 fatto: `camera.rs` con gphoto2 come programma esterno (LGPL, non
+  collegato): elenco file (`--parsable`), scarico in streaming (`--stdout`,
+  niente buffer in RAM), scatto (`--capture-image-and-download --keep`),
+  anteprima (`--capture-preview`). Endpoint `/camera`, `/camera/file`,
+  `/camera/capture`, `/camera/preview`; servizio «camera»; dialogo GUI
+  «Foto e scatto…». Test `tests/camera.rs` con la fotocamera virtuale
+  «Directory Browse» (si salta se gphoto2 manca).
+- D3 fatto: pillola «Solo USB fisico, uso esclusivo» per i lettori CCID.
+- Docs: AUTOSHARE.md (fotocamere, smart card, consumabili).
+- Da ricordare in chiusura: «dalla 0.3.9» nei documenti se la versione
+  diventa 0.4.0; LICENZE.md: gphoto2 (LGPL, programma esterno) e mdns-sd.
