@@ -379,7 +379,8 @@ struct CameraReq {
     device: String,
     #[serde(default)]
     server: Option<String>,
-    /// «list» (predefinito), «shoot» oppure «settings».
+    /// «list» (predefinito), «shoot», «new» (scarica le foto non ancora
+    /// scaricate) oppure «settings».
     #[serde(default)]
     action: String,
     /// Con «settings»: impostazioni da cambiare (`{"iso": "400"}`).
@@ -412,11 +413,23 @@ async fn camera(State(api): State<Arc<Api>>, h: HeaderMap, Json(r): Json<CameraR
                 tokio::fs::write(&path, &data).await?;
                 anyhow::Ok(serde_json::json!({ "key": d.key.0, "name": d.name, "saved": path, "bytes": data.len() }))
             }
+            "new" => {
+                let info = c.camera_info(&d.key.0, &api.client_name).await?;
+                let dir = photo_dir();
+                tokio::fs::create_dir_all(&dir).await?;
+                let mut saved = Vec::new();
+                for f in crate::camera::missing_in(&info.files, &dir) {
+                    let path = dir.join(crate::format::safe_file_name(&f.name));
+                    c.camera_get(&d.key.0, &api.client_name, &f.path, &path).await?;
+                    saved.push(path);
+                }
+                anyhow::Ok(serde_json::json!({ "key": d.key.0, "name": d.name, "folder": dir, "saved": saved }))
+            }
             "settings" => {
                 let list = if r.changes.is_empty() { c.camera_settings(&d.key.0, &api.client_name).await? } else { c.camera_set_settings(&d.key.0, &api.client_name, &r.changes).await? };
                 anyhow::Ok(serde_json::json!({ "key": d.key.0, "name": d.name, "settings": list }))
             }
-            other => anyhow::bail!("{}: {other}", lanusb_core::tr!("azione sconosciuta (list, shoot o settings)", "unknown action (list, shoot or settings)")),
+            other => anyhow::bail!("{}: {other}", lanusb_core::tr!("azione sconosciuta (list, shoot, new o settings)", "unknown action (list, shoot, new or settings)")),
         }
     }
     .await;
