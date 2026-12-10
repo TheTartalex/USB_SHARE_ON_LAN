@@ -291,7 +291,8 @@ fn save_secret(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Postazione: segue la versione del principale. Ogni minuto confronta la
 /// propria versione con quella del principale e, se diversa, scarica il
-/// pacchetto dal principale e lo installa.
+/// pacchetto dal principale (o, se non riesce, la stessa versione da GitHub)
+/// e lo installa.
 pub async fn follow_servers(data_dir: PathBuf, stop: impl std::future::Future<Output = ()>) {
     let mut failed: Option<(Version, std::time::Instant)> = None;
     let mut attempted: Option<(Version, std::time::Instant)> = None;
@@ -327,18 +328,34 @@ async fn follow_once(api: &ApiClient, data_dir: &Path, attempted: &mut Option<(V
             return Ok(None);
         }
     }
-    // Dopo un fallimento si riprova la stessa versione solo dopo 6 ore.
-    let failed_recently = failed.filter(|(_, t)| t.elapsed() < Duration::from_secs(6 * 3600)).map(|(v, _)| v);
+    // Dopo un fallimento si riprova la stessa versione dopo un'ora.
+    let failed_recently = failed.filter(|(_, t)| t.elapsed() < Duration::from_secs(3600)).map(|(v, _)| v);
     if !update::client_should_follow(own, server_v, failed_recently) {
         return Ok(None);
     }
     let target = PackageTarget::current().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("sistema non supportato"), anyhow::anyhow!("unsupported system")))?;
-    let status = api.update_status().await?;
-    let (_, sha) = status.packages.get(&target).cloned().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("il server non ha il pacchetto per questo sistema"), anyhow::anyhow!("the server does not have the package for this system")))?;
-    let bytes = api.update_package(target).await?;
-    if update::sha256_hex(&bytes) != sha {
-        lanusb_core::tr!(anyhow::bail!("pacchetto ricevuto dal server con impronta diversa: scartato"), anyhow::bail!("package received from the server with a different checksum: discarded"));
-    }
+    // Prima dal server; se non riesce (pacchetto mancante, rete lenta,
+    // impronta diversa) la stessa versione da GitHub.
+    let mut repo = update::DEFAULT_REPO.to_string();
+    let from_server = async {
+        let status = api.update_status().await?;
+        if let Some(r) = status.settings.as_ref().map(|s| s.repo.trim()).filter(|r| !r.is_empty()) {
+            repo = r.to_string();
+        }
+        let (_, sha) = status.packages.get(&target).cloned().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("il server non ha il pacchetto per questo sistema"), anyhow::anyhow!("the server does not have the package for this system")))?;
+        let bytes = api.update_package(target).await?;
+        if update::sha256_hex(&bytes) != sha {
+            lanusb_core::tr!(anyhow::bail!("pacchetto ricevuto dal server con impronta diversa: scartato"), anyhow::bail!("package received from the server with a different checksum: discarded"));
+        }
+        anyhow::Ok(bytes)
+    };
+    let bytes = match from_server.await {
+        Ok(b) => b,
+        Err(e) => {
+            tracing::warn!("allineamento: dal server non riuscito ({e:#}), scarico la versione {server_v} da GitHub");
+            package_from_github(&repo, server_v, target).await.map_err(|g| anyhow::anyhow!("server: {e:#}; GitHub: {g:#}"))?
+        }
+    };
     let dir = data_dir.join("updates");
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(target.asset_name(server_v));
@@ -346,4 +363,29 @@ async fn follow_once(api: &ApiClient, data_dir: &Path, attempted: &mut Option<(V
     spawn_installer(target, &path)?;
     *attempted = Some((server_v, std::time::Instant::now()));
     Ok(Some(server_v))
+}
+
+/// Pacchetto della versione `version` per `target` dalla release pubblica di
+/// GitHub, verificato con SHA256SUMS.txt della stessa release.
+async fn package_from_github(repo: &str, version: Version, target: PackageTarget) -> anyhow::Result<Vec<u8>> {
+    package_from_github_at("https://api.github.com", repo, version, target).await
+}
+
+/// Come [`package_from_github`], con l'indirizzo dell'API (per le prove).
+#[doc(hidden)]
+pub async fn package_from_github_at(api_base: &str, repo: &str, version: Version, target: PackageTarget) -> anyhow::Result<Vec<u8>> {
+    let http = reqwest::Client::builder().user_agent("LanUSB-updater").timeout(Duration::from_secs(900)).build()?;
+    let get = |url: &str, accept: &'static str| http.get(url).header("Accept", accept).header("X-GitHub-Api-Version", "2022-11-28");
+    let body = get(&format!("{api_base}/repos/{repo}/releases/tags/v{version}"), "application/vnd.github+json").send().await?.error_for_status()?.text().await?;
+    let rel = update::all_releases(&format!("[{body}]"), true).into_iter().find(|r| r.version == version).ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("release {version} non trovata"), anyhow::anyhow!("release {version} not found")))?;
+    let name = target.asset_name(version);
+    let sums_asset = rel.assets.iter().find(|a| a.name == "SHA256SUMS.txt").ok_or_else(|| anyhow::anyhow!("SHA256SUMS.txt?"))?;
+    let asset = rel.assets.iter().find(|a| a.name == name).ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("{name} non c'è nella release"), anyhow::anyhow!("{name} is not in the release")))?;
+    let sums = update::parse_sha256sums(&get(&sums_asset.api_url, "application/octet-stream").send().await?.error_for_status()?.text().await?);
+    let want = sums.get(&name).ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("{name} senza impronta in SHA256SUMS.txt"), anyhow::anyhow!("{name} without a checksum in SHA256SUMS.txt")))?;
+    let bytes = get(&asset.api_url, "application/octet-stream").send().await?.error_for_status()?.bytes().await?.to_vec();
+    if &update::sha256_hex(&bytes) != want {
+        lanusb_core::tr!(anyhow::bail!("{name}: impronta diversa da quella pubblicata, non lo uso"), anyhow::bail!("{name}: checksum differs from the published one, not using it"));
+    }
+    Ok(bytes)
 }

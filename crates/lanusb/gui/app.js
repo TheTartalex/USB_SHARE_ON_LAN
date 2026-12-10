@@ -461,7 +461,7 @@ function deviceCard(d, own) {
       text += `<div class="meta as-note">AutoShare: ${L('lo usano tutti insieme, senza prenderlo', 'everyone uses it together, without taking it')}${holder ? L(` · riprende quando ${esc(holder)} lo rilascia`, ` · resumes when ${esc(holder)} releases it`) : ''}</div>`;
       btn.push(...as);
     } else if (d.kind === 'printer') {
-      text += `<div class="meta">${L('AutoShare: il server non ha indicato la coda di stampa; si usa in USB fisico.', 'AutoShare: the server has not set the print queue; use it as physical USB.')}</div>`;
+      text += `<div class="meta">${L('AutoShare: sul server non c’è ancora una coda di stampa per questa stampante (installa il driver sul server o sceglila in «Impostazioni…» sul PC server); intanto si usa in USB fisico.', 'AutoShare: the server has no print queue for this printer yet (install the driver on the server or pick it in “Settings…” on the server PC); meanwhile use it as physical USB.')}</div>`;
     }
   }
   if (use && use.log && use.log.length) text += `<div class="log">${esc(use.log.slice(-2).join('\n'))}</div>`;
@@ -2103,9 +2103,15 @@ async function exportDoctor(list) {
 
 $('#conn').onclick = () => (location.hash = '#/principali');
 window.addEventListener('hashchange', route);
-const ping = () => fetch('/api/ping', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+// Segni di vita di questa finestra; alla chiusura lo si dice subito, così
+// l'interfaccia non resta accesa e non si chiude mentre la finestra è solo
+// nascosta (Chromium rallenta i timer delle finestre nascoste).
+const WIN = Math.random().toString(36).slice(2) + Date.now().toString(36);
+const ping = () => fetch(`/api/ping?w=${WIN}`, { method: 'POST', credentials: 'same-origin' }).catch(() => {});
 setInterval(ping, 5000);
 ping();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) ping(); });
+window.addEventListener('pagehide', () => navigator.sendBeacon(`/api/bye?w=${WIN}`));
 // Sul principale: avviso delle postazioni in attesa in ogni pagina.
 setInterval(async () => {
   if (!S.local || document.hidden) return;

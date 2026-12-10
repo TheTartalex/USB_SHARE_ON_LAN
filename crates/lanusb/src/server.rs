@@ -189,6 +189,8 @@ pub struct Server {
     volumes: Mutex<HashMap<String, (std::time::Instant, Vec<crate::storage::Volume>)>>,
     /// Porta del tunnel USB/IP cifrato, se attivo (0 = spento).
     tunnel_port: std::sync::atomic::AtomicU16,
+    /// Stampanti senza coda: ultimo tentativo di trovarla da soli.
+    queue_probe: Mutex<HashMap<DeviceKey, std::time::Instant>>,
     /// Client che girano su questo stesso PC (chiedono da 127.0.0.1): per
     /// loro «Usa su questo PC» ridà il dispositivo a Windows, senza USB/IP.
     local_clients: Mutex<std::collections::HashSet<String>>,
@@ -286,6 +288,7 @@ impl Server {
             launches: Mutex::new(Launches::default()),
             volumes: Mutex::new(HashMap::new()),
             tunnel_port: std::sync::atomic::AtomicU16::new(0),
+            queue_probe: Mutex::new(HashMap::new()),
             local_clients: Mutex::new(Default::default()),
             launch_ready: tokio::sync::Notify::new(),
             cfg,
@@ -394,6 +397,9 @@ impl Server {
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                     if last_refresh.is_none_or(|t| t.elapsed() >= me.cfg.refresh) {
                         me.refresh_devices();
+                        if me.cfg.gather_facts {
+                            me.detect_print_queues();
+                        }
                         me.refresh_shared_status();
                         // Dispositivi condivisi: niente sospensione del PC né
                         // spegnimento dei dispositivi USB (solo con dispositivi veri).
@@ -502,6 +508,52 @@ impl Server {
             }
         }
         self.apply(effects);
+    }
+
+    /// Stampanti senza coda di stampa: la si cerca tra le code del sistema
+    /// (porta USB con lo stesso VID/PID e numero di serie, o modello nel nome)
+    /// e, se si trova con sicurezza, si salva nelle impostazioni. Un tentativo
+    /// al minuto per stampante: il driver può arrivare dopo il dispositivo.
+    fn detect_print_queues(&self) {
+        let todo: Vec<(DeviceKey, UsbDeviceInfo)> = {
+            let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut probe = self.queue_probe.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            probe.retain(|k, _| g.devices.get(k).is_some_and(|e| e.settings.printer_queue.is_none()));
+            g.devices
+                .iter()
+                .filter(|(_, e)| e.online && e.kind == DeviceKind::Printer && e.settings.printer_queue.is_none() && e.arbiter.holder_client().is_none())
+                .filter(|(k, _)| probe.get(*k).is_none_or(|t| t.elapsed() >= Duration::from_secs(60)))
+                .map(|(k, e)| (k.clone(), e.info.clone()))
+                .collect()
+        };
+        if todo.is_empty() {
+            return;
+        }
+        {
+            let mut probe = self.queue_probe.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (k, _) in &todo {
+                probe.insert(k.clone(), std::time::Instant::now());
+            }
+        }
+        let queues = match self.cfg.spooler.queue_details() {
+            Ok(q) => q,
+            Err(e) => {
+                tracing::debug!("elenco delle code di stampa non riuscito: {e}");
+                return;
+            }
+        };
+        for (key, info) in todo {
+            let name = info.product.clone().filter(|p| !p.trim().is_empty()).map(|p| format!("{} {p}", info.description)).unwrap_or_else(|| info.description.clone());
+            let Some(q) = lanusb_core::spooler::find_queue(&queues, info.vid, info.pid, info.serial.as_deref(), &name) else { continue };
+            let mut g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let inner = &mut *g;
+            let Some(e) = inner.devices.get_mut(&key).filter(|e| e.settings.printer_queue.is_none()) else { continue };
+            e.settings.printer_queue = Some(q.clone());
+            if let Err(err) = inner.store.set(key.clone(), e.settings.clone()) {
+                tracing::warn!("coda di stampa di {} non salvata: {err}", e.info.description);
+            }
+            tracing::info!("{}: coda di stampa trovata da sola: {q}", e.info.description);
+        }
     }
 
     /// AutoShare: stato delle code di stampa → arbitro.
@@ -1651,7 +1703,8 @@ impl Server {
                     let g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     g.devices
                         .iter()
-                        .filter(|(_, e)| e.online && e.settings.mode == Mode::AutoShare && e.kind == DeviceKind::Printer)
+                        // In prestito in USB fisico la coda del server risulta spenta: niente avvisi.
+                        .filter(|(_, e)| e.online && e.settings.mode == Mode::AutoShare && e.kind == DeviceKind::Printer && e.arbiter.holder_client().is_none())
                         .filter_map(|(k, e)| {
                             let name = e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone());
                             e.settings.printer_queue.clone().map(|q| (k.clone(), q, name))
@@ -1660,7 +1713,7 @@ impl Server {
                 };
                 seen.retain(|k, _| queues.iter().any(|q| &q.0 == k));
                 for (key, queue, name) in queues {
-                    let Some(st) = crate::supplies::cups_status(&queue).await else { continue };
+                    let Some(st) = crate::supplies::printer_status(&queue).await else { continue };
                     let now = crate::supplies::alerts(&st);
                     let before = seen.insert(key.clone(), now.clone());
                     // Alla prima lettura niente avvisi per lo stato che c'era già.
@@ -1812,7 +1865,7 @@ async fn printer_supplies(State(s): State<Arc<Server>>, Path(key): Path<String>)
         }
     };
     let Some(queue) = queue else { return Ok(Json(Default::default())) };
-    Ok(Json(crate::supplies::cups_status(&queue).await.unwrap_or_default()))
+    Ok(Json(crate::supplies::printer_status(&queue).await.unwrap_or_default()))
 }
 
 async fn get_job(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> ApiResult<JobView> {

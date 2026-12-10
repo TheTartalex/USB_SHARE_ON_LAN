@@ -227,6 +227,9 @@ si sceglie, si rifinisce.
   con IPP e mostrato sulla scheda del dispositivo; avviso alle postazioni
   quando compare un problema (`printer_alert`). Su Windows i lavori in coda
   si contano con la chiamata di sistema, senza avviare PowerShell.
+- ✅ **Fatto (0.3.10)**: stato e consumabili anche su Windows (stato della
+  coda, livelli dal driver con la comunicazione bidirezionale, IPP verso le
+  stampanti di rete); coda di stampa trovata da sola per le stampanti USB.
 - ✅ **Fatto (0.3.9)**: multifunzione riconosciute dalle interfacce USB
   (stampa + scansione + lettore di schede): la scansione AutoShare è offerta
   anche sulle multifunzione.

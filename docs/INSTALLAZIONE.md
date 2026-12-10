@@ -16,7 +16,11 @@ Gli aggiornamenti scelgono da soli il pacchetto giusto, guardando
 l'architettura vera del PC (anche quando un programma x64 gira in
 emulazione su Windows ARM). Un client che si aggiorna dal server prende il
 pacchetto dal server solo se è della sua architettura; altrimenti lo
-scarica da GitHub, quindi gli serve Internet.
+scarica da GitHub, quindi gli serve Internet. **Dalla 0.3.10** il client
+scarica da GitHub la stessa versione del server anche quando lo
+scaricamento dal server non riesce (pacchetto mancante, rete lenta,
+impronta diversa): i client si portano sempre alla versione del server,
+verificata con SHA256SUMS.txt della release.
 
 **Limiti su Windows ARM**: la webcam virtuale "LanUSB Webcam" è un filtro
 DirectShow che esiste solo per x64 e x86. Su Windows ARM la vedono i
