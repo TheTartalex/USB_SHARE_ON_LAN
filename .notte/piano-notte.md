@@ -340,3 +340,9 @@ Test in tests/camera.rs.
 - API locale POST /api/v1/camera action=settings (+ changes), strumento MCP camera con action settings.
 - Offline 48461361957 fallito su arm64: l'installer usbip-win2 0.9.8.1 si chiude con 0xC0000374 (danneggiamento heap) dopo ~39 s, lascia un'installazione a metà che il ripristino non toglie («usbip-win2 non è stato tolto»). Stesso errore su 2bdd643. Su main 743aa59 ieri sera lo stesso installer era andato (33 s). Il ramo non tocca setup, packaging né system_changes. Lanciato lo stesso workflow su main come controllo.
 - Cattura finestre Windows (CreateDIBSection + to_vec a ogni fotogramma): riuso dei buffer rimandato, nessuna prova Windows della cattura in CI.
+
+### Extra: multifunzione, stampa e scansione in contemporanea
+- Trovato: la coda AutoShare era una per dispositivo; su una multifunzione una stampa (che resta «in corso» finché la coda di sistema non la finisce, fino a 30 min) bloccava le scansioni, e una scansione in attesa dell'originale bloccava le stampe.
+- jobs.rs: code per (dispositivo, funzione); list() unisce le code (in corso, in coda, finiti dal più recente); finish() trova la coda giusta dal lavoro.
+- Avviso stampante: il client è ora chi stampa adesso o per ultimo (prima prendeva il lavoro finito più vecchio).
+- Prova multifunction_prints_and_scans_together (stampa trattenuta + scansione da un'altra postazione): passa; con il codice vecchio fallisce «scansione ferma dietro la stampa». Guardia Drop per non lasciare tokio in attesa della stampa trattenuta.

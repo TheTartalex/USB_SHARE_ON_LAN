@@ -1658,7 +1658,8 @@ impl Server {
                     // Alla prima lettura niente avvisi per lo stato che c'era già.
                     let Some(before) = before else { continue };
                     for (reason, text) in now.iter().filter(|(r, _)| !before.contains_key(*r)) {
-                        let client = s.jobs.list(&key).last().map(|j| j.client.clone()).unwrap_or_default();
+                        // Chi stampa adesso, o chi ha stampato per ultimo.
+                        let client = s.jobs.list(&key).into_iter().find(|j| j.kind == crate::jobs::JobKind::Print).map(|j| j.client).unwrap_or_default();
                         tracing::warn!("stampante {name}: {text}");
                         s.events.push(&key.0, &name, crate::events::EventKind::PrinterAlert { client, reason: reason.clone(), text: text.clone() });
                     }

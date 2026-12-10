@@ -100,8 +100,10 @@ Epson, Canon, Brother), oppure IPP sulla USB. La scheda del dispositivo
 mostra «Multifunzione: stampa · scansione · lettore di schede» e la
 **scansione AutoShare** è offerta anche sulle multifunzione, con la stessa
 coda e le stesse impostazioni degli scanner; la stampa resta sulla coda di
-stampa del server. Le stampanti fotografiche (DNP, SureLab) non diventano
-scanner anche se hanno l'interfaccia del produttore.
+stampa del server. Stampa e scansione hanno **code separate**: una
+postazione scansiona mentre un'altra stampa, senza aspettare che la stampa
+finisca (ognuna resta un lavoro alla volta). Le stampanti fotografiche (DNP,
+SureLab) non diventano scanner anche se hanno l'interfaccia del produttore.
 
 ---
 

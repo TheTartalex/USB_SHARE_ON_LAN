@@ -282,3 +282,104 @@ async fn printer_alert_from_cups() {
     let lanusb::events::EventKind::PrinterAlert { reason, .. } = &e.kind else { unreachable!() };
     assert_eq!(reason, "media-empty");
 }
+
+/// Stampa che resta in corso finché la prova non la lascia finire.
+struct HeldSink(Arc<std::sync::atomic::AtomicBool>);
+impl lanusb_core::autoshare::print::PrintSink for HeldSink {
+    fn name(&self) -> &'static str {
+        "trattenuta"
+    }
+    fn submit(&self, queue: &str, _: &std::path::Path, _: &str, _: &lanusb_core::autoshare::print::PrintSettings) -> lanusb_core::backend::Result<String> {
+        Ok(format!("{queue}-1"))
+    }
+    fn is_done(&self, _: &str, _: &str) -> lanusb_core::backend::Result<bool> {
+        Ok(self.0.load(std::sync::atomic::Ordering::SeqCst))
+    }
+}
+
+/// Sulla multifunzione stampa e scansione hanno code separate: una stampa
+/// lunga non ferma chi scansiona.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn multifunction_prints_and_scans_together() {
+    use lanusb_core::autoshare::jobs::JobState;
+    let dir = tempfile::tempdir().unwrap();
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // Se la prova fallisce, la stampa trattenuta va lasciata finire: tokio
+    // aspetta i lavori bloccanti prima di chiudere.
+    struct Release(Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let _release = Release(done.clone());
+    let backend = MockBackend::new(vec![dev("1-1", "EPSON ET-2850 Series", &[(0xFF, 0xFF, 0xFF), (0x07, 0x01, 0x02)])]);
+    let srv = Server::new(ServerConfig {
+        name: "PC-Ufficio".into(),
+        data_dir: dir.path().to_path_buf(),
+        backend: Arc::new(backend),
+        spooler: Arc::new(NoSpooler),
+        share_keeps_local_access: true,
+        tick: Duration::from_millis(50),
+        refresh: Duration::from_millis(100),
+        gather_facts: false,
+        updates: false,
+        launch_via_agent: false,
+        trust_loopback: true,
+        discovery_port: None,
+        scanner: Arc::new(MockScanner { delay: Duration::from_millis(10) }),
+        print_sink: Arc::new(HeldSink(done.clone())),
+    })
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(server::serve(srv, listener, std::future::pending::<()>()));
+    let api = ApiClient::new(&addr).unwrap();
+    let mut devs = vec![];
+    for _ in 0..50 {
+        devs = api.devices().await.unwrap_or_default();
+        if !devs.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let mfp = client::find_device(&devs, "ET-2850").unwrap().clone();
+    let mut s = api.settings(&mfp.key.0).await.unwrap();
+    s.mode = Mode::AutoShare;
+    s.printer_queue = Some("ET2850".into());
+    api.put_settings(&mfp.key.0, &s).await.unwrap();
+
+    let job = api.print(&mfp.key.0, "UFF-1", "lettera.pdf", &Default::default(), b"%PDF-1.4 prova".to_vec()).await.unwrap();
+    let mut running = false;
+    for _ in 0..100 {
+        if api.job(job.id).await.unwrap().state == JobState::Running {
+            running = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(running, "la stampa non è partita");
+
+    // Mentre la stampa è in corso, un'altra postazione scansiona.
+    let feeder = ScanSettings { source: ScanSource::Feeder, ..Default::default() };
+    let t0 = std::time::Instant::now();
+    let (bytes, _) = tokio::time::timeout(Duration::from_secs(10), client::run_scan(&api, &mfp.key.0, "UFF-2", &feeder, |_| Box::pin(async { true }), |_| {})).await.expect("scansione ferma dietro la stampa").unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("Feeder"));
+    eprintln!("scansione durante la stampa in {:?}", t0.elapsed());
+    let list = api.jobs(&mfp.key.0).await.unwrap();
+    assert_eq!(list.len(), 2, "{list:?}");
+    assert_eq!(list[0].kind, lanusb::jobs::JobKind::Print, "in corso per prima: {list:?}");
+    assert_eq!(list[0].state, JobState::Running);
+    assert_eq!(list[1].state, JobState::Done);
+
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut finished = false;
+    for _ in 0..80 {
+        if api.job(job.id).await.unwrap().state == JobState::Done {
+            finished = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(finished, "la stampa non è finita");
+}
