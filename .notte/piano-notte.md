@@ -355,3 +355,4 @@ Test in tests/camera.rs.
 ### Extra: disinstallazione di usbip-win2 ferma 5 minuti
 - 773aea2 tutto verde (offline arm64 compreso; l'installer stavolta non si è chiuso male). Nel registro però, come su main: «✗ programma usbip-win2 … nessuna risposta dopo 5 minuti», e il registro lanusb-uninstall-USBip0981.log non esiste.
 - Causa probabile: si usava la QuietUninstallString di Inno Setup (/SILENT), senza /SUPPRESSMSGBOXES /NORESTART /LOG → il disinstallatore resta su una finestra di messaggio. Ora per unins*.exe sempre UninstallString con i nostri parametri. Verifica: workflow offline su Windows dopo il push.
+- Verificato (offline eec229d, x64 e arm64 verdi): il registro di usbip-win2 ora c'è, «Uninstallation process succeeded» in ~1 s, niente più «✗» né attesa di 5 minuti al ripristino.
