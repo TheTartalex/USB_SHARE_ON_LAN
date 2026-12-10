@@ -741,8 +741,10 @@ async fn proxy(State(g): State<Arc<Gui>>, Path((target, rest)): Path<(String, St
     };
     let pq = format!("/{rest}{}", uri.query().map(|q| format!("?{q}")).unwrap_or_default());
     let len = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
-    let has_body = !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
-    let res = if has_body && len.is_none_or(|l| l > STREAM_FROM) {
+    // A pezzi (senza lunghezza) o grande: in streaming. Senza corpo
+    // (GET, DELETE...) né lunghezza: richiesta normale.
+    let chunked = headers.get(header::TRANSFER_ENCODING).is_some();
+    let res = if len.map_or(chunked, |l| l > STREAM_FROM) {
         use futures_util::TryStreamExt;
         let stream = body.into_data_stream().map_err(std::io::Error::other);
         api.forward_stream(method, &pq, &headers, stream, len).await.map(|(r, n)| (r, n as usize))

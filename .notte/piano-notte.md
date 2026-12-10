@@ -293,3 +293,11 @@ dopo 0 su 40.
   scartare la pagina intera. Le postazioni 0.3.8 non ricevono mai i
   `printer_alert`: il server li manda solo a chi chiede `ext=1` (dalla 0.3.9).
 - Test vero con CUPS (`printer_alert_from_cups`, a mano): passato.
+
+## Verifica dal vivo del proxy della GUI (04:00)
+GUI vera (`lanusb gui --no-window`) + server di prova: caricati 150 MB di
+dati casuali e 100 MB di testo attraverso `/api/p/s/...`: picco della GUI
+20,8 MB (prima il corpo intero restava in memoria, più la copia compressa);
+testo in rete 12 KB (zstd al volo), casuali spediti così come sono; file
+identici. Correzione: streaming solo con corpo grande o a pezzi (una DELETE
+senza corpo non passa più dalla via lenta).
