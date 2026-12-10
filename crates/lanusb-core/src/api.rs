@@ -11,6 +11,11 @@ pub struct ServerInfo {
     pub version: String,
     pub backend: String,
     pub os: String,
+    /// Funzioni del protocollo disponibili (dalla 0.3.9): `zstd` (caricamenti
+    /// compressi), `range` (download riprendibili), `chunks` (caricamenti a
+    /// blocchi), `zip`, `patches` (app remote a zone). Vuoto con server vecchi.
+    #[serde(default)]
+    pub features: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,6 +46,10 @@ pub struct DeviceView {
     /// "scan", "video", "files".
     #[serde(default)]
     pub services: Vec<String>,
+    /// Funzioni del dispositivo (dalla 0.3.9): una multifunzione ha stampa,
+    /// scansione, fax e lettore di schede.
+    #[serde(default)]
+    pub functions: Vec<crate::model::Function>,
     /// Gaming o maker riconosciuto (dalla 0.3.7), con l'uso effettivo.
     #[serde(default)]
     pub special: Option<crate::special::Special>,

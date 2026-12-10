@@ -74,9 +74,36 @@ ferma su quel lavoro finché chi l'ha chiesto (o l'operatore accanto allo
 scanner) non conferma. Lavori in serie (striscia di pellicola, più
 fotogrammi) = un solo lavoro con più file.
 
-**In più**: il server pubblica lo scanner anche come **scanner di rete
-standard (eSCL)**, così anche Scanner di Windows, Acquisizione Immagine del
-Mac e Simple Scan su Debian possono usarlo senza la app.
+**Scanner di rete senza driver (eSCL, dalla 0.3.9).** Nelle impostazioni
+del dispositivo si attiva «Anche come scanner di rete senza driver»: il
+server annuncia lo scanner nella rete locale (mDNS, `_uscan._tcp`) e lo
+espone con il protocollo standard eSCL. Così lo trovano da soli, senza
+driver e senza la app LanUSB:
+
+* Windows 10/11: Impostazioni → Bluetooth e dispositivi → Stampanti e
+  scanner → **Aggiungi dispositivo**, poi Scanner di Windows, Paint, Word;
+* macOS: **Acquisizione Immagine** e Anteprima;
+* Debian e altri Linux: Simple Scan / Document Scanner (sane-airscan);
+* telefoni e tablet con un'app di scansione di rete (Mopria Scan e simili).
+
+Le scansioni entrano nella **stessa coda** delle postazioni, a nome
+«eSCL <indirizzo>»; sul piano non si chiede la conferma (chi usa eSCL ha
+appena premuto «Scansiona» davanti allo scanner). Risponde solo alla rete
+locale (indirizzi privati, link-local e Tailscale) e solo per gli scanner con
+l'opzione attiva; è spenta finché non la si attiva, perché chi scansiona così
+non si fa riconoscere come le postazioni abbinate.
+
+**Multifunzione (dalla 0.3.9).** Una stampante con scanner (e spesso fax e
+lettore di schede) viene riconosciuta dalle interfacce USB: accanto a quella
+di stampa c'è l'interfaccia del produttore che porta la scansione (HP,
+Epson, Canon, Brother), oppure IPP sulla USB. La scheda del dispositivo
+mostra «Multifunzione: stampa · scansione · lettore di schede» e la
+**scansione AutoShare** è offerta anche sulle multifunzione, con la stessa
+coda e le stesse impostazioni degli scanner; la stampa resta sulla coda di
+stampa del server. Stampa e scansione hanno **code separate**: una
+postazione scansiona mentre un'altra stampa, senza aspettare che la stampa
+finisca (ognuna resta un lavoro alla volta). Le stampanti fotografiche (DNP,
+SureLab) non diventano scanner anche se hanno l'interfaccia del produttore.
 
 ---
 
@@ -87,7 +114,7 @@ Tre modi di mandare lavori, **una sola coda** sul server:
 | Ingresso | Per chi | Impostazioni |
 |---|---|---|
 | **Stampante di sistema** sul client, con il driver del produttore | Windows: qualsiasi programma, compreso il software originale DNP ed Epson SureLab Order Controller | Quelle del driver scelte dal client (formato, lucido/opaco, taglio 2×6, copie, profilo colore) viaggiano con il lavoro e il server stampa esattamente con quelle |
-| **IPP / AirPrint** | Mac, Debian, PC senza driver | Formato, copie, qualità + **preset LanUSB** del produttore (es. "DS620 15×20 opaco") che il server traduce nelle impostazioni del driver |
+| **IPP (stampa di rete standard)** | Mac, Debian, PC senza driver | Formato, copie, qualità + **preset LanUSB** del produttore (es. "DS620 15×20 opaco") che il server traduce nelle impostazioni del driver |
 | **Cartelle calde** (hot folder) | Flussi photo lab, software che esporta in cartella | Una cartella di rete per preset: le foto lasciate lì si stampano in ordine |
 
 **«Stampa con LanUSB»** (dalla 0.3.5): clic destro su una foto (JPEG,
@@ -113,7 +140,14 @@ i caratteri di controllo, il punto o lo spazio finale e i nomi riservati
   tempo stimato;
 * ordine a turni tra client, priorità, annullamento dei propri lavori;
   l'operatore del server può sospendere, riprendere e riordinare;
-* **materiali**: nastro e carta rimanenti (dove il driver li espone),
+* **materiali**: nastro e carta rimanenti (dove il driver li espone;
+  **dalla 0.3.9** la scheda della stampante mostra i livelli e gli avvisi
+  — carta finita, coperchio aperto — che la coda di stampa del server
+  riporta, letti da CUPS al massimo una volta al minuto;
+  `GET /api/v1/devices/K/supplies`; un avviso nuovo — carta finita,
+  inceppamento, consumabile finito o quasi, coperchio aperto, stampante
+  spenta — diventa un avvenimento `printer_alert` e una notifica per chi ha
+  stampato per ultimo con LanUSB),
   avviso prima di accettare un lavoro più grande di quanto resta, pausa
   automatica e notifica a fine carta.
 
@@ -185,15 +219,55 @@ tutte, e i tasti premuti arrivano a tutte.
 
 ---
 
-## Fotocamere (PTP: tethering)
+## Fotocamere (PTP: Nikon, Canon, Sony, Fujifilm e altre)
 
-* Il server tiene la sessione con la fotocamera: libgphoto2 su Debian e
-  macOS, WPD/PTP su Windows.
-* **Live view** a tutti i client come per le webcam.
-* **Comandi** (scatta, ISO, tempi, diaframma) da un client alla volta,
-  con passaggio automatico; lo scatto si può chiedere da tutti (va in coda).
-* **Foto scaricate una volta** sul server e mandate a tutti i
-  client iscritti (o solo a chi ha scattato), più cartella condivisa.
+**Dalla 0.3.9**, con la fotocamera condivisa sul server, la scheda
+«Foto e scatto…» del client permette di:
+
+* vedere le foto e i video sulla scheda (i più recenti prima) e
+  **scaricarli**: il file passa dalla fotocamera al client mentre lo si
+  legge, senza restare in memoria sul server;
+* **scattare** dal client: la foto (il JPEG se la fotocamera salva
+  RAW+JPEG) arriva subito al client e resta anche sulla scheda;
+* chiedere un'**anteprima** (un fotogramma) o aprire il **mirino dal
+  vivo**, visibile da tutte le postazioni insieme come una webcam (sulle
+  reflex alza lo specchio). Mentre qualcuno guarda dal vivo la fotocamera è
+  occupata: scatto ed elenco lo dicono; chiuso l'ultimo mirino, il server la
+  libera subito.
+* usare il mirino come **webcam** di una postazione («Usa come webcam di
+  questo PC» o `lanusb webcam NOME --to virtual`): Zoom, Teams, OBS o il
+  programma di acquisizione la vedono come «LanUSB Webcam»; intanto la
+  fotocamera è occupata come con il mirino aperto;
+* cambiare le **impostazioni di scatto** («Impostazioni»): programma di
+  esposizione, ISO, tempo, diaframma, compensazione, bilanciamento del
+  bianco, messa a fuoco, qualità e formato, dove salvare la foto, con il
+  livello della batteria. Si mostrano solo quelle che la fotocamera offre e
+  si scelgono solo i valori che dà lei.
+
+Il lavoro lo fa **gphoto2**, che va installato sul server
+(`sudo apt install gphoto2`, `brew install gphoto2`): LanUSB lo avvia come
+programma esterno, non include la sua libreria; se manca, la Diagnostica lo
+segnala e lo installa con un clic. Un comando alla volta per
+fotocamera. Se la fotocamera è in **USB fisico** su una postazione, la
+scheda lo dice: in quel momento la usa il programma di quella postazione
+(Nikon NX Tether, EOS Utility, Lightroom, Capture One, digiCamControl).
+Sul desktop Linux gvfs tende a prendersi la fotocamera: LanUSB lo spiega
+nell'errore (chiudere il file manager o `pkill -f gvfs-gphoto2`).
+
+Da riga di comando (anche per automazioni e photobooth):
+`lanusb camera NOME list`, `lanusb camera NOME get --last 5 -o Foto`,
+`lanusb camera NOME get --new -o Foto` (solo le foto che nella cartella
+mancano ancora: per scaricare a fine servizio senza doppioni),
+`lanusb camera NOME shoot -o scatto.jpg`,
+`lanusb camera NOME settings iso=400 shutterspeed=1/250`.
+
+API: `GET /api/v1/devices/K/camera` (modello e file),
+`GET …/camera/file?path=…`, `POST …/camera/capture`,
+`GET …/camera/preview`, `GET …/camera/live` (MJPEG; `?once=1` una sola
+immagine), `GET …/camera/settings` e `PUT …/camera/settings`
+(`{"iso":"400"}`).
+
+Più avanti: scarico automatico in una cartella condivisa.
 
 ## Chiavette e lettori di schede
 
@@ -223,6 +297,13 @@ tutte, e i tasti premuti arrivano a tutte.
   successiva).
 * **Cuffie e altoparlanti**: solo USB fisico.
 
+## Lettori di smart card (firma digitale, CNS, CIE, token)
+
+Riconosciuti dalla classe USB (CCID, 0x0B) **dalla 0.3.9**: solo USB
+fisico, una postazione alla volta. Le smart card hanno tempi di risposta
+stretti: in rete locale cablata funzionano, su Wi‑Fi instabile o VPN lente
+la firma può interrompersi. La scheda del dispositivo lo ricorda.
+
 ## Altri dispositivi
 
 Solo USB fisico con passaggio automatico. Nelle impostazioni AutoShare è
@@ -236,7 +317,7 @@ disattivato, con la spiegazione del perché.
 |---|---|---|---|---|---|---|
 | USB fisico | ✅ usbipd-win | ✅ kernel | ⚠️ sperimentale¹ | ✅ usbip-win2 | ✅ kernel (`vhci-hcd`) | ❌² |
 | Scanner AutoShare | ✅ WIA | ✅ SANE | ✅ SANE / Image Capture | ✅ app + eSCL | ✅ app + eSCL | ✅ app + eSCL |
-| Stampa AutoShare | ✅ spooler | ✅ CUPS | ✅ CUPS³ | ✅ stampante / IPP | ✅ IPP | ✅ AirPrint |
+| Stampa AutoShare | ✅ spooler | ✅ CUPS | ✅ CUPS³ | ✅ stampante / IPP | ✅ IPP | ✅ IPP (stampa di rete standard) |
 | Webcam AutoShare | ✅ Media Foundation | ✅ V4L2 | ✅ AVFoundation | ✅ webcam virtuale | ✅ v4l2loopback | ✅ Camera Extension⁴ |
 | Trasmissione input | ✅ Raw Input | ✅ evdev | ✅ IOHID⁵ | ✅ SendInput | ✅ uinput | ✅ eventi di sistema⁵ |
 | Fotocamere | ✅ WPD | ✅ libgphoto2 | ✅ libgphoto2 | ✅ app | ✅ app | ✅ app |

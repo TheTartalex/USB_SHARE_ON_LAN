@@ -101,6 +101,7 @@ fn package_for(tool: &str) -> Option<&'static str> {
     if cfg!(target_os = "macos") {
         return match tool {
             "ffmpeg" => Some("ffmpeg"),
+            "gphoto2" => Some("gphoto2"),
             _ => None,
         }
         .filter(|_| find_tool("brew", &["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]).is_some());
@@ -111,6 +112,7 @@ fn package_for(tool: &str) -> Option<&'static str> {
         "usbip" if ubuntu => Some("linux-tools-generic"),
         "usbip" => Some("usbip"),
         "ffmpeg" => Some("ffmpeg"),
+        "gphoto2" => Some("gphoto2"),
         "xdotool" => Some("xdotool"),
         "xvfb" => Some("xvfb"),
         "browser" => Some("chromium"),
@@ -500,6 +502,19 @@ pub async fn run_all() -> Vec<Check> {
             },
         )
         .fix("pkg:ffmpeg"));
+        // Solo per le fotocamere: un avviso, non un errore.
+        #[cfg(not(windows))]
+        out.push(match find_tool("gphoto2", &[]) {
+            Some(p) => check(srv, "gphoto2", Status::Ok, p.display().to_string(), None),
+            None => check(
+                srv,
+                "gphoto2",
+                Status::Warn,
+                tr!("manca: serve solo per condividere le fotocamere (foto, scatto, mirino)", "missing: only needed to share cameras (photos, shooting, live view)"),
+                Some(if cfg!(target_os = "macos") { "brew install gphoto2".into() } else { "sudo apt install gphoto2".into() }),
+            )
+            .fix("pkg:gphoto2"),
+        });
         #[cfg(target_os = "linux")]
         {
             out.push(tool(srv, "xdotool", find_tool("xdotool", &[]), tr!("mouse e tastiera delle App remote", "mouse and keyboard of remote apps"), "sudo apt install xdotool".into()).fix("pkg:xdotool"));

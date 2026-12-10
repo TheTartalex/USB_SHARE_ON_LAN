@@ -40,6 +40,51 @@ impl DeviceKind {
     }
 }
 
+/// Una funzione di un dispositivo (dalla 0.3.9). Un dispositivo composito
+/// ne ha più d'una: una multifunzione stampa, scansiona e ha il lettore di
+/// schede; una webcam ha anche il microfono.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Function {
+    Print,
+    Scan,
+    Fax,
+    /// Lettore di schede di memoria (archiviazione dentro un altro dispositivo).
+    CardReader,
+    Storage,
+    /// Fotocamera PTP/MTP (foto, scatto remoto).
+    Camera,
+    Video,
+    Audio,
+    Input,
+    /// Lettore di smart card (CCID): firma digitale, CNS, CIE.
+    SmartCard,
+    /// Porta seriale (CDC-ACM, FTDI, CH340...).
+    Serial,
+    Bluetooth,
+    Network,
+}
+
+impl Function {
+    pub fn label(self) -> &'static str {
+        match self {
+            Function::Print => crate::tr!("Stampa", "Print"),
+            Function::Scan => crate::tr!("Scansione", "Scan"),
+            Function::Fax => "Fax",
+            Function::CardReader => crate::tr!("Lettore di schede", "Card reader"),
+            Function::Storage => crate::tr!("Archiviazione", "Storage"),
+            Function::Camera => crate::tr!("Fotocamera", "Camera"),
+            Function::Video => "Video",
+            Function::Audio => "Audio",
+            Function::Input => crate::tr!("Input", "Input"),
+            Function::SmartCard => "Smart card",
+            Function::Serial => crate::tr!("Porta seriale", "Serial port"),
+            Function::Bluetooth => "Bluetooth",
+            Function::Network => crate::tr!("Rete", "Network"),
+        }
+    }
+}
+
 /// Condivisione scelta sul PC server per ciascun dispositivo.
 ///
 /// Dalla 0.3.5 sul server si sceglie solo se è condiviso: il modo d'uso

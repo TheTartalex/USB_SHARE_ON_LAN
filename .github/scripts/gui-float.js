@@ -26,6 +26,8 @@ const srv = http.createServer((req, res) => {
     res.statusCode = 404; res.end();
   });
 });
+// Zona cambiata (0.3.9): numero con il bit alto, x e y, JPEG della zona.
+const patch = (id, x, y, b) => { const h = Buffer.alloc(12); h.writeBigUInt64BE(BigInt(id) | (1n << 63n)); h.writeUInt16BE(x, 8); h.writeUInt16BE(y, 10); return Buffer.concat([h, b]); };
 const tag = (id, b) => { const h = Buffer.alloc(8); h.writeBigUInt64BE(BigInt(id)); return Buffer.concat([h, b]); };
 const MAIN = 100, DLG = 200, MENU = 300;
 const W = (extra) => [
@@ -42,8 +44,8 @@ const state = (windows) => JSON.stringify({ t: 'state', windows, you: true, cont
   const browser = await chromium.launch();
   // Immagini JPEG a tinta unita, fatte dal browser.
   const pg = await browser.newPage();
-  for (const [n, c] of [['main', '#f00'], ['dlg', '#0f0'], ['menu', '#00f']]) {
-    const url = await pg.evaluate((c) => { const k = document.createElement('canvas'); k.width = k.height = 64; const g = k.getContext('2d'); g.fillStyle = c; g.fillRect(0, 0, 64, 64); return k.toDataURL('image/jpeg', 0.95); }, c);
+  for (const [n, c, z] of [['main', '#f00', 64], ['dlg', '#0f0', 64], ['menu', '#00f', 64], ['zone', '#0f0', 16]]) {
+    const url = await pg.evaluate(([c, z]) => { const k = document.createElement('canvas'); k.width = k.height = z; const g = k.getContext('2d'); g.fillStyle = c; g.fillRect(0, 0, z, z); return k.toDataURL('image/jpeg', 0.95); }, [c, z]);
     IMG[n] = Buffer.from(url.split(',')[1], 'base64');
   }
   await pg.close();
@@ -52,6 +54,7 @@ const state = (windows) => JSON.stringify({ t: 'state', windows, you: true, cont
   let sock;
   await ctx.routeWebSocket(/\/ws\/s\/apps\//, (ws) => {
     if (!ws.url().includes('multi=1')) throw new Error('manca multi=1');
+    if (!ws.url().includes('patches=1')) throw new Error('manca patches=1');
     sock = ws;
     ws.onMessage((m) => inputs.push(JSON.parse(m)));
     ws.send(state(W([dlg, menu])));
@@ -109,6 +112,24 @@ const state = (windows) => JSON.stringify({ t: 'state', windows, you: true, cont
   await main.keyboard.type('a');
   await main.waitForTimeout(200);
   ok(inputs.some((m) => m.t === 'text' && m.text === 'a' && m.win === MAIN), 'tastiera alla principale');
+
+  // Zona cambiata: disegnata sopra l'immagine che c'è, il resto resta.
+  // Immagine 64×64 mostrata a 400×300: la zona 32..48 va a 200..300 × 150..225.
+  sock.send(patch(MAIN, 32, 32, jpg('zone')));
+  await main.waitForTimeout(400);
+  ok(is(await pix(main, 250, 187), 'lime'), 'zona cambiata disegnata al suo posto');
+  ok(is(await pix(main, 300, 270), 'red') && is(await pix(main, 150, 187), 'red'), 'fuori dalla zona l\'immagine resta');
+  // Zona di una finestra senza immagine: si chiede un'immagine intera.
+  inputs.length = 0;
+  sock.send(patch(MENU + 1, 0, 0, jpg('zone')));
+  sock.send(state(W([dlg, menu, { id: MENU + 1, x: 0, y: 0, w: 30, h: 30, overlay: true, parent: MAIN }])));
+  await main.waitForTimeout(100);
+  sock.send(patch(MENU + 1, 0, 0, jpg('zone')));
+  await main.waitForTimeout(400);
+  ok(inputs.some((m) => m.t === 'refresh'), 'zona senza immagine sotto: chiesta un\'immagine intera');
+  sock.send(state(W([dlg, menu])));
+  sock.send(tag(MAIN, jpg('main')));
+  await main.waitForTimeout(300);
 
   // Chiusura della finestra secondaria dall'utente → close al server.
   // La finestra di dialogo sparisce sul server → la sua finestra si chiude.

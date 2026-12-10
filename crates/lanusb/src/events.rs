@@ -44,6 +44,13 @@ pub enum EventKind {
     JobWaitingConfirm { client: String, job: String, title: String },
     JobDone { client: String, job: String, title: String, scan: bool },
     JobFailed { client: String, job: String, title: String, error: String },
+    /// La stampante segnala un problema (carta finita, consumabile...).
+    /// `client`: chi ha stampato per ultimo, se si sa.
+    PrinterAlert { client: String, reason: String, text: String },
+    /// Avvenimento di un principale più nuovo: si ignora (le postazioni non
+    /// smettono di leggere gli altri).
+    #[serde(other)]
+    Other,
 }
 
 impl EventKind {
@@ -55,7 +62,9 @@ impl EventKind {
             | EventKind::HandoffRequested { client, .. }
             | EventKind::JobWaitingConfirm { client, .. }
             | EventKind::JobDone { client, .. }
-            | EventKind::JobFailed { client, .. } => client,
+            | EventKind::JobFailed { client, .. }
+            | EventKind::PrinterAlert { client, .. } => client,
+            EventKind::Other => "",
         }
     }
 }
@@ -145,6 +154,8 @@ pub fn describe(e: &Event) -> String {
         EventKind::JobWaitingConfirm { client, title, .. } => tr!(format!("{d}: «{title}» di {client} aspetta l'originale"), format!("{d}: «{title}» from {client} waits for the original")),
         EventKind::JobDone { client, title, .. } => tr!(format!("{d}: «{title}» di {client} completato"), format!("{d}: «{title}» from {client} done")),
         EventKind::JobFailed { client, title, error, .. } => tr!(format!("{d}: «{title}» di {client} non riuscito: {error}"), format!("{d}: «{title}» from {client} failed: {error}")),
+        EventKind::PrinterAlert { text, .. } => format!("{d}: {text}"),
+        EventKind::Other => d.clone(),
     }
 }
 
@@ -184,6 +195,11 @@ pub fn notification(e: &Event, server: &str) -> Option<crate::notify::Note> {
             body: format!("«{title}»"),
             actions: vec![],
         },
+        EventKind::PrinterAlert { text, .. } => Note {
+            title: format!("{d}: {text}"),
+            body: tr!("La stampante del server chiede attenzione: le stampe aspettano.", "The server's printer needs attention: prints are waiting.").into(),
+            actions: vec![open_jobs],
+        },
         EventKind::JobFailed { title, error, .. } => Note {
             title: tr!(format!("Lavoro non riuscito su {d}"), format!("Job failed on {d}")),
             body: format!("«{title}»: {error}"),
@@ -215,6 +231,8 @@ mod tests {
         // Serializzazione piatta.
         let j = serde_json::to_value(&page.events[0]).unwrap();
         assert_eq!(j["event"], "granted");
+        let other: Event = serde_json::from_str(r#"{"id":1,"at":0,"device":"k","device_name":"X","event":"del_futuro","campo":3}"#).unwrap();
+        assert_eq!(other.kind, EventKind::Other);
         assert_eq!(j["from"], "Ritocco-2");
     }
 

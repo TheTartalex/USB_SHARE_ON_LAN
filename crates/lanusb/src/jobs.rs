@@ -26,7 +26,7 @@ pub const MAX_PRINT_BYTES: usize = 256 * 1024 * 1024;
 /// (la coda non resta bloccata per sempre da un lavoro di sistema perso).
 const PRINT_WATCH_LIMIT: Duration = Duration::from_secs(30 * 60);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobKind {
     Scan,
@@ -86,7 +86,9 @@ pub struct JobsService {
     dir: PathBuf,
     scanner: Arc<dyn ScanBackend>,
     sink: Arc<dyn PrintSink>,
-    books: Mutex<HashMap<DeviceKey, Entry>>,
+    /// Una coda per funzione: su una multifunzione stampa e scansione vanno
+    /// avanti insieme, ognuna un lavoro alla volta.
+    books: Mutex<HashMap<(DeviceKey, JobKind), Entry>>,
     /// Lavoro → (dispositivo, file del risultato).
     results: Mutex<HashMap<JobId, (DeviceKey, PathBuf)>>,
     pub changed: tokio::sync::Notify,
@@ -142,7 +144,7 @@ impl JobsService {
         let needs_confirm = settings.source != ScanSource::Feeder;
         let quick = settings.preview;
         let mut g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let e = g.entry(dev.key.clone()).or_insert_with(|| Entry { book: JobBook::default(), name: dev.name.clone() });
+        let e = g.entry((dev.key.clone(), JobKind::Scan)).or_insert_with(|| Entry { book: JobBook::default(), name: dev.name.clone() });
         e.name = dev.name.clone();
         let id = e.book.submit(client, priority, quick, needs_confirm, JobSpec::Scan(settings), now);
         let v = self.view(&dev.key, e, id).expect("appena creato");
@@ -165,7 +167,8 @@ impl JobsService {
         let file = self.dir.join(format!("{}-{safe}", uuid::Uuid::new_v4()));
         std::fs::write(&file, data)?;
         let mut g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let e = g.entry(dev.key.clone()).or_insert_with(|| Entry { book: JobBook::default(), name: dev.name.clone() });
+        let e = g.entry((dev.key.clone(), JobKind::Print)).or_insert_with(|| Entry { book: JobBook::default(), name: dev.name.clone() });
+        e.name = dev.name.clone();
         let id = e.book.submit(client, priority, false, false, JobSpec::Print { file, name: safe, settings: resolved }, now);
         let v = self.view(&dev.key, e, id).expect("appena creato");
         drop(g);
@@ -173,15 +176,29 @@ impl JobsService {
         Ok(v)
     }
 
+    /// Lavori del dispositivo, di tutte le funzioni: in corso, in coda, poi
+    /// i finiti dal più recente.
     pub fn list(&self, key: &DeviceKey) -> Vec<JobView> {
         let g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(e) = g.get(key) else { return vec![] };
-        e.book.listing().iter().filter_map(|j| self.view(key, e, j.id)).collect()
+        // (in corso / in coda / finito, più recente prima, ordine della coda)
+        type Order = (u8, std::cmp::Reverse<Option<Millis>>, usize);
+        let mut all: Vec<(Order, JobView)> = Vec::new();
+        for kind in [JobKind::Scan, JobKind::Print] {
+            let Some(e) = g.get(&(key.clone(), kind)) else { continue };
+            for (i, j) in e.book.listing().into_iter().enumerate() {
+                let rank = if j.state == JobState::Running { 0 } else if j.state.is_finished() { 2 } else { 1 };
+                if let Some(v) = self.view(key, e, j.id) {
+                    all.push(((rank, std::cmp::Reverse(j.finished), i), v));
+                }
+            }
+        }
+        all.sort_by_key(|(k, _)| *k);
+        all.into_iter().map(|(_, v)| v).collect()
     }
 
     pub fn get(&self, id: JobId) -> Option<JobView> {
         let g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        g.iter().find_map(|(k, e)| e.book.get(id).and_then(|_| self.view(k, e, id)))
+        g.iter().find_map(|((k, _), e)| e.book.get(id).and_then(|_| self.view(k, e, id)))
     }
 
     /// `by = None`: operatore del principale.
@@ -229,7 +246,7 @@ impl JobsService {
     pub fn start_ready(&self, devices: &[JobDevice], now: Millis) -> Vec<(JobDevice, JobId, JobSpec)> {
         let mut out = Vec::new();
         let mut g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (key, e) in g.iter_mut() {
+        for ((key, _), e) in g.iter_mut() {
             let Some(dev) = devices.iter().find(|d| &d.key == key) else {
                 // Dispositivo scollegato o non più in AutoShare: i lavori aspettano.
                 continue;
@@ -281,7 +298,7 @@ impl JobsService {
 
     pub fn finish(&self, key: &DeviceKey, id: JobId, r: Result<Option<PathBuf>, String>, now: Millis) {
         let mut g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(e) = g.get_mut(key) else { return };
+        let Some(e) = g.iter_mut().find(|((k, _), e)| k == key && e.book.get(id).is_some()).map(|(_, e)| e) else { return };
         match r {
             Ok(Some(p)) => {
                 self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id, (key.clone(), p));

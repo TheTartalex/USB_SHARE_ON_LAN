@@ -141,7 +141,7 @@ Scritto in Rust: libreria `lanusb-core` usata da servizio (Windows/macOS/Linux),
   una **webcam virtuale** con `MFCreateVirtualCamera` (Windows 11, API ufficiale,
   **nessun driver kernel**). Risultato: la stessa webcam visibile in Zoom/OBS/
   software photobooth su più PC contemporaneamente.
-* **Scanner** (Fase 7) — bridge **eSCL (AirScan)**: il server pilota lo
+* **Scanner** (Fase 7) — bridge **eSCL (scansione di rete standard)**: il server pilota lo
   scanner via WIA/TWAIN e lo espone come scanner di rete; Windows 11 supporta
   nativamente gli scanner eSCL, quindi i client non installano nulla.
   Scansioni contemporanee → coda.

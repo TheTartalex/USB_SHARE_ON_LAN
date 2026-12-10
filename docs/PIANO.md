@@ -217,13 +217,19 @@ si sceglie, si rifinisce.
   ingresso, se le offre (da verificare in Fase 0). Order Controller aperto
   tutto il giorno non conta come "in uso": conta la coda di stampa.
 - Driver del produttore **solo sul server**; LanUSB pubblica la stampante in
-  rete come **stampante IPP** (compatibile AirPrint): Windows e Mac stampano
+  rete come **stampante IPP** (stampa di rete standard): Windows e Mac stampano
   in contemporanea, il server mette in coda.
 - Integrazione con la modalità lease: quando un client prende la
   stampante in USB diretta (manutenzione, firmware, utility Epson/DNP), la coda
   di stampa va in pausa e riparte al rilascio.
-- Stato stampante (carta/nastro rimanente, errori) mostrato nella GUI, dove
-  i driver lo espongono.
+- ✅ **Fatto (0.3.9)**: stato della stampante (inchiostri, toner, nastro
+  DNP, carta finita, inceppamenti, sportello aperto) letto dalla coda CUPS
+  con IPP e mostrato sulla scheda del dispositivo; avviso alle postazioni
+  quando compare un problema (`printer_alert`). Su Windows i lavori in coda
+  si contano con la chiamata di sistema, senza avviare PowerShell.
+- ✅ **Fatto (0.3.9)**: multifunzione riconosciute dalle interfacce USB
+  (stampa + scansione + lettore di schede): la scansione AutoShare è offerta
+  anche sulle multifunzione.
 - 🧪 T-50…T-54: 3 client inviano 20 stampe ciascuno insieme; nessuna
   persa, ordine rispettato, nessun conflitto con un lease aperto.
 
@@ -264,10 +270,17 @@ si sceglie, si rifinisce.
 
 ### Fase 7 — Scanner e fotocamere
 
-- Scanner: il server lo espone come **scanner di rete eSCL** (supportato
-  nativamente da Windows 11 e macOS: nessuna installazione sui client).
-- Fotocamere: lease per il tethering (un client alla volta, passaggio
-  automatico) + modalità "ingest" (scatti scaricati in cartella condivisa).
+- ✅ **Fatto (0.3.9)**: il server espone gli scanner AutoShare come
+  **scanner di rete eSCL** con annuncio mDNS (`_uscan._tcp`), opzione del
+  server; le scansioni passano dalla stessa coda AutoShare. Provato con
+  sane-airscan.
+- ✅ **Fatto (0.3.9)**: fotocamere PTP (Nikon, Canon, Sony, Fujifilm...) in
+  AutoShare con gphoto2 sul server: elenco e scarico delle foto, scatto,
+  anteprima, mirino dal vivo per tutte le postazioni, impostazioni di
+  scatto; anche da riga di comando (`lanusb camera`) e via MCP. In USB
+  fisico resta il tethering con i programmi del produttore.
+- Da fare: modalità "ingest" (scatti scaricati da soli in una cartella
+  condivisa).
 - Scanner AutoShare: coda WIA/SANE con anteprima e conferma "originale
   posizionato" (dettagli in [AUTOSHARE.md](AUTOSHARE.md)).
 - 🧪 T-70…T-74.

@@ -27,7 +27,16 @@ pub struct ApiClient {
     /// Accesso con l'identità di questa postazione (None = senza: PC
     /// locale o prove).
     session: Option<Arc<AuthSession>>,
+    /// Funzioni del principale ([`ServerInfo::features`]), chieste una volta.
+    features: Arc<tokio::sync::OnceCell<Vec<String>>>,
 }
+
+/// Blocchi dei caricamenti (dalla 0.3.9): avanzamento visibile, ripresa
+/// senza ricominciare da capo, compressione blocco per blocco.
+pub const UPLOAD_CHUNK: usize = 8 << 20;
+
+/// Avanzamento di un trasferimento: byte fatti, totale, byte in rete.
+pub type Progress<'a> = &'a (dyn Fn(u64, u64, u64) + Send + Sync);
 
 impl std::fmt::Debug for ApiClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -69,7 +78,14 @@ impl ApiClient {
             format!("http://{server}:{}", lanusb_core::CONTROL_PORT)
         };
         let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?;
-        Ok(Self { base, http, session: None })
+        Ok(Self { base, http, session: None, features: Arc::default() })
+    }
+
+    /// Il principale offre la funzione `f` (vedi [`ServerInfo::features`])?
+    /// Se non risponde si riprova la volta dopo.
+    pub async fn has(&self, f: &str) -> bool {
+        let list = self.features.get_or_try_init(|| async { self.info().await.map(|i| i.features) }).await;
+        list.is_ok_and(|l| l.iter().any(|x| x == f))
     }
 
     /// "host:porta" del principale (per ricordarlo).
@@ -246,44 +262,202 @@ impl ApiClient {
 
     /// Scarica un file del disco in `dest`. Restituisce i byte scritti.
     pub async fn file_get(&self, key: &str, client: &str, vol: usize, path: &str, dest: &std::path::Path) -> anyhow::Result<u64> {
+        self.file_get_with(key, client, vol, path, dest, &|_, _, _| {}).await
+    }
+
+    /// Come [`ApiClient::file_get`], con avanzamento. Se la rete cade si
+    /// riprende da dove si era arrivati (anche al comando successivo: il
+    /// pezzo già scaricato resta in `<nome>.lanusb-part`).
+    pub async fn file_get_with(&self, key: &str, client: &str, vol: usize, path: &str, dest: &std::path::Path, progress: Progress<'_>) -> anyhow::Result<u64> {
         use futures_util::StreamExt;
         use tokio::io::AsyncWriteExt;
-        let r = self.send(self.http.get(self.url(&format!("/devices/{}/file", enc(key)))).query(&Self::disk_query(client, vol, path)).timeout(Duration::from_secs(24 * 3600))).await?;
-        if !r.status().is_success() {
-            Self::expect_ok(r).await?;
-            unreachable!();
+        let fname = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+        let part = dest.with_file_name(format!("{fname}.lanusb-part"));
+        let tag_file = dest.with_file_name(format!("{fname}.lanusb-part.etag"));
+        let resume = self.has("range").await;
+        let mut attempt = 0u32;
+        loop {
+            let mut have = if resume { tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0) } else { 0 };
+            let tag = tokio::fs::read_to_string(&tag_file).await.unwrap_or_default();
+            let mut rb = self.http.get(self.url(&format!("/devices/{}/file", enc(key)))).query(&Self::disk_query(client, vol, path)).timeout(Duration::from_secs(24 * 3600));
+            if have > 0 && !tag.is_empty() {
+                rb = rb.header(reqwest::header::RANGE, format!("bytes={have}-")).header(reqwest::header::IF_RANGE, tag.trim());
+            } else {
+                have = 0;
+            }
+            let r = match self.send(rb).await {
+                Ok(r) => r,
+                Err(e) if attempt < 5 && (e.is_connect() || e.is_timeout() || e.is_request()) => {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_secs(1 << attempt.min(4))).await;
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            };
+            let status = r.status();
+            if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                // Pezzo più lungo del file: si ricomincia.
+                let _ = tokio::fs::remove_file(&part).await;
+                let _ = tokio::fs::remove_file(&tag_file).await;
+                attempt += 1;
+                if attempt > 5 {
+                    bail!("{status}");
+                }
+                continue;
+            }
+            if !status.is_success() {
+                Self::expect_ok(r).await?;
+                unreachable!();
+            }
+            let partial = status == reqwest::StatusCode::PARTIAL_CONTENT;
+            if !partial {
+                have = 0;
+            }
+            let total = if partial {
+                r.headers().get(reqwest::header::CONTENT_RANGE).and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit('/').next()).and_then(|v| v.parse().ok()).unwrap_or(0)
+            } else {
+                r.content_length().unwrap_or(0)
+            };
+            if let Some(e) = r.headers().get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()) {
+                let _ = tokio::fs::write(&tag_file, e).await;
+            }
+            let mut f = if partial { tokio::fs::OpenOptions::new().append(true).open(&part).await? } else { tokio::fs::File::create(&part).await? };
+            let mut n = have;
+            let mut st = r.bytes_stream();
+            let mut broken = None;
+            while let Some(c) = st.next().await {
+                match c {
+                    Ok(c) => {
+                        f.write_all(&c).await?;
+                        n += c.len() as u64;
+                        progress(n, total.max(n), n);
+                    }
+                    Err(e) => {
+                        broken = Some(e);
+                        break;
+                    }
+                }
+            }
+            f.flush().await?;
+            drop(f);
+            if let Some(e) = broken {
+                attempt += 1;
+                if attempt > 5 || !resume {
+                    return Err(e.into());
+                }
+                tracing::info!("download di {path} interrotto a {n} byte: si riprende");
+                tokio::time::sleep(Duration::from_secs(1 << attempt.min(4))).await;
+                continue;
+            }
+            let _ = tokio::fs::remove_file(&tag_file).await;
+            tokio::fs::rename(&part, dest).await?;
+            return Ok(n);
         }
-        let part = dest.with_extension("lanusb-part");
-        let mut f = tokio::fs::File::create(&part).await?;
-        let mut n = 0u64;
-        let mut st = r.bytes_stream();
-        while let Some(c) = st.next().await {
-            let c = c?;
-            n += c.len() as u64;
-            f.write_all(&c).await?;
-        }
-        f.flush().await?;
-        drop(f);
-        tokio::fs::rename(&part, dest).await?;
-        Ok(n)
+    }
+
+    /// Byte già arrivati di un caricamento interrotto.
+    async fn part_have(&self, key: &str, client: &str, vol: usize, path: &str) -> anyhow::Result<u64> {
+        let r = self.send(self.http.get(self.url(&format!("/devices/{}/file/part", enc(key)))).query(&Self::disk_query(client, vol, path))).await?;
+        let v: serde_json::Value = Self::decode(r).await?;
+        Ok(v["have"].as_u64().unwrap_or(0))
     }
 
     /// Carica il file `src` nel disco, in `path` (percorso completo del file).
     pub async fn file_put(&self, key: &str, client: &str, vol: usize, path: &str, src: &std::path::Path) -> anyhow::Result<crate::storage::Entry> {
-        let f = tokio::fs::File::open(src).await?;
+        self.file_put_with(key, client, vol, path, src, &|_, _, _| {}).await
+    }
+
+    /// Come [`ApiClient::file_put`], con avanzamento. Con un principale
+    /// 0.3.9 o successivo: a blocchi, compressi con zstd quando conviene, e
+    /// ripresi da dove si erano fermati se la rete cade.
+    pub async fn file_put_with(&self, key: &str, client: &str, vol: usize, path: &str, src: &std::path::Path, progress: Progress<'_>) -> anyhow::Result<crate::storage::Entry> {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        let url = self.url(&format!("/devices/{}/file", enc(key)));
+        if !self.has("chunks").await {
+            let f = tokio::fs::File::open(src).await?;
+            let len = f.metadata().await?.len();
+            let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(f));
+            let r = self.send(self.http.put(&url).query(&Self::disk_query(client, vol, path)).header(reqwest::header::CONTENT_LENGTH, len).body(body).timeout(Duration::from_secs(24 * 3600))).await?;
+            let e: crate::storage::Entry = Self::decode(r).await?;
+            progress(len, len, len);
+            return Ok(e);
+        }
+        let mut squeeze = self.has("zstd").await && !crate::transfer::already_compressed(path);
+        let mut f = tokio::fs::File::open(src).await?;
         let len = f.metadata().await?.len();
-        let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(f));
-        let r = self
-            .send(
-                self.http
-                    .put(self.url(&format!("/devices/{}/file", enc(key))))
-                    .query(&Self::disk_query(client, vol, path))
-                    .header(reqwest::header::CONTENT_LENGTH, len)
-                    .body(body)
-                    .timeout(Duration::from_secs(24 * 3600)),
-            )
-            .await?;
-        Self::decode(r).await
+        let mut off = self.part_have(key, client, vol, path).await.unwrap_or(0);
+        if off > len {
+            off = 0;
+        }
+        if off > 0 {
+            tracing::info!("caricamento di {path}: si riprende da {off} byte");
+        }
+        let mut wire = 0u64;
+        let mut misses = 0;
+        let mut attempt = 0u32;
+        loop {
+            f.seek(std::io::SeekFrom::Start(off)).await?;
+            let n = (len - off).min(UPLOAD_CHUNK as u64) as usize;
+            let mut buf = vec![0u8; n];
+            f.read_exact(&mut buf).await?;
+            let done = off + n as u64 == len;
+            let (body, zstd) = if squeeze {
+                let b = buf.clone();
+                match tokio::task::spawn_blocking(move || crate::transfer::squeeze(&b)).await.ok().flatten() {
+                    Some(z) => {
+                        misses = 0;
+                        (z, true)
+                    }
+                    None => {
+                        // Dati che non si comprimono: dopo un po' si smette di provare.
+                        misses += 1;
+                        squeeze = misses < 3;
+                        (buf, false)
+                    }
+                }
+            } else {
+                (buf, false)
+            };
+            let sent = body.len() as u64;
+            let mut q = Self::disk_query(client, vol, path).to_vec();
+            q.push(("offset", off.to_string()));
+            q.push(("size", len.to_string()));
+            if done {
+                q.push(("done", "true".into()));
+            }
+            let mut rb = self.http.put(&url).query(&q).body(body).timeout(Duration::from_secs(600));
+            if zstd {
+                rb = rb.header(reqwest::header::CONTENT_ENCODING, "zstd");
+            }
+            match self.send(rb).await {
+                Ok(r) if r.status().is_success() => {
+                    let e: crate::storage::Entry = r.json().await?;
+                    attempt = 0;
+                    off += n as u64;
+                    wire += sent;
+                    progress(off, len, wire);
+                    if done {
+                        return Ok(e);
+                    }
+                }
+                Ok(r) if r.status() == reqwest::StatusCode::CONFLICT && attempt < 5 => {
+                    // Il server ha un pezzo diverso: si riparte da lì.
+                    attempt += 1;
+                    off = self.part_have(key, client, vol, path).await.unwrap_or(0).min(len);
+                }
+                Ok(r) => {
+                    Self::expect_ok(r).await?;
+                    unreachable!();
+                }
+                Err(e) if attempt < 5 => {
+                    attempt += 1;
+                    tracing::info!("caricamento di {path} interrotto ({e}): nuovo tentativo");
+                    tokio::time::sleep(Duration::from_secs(1 << attempt.min(4))).await;
+                    off = self.part_have(key, client, vol, path).await.unwrap_or(off).min(len);
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
     }
 
     pub async fn file_delete(&self, key: &str, client: &str, vol: usize, path: &str, recursive: bool) -> anyhow::Result<()> {
@@ -476,16 +650,165 @@ impl ApiClient {
 
     /// Gira una richiesta così com'è (interfaccia grafica): `path_and_query`
     /// dopo /api/v1. Tempi lunghi per stampe, scansioni e video.
-    pub async fn forward(&self, method: reqwest::Method, path_and_query: &str, content_type: Option<&str>, body: bytes::Bytes) -> reqwest::Result<reqwest::Response> {
+    /// Inoltra una richiesta della finestra LanUSB al principale. Passano
+    /// le intestazioni che servono (tipo, `Range` per riprendere i
+    /// download); i caricamenti grandi si comprimono con zstd se il
+    /// principale lo accetta e se conviene. Restituisce anche i byte del
+    /// corpo davvero spediti.
+    pub async fn forward(&self, method: reqwest::Method, path_and_query: &str, headers: &reqwest::header::HeaderMap, body: bytes::Bytes) -> reqwest::Result<(reqwest::Response, usize)> {
+        use reqwest::header;
         let long = if path_and_query.contains("/video") { Duration::from_secs(24 * 3600) } else { Duration::from_secs(900) };
-        let mut rb = self.http.request(method, self.url(path_and_query)).timeout(long);
-        if let Some(ct) = content_type {
-            rb = rb.header(reqwest::header::CONTENT_TYPE, ct);
+        let mut rb = self.http.request(method.clone(), self.url(path_and_query)).timeout(long);
+        for h in [header::CONTENT_TYPE, header::RANGE, header::IF_RANGE] {
+            if let Some(v) = headers.get(&h) {
+                rb = rb.header(h, v);
+            }
         }
+        let mut sent = body.len();
         if !body.is_empty() {
+            let mut body = body;
+            if body.len() >= 16 * 1024 && matches!(method, reqwest::Method::PUT | reqwest::Method::POST) && upload_route(path_and_query) && self.has("zstd").await {
+                let b = body.clone();
+                if let Ok(Some(z)) = tokio::task::spawn_blocking(move || crate::transfer::squeeze(&b)).await {
+                    sent = z.len();
+                    body = bytes::Bytes::from(z);
+                    rb = rb.header(header::CONTENT_ENCODING, "zstd");
+                }
+            }
             rb = rb.body(body);
         }
-        self.send(rb).await
+        self.send(rb).await.map(|r| (r, sent))
+    }
+
+    /// Come [`Self::forward`], per i caricamenti grandi: il corpo passa in
+    /// streaming senza essere tenuto in memoria (né copiato per comprimerlo).
+    /// Un flusso non si può rispedire: l'accesso si rinnova prima, con una
+    /// richiesta leggera. Restituisce anche i byte davvero spediti.
+    pub async fn forward_stream<S>(&self, method: reqwest::Method, path_and_query: &str, headers: &reqwest::header::HeaderMap, body: S, len: Option<u64>) -> reqwest::Result<(reqwest::Response, u64)>
+    where
+        S: futures_util::Stream<Item = std::io::Result<bytes::Bytes>> + Send + Unpin + 'static,
+    {
+        use futures_util::StreamExt;
+        use reqwest::header;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        if self.session.is_some() {
+            let _ = self.send(self.http.get(self.url("/info")).timeout(Duration::from_secs(20))).await;
+        }
+        let mut rb = self.http.request(method.clone(), self.url(path_and_query)).timeout(Duration::from_secs(6 * 3600));
+        for h in [header::CONTENT_TYPE, header::RANGE, header::IF_RANGE] {
+            if let Some(v) = headers.get(&h) {
+                rb = rb.header(h, v);
+            }
+        }
+        let sent = Arc::new(AtomicU64::new(0));
+        let count = {
+            let sent = sent.clone();
+            move |r: std::io::Result<bytes::Bytes>| {
+                if let Ok(b) = &r {
+                    sent.fetch_add(b.len() as u64, Ordering::Relaxed);
+                }
+                r
+            }
+        };
+        let mut body = body;
+        let wants_zstd = matches!(method, reqwest::Method::PUT | reqwest::Method::POST) && upload_route(path_and_query) && self.has("zstd").await;
+        // Si guarda l'inizio: se non si comprime (foto, video, archivi), si
+        // spedisce così com'è.
+        let mut head = bytes::BytesMut::new();
+        let mut early: Option<std::io::Result<bytes::Bytes>> = None;
+        if wants_zstd {
+            while head.len() < crate::transfer::PROBE {
+                match body.next().await {
+                    Some(Ok(b)) => head.extend_from_slice(&b),
+                    // L'errore resta nel flusso: la richiesta fallisce lì.
+                    Some(Err(e)) => {
+                        early = Some(Err(e));
+                        break;
+                    }
+                    None => break,
+                }
+            }
+        }
+        let head = head.freeze();
+        let compress = early.is_none() && wants_zstd && crate::transfer::compressible(&head);
+        let first = (!head.is_empty()).then(|| Ok(head)).into_iter().chain(early);
+        let joined = futures_util::stream::iter(first).chain(body);
+        let stream: std::pin::Pin<Box<dyn futures_util::Stream<Item = std::io::Result<bytes::Bytes>> + Send>> = if compress {
+            let enc = async_compression::tokio::bufread::ZstdEncoder::with_quality(tokio_util::io::StreamReader::new(joined), async_compression::Level::Precise(1));
+            rb = rb.header(header::CONTENT_ENCODING, "zstd");
+            Box::pin(tokio_util::io::ReaderStream::with_capacity(enc, 256 * 1024).map(count))
+        } else {
+            if let Some(l) = len {
+                rb = rb.header(header::CONTENT_LENGTH, l);
+            }
+            Box::pin(joined.map(count))
+        };
+        let r = self.send(rb.body(reqwest::Body::wrap_stream(stream))).await?;
+        Ok((r, sent.load(Ordering::Relaxed)))
+    }
+
+    /// Stato della stampante AutoShare: materiali e avvisi.
+    pub async fn printer_supplies(&self, key: &str) -> anyhow::Result<serde_json::Value> {
+        Self::decode(self.send(self.http.get(self.url(&format!("/devices/{}/supplies", enc(key))))).await?).await
+    }
+
+    // ------------------------------------------------------------ fotocamere
+
+    /// Fotocamera AutoShare: modello e foto sulla scheda.
+    pub async fn camera_info(&self, key: &str, client: &str) -> anyhow::Result<crate::camera::CameraInfo> {
+        let r = self.send(self.http.get(self.url(&format!("/devices/{}/camera", enc(key)))).query(&[("client", client)]).timeout(Duration::from_secs(120))).await?;
+        Self::decode(r).await
+    }
+
+    /// Scarica una foto della fotocamera in `dest` (a pezzi, senza tenerla in
+    /// memoria). Restituisce i byte scritti.
+    pub async fn camera_get(&self, key: &str, client: &str, path: &str, dest: &std::path::Path) -> anyhow::Result<u64> {
+        use futures_util::StreamExt;
+        use tokio::io::AsyncWriteExt;
+        let r = self.send(self.http.get(self.url(&format!("/devices/{}/camera/file", enc(key)))).query(&[("client", client), ("path", path)]).timeout(Duration::from_secs(3600))).await?;
+        if !r.status().is_success() {
+            return Self::decode::<()>(r).await.map(|_| 0);
+        }
+        let tmp = dest.with_extension("lanusb-part");
+        let mut f = tokio::fs::File::create(&tmp).await?;
+        let mut n = 0u64;
+        let mut body = r.bytes_stream();
+        while let Some(b) = body.next().await {
+            let b = b?;
+            n += b.len() as u64;
+            f.write_all(&b).await?;
+        }
+        f.flush().await?;
+        drop(f);
+        tokio::fs::rename(&tmp, dest).await?;
+        Ok(n)
+    }
+
+    /// Impostazioni di scatto della fotocamera.
+    pub async fn camera_settings(&self, key: &str, client: &str) -> anyhow::Result<Vec<crate::camera::Setting>> {
+        Self::decode(self.send(self.http.get(self.url(&format!("/devices/{}/camera/settings", enc(key)))).query(&[("client", client)]).timeout(Duration::from_secs(90))).await?).await
+    }
+
+    /// Cambia impostazioni di scatto; restituisce quelle nuove.
+    pub async fn camera_set_settings(&self, key: &str, client: &str, changes: &std::collections::BTreeMap<String, String>) -> anyhow::Result<Vec<crate::camera::Setting>> {
+        Self::decode(self.send(self.http.put(self.url(&format!("/devices/{}/camera/settings", enc(key)))).query(&[("client", client)]).json(changes).timeout(Duration::from_secs(120))).await?).await
+    }
+
+    /// Scatta: la foto e il nome che le dà la fotocamera.
+    pub async fn camera_capture(&self, key: &str, client: &str) -> anyhow::Result<(bytes::Bytes, String)> {
+        let r = self.send(self.http.post(self.url(&format!("/devices/{}/camera/capture", enc(key)))).query(&[("client", client)]).timeout(Duration::from_secs(120))).await?;
+        if !r.status().is_success() {
+            return Self::decode::<()>(r).await.map(|_| (bytes::Bytes::new(), String::new()));
+        }
+        let name = r
+            .headers()
+            .get(reqwest::header::CONTENT_DISPOSITION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split("filename=\"").nth(1))
+            .and_then(|v| v.split('"').next())
+            .unwrap_or("foto.jpg")
+            .to_string();
+        Ok((r.bytes().await?, name))
     }
 
     /// L'agente chiede la prossima finestra da trasmettere.
@@ -591,7 +914,7 @@ impl ApiClient {
 
     /// Avvenimenti dopo `since` (attesa lunga fino a `wait` secondi).
     pub async fn events(&self, since: u64, wait: u64) -> anyhow::Result<crate::events::EventPage> {
-        let req = self.http.get(self.url(&format!("/events?since={since}&wait={wait}"))).timeout(Duration::from_secs(wait + 15));
+        let req = self.http.get(self.url(&format!("/events?since={since}&wait={wait}&ext=1"))).timeout(Duration::from_secs(wait + 15));
         Self::decode(self.send(req).await?).await
     }
 
@@ -997,6 +1320,24 @@ pub fn parse_http_date(s: &str) -> Option<i64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     Some(days * 86_400 + hms[0] * 3600 + hms[1] * 60 + hms[2])
+}
+
+/// Caricamenti che vale la pena comprimere: file del disco, cartelle di
+/// scambio, stampe e invii Bluetooth, quando il nome non dice già che il
+/// contenuto è compresso.
+fn upload_route(pq: &str) -> bool {
+    let (path, query) = pq.split_once('?').unwrap_or((pq, ""));
+    let routed = path.ends_with("/file") || path.contains("/exchange/") || path.ends_with("/print") || path.ends_with("/bluetooth/send");
+    if !routed {
+        return false;
+    }
+    let name = query
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| *k == "path" || *k == "name")
+        .map(|(_, v)| v.to_string())
+        .unwrap_or_else(|| path.rsplit('/').next().unwrap_or("").to_string());
+    !crate::transfer::already_compressed(&name)
 }
 
 #[cfg(test)]
