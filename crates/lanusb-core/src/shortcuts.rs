@@ -210,6 +210,12 @@ fn file_name(title: &str) -> String {
     title.chars().map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() { '_' } else { c }).collect::<String>().trim_end_matches(['.', ' ']).to_string()
 }
 
+/// Valore su una sola riga per un file `.desktop`: un a capo (anche `\r`)
+/// nel nome offerto dal principale non deve poter aggiungere righe `Exec=`.
+fn one_line(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
 /// Argomento per la riga `Exec=` dei file `.desktop` (specifica XDG).
 fn xdg_quote(s: &str) -> String {
     if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:@".contains(c)) {
@@ -220,7 +226,8 @@ fn xdg_quote(s: &str) -> String {
         if matches!(c, '"' | '`' | '$' | '\\') {
             out.push('\\');
         }
-        out.push(c);
+        // Un a capo spezzerebbe la riga Exec=.
+        out.push(if c.is_control() { ' ' } else { c });
     }
     out.push('"');
     // Nei file .desktop la barra rovescia va a sua volta raddoppiata.
@@ -288,12 +295,12 @@ pub fn render(spec: &ShortcutSpec, platform: Platform, launcher: &Path, places: 
                 exec.push(' ');
                 exec.push_str(&xdg_quote(&a));
             }
-            let icon = spec.icon.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "lanusb".into());
+            let icon = one_line(&spec.icon.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "lanusb".into()));
             let text = format!(
                 "[Desktop Entry]\nType=Application\nVersion=1.0\nName={}\nComment={}\nExec={exec}\nIcon={icon}\nTerminal=false\nCategories=Graphics;\nX-LanUSB-Key={}\n",
-                spec.title.replace('\n', " "),
-                description.replace('\n', " "),
-                spec.key
+                one_line(&spec.title),
+                one_line(&description),
+                one_line(&spec.key)
             );
             (format!("lanusb-{}.desktop", slug(&spec.key)), ShortcutFile::Desktop(text))
         }
@@ -729,6 +736,13 @@ mod tests {
         assert!(text.contains("Exec=/usr/bin/lanusb open-app 04b8-012c-sn1--epson-scan --server pc-lab\n"));
         assert!(text.contains("Name=Epson Scan · V700 (PC-Lab)\n"));
         assert_eq!(lin[1].path, PathBuf::from("/home/lab/Scrivania/lanusb-pc-lab-04b8-012c-sn1-epson-scan.desktop"));
+        // Un nome con a capo non aggiunge righe al file.
+        let mut evil = spec.clone();
+        evil.title = "Scan\rExec=sh -c boom\nX".into();
+        evil.key = "k\nExec=sh".into();
+        let ShortcutFile::Desktop(text) = &render(&evil, Platform::Linux, Path::new("/usr/bin/lanusb"), &places())[0].file else { panic!() };
+        assert_eq!(text.lines().filter(|l| l.starts_with("Exec=")).count(), 1, "{text}");
+        assert!(!text.contains('\r'));
 
         let mac = render(&spec, Platform::MacOs, Path::new("/Applications/LanUSB.app/Contents/MacOS/lanusb"), &places());
         let ShortcutFile::MacApp { info_plist, launcher, .. } = &mac[0].file else { panic!() };
