@@ -242,6 +242,10 @@ scheda lo dice: in quel momento la usa il programma di quella postazione
 Sul desktop Linux gvfs tende a prendersi la fotocamera: LanUSB lo spiega
 nell'errore (chiudere il file manager o `pkill -f gvfs-gphoto2`).
 
+Da riga di comando (anche per automazioni e photobooth):
+`lanusb camera NOME list`, `lanusb camera NOME get --last 5 -o Foto`,
+`lanusb camera NOME shoot -o scatto.jpg`.
+
 API: `GET /api/v1/devices/K/camera` (modello e file),
 `GET …/camera/file?path=…`, `POST …/camera/capture`,
 `GET …/camera/preview`, `GET …/camera/live` (MJPEG; `?once=1` una sola

@@ -301,3 +301,9 @@ dati casuali e 100 MB di testo attraverso `/api/p/s/...`: picco della GUI
 testo in rete 12 KB (zstd al volo), casuali spediti così come sono; file
 identici. Correzione: streaming solo con corpo grande o a pezzi (una DELETE
 senza corpo non passa più dalla via lenta).
+
+## Extra (04:25): `lanusb camera`
+`lanusb camera NOME list | get [FILE...] [--last N] [-o DIR] | shoot [-o FILE]`
+con `ApiClient::camera_info/camera_get/camera_capture` (scarico a pezzi su
+file, nomi resi sicuri con `format::safe_file_name`). Aiuto in inglese.
+Test in tests/camera.rs.

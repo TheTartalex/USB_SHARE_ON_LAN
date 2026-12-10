@@ -10,12 +10,12 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 /// Una foto (o un video) sulla scheda della fotocamera.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CameraFile {
     /// Percorso completo sulla fotocamera, come lo riporta gphoto2.
     pub path: String,
@@ -27,7 +27,7 @@ pub struct CameraFile {
 }
 
 /// Stato della fotocamera vista dal server.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CameraInfo {
     /// gphoto2 è installato sul server.
     pub available: bool,

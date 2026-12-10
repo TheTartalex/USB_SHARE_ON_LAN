@@ -109,6 +109,15 @@ async fn camera_photos_over_autoshare() {
     assert_eq!(r.bytes().await.unwrap().to_vec(), jpeg);
     let r = http.get(format!("{base}/file")).query(&[("path", "/DCIM/100NIKON/DSC_0001.NEF")]).send().await.unwrap();
     assert_eq!(r.bytes().await.unwrap().as_ref(), b"raw");
+    // Lo stesso dal client (comando «lanusb camera»).
+    let info = api.camera_info(&d.key.0, "Banco-1").await.unwrap();
+    assert_eq!(info.files.len(), 2);
+    let dest = dir.path().join("scaricata.jpg");
+    assert_eq!(api.camera_get(&d.key.0, "Banco-1", "/DCIM/100NIKON/DSC_0001.JPG", &dest).await.unwrap(), jpeg.len() as u64);
+    assert_eq!(std::fs::read(&dest).unwrap(), jpeg);
+    let e = api.camera_capture(&d.key.0, "Banco-1").await.unwrap_err().to_string();
+    assert!(e.contains("USB"), "{e}");
+    assert_eq!(lanusb::format::safe_file_name("..\\..\\x:y.jpg"), "_.._x_y.jpg");
     // File assente e percorsi strani.
     let r = http.get(format!("{base}/file")).query(&[("path", "/DCIM/100NIKON/NOPE.JPG")]).send().await.unwrap();
     assert_eq!(r.status(), 503);

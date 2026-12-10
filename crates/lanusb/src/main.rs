@@ -245,6 +245,18 @@ enum Cmd {
         #[arg(long)]
         name: Option<String>,
     },
+    /// AutoShare: fotocamera del server (serve gphoto2 sul server): foto
+    /// sulla scheda, scarico e scatto.
+    Camera {
+        device: String,
+        #[command(subcommand)]
+        action: CameraAction,
+        /// Server (predefinito: quello usato per ultimo).
+        #[arg(long, global = true)]
+        server: Option<String>,
+        #[arg(long, global = true)]
+        name: Option<String>,
+    },
     /// AutoShare: stampa un file sulla stampante del server.
     Print {
         device: String,
@@ -530,6 +542,27 @@ enum SourceArg {
 }
 
 #[derive(Subcommand)]
+enum CameraAction {
+    /// Foto e video sulla scheda (i più recenti prima).
+    List,
+    /// Scarica le foto indicate (percorso o nome) o le ultime N.
+    Get {
+        files: Vec<String>,
+        /// Le ultime N foto della scheda.
+        #[arg(long)]
+        last: Option<usize>,
+        /// Cartella in cui salvarle (predefinita: quella attuale).
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+    },
+    /// Scatta e salva la foto qui.
+    Shoot {
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
 enum ClientsAction {
     /// Elenco (predefinito).
     List,
@@ -687,6 +720,12 @@ mod cli_en {
 
     const EN: &[(&str, &str)] = &[
         ("Condivisione di dispositivi USB in rete locale", "Sharing USB devices over the local network"),
+        ("AutoShare: fotocamera del server (serve gphoto2 sul server): foto sulla scheda, scarico e scatto", "AutoShare: the server's camera (needs gphoto2 on the server): photos on the card, download and shooting"),
+        ("Foto e video sulla scheda (i più recenti prima)", "Photos and videos on the card (newest first)"),
+        ("Scarica le foto indicate (percorso o nome) o le ultime N", "Downloads the given photos (path or name) or the last N"),
+        ("Le ultime N foto della scheda", "The last N photos on the card"),
+        ("Cartella in cui salvarle (predefinita: quella attuale)", "Folder to save them in (default: the current one)"),
+        ("Scatta e salva la foto qui", "Takes a photo and saves it here"),
         ("AutoShare: collega una chiavetta o un disco del server come unità di rete di questo client (lettera di unità su Windows). Resta collegato finché il comando è attivo", "AutoShare: connect a USB drive or disk of the server as a network drive of this client (drive letter on Windows). It stays connected while the command runs"),
         ("Lettera di unità su Windows (predefinita: la prima libera da Z)", "Drive letter on Windows (default: the first free one from Z)"),
         ("AutoShare: file di una chiavetta o di un disco collegato al server. Senza opzioni elenca la cartella indicata", "AutoShare: files on a USB drive or disk plugged into the server. Without options it lists the given folder"),
@@ -977,6 +1016,50 @@ async fn run() -> anyhow::Result<()> {
             let c = lanusb::net::Connector::system();
             let id = lanusb_core::identity::Identity::load_or_create(&c.data_dir)?;
             println!("{} · {}", c.client_name, id.id());
+        }
+
+        Cmd::Camera { device, action, server, name } => {
+            let name = name.unwrap_or_else(client::default_client_name);
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devs = api.devices().await?;
+            let d = client::find_device(&devs, &device)?.clone();
+            match action {
+                CameraAction::List => {
+                    let info = api.camera_info(&d.key.0, &name).await?;
+                    if let Some(e) = info.error.filter(|_| info.files.is_empty()) {
+                        anyhow::bail!("{e}");
+                    }
+                    println!("{} · {}", d.name, info.model.as_deref().unwrap_or("?"));
+                    for f in &info.files {
+                        println!("{:>10}  {}", lanusb::format::size(f.size), f.path);
+                    }
+                    lanusb_core::tr!(println!("{} file", info.files.len()), println!("{} files", info.files.len()));
+                }
+                CameraAction::Get { files, last, out } => {
+                    let info = api.camera_info(&d.key.0, &name).await?;
+                    let mut pick: Vec<&lanusb::camera::CameraFile> = info.files.iter().filter(|f| files.iter().any(|w| *w == f.path || *w == f.name)).collect();
+                    if let Some(n) = last {
+                        pick.extend(info.files.iter().take(n));
+                    }
+                    pick.dedup_by(|a, b| a.path == b.path);
+                    if pick.is_empty() {
+                        lanusb_core::tr!(anyhow::bail!("nessuna foto scelta: indica i nomi (vedi «lanusb camera {device} list») o --last N"), anyhow::bail!("no photo chosen: give the names (see «lanusb camera {device} list») or --last N"));
+                    }
+                    let dir = out.unwrap_or_else(|| PathBuf::from("."));
+                    std::fs::create_dir_all(&dir)?;
+                    for f in pick {
+                        let dest = dir.join(lanusb::format::safe_file_name(&f.name));
+                        let n = api.camera_get(&d.key.0, &name, &f.path, &dest).await?;
+                        println!("{} ({})", dest.display(), lanusb::format::size(n));
+                    }
+                }
+                CameraAction::Shoot { out } => {
+                    let (bytes, remote) = api.camera_capture(&d.key.0, &name).await?;
+                    let path = out.unwrap_or_else(|| PathBuf::from(lanusb::format::safe_file_name(&remote)));
+                    std::fs::write(&path, &bytes).with_context(|| lanusb_core::tr!(format!("non riesco a salvare {}", path.display()), format!("cannot save {}", path.display())))?;
+                    lanusb_core::tr!(println!("Foto salvata in {} ({} KB).", path.display(), bytes.len() / 1024), println!("Photo saved to {} ({} KB).", path.display(), bytes.len() / 1024));
+                }
+            }
         }
 
         Cmd::Scan { device, server, out, dpi, color, format, source, deep, preview, ready, name } => {

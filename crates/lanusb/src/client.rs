@@ -747,6 +747,55 @@ impl ApiClient {
         Ok((r, sent.load(Ordering::Relaxed)))
     }
 
+    // ------------------------------------------------------------ fotocamere
+
+    /// Fotocamera AutoShare: modello e foto sulla scheda.
+    pub async fn camera_info(&self, key: &str, client: &str) -> anyhow::Result<crate::camera::CameraInfo> {
+        let r = self.send(self.http.get(self.url(&format!("/devices/{}/camera", enc(key)))).query(&[("client", client)]).timeout(Duration::from_secs(120))).await?;
+        Self::decode(r).await
+    }
+
+    /// Scarica una foto della fotocamera in `dest` (a pezzi, senza tenerla in
+    /// memoria). Restituisce i byte scritti.
+    pub async fn camera_get(&self, key: &str, client: &str, path: &str, dest: &std::path::Path) -> anyhow::Result<u64> {
+        use futures_util::StreamExt;
+        use tokio::io::AsyncWriteExt;
+        let r = self.send(self.http.get(self.url(&format!("/devices/{}/camera/file", enc(key)))).query(&[("client", client), ("path", path)]).timeout(Duration::from_secs(3600))).await?;
+        if !r.status().is_success() {
+            return Self::decode::<()>(r).await.map(|_| 0);
+        }
+        let tmp = dest.with_extension("lanusb-part");
+        let mut f = tokio::fs::File::create(&tmp).await?;
+        let mut n = 0u64;
+        let mut body = r.bytes_stream();
+        while let Some(b) = body.next().await {
+            let b = b?;
+            n += b.len() as u64;
+            f.write_all(&b).await?;
+        }
+        f.flush().await?;
+        drop(f);
+        tokio::fs::rename(&tmp, dest).await?;
+        Ok(n)
+    }
+
+    /// Scatta: la foto e il nome che le dà la fotocamera.
+    pub async fn camera_capture(&self, key: &str, client: &str) -> anyhow::Result<(bytes::Bytes, String)> {
+        let r = self.send(self.http.post(self.url(&format!("/devices/{}/camera/capture", enc(key)))).query(&[("client", client)]).timeout(Duration::from_secs(120))).await?;
+        if !r.status().is_success() {
+            return Self::decode::<()>(r).await.map(|_| (bytes::Bytes::new(), String::new()));
+        }
+        let name = r
+            .headers()
+            .get(reqwest::header::CONTENT_DISPOSITION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split("filename=\"").nth(1))
+            .and_then(|v| v.split('"').next())
+            .unwrap_or("foto.jpg")
+            .to_string();
+        Ok((r.bytes().await?, name))
+    }
+
     /// L'agente chiede la prossima finestra da trasmettere.
     pub async fn agent_next_stream(&self) -> anyhow::Result<Option<crate::server::StreamRequest>> {
         let r = self.send(self.http.get(self.url("/agent/streams")).timeout(Duration::from_secs(40))).await?;
