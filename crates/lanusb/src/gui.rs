@@ -18,7 +18,7 @@
 use crate::client::ApiClient;
 use crate::net::Connector;
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
@@ -35,8 +35,13 @@ const APP_JS: &str = include_str!("../gui/app.js");
 const STYLE: &str = include_str!("../gui/style.css");
 const ICON: &str = include_str!("../../../assets/icon/lanusb-48.svg");
 const COOKIE: &str = "lanusb_gui";
-/// Senza finestre aperte (nessun segnale dalla pagina) per tanto, si chiude.
-const NO_WINDOW: Duration = Duration::from_secs(25);
+/// Senza segnali da nessuna finestra per tanto, si chiude. Lungo perché
+/// Chromium rallenta i timer delle finestre nascoste o coperte fino a uno al
+/// minuto: con 25 s l'interfaccia si chiudeva da sola («Failed to fetch»).
+/// La chiusura vera della finestra arriva subito con `/api/bye`.
+const NO_WINDOW: Duration = Duration::from_secs(180);
+/// Dopo la chiusura dell'ultima finestra: tempo per un ricaricamento.
+const BYE_GRACE: Duration = Duration::from_secs(10);
 /// Tempo per aprire la prima finestra.
 const FIRST_WINDOW: Duration = Duration::from_secs(90);
 
@@ -62,7 +67,7 @@ pub struct Gui {
     exe: PathBuf,
     current: tokio::sync::Mutex<Option<(ApiClient, Current)>>,
     local: Option<ApiClient>,
-    last_ping: Mutex<Option<Instant>>,
+    windows: Mutex<Windows>,
     uses: tokio::sync::Mutex<HashMap<String, UseProc>>,
     /// Principale chiesto all'apertura (`--server`).
     hint: Option<String>,
@@ -192,7 +197,7 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
         exe: std::env::current_exe()?,
         current: tokio::sync::Mutex::new(None),
         local,
-        last_ping: Mutex::new(None),
+        windows: Mutex::new(Windows::default()),
         uses: tokio::sync::Mutex::new(HashMap::new()),
         hint: server,
         staged: Mutex::new(print_id.zip(print).into_iter().collect()),
@@ -218,11 +223,7 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
     let quit = async move {
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
-            let last = *g2.last_ping.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let gone = match last {
-                Some(t) => t.elapsed() >= NO_WINDOW,
-                None => started.elapsed() >= FIRST_WINDOW,
-            };
+            let gone = g2.windows.lock().unwrap_or_else(std::sync::PoisonError::into_inner).gone(started);
             if gone {
                 break;
             }
@@ -257,6 +258,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
     let api = Router::new()
         .route("/api/alive", get(|| async { StatusCode::NO_CONTENT }))
         .route("/api/ping", post(ping))
+        .route("/api/bye", post(bye))
         .route("/api/state", get(state))
         .route("/api/connect", post(connect))
         .route("/api/discover", get(discover))
@@ -341,8 +343,54 @@ async fn index(State(g): State<Arc<Gui>>, headers: HeaderMap, axum::extract::Que
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, CSP)], html).into_response()
 }
 
-async fn ping(State(g): State<Arc<Gui>>) -> StatusCode {
-    *g.last_ping.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
+/// Finestre aperte sull'interfaccia, ciascuna con il suo ultimo segnale.
+#[derive(Default)]
+struct Windows {
+    seen: HashMap<String, Instant>,
+    ever: bool,
+    empty_since: Option<Instant>,
+}
+
+impl Windows {
+    fn ping(&mut self, id: &str) {
+        let id: String = id.chars().take(64).collect();
+        self.seen.insert(id, Instant::now());
+        self.ever = true;
+        self.empty_since = None;
+    }
+
+    fn bye(&mut self, id: &str) {
+        let id: String = id.chars().take(64).collect();
+        if self.seen.remove(&id).is_some() && self.seen.is_empty() {
+            self.empty_since = Some(Instant::now());
+        }
+    }
+
+    /// Nessuna finestra: chiusa l'ultima (e nessun ricaricamento), nessun
+    /// segnale da tutte da molto, o nessuna finestra aperta all'avvio.
+    fn gone(&mut self, started: Instant) -> bool {
+        self.seen.retain(|_, t| t.elapsed() < NO_WINDOW);
+        if !self.ever {
+            return started.elapsed() >= FIRST_WINDOW;
+        }
+        self.seen.is_empty() && self.empty_since.is_none_or(|t| t.elapsed() >= BYE_GRACE)
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+struct WindowQuery {
+    #[serde(default)]
+    w: String,
+}
+
+async fn ping(State(g): State<Arc<Gui>>, Query(q): Query<WindowQuery>) -> StatusCode {
+    g.windows.lock().unwrap_or_else(std::sync::PoisonError::into_inner).ping(&q.w);
+    StatusCode::NO_CONTENT
+}
+
+/// La finestra si chiude (o si ricarica).
+async fn bye(State(g): State<Arc<Gui>>, Query(q): Query<WindowQuery>) -> StatusCode {
+    g.windows.lock().unwrap_or_else(std::sync::PoisonError::into_inner).bye(&q.w);
     StatusCode::NO_CONTENT
 }
 
@@ -1125,5 +1173,33 @@ pub fn open_browser_window_at(url: &str, size: (u32, u32), pos: Option<(i32, i32
     };
     if r.is_err() {
         lanusb_core::tr!(println!("Apri nel browser: {url}"), println!("Open in the browser: {url}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interface_stays_while_a_window_is_open() {
+        let started = Instant::now();
+        let mut w = Windows::default();
+        assert!(!w.gone(started), "all'avvio si aspetta la prima finestra");
+        w.ping("a");
+        w.ping("b");
+        // Una finestra chiusa, l'altra (anche se nascosta e lenta) resta.
+        w.bye("a");
+        assert!(!w.gone(started));
+        // Chiusa anche l'ultima: si aspetta un eventuale ricaricamento.
+        w.bye("b");
+        assert!(!w.gone(started));
+        w.empty_since = Some(Instant::now() - BYE_GRACE);
+        assert!(w.gone(started));
+        // Ricaricata in tempo: resta aperta.
+        w.ping("c");
+        assert!(!w.gone(started));
+        // Nessun segnale da tutte da troppo: si chiude.
+        w.seen.insert("c".into(), Instant::now() - NO_WINDOW);
+        assert!(w.gone(started));
     }
 }

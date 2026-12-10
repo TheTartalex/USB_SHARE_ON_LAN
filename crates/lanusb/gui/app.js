@@ -2103,9 +2103,15 @@ async function exportDoctor(list) {
 
 $('#conn').onclick = () => (location.hash = '#/principali');
 window.addEventListener('hashchange', route);
-const ping = () => fetch('/api/ping', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+// Segni di vita di questa finestra; alla chiusura lo si dice subito, così
+// l'interfaccia non resta accesa e non si chiude mentre la finestra è solo
+// nascosta (Chromium rallenta i timer delle finestre nascoste).
+const WIN = Math.random().toString(36).slice(2) + Date.now().toString(36);
+const ping = () => fetch(`/api/ping?w=${WIN}`, { method: 'POST', credentials: 'same-origin' }).catch(() => {});
 setInterval(ping, 5000);
 ping();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) ping(); });
+window.addEventListener('pagehide', () => navigator.sendBeacon(`/api/bye?w=${WIN}`));
 // Sul principale: avviso delle postazioni in attesa in ogni pagina.
 setInterval(async () => {
   if (!S.local || document.hidden) return;
