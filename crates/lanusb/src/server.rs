@@ -1942,24 +1942,28 @@ async fn exchange_put(
     // Si scrive a parte e si rinomina alla fine: il programma non vede mai
     // un file a metà.
     let part = dir.join(format!(".{name}.part"));
-    let mut f = tokio::fs::File::create(&part).await.map_err(io)?;
-    let mut stream = body.into_data_stream();
-    let mut size = 0u64;
-    while let Some(chunk) = stream.next().await {
-        let chunk = match chunk {
-            Ok(c) => c,
-            Err(e) => {
-                drop(f);
-                let _ = tokio::fs::remove_file(&part).await;
-                return err(StatusCode::BAD_REQUEST, e.to_string());
+    let written = async {
+        let mut f = tokio::fs::File::create(&part).await.map_err(io)?;
+        let mut stream = body.into_data_stream();
+        let mut size = 0u64;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| (StatusCode::BAD_REQUEST, Json(ApiError { error: e.to_string() })))?;
+            size += chunk.len() as u64;
+            if size > crate::exchange::MAX_UPLOAD as u64 {
+                return Err((StatusCode::PAYLOAD_TOO_LARGE, Json(ApiError { error: lanusb_core::tr!("file troppo grande (massimo 1 GB)", "file too large (1 GB at most)").into() })));
             }
-        };
-        size += chunk.len() as u64;
-        f.write_all(&chunk).await.map_err(io)?;
+            f.write_all(&chunk).await.map_err(io)?;
+        }
+        f.flush().await.map_err(io)?;
+        drop(f);
+        tokio::fs::rename(&part, &path).await.map_err(io)?;
+        Ok(size)
     }
-    f.flush().await.map_err(io)?;
-    drop(f);
-    tokio::fs::rename(&part, &path).await.map_err(io)?;
+    .await;
+    // Interrotto, troppo grande o disco pieno: niente file a metà.
+    let size = written.inspect_err(|_| {
+        let _ = std::fs::remove_file(&part);
+    })?;
     let modified = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     Ok(Json(crate::exchange::FileEntry { name, size, modified }))
 }
@@ -3190,7 +3194,7 @@ async fn bt_send(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthC
     s.bt_adapter(&key, client.as_deref())?;
     let to = q.to.as_deref().ok_or_else(|| api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!("manca il destinatario", "recipient missing")))?;
     let name = q.name.as_deref().unwrap_or("file");
-    s.bluetooth.enqueue(client.as_deref().unwrap_or("server"), to, name, body.to_vec()).map(Json).map_err(|e| api_err(StatusCode::BAD_REQUEST, e))
+    s.bluetooth.enqueue(client.as_deref().unwrap_or("server"), to, name, Vec::from(body)).map(Json).map_err(|e| api_err(StatusCode::BAD_REQUEST, e))
 }
 
 async fn bt_inbox_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((key, name)): Path<(String, String)>, Query(q): Query<BtQuery>, headers: axum::http::HeaderMap) -> axum::response::Response {
