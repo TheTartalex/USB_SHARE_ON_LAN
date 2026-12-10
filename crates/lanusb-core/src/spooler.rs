@@ -33,7 +33,7 @@ pub struct WindowsSpooler;
 
 /// Stringa PowerShell tra apici singoli (l'apice si raddoppia).
 fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    crate::text::ps_quote(s)
 }
 
 fn powershell(script: &str) -> Result<String> {

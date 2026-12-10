@@ -398,7 +398,9 @@ mod win {
     /// Dispositivo USB (istanza) e lettere di unità dei suoi dischi.
     fn find(id: &Ident) -> Vec<Found> {
         let (Some(vid), Some(pid)) = (id.vid, id.pid) else { return Vec::new() };
-        let serial = id.serial.clone().unwrap_or_default().replace('\'', "");
+        // Il numero di serie lo scrive il dispositivo: dentro la stringa e senza
+        // caratteri jolly di -like.
+        let serial = lanusb_core::text::ps_escape(&id.serial.clone().unwrap_or_default().replace(['*', '?', '[', ']', '`'], ""));
         // Dischi figli (anche attraverso un'interfaccia composita) del
         // dispositivo USB, abbinati ai dischi di Windows dal percorso.
         let script = format!(

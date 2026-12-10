@@ -618,7 +618,7 @@ fn run_as_admin(exe: &std::path::Path, args: &[&str]) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let q = |s: &str| format!("'{}'", s.replace('\'', "''"));
+        let q = lanusb_core::text::ps_quote;
         let list = args.iter().map(|a| q(a)).collect::<Vec<_>>().join(",");
         let script = format!(
             "try {{ $p = Start-Process -FilePath {} -ArgumentList {} -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode }} catch {{ exit 1223 }}",

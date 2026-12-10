@@ -444,7 +444,7 @@ fn plan_scoped(
 
 /// Stringa PowerShell tra apici singoli.
 fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    crate::text::ps_quote(s)
 }
 
 /// Script PowerShell che crea i collegamenti `.lnk` (un solo avvio di

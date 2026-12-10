@@ -114,7 +114,7 @@ pub fn remove_all(places: &Places) -> Vec<String> {
 
 /// Messaggio a chi ha fatto doppio clic sull'icona (non c'è un terminale).
 pub fn notify_user(title: &str, text: &str) {
-    let q = |s: &str| s.replace('\'', "''");
+    let q = lanusb_core::text::ps_escape;
     let _ = if cfg!(windows) {
         std::process::Command::new("powershell.exe")
             .args([
@@ -140,7 +140,7 @@ pub fn ask_user(title: &str, text: &str) -> bool {
 /// Domanda Sì/No all'utente. `None` se la finestra non si può mostrare
 /// (nessuna sessione grafica) o è stata chiusa senza rispondere.
 pub fn ask(title: &str, text: &str, yes: &str, no: &str) -> Option<bool> {
-    let q = |s: &str| s.replace('\'', "''");
+    let q = lanusb_core::text::ps_escape;
     if cfg!(windows) {
         // MessageBox Sì/No: i pulsanti sono quelli di Windows.
         let o = std::process::Command::new("powershell.exe")

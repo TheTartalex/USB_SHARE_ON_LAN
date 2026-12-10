@@ -247,7 +247,7 @@ mod platform {
         if let Some(why) = disabled_reason() {
             return Err(why);
         }
-        let ps = |s: &str| s.replace('\'', "''");
+        let ps = lanusb_core::text::ps_escape;
         let exe = std::env::current_exe().ok();
         let icon = exe.as_ref().map(|e| e.with_file_name("lanusb.png")).filter(|p| p.exists()).or_else(|| exe.as_ref().map(|e| e.with_file_name("lanusb.ico")));
         let xml = toast_xml(note, protocol_registered());

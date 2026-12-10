@@ -44,7 +44,7 @@ impl Sys for RealSys {
 
 /// Stringa PowerShell tra apici singoli.
 pub fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    crate::text::ps_quote(s)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
