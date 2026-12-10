@@ -232,6 +232,11 @@ tutte, e i tasti premuti arrivano a tutte.
   reflex alza lo specchio). Mentre qualcuno guarda dal vivo la fotocamera è
   occupata: scatto ed elenco lo dicono; chiuso l'ultimo mirino, il server la
   libera subito.
+* cambiare le **impostazioni di scatto** («Impostazioni»): programma di
+  esposizione, ISO, tempo, diaframma, compensazione, bilanciamento del
+  bianco, messa a fuoco, qualità e formato, dove salvare la foto, con il
+  livello della batteria. Si mostrano solo quelle che la fotocamera offre e
+  si scelgono solo i valori che dà lei.
 
 Il lavoro lo fa **gphoto2**, che va installato sul server
 (`sudo apt install gphoto2`, `brew install gphoto2`): LanUSB lo avvia come
@@ -244,15 +249,16 @@ nell'errore (chiudere il file manager o `pkill -f gvfs-gphoto2`).
 
 Da riga di comando (anche per automazioni e photobooth):
 `lanusb camera NOME list`, `lanusb camera NOME get --last 5 -o Foto`,
-`lanusb camera NOME shoot -o scatto.jpg`.
+`lanusb camera NOME shoot -o scatto.jpg`,
+`lanusb camera NOME settings iso=400 shutterspeed=1/250`.
 
 API: `GET /api/v1/devices/K/camera` (modello e file),
 `GET …/camera/file?path=…`, `POST …/camera/capture`,
 `GET …/camera/preview`, `GET …/camera/live` (MJPEG; `?once=1` una sola
-immagine).
+immagine), `GET …/camera/settings` e `PUT …/camera/settings`
+(`{"iso":"400"}`).
 
-Più avanti: comandi di scatto (ISO, tempi, diaframma) a un client alla
-volta, scarico automatico in una cartella condivisa.
+Più avanti: scarico automatico in una cartella condivisa.
 
 ## Chiavette e lettori di schede
 

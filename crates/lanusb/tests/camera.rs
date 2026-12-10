@@ -136,6 +136,16 @@ async fn camera_photos_over_autoshare() {
     assert_eq!(r.status(), 503);
     eprintln!("errore dal vivo in {:?}: {}", t0.elapsed(), r.text().await.unwrap());
 
+    // Impostazioni: la fotocamera virtuale non ne ha (elenco vuoto); nomi
+    // fuori elenco rifiutati subito.
+    let r = http.get(format!("{base}/settings")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.json::<Vec<lanusb::camera::Setting>>().await.unwrap(), Vec::new());
+    let r = http.put(format!("{base}/settings")).json(&serde_json::json!({ "viewfinder": "1" })).send().await.unwrap();
+    assert_eq!(r.status(), 400);
+    let r = http.put(format!("{base}/settings")).json(&serde_json::json!({ "iso": "400" })).send().await.unwrap();
+    assert_eq!(r.status(), 503, "non disponibile su questa fotocamera");
+
     // Visione dal vivo con un gphoto2 finto che manda immagini: mentre
     // qualcuno guarda la fotocamera è occupata; chiusa, torna libera subito.
     #[cfg(unix)]
@@ -144,9 +154,25 @@ async fn camera_photos_over_autoshare() {
         let real = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v gphoto2"]).output().unwrap().stdout).unwrap().trim().to_string();
         let bin = tempfile::tempdir().unwrap();
         let fake = bin.path().join("gphoto2");
-        std::fs::write(&fake, format!("#!/bin/sh\nfor a in \"$@\"; do if [ \"$a\" = --capture-movie ]; then while true; do printf '\\377\\330\\377\\340dalvivo\\377\\331'; sleep 0.05; done; fi; done\nexec {real} \"$@\"\n")).unwrap();
+        // Impostazioni finte: l'ISO sta in un file, --set-config lo cambia.
+        let iso = bin.path().join("iso");
+        std::fs::write(&iso, "200").unwrap();
+        let config = format!("cfg() {{ printf '/main/imgsettings/iso\\nLabel: ISO Speed\\nReadonly: 0\\nType: RADIO\\nCurrent: %s\\nChoice: 0 100\\nChoice: 1 200\\nChoice: 2 400\\nEND\\n/main/status/batterylevel\\nLabel: Battery Level\\nReadonly: 1\\nType: TEXT\\nCurrent: 81%%\\nEND\\n' \"$(cat {iso})\"; }}\nfor a in \"$@\"; do case \"$a\" in iso=*) echo \"${{a#iso=}}\" > {iso};; esac; done\nfor a in \"$@\"; do if [ \"$a\" = --list-all-config ]; then cfg; exit 0; fi; done\n", iso = iso.display());
+        std::fs::write(&fake, format!("#!/bin/sh\n{config}for a in \"$@\"; do if [ \"$a\" = --capture-movie ]; then while true; do printf '\\377\\330\\377\\340dalvivo\\377\\331'; sleep 0.05; done; fi; done\nexec {real} \"$@\"\n")).unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::env::set_var("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap_or_default()));
+        let st = api.camera_settings(&d.key.0, "Banco-1").await.unwrap();
+        assert_eq!(st.iter().map(|s| (s.name.as_str(), s.value.as_str())).collect::<Vec<_>>(), [("iso", "200"), ("batterylevel", "81%")]);
+        let mut ch = std::collections::BTreeMap::new();
+        ch.insert("iso".to_string(), "400".to_string());
+        let st = api.camera_set_settings(&d.key.0, "Banco-1", &ch).await.unwrap();
+        assert_eq!(st[0].value, "400");
+        assert_eq!(std::fs::read_to_string(&iso).unwrap().trim(), "400");
+        ch.insert("iso".to_string(), "123".to_string());
+        assert!(api.camera_set_settings(&d.key.0, "Banco-1", &ch).await.unwrap_err().to_string().contains("123"));
+        ch.clear();
+        ch.insert("batterylevel".to_string(), "100%".to_string());
+        assert!(api.camera_set_settings(&d.key.0, "Banco-1", &ch).await.is_err(), "sola lettura");
         let once = http.get(format!("{base}/live?once=1")).send().await.unwrap();
         assert_eq!(once.status(), 200);
         assert!(once.bytes().await.unwrap().starts_with(&[0xFF, 0xD8]));

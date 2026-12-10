@@ -330,6 +330,7 @@ impl Server {
             .route("/api/v1/devices/{key}/camera/capture", post(camera_capture))
             .route("/api/v1/devices/{key}/camera/preview", get(camera_preview))
             .route("/api/v1/devices/{key}/camera/live", get(camera_live))
+            .route("/api/v1/devices/{key}/camera/settings", get(camera_settings).put(camera_set_settings))
             .route("/api/v1/devices/{key}/video", get(video_stream))
             .route("/api/v1/devices/{key}/storage", get(storage_info))
             .route("/api/v1/devices/{key}/files", get(storage_list))
@@ -2477,6 +2478,39 @@ async fn camera_info(State(s): State<Arc<Server>>, who: Option<axum::Extension<A
     let t = s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref())?;
     camera_free(&s, &key).await?;
     Ok(Json(crate::camera::info(&t).await))
+}
+
+/// Impostazioni di scatto (ISO, tempo, diaframma...).
+async fn camera_settings(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<CameraQuery>) -> axum::response::Response {
+    let t = match s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref()) {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
+    if let Err(e) = camera_free(&s, &key).await {
+        return e.into_response();
+    }
+    match crate::camera::settings(&t).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => camera_fail(e),
+    }
+}
+
+/// Cambia le impostazioni di scatto: `{"iso": "400", "shutterspeed": "1/250"}`.
+async fn camera_set_settings(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<CameraQuery>, Json(changes): Json<std::collections::BTreeMap<String, String>>) -> axum::response::Response {
+    let t = match s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref()) {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
+    if let Some(bad) = changes.keys().find(|k| !crate::camera::SETTINGS.contains(&k.as_str())) {
+        return (StatusCode::BAD_REQUEST, Json(ApiError { error: format!("{}: {bad}", lanusb_core::tr!("impostazione sconosciuta", "unknown setting")) })).into_response();
+    }
+    if let Err(e) = camera_free(&s, &key).await {
+        return e.into_response();
+    }
+    match crate::camera::set_settings(&t, &changes).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => camera_fail(e),
+    }
 }
 
 fn camera_fail(e: String) -> axum::response::Response {

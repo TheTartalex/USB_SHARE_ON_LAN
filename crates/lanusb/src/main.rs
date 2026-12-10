@@ -560,6 +560,8 @@ enum CameraAction {
         #[arg(long, short)]
         out: Option<PathBuf>,
     },
+    /// Impostazioni di scatto; con nome=valore le cambia (es. iso=400).
+    Settings { changes: Vec<String> },
 }
 
 #[derive(Subcommand)]
@@ -726,6 +728,7 @@ mod cli_en {
         ("Le ultime N foto della scheda", "The last N photos on the card"),
         ("Cartella in cui salvarle (predefinita: quella attuale)", "Folder to save them in (default: the current one)"),
         ("Scatta e salva la foto qui", "Takes a photo and saves it here"),
+        ("Impostazioni di scatto; con nome=valore le cambia (es. iso=400)", "Shooting settings; with name=value it changes them (e.g. iso=400)"),
         ("AutoShare: collega una chiavetta o un disco del server come unità di rete di questo client (lettera di unità su Windows). Resta collegato finché il comando è attivo", "AutoShare: connect a USB drive or disk of the server as a network drive of this client (drive letter on Windows). It stays connected while the command runs"),
         ("Lettera di unità su Windows (predefinita: la prima libera da Z)", "Drive letter on Windows (default: the first free one from Z)"),
         ("AutoShare: file di una chiavetta o di un disco collegato al server. Senza opzioni elenca la cartella indicata", "AutoShare: files on a USB drive or disk plugged into the server. Without options it lists the given folder"),
@@ -1058,6 +1061,24 @@ async fn run() -> anyhow::Result<()> {
                     let path = out.unwrap_or_else(|| PathBuf::from(lanusb::format::safe_file_name(&remote)));
                     std::fs::write(&path, &bytes).with_context(|| lanusb_core::tr!(format!("non riesco a salvare {}", path.display()), format!("cannot save {}", path.display())))?;
                     lanusb_core::tr!(println!("Foto salvata in {} ({} KB).", path.display(), bytes.len() / 1024), println!("Photo saved to {} ({} KB).", path.display(), bytes.len() / 1024));
+                }
+                CameraAction::Settings { changes } => {
+                    let mut map = std::collections::BTreeMap::new();
+                    for c in &changes {
+                        let (k, v) = c.split_once('=').ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!(format!("«{c}»: scrivi nome=valore, per esempio iso=400"), format!("«{c}»: write name=value, for example iso=400"))))?;
+                        map.insert(k.trim().to_string(), v.trim().to_string());
+                    }
+                    let list = if map.is_empty() { api.camera_settings(&d.key.0, &name).await? } else { api.camera_set_settings(&d.key.0, &name, &map).await? };
+                    if list.is_empty() {
+                        lanusb_core::tr!(println!("La fotocamera non offre impostazioni di scatto."), println!("The camera offers no shooting settings."));
+                    }
+                    for st in list {
+                        let lock = if st.readonly { lanusb_core::tr!(" (sola lettura)", " (read-only)") } else { "" };
+                        println!("{:<22} {:<12} {}{lock}", st.name, st.value, st.label);
+                        if !st.choices.is_empty() && !st.readonly {
+                            println!("{:<22} {}", "", st.choices.join("  "));
+                        }
+                    }
                 }
             }
         }

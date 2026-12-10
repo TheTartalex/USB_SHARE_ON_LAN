@@ -123,6 +123,9 @@ fn explain(stderr: &str) -> String {
     if s.contains("no camera found") || s.contains("could not detect any camera") || s.contains("unknown port") {
         return lanusb_core::tr!("fotocamera non trovata: accesa e in modalità PTP/foto?", "camera not found: is it on and in PTP/photo mode?").into();
     }
+    if s.contains("does not provide any configuration") {
+        return no_settings();
+    }
     if s.contains("can not capture previews") || s.contains("not supported") || s.contains("unsupported operation") {
         return lanusb_core::tr!("questa fotocamera non lo permette via USB", "this camera does not allow it over USB").into();
     }
@@ -277,6 +280,107 @@ pub async fn preview(t: &Target) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Un'impostazione di scatto della fotocamera.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Setting {
+    /// Nome per gphoto2 (`iso`, `shutterspeed`, `f-number`...).
+    pub name: String,
+    /// Nome mostrato, nella lingua di gphoto2.
+    pub label: String,
+    pub value: String,
+    /// Valori possibili (vuoto per i testi).
+    pub choices: Vec<String>,
+    pub readonly: bool,
+}
+
+/// Le impostazioni che si mostrano e si cambiano da LanUSB, in quest'ordine.
+/// Le altre (decine, diverse per marca) restano alla fotocamera.
+pub const SETTINGS: &[&str] = &["expprogram", "iso", "shutterspeed", "f-number", "aperture", "exposurecompensation", "whitebalance", "focusmode", "imagequality", "imageformat", "capturetarget", "batterylevel"];
+
+/// Legge `--list-all-config` e tiene le impostazioni di [`SETTINGS`].
+fn parse_config(out: &str) -> Vec<Setting> {
+    let mut found: Vec<Setting> = Vec::new();
+    let mut cur: Option<(Setting, bool)> = None;
+    for line in out.lines() {
+        let line = line.trim_end();
+        if line.starts_with('/') {
+            let leaf = line.rsplit('/').next().unwrap_or("");
+            cur = SETTINGS.contains(&leaf).then(|| (Setting { name: leaf.into(), label: leaf.into(), value: String::new(), choices: Vec::new(), readonly: false }, true));
+            continue;
+        }
+        let Some((st, usable)) = cur.as_mut() else { continue };
+        if let Some(v) = line.strip_prefix("Label: ") {
+            st.label = v.trim().into();
+        } else if let Some(v) = line.strip_prefix("Readonly: ") {
+            st.readonly = v.trim() == "1";
+        } else if let Some(v) = line.strip_prefix("Type: ") {
+            // Intervalli e interruttori: poco usati sulle fotocamere, si lasciano stare.
+            *usable = matches!(v.trim(), "RADIO" | "MENU" | "TEXT");
+        } else if let Some(v) = line.strip_prefix("Current: ") {
+            st.value = v.trim().into();
+        } else if let Some(v) = line.strip_prefix("Choice: ") {
+            // «Choice: 3 1/250»: l'indice, poi il valore.
+            if let Some((_, c)) = v.split_once(' ') {
+                st.choices.push(c.trim().into());
+            }
+        } else if line == "END" {
+            if let Some((st, true)) = cur.take() {
+                if !found.iter().any(|f| f.name == st.name) {
+                    found.push(st);
+                }
+            }
+        }
+    }
+    found.sort_by_key(|s| SETTINGS.iter().position(|n| *n == s.name));
+    found
+}
+
+fn no_settings() -> String {
+    lanusb_core::tr!("questa fotocamera non permette di cambiare le impostazioni dal computer", "this camera does not allow changing settings from the computer").into()
+}
+
+/// Impostazioni di scatto attuali (vuoto se la fotocamera non ne offre).
+pub async fn settings(t: &Target) -> Result<Vec<Setting>, String> {
+    let _g = LOCK.lock().await;
+    match run(t, &["--list-all-config"], Duration::from_secs(40)).await {
+        Ok(out) => Ok(parse_config(&String::from_utf8_lossy(&out))),
+        Err(e) if e == no_settings() => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Cambia le impostazioni indicate e restituisce quelle nuove. Si accettano
+/// solo i nomi di [`SETTINGS`] e, dove la fotocamera dà un elenco, solo i
+/// suoi valori.
+pub async fn set_settings(t: &Target, changes: &std::collections::BTreeMap<String, String>) -> Result<Vec<Setting>, String> {
+    let _g = LOCK.lock().await;
+    let now = parse_config(&String::from_utf8_lossy(&run(t, &["--list-all-config"], Duration::from_secs(40)).await?));
+    let mut args: Vec<String> = Vec::new();
+    for (name, value) in changes {
+        let Some(st) = now.iter().find(|s| &s.name == name) else {
+            return Err(format!("{}: {name}", lanusb_core::tr!("impostazione non disponibile su questa fotocamera", "setting not available on this camera")));
+        };
+        if st.readonly {
+            return Err(format!("{}: {}", lanusb_core::tr!("impostazione di sola lettura", "read-only setting"), st.label));
+        }
+        let ok = if st.choices.is_empty() { value.len() <= 64 && !value.chars().any(char::is_control) } else { st.choices.contains(value) };
+        if !ok {
+            return Err(format!("{} {}: {value}", lanusb_core::tr!("valore non accettato per", "value not accepted for"), st.label));
+        }
+        if &st.value != value {
+            args.push("--set-config".into());
+            args.push(format!("{name}={value}"));
+        }
+    }
+    if args.is_empty() {
+        return Ok(now);
+    }
+    args.push("--list-all-config".into());
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = run(t, &refs, Duration::from_secs(60)).await?;
+    Ok(parse_config(&String::from_utf8_lossy(&out)))
+}
+
 /// Il messaggio per gphoto2 mancante.
 pub fn missing() -> String {
     not_installed(std::io::ErrorKind::NotFound.into())
@@ -308,6 +412,17 @@ mod tests {
         assert_eq!(parse_model(det, "usb:002,003").as_deref(), Some("Canon EOS 5D Mark IV"));
         assert_eq!(parse_model(det, "usb:").as_deref(), Some("Nikon DSC D750"));
         assert_eq!(parse_model(det, "usb:009,009"), None);
+    }
+
+    #[test]
+    fn reads_settings() {
+        let out = "/main/actions/autofocusdrive\nLabel: Drive Nikon DSLR Autofocus\nReadonly: 0\nType: TOGGLE\nCurrent: 0\nEND\n/main/imgsettings/iso\nLabel: ISO Speed\nReadonly: 0\nType: RADIO\nCurrent: 400\nChoice: 0 100\nChoice: 1 200\nChoice: 2 400\nEND\n/main/capturesettings/shutterspeed\nLabel: Shutter Speed\nReadonly: 0\nType: RADIO\nCurrent: 1/250\nChoice: 0 1/4000\nChoice: 1 1/250\nChoice: 2 30\nEND\n/main/status/batterylevel\nLabel: Battery Level\nReadonly: 1\nType: TEXT\nCurrent: 81%\nEND\n/main/other/exposurecompensation\nLabel: Exposure Compensation\nReadonly: 0\nType: RANGE\nCurrent: 0\nBottom: -5\nTop: 5\nStep: 1\nEND\n";
+        let s = parse_config(out);
+        let names: Vec<&str> = s.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["iso", "shutterspeed", "batterylevel"]);
+        assert_eq!((s[0].label.as_str(), s[0].value.as_str(), s[0].choices.len()), ("ISO Speed", "400", 3));
+        assert_eq!(s[1].choices, ["1/4000", "1/250", "30"]);
+        assert!(s[2].readonly && s[2].choices.is_empty());
     }
 
     #[test]

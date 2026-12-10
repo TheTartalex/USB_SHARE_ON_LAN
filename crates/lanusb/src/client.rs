@@ -784,6 +784,16 @@ impl ApiClient {
         Ok(n)
     }
 
+    /// Impostazioni di scatto della fotocamera.
+    pub async fn camera_settings(&self, key: &str, client: &str) -> anyhow::Result<Vec<crate::camera::Setting>> {
+        Self::decode(self.send(self.http.get(self.url(&format!("/devices/{}/camera/settings", enc(key)))).query(&[("client", client)]).timeout(Duration::from_secs(90))).await?).await
+    }
+
+    /// Cambia impostazioni di scatto; restituisce quelle nuove.
+    pub async fn camera_set_settings(&self, key: &str, client: &str, changes: &std::collections::BTreeMap<String, String>) -> anyhow::Result<Vec<crate::camera::Setting>> {
+        Self::decode(self.send(self.http.put(self.url(&format!("/devices/{}/camera/settings", enc(key)))).query(&[("client", client)]).json(changes).timeout(Duration::from_secs(120))).await?).await
+    }
+
     /// Scatta: la foto e il nome che le dà la fotocamera.
     pub async fn camera_capture(&self, key: &str, client: &str) -> anyhow::Result<(bytes::Bytes, String)> {
         let r = self.send(self.http.post(self.url(&format!("/devices/{}/camera/capture", enc(key)))).query(&[("client", client)]).timeout(Duration::from_secs(120))).await?;

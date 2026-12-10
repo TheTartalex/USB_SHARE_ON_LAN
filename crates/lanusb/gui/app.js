@@ -776,6 +776,36 @@ async function cameraDialog(d) {
     msg(info.error ? info.error : files.length ? L(`${info.files.length} file sulla scheda (i più recenti prima)`, `${info.files.length} files on the card (newest first)`) : L('Nessuna foto sulla scheda', 'No photos on the card'));
     $('#cam-files').innerHTML = files.map((f) => `<tr><td>${esc(f.name)}</td><td class="meta">${size(f.size)}</td><td class="meta">${f.mtime ? new Date(f.mtime * 1000).toLocaleString(IT ? 'it-IT' : 'en-GB') : ''}</td><td><a class="btn" href="${base}/file?${q}&path=${enc(f.path)}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a></td></tr>`).join('');
   }
+  // Impostazioni di scatto: menu con i valori che dà la fotocamera; ogni
+  // cambio va subito alla fotocamera e torna lo stato nuovo.
+  function drawSettings(list) {
+    const box = $('#cam-set');
+    if (!box) return;
+    box.hidden = false;
+    if (!list.length) { box.innerHTML = `<p class="meta">${L('Questa fotocamera non offre impostazioni di scatto da computer.', 'This camera offers no shooting settings from the computer.')}</p>`; return; }
+    box.innerHTML = list.map((st) => `<label>${esc(st.label)}${st.readonly || !st.choices.length
+      ? `<span class="meta">${esc(st.value)}</span>`
+      : `<select data-name="${esc(st.name)}">${st.choices.map((c) => `<option${c === st.value ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>`}</label>`).join('');
+    box.querySelectorAll('select').forEach((sel) => {
+      sel.onchange = async () => {
+        await stopLive();
+        box.querySelectorAll('select').forEach((x) => { x.disabled = true; });
+        msg(L('Invio alla fotocamera…', 'Sending to the camera…'));
+        const r = await fetch(`${base}/settings?${q}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ [sel.dataset.name]: sel.value }) }).catch((e) => ({ ok: false, json: async () => ({ error: e.message }) }));
+        if (!r.ok) { msg(await fail(r)); return settings(); }
+        drawSettings(await r.json());
+        msg(L('Impostazione cambiata', 'Setting changed'));
+      };
+    });
+  }
+  async function settings() {
+    await stopLive();
+    msg(L('Lettura delle impostazioni…', 'Reading the settings…'));
+    const r = await fetch(`${base}/settings?${q}`, { cache: 'no-store' }).catch((e) => ({ ok: false, json: async () => ({ error: e.message }) }));
+    if (!r.ok) return msg(await fail(r));
+    drawSettings(await r.json());
+    msg('');
+  }
   await dialog(`<h3>${esc(d.name)} <span class="meta" id="cam-model"></span></h3>
     <img class="cam" id="camimg" hidden alt="${L('Foto o anteprima', 'Photo or preview')}">
     <p class="meta" id="cam-msg"></p>
@@ -785,12 +815,15 @@ async function cameraDialog(d) {
       <button class="btn" type="button" id="cam-prev" title="${L('Un fotogramma dal vivo (sulle reflex alza lo specchio)', 'One live frame (on DSLRs it raises the mirror)')}">${L('Anteprima', 'Preview')}</button>
       <a class="btn" id="cam-save" hidden>${L('Salva la foto', 'Save the photo')}</a>
       <button class="btn" type="button" id="cam-list">${L('Aggiorna elenco', 'Refresh list')}</button>
+      <button class="btn" type="button" id="cam-settings" title="${L('ISO, tempo, diaframma, bilanciamento del bianco, qualità', 'ISO, shutter speed, aperture, white balance, quality')}">${L('Impostazioni', 'Settings')}</button>
     </div>
+    <div class="cam-set" id="cam-set" hidden></div>
     <div class="tablewrap" style="max-height:40vh;overflow:auto"><table><tbody id="cam-files"></tbody></table></div>
     <div class="dlg-actions"><button class="btn" value="">${L('Chiudi', 'Close')}</button></div>`, {
     wide: true,
     onOpen: () => {
       $('#cam-list').onclick = list;
+      $('#cam-settings').onclick = settings;
       $('#cam-live').onclick = async () => {
         if (live) { await stopLive(); return msg(''); }
         live = true;

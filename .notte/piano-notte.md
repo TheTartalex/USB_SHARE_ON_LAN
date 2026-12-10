@@ -312,3 +312,10 @@ Test in tests/camera.rs.
 - API dell'agente: GET /api/v1/printer?device=&server= (stato, materiali, needs_attention) e POST /api/v1/camera {device, action: list|shoot} (scatto salvato in ~/Pictures/LanUSB, nessun percorso scelto dal chiamante).
 - MCP: strumenti printer_status e camera; test protocol_basics aggiornato; docs/HOMELAB.md aggiornato.
 - Verifica: clippy Linux/Windows/armv7 pulito, test unitari mcp/automation ok. Nessuna prova end-to-end (l'agente usa la configurazione installata del PC).
+
+### Extra: impostazioni di scatto delle fotocamere (04:45)
+- camera.rs: Setting, SETTINGS (elenco consentito: expprogram, iso, shutterspeed, f-number, aperture, exposurecompensation, whitebalance, focusmode, imagequality, imageformat, capturetarget, batterylevel), parse_config da `--list-all-config` (solo RADIO/MENU/TEXT), set_settings con controllo nome/valori/sola lettura, poi --set-config e rilettura in un solo comando.
+- Fotocamere senza impostazioni (Directory Browse) → elenco vuoto, non errore.
+- Server GET/PUT /camera/settings (nomi fuori elenco → 400); client camera_settings/camera_set_settings; CLI `lanusb camera NOME settings [nome=valore…]`; GUI pulsante «Impostazioni» con menu, cambio immediato.
+- Prove: unità reads_settings; tests/camera.rs con gphoto2 finto (ISO 200→400 scritto, valore non ammesso e sola lettura rifiutati) e virtuale (vuoto, 400, 503); Playwright con dati finti: pannello corretto, cambio ISO ok.
+- Offline: run 48460096079 annullato (arm64 fermo 80 min oltre il limite di 25: macchina GitHub persa); rilanciato.
