@@ -20,6 +20,7 @@ pub mod guard;
 pub mod internet;
 pub mod transfer;
 pub mod escl;
+pub mod supplies;
 pub mod jobs;
 pub mod logfile;
 pub mod remote;

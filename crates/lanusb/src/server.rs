@@ -324,6 +324,7 @@ impl Server {
             .route("/api/v1/devices/{key}/scan", post(submit_scan))
             .route("/api/v1/devices/{key}/print", post(submit_print).layer(axum::extract::DefaultBodyLimit::max(crate::jobs::MAX_PRINT_BYTES)))
             .route("/api/v1/devices/{key}/jobs", get(list_jobs))
+            .route("/api/v1/devices/{key}/supplies", get(printer_supplies))
             .route("/api/v1/devices/{key}/video", get(video_stream))
             .route("/api/v1/devices/{key}/storage", get(storage_info))
             .route("/api/v1/devices/{key}/files", get(storage_list))
@@ -1732,6 +1733,20 @@ async fn submit_print(
 
 async fn list_jobs(State(s): State<Arc<Server>>, Path(key): Path<String>) -> Json<Vec<JobView>> {
     Json(s.jobs.list(&DeviceKey(key)))
+}
+
+/// Stato della stampante e livelli dei consumabili (inchiostro, nastro), letti
+/// dalla coda di stampa del sistema. Vuoto se la coda non li riporta.
+async fn printer_supplies(State(s): State<Arc<Server>>, Path(key): Path<String>) -> ApiResult<crate::supplies::PrinterStatus> {
+    let queue = {
+        let g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match g.devices.get(&DeviceKey(key)) {
+            Some(e) => e.settings.printer_queue.clone(),
+            None => return err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device")),
+        }
+    };
+    let Some(queue) = queue else { return Ok(Json(Default::default())) };
+    Ok(Json(crate::supplies::cups_status(&queue).await.unwrap_or_default()))
 }
 
 async fn get_job(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> ApiResult<JobView> {

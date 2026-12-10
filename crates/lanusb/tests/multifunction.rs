@@ -128,6 +128,17 @@ async fn multifunction_scans_like_a_scanner() {
     api.put_settings(&dnp.key.0, &s).await.unwrap();
     let dnp_id = lanusb::escl::escl_id(&dnp.key.0);
     assert_eq!(http.get(format!("http://{addr}/eSCL/{dnp_id}/ScannerCapabilities")).send().await.unwrap().status(), 404);
+
+    // Consumabili: senza coda (o con una coda che non li riporta) la risposta è vuota.
+    let sup = |k: &str| http.get(format!("http://{addr}/api/v1/devices/{k}/supplies")).send();
+    let r: serde_json::Value = sup(&dnp.key.0).await.unwrap().json().await.unwrap();
+    assert_eq!(r["supplies"], serde_json::json!([]));
+    let mut s = api.settings(&dnp.key.0).await.unwrap();
+    s.printer_queue = Some("coda-che-non-esiste".into());
+    api.put_settings(&dnp.key.0, &s).await.unwrap();
+    let r: serde_json::Value = sup(&dnp.key.0).await.unwrap().json().await.unwrap();
+    assert_eq!(r["supplies"], serde_json::json!([]));
+    assert_eq!(sup("9-9").await.unwrap().status(), 404);
 }
 
 /// Prova con un client eSCL vero: `scanimage` con sane-airscan, e sul

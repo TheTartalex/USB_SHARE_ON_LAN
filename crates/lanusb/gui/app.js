@@ -318,6 +318,7 @@ async function pageDevices(main, _arg, alive) {
     }
     if (!alive()) return;
     S.devices = devs;
+    refreshSupplies(devs);
     const shown = devs.filter((d) => own || d.mode !== 'disabled');
     $('#dev-sub').textContent = L(`${shown.length} dispositivi su ${S.current.name}`, `${shown.length} devices on ${S.current.name}`) + (own ? L(' (questo PC)', ' (this PC)') : '');
     if (!shown.length) {
@@ -352,6 +353,40 @@ function servicesOf(d) {
   return v;
 }
 
+// Consumabili delle stampanti (inchiostro, nastro): letti al massimo ogni minuto.
+const SUPPLIES = {};
+function refreshSupplies(devs) {
+  const now = Date.now();
+  for (const d of devs) {
+    if (d.kind !== 'printer' || !d.printer_queue || !d.online) continue;
+    const c = SUPPLIES[d.key];
+    if (c && (c.loading || now - c.at < 60000)) continue;
+    SUPPLIES[d.key] = { at: now, loading: true, data: c && c.data };
+    srv(`/devices/${encodeURIComponent(d.key)}/supplies`).then((r) => (SUPPLIES[d.key] = { at: Date.now(), data: r }), () => (SUPPLIES[d.key] = { at: Date.now(), data: c && c.data }));
+  }
+}
+const REASONS = { 'media-empty': ['Carta o supporto finito', 'Out of paper or media'], 'media-jam': ['Carta inceppata', 'Paper jam'], 'media-needed': ['Manca la carta', 'Paper needed'], 'marker-supply-empty': ['Consumabile finito', 'Supply empty'], 'marker-supply-low': ['Consumabile quasi finito', 'Supply low'], 'toner-empty': ['Toner finito', 'Toner empty'], 'toner-low': ['Toner quasi finito', 'Toner low'], 'cover-open': ['Coperchio aperto', 'Cover open'], 'door-open': ['Sportello aperto', 'Door open'], offline: ['Stampante spenta o non raggiungibile', 'Printer off or unreachable'], paused: ['Coda in pausa', 'Queue paused'] };
+function supplyPills(d) {
+  const c = SUPPLIES[d.key];
+  const r = c && c.data;
+  if (!r) return [];
+  const out = [];
+  for (const raw of r.reasons || []) {
+    const base = raw.replace(/-(report|warning|error)$/, '');
+    const t = REASONS[base];
+    if (!t) continue;
+    const bad = /-error$/.test(raw) || /empty|jam|offline|open/.test(base);
+    out.push(`<span class="pill ${bad ? 'bad' : 'warn'}">${esc(L(t[0], t[1]))}</span>`);
+  }
+  for (const sp of r.supplies || []) {
+    if (sp.level == null) continue;
+    const cls = sp.level <= 5 ? 'bad' : sp.low ? 'warn' : '';
+    const dot = /^#[0-9a-f]{6}$/i.test(sp.color || '') ? `<i class="dot" style="background:${sp.color}"></i>` : '';
+    out.push(`<span class="pill ${cls}" title="${esc(L('Livello del consumabile riportato dalla stampante', 'Supply level reported by the printer'))}">${dot}${esc(sp.name)} ${sp.level}%</span>`);
+  }
+  return out;
+}
+
 function deviceCard(d, own) {
   const st = d.state || {};
   const holder = st.holder && st.holder.client;
@@ -374,6 +409,7 @@ function deviceCard(d, own) {
     const on = S.fav.stream && S.fav.stream.active;
     pills.push(`<span class="pill ok" title="${L('Collegato solo durante lo streaming di giochi (Sunshine, Apollo o «lanusb stream on»)', 'Connected only while game streaming (Sunshine, Apollo or «lanusb stream on»)')}">★ ${L('Solo in streaming', 'Only while streaming')}${on ? L(' · streaming in corso', ' · streaming now') : ''}${S.fav.paused ? L(' (in pausa)', ' (paused)') : ''}</span>`);
   } else if (fav) pills.push(`<span class="pill ok" title="${L('Collegato in USB fisico a ogni accesso e ricollegato se cade', 'Connected as physical USB at every sign-in and reconnected if it drops')}">★ ${L('Preferito', 'Favorite')}${S.fav.paused ? L(' (in pausa)', ' (paused)') : ''}</span>`);
+  if (d.kind === 'printer') pills.push(...supplyPills(d));
   if (d.special && SPECIAL[d.special]) pills.push(`<span class="pill" title="${esc(USAGE_HINT[d.usage] ? USAGE_HINT[d.usage]() : '')}">${SPECIAL[d.special]}</span>`);
 
   if (!isShared(d)) {
