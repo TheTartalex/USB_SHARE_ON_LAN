@@ -95,4 +95,103 @@ async fn multifunction_scans_like_a_scanner() {
     // La stampante fotografica non scansiona.
     let e = api.scan(&dnp.key.0, "UFF-1", &ScanSettings::default()).await.unwrap_err().to_string();
     assert!(e.contains("non è"), "{e}");
+
+    // Scanner di rete senza driver (eSCL): spento finché non si attiva.
+    let http = reqwest::Client::new();
+    let id = lanusb::escl::escl_id(&mfp.key.0);
+    let base = format!("http://{addr}/eSCL/{id}");
+    assert_eq!(http.get(format!("{base}/ScannerCapabilities")).send().await.unwrap().status(), 404);
+    let mut s = api.settings(&mfp.key.0).await.unwrap();
+    s.escl = true;
+    api.put_settings(&mfp.key.0, &s).await.unwrap();
+    let caps = http.get(format!("{base}/ScannerCapabilities")).send().await.unwrap().text().await.unwrap();
+    assert!(caps.contains("<pwg:MakeAndModel>EPSON ET-2850 Series</pwg:MakeAndModel>"), "{caps}");
+    let st = http.get(format!("{base}/ScannerStatus")).send().await.unwrap().text().await.unwrap();
+    assert!(st.contains("<pwg:State>Idle</pwg:State>"), "{st}");
+    // Lavoro sul piano: niente conferma da chiedere, il documento arriva.
+    let req = r#"<?xml version="1.0" encoding="UTF-8"?><scan:ScanSettings xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03" xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm"><pwg:Version>2.63</pwg:Version><pwg:InputSource>Platen</pwg:InputSource><scan:ColorMode>RGB24</scan:ColorMode><scan:XResolution>150</scan:XResolution><scan:YResolution>150</scan:YResolution><pwg:DocumentFormat>image/jpeg</pwg:DocumentFormat></scan:ScanSettings>"#;
+    let r = http.post(format!("{base}/ScanJobs")).header("content-type", "text/xml").body(req).send().await.unwrap();
+    assert_eq!(r.status(), 201);
+    let loc = r.headers().get("location").unwrap().to_str().unwrap().to_string();
+    assert!(loc.starts_with(&format!("/eSCL/{id}/ScanJobs/")), "{loc}");
+    let doc = http.get(format!("http://{addr}{loc}/NextDocument")).send().await.unwrap();
+    assert_eq!(doc.status(), 200);
+    assert_eq!(doc.headers().get("content-type").unwrap(), "image/jpeg");
+    assert!(String::from_utf8_lossy(&doc.bytes().await.unwrap()).contains("150 dpi"));
+    assert_eq!(http.get(format!("http://{addr}{loc}/NextDocument")).send().await.unwrap().status(), 404);
+    let st = http.get(format!("{base}/ScannerStatus")).send().await.unwrap().text().await.unwrap();
+    assert!(st.contains("<pwg:JobState>Completed</pwg:JobState>"), "{st}");
+    assert_eq!(http.delete(format!("http://{addr}{loc}")).send().await.unwrap().status(), 200);
+    // La stampante fotografica non diventa uno scanner.
+    let mut s = api.settings(&dnp.key.0).await.unwrap();
+    s.escl = true;
+    api.put_settings(&dnp.key.0, &s).await.unwrap();
+    let dnp_id = lanusb::escl::escl_id(&dnp.key.0);
+    assert_eq!(http.get(format!("http://{addr}/eSCL/{dnp_id}/ScannerCapabilities")).send().await.unwrap().status(), 404);
+}
+
+/// Prova con un client eSCL vero: `scanimage` con sane-airscan, e sul
+/// server lo scanner di prova di SANE («test»). Serve sane-airscan:
+/// `cargo test --test multifunction -- --ignored`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore]
+async fn escl_with_sane_airscan() {
+    let dir = tempfile::tempdir().unwrap();
+    let backend = MockBackend::new(vec![dev("1-1", "EPSON ET-2850 Series", &[(0xFF, 0xFF, 0xFF), (0x07, 0x01, 0x02)])]);
+    let srv = Server::new(ServerConfig {
+        name: "PC-Ufficio".into(),
+        data_dir: dir.path().to_path_buf(),
+        backend: Arc::new(backend),
+        spooler: Arc::new(NoSpooler),
+        share_keeps_local_access: true,
+        tick: Duration::from_millis(50),
+        refresh: Duration::from_millis(100),
+        gather_facts: false,
+        updates: false,
+        launch_via_agent: false,
+        trust_loopback: true,
+        discovery_port: None,
+        scanner: Arc::from(lanusb_core::autoshare::scan::system_scanner()),
+        print_sink: Arc::new(lanusb_core::autoshare::print::MockSink::default()),
+    })
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(server::serve(srv, listener, std::future::pending::<()>()));
+    let api = ApiClient::new(&addr).unwrap();
+    let mut devs = vec![];
+    for _ in 0..50 {
+        devs = api.devices().await.unwrap_or_default();
+        if !devs.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let mfp = client::find_device(&devs, "ET-2850").unwrap().clone();
+    let mut s = api.settings(&mfp.key.0).await.unwrap();
+    s.mode = Mode::AutoShare;
+    s.escl = true;
+    s.scanner_id = Some("test".into());
+    api.put_settings(&mfp.key.0, &s).await.unwrap();
+    let cfg = dir.path().join("sane");
+    std::fs::create_dir_all(&cfg).unwrap();
+    std::fs::write(cfg.join("dll.conf"), "airscan\n").unwrap();
+    let id = lanusb::escl::escl_id(&mfp.key.0);
+    std::fs::write(cfg.join("airscan.conf"), format!("[devices]\n\"LanUSB\" = http://{addr}/eSCL/{id}/, eSCL\n[options]\ndiscovery = disable\n")).unwrap();
+    let out = dir.path().join("out.png");
+    let (cfg2, out2) = (cfg.clone(), out.clone());
+    let r = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("scanimage")
+            .env("SANE_CONFIG_DIR", &cfg2)
+            .args(["-d", "airscan:e0:LanUSB", "--mode", "Color", "--resolution", "100", "--format", "png", "-o"])
+            .arg(&out2)
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(r.status.success(), "scanimage: {}", String::from_utf8_lossy(&r.stderr));
+    let png = std::fs::read(&out).unwrap();
+    assert!(png.starts_with(b"\x89PNG"), "{} byte", png.len());
+    println!("scanimage via eSCL: {} byte", png.len());
 }

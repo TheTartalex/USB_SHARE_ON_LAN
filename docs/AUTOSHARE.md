@@ -74,9 +74,34 @@ ferma su quel lavoro finché chi l'ha chiesto (o l'operatore accanto allo
 scanner) non conferma. Lavori in serie (striscia di pellicola, più
 fotogrammi) = un solo lavoro con più file.
 
-**In più**: il server pubblica lo scanner anche come **scanner di rete
-standard (eSCL)**, così anche Scanner di Windows, Acquisizione Immagine del
-Mac e Simple Scan su Debian possono usarlo senza la app.
+**Scanner di rete senza driver (eSCL, dalla 0.3.9).** Nelle impostazioni
+del dispositivo si attiva «Anche come scanner di rete senza driver»: il
+server annuncia lo scanner nella rete locale (mDNS, `_uscan._tcp`) e lo
+espone con il protocollo standard eSCL. Così lo trovano da soli, senza
+driver e senza la app LanUSB:
+
+* Windows 10/11: Impostazioni → Bluetooth e dispositivi → Stampanti e
+  scanner → **Aggiungi dispositivo**, poi Scanner di Windows, Paint, Word;
+* macOS: **Acquisizione Immagine** e Anteprima;
+* Debian e altri Linux: Simple Scan / Document Scanner (sane-airscan);
+* telefoni e tablet con un'app di scansione di rete (Mopria Scan e simili).
+
+Le scansioni entrano nella **stessa coda** delle postazioni, a nome
+«eSCL <indirizzo>»; sul piano non si chiede la conferma (chi usa eSCL ha
+appena premuto «Scansiona» davanti allo scanner). Risponde solo alla rete
+locale (indirizzi privati, link-local e Tailscale) e solo per gli scanner con
+l'opzione attiva; è spenta finché non la si attiva, perché chi scansiona così
+non si fa riconoscere come le postazioni abbinate.
+
+**Multifunzione (dalla 0.3.9).** Una stampante con scanner (e spesso fax e
+lettore di schede) viene riconosciuta dalle interfacce USB: accanto a quella
+di stampa c'è l'interfaccia del produttore che porta la scansione (HP,
+Epson, Canon, Brother), oppure IPP sulla USB. La scheda del dispositivo
+mostra «Multifunzione: stampa · scansione · lettore di schede» e la
+**scansione AutoShare** è offerta anche sulle multifunzione, con la stessa
+coda e le stesse impostazioni degli scanner; la stampa resta sulla coda di
+stampa del server. Le stampanti fotografiche (DNP, SureLab) non diventano
+scanner anche se hanno l'interfaccia del produttore.
 
 ---
 

@@ -110,7 +110,7 @@ pub fn functions(dev: &UsbDeviceInfo, kind: DeviceKind) -> Vec<Function> {
         }
     }
     // Scanner via IPP sulla USB (07/01/04, eSCL) nelle multifunzione recenti.
-    if printer && mfp && ifaces.iter().any(|i| *i == (CLASS_PRINTER, 1, 4)) {
+    if printer && mfp && ifaces.contains(&(CLASS_PRINTER, 1, 4)) {
         add(Function::Scan);
     }
     // Adattatori seriali del produttore (FTDI, Prolific, CH340, CP210x).

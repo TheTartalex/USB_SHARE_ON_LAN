@@ -56,6 +56,10 @@ pub struct DeviceSettings {
     /// Programmi trovati dalla ricerca e tolti a mano (id del catalogo).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_programs: Vec<String>,
+    /// Scanner e multifunzione: anche come scanner di rete senza driver
+    /// (eSCL, scansione di rete standard) per Windows, macOS, Linux e telefoni (dalla 0.3.9).
+    #[serde(default)]
+    pub escl: bool,
 }
 
 /// Programma aggiunto a mano a un dispositivo.
@@ -104,6 +108,7 @@ impl DeviceSettings {
             usage: None,
             programs: Vec::new(),
             hidden_programs: Vec::new(),
+            escl: false,
         }
     }
 

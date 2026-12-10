@@ -19,7 +19,7 @@ axum.workspace = true
 reqwest.workspace = true
 clap.workspace = true
 uuid.workspace = true
-if-addrs = "0.13"
+if-addrs = "0.15"
 futures-util = "0.3"
 tokio-util = { version = "0.7", features = ["io", "io-util"] }
 snow = { version = "0.10", default-features = false, features = ["std", "use-chacha20poly1305", "use-sha2", "use-curve25519", "use-getrandom"] }
@@ -31,6 +31,7 @@ tower-http = { version = "0.6", default-features = false, features = ["compressi
 zstd = { version = "0.14", default-features = false }
 flate2 = "1"
 crc32fast = "1"
+mdns-sd = "0.22.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -42,6 +43,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinInet",
     "Win32_Networking_WinSock",
     "Win32_NetworkManagement_WiFi",

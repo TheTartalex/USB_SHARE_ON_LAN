@@ -364,6 +364,9 @@ impl Server {
             .route("/api/v1/clients/{id}/reject", post(reject_client))
             .route("/api/v1/clients/{id}/rename", post(rename_client))
             .layer(axum::middleware::from_fn_with_state(self.clone(), require_auth))
+            // Scanner di rete senza driver (eSCL): senza abbinamento, solo
+            // dalla rete locale e solo per gli scanner con l'opzione attiva.
+            .merge(crate::escl::routes())
             // Testi compressi in uscita; caricamenti compressi (zstd o gzip)
             // accettati in entrata (dalla 0.3.9).
             .layer(crate::transfer::compression_layer())
@@ -2407,7 +2410,67 @@ async fn require_auth(
     }
 }
 
+/// Scanner offerto con eSCL (vedi [`crate::escl`]).
+pub(crate) struct EsclDevice {
+    pub key: String,
+    pub name: String,
+    pub feeder: bool,
+}
+
 impl Server {
+    pub fn name(&self) -> String {
+        self.cfg.name.clone()
+    }
+
+    fn escl_entries(&self) -> Vec<EsclDevice> {
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        g.devices
+            .iter()
+            .filter(|(_, e)| e.online && e.settings.escl && e.settings.mode == Mode::AutoShare && e.can_scan())
+            .map(|(k, e)| {
+                let name = e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone());
+                let low = name.to_lowercase();
+                // Alimentatore: multifunzione con fax o scanner documentali.
+                let feeder = e.functions().contains(&lanusb_core::model::Function::Fax) || ["adf", "feeder", "scansnap", "fi-", "ds-", "ads-", "imageformula", "mfc-"].iter().any(|w| low.contains(w));
+                EsclDevice { key: k.0.clone(), name, feeder }
+            })
+            .collect()
+    }
+
+    pub(crate) fn escl_device(&self, id: &str) -> Option<EsclDevice> {
+        self.escl_entries().into_iter().find(|d| crate::escl::escl_id(&d.key) == id)
+    }
+
+    pub(crate) fn escl_announce(&self) -> Vec<crate::escl::Announce> {
+        self.escl_entries().into_iter().map(|d| crate::escl::Announce { id: crate::escl::escl_id(&d.key), name: d.name, key: d.key, feeder: d.feeder }).collect()
+    }
+
+    pub(crate) fn escl_submit(&self, key: &str, client: &str, settings: lanusb_core::autoshare::scan::ScanSettings) -> Result<JobId, String> {
+        let (dev, prio) = {
+            let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let k = DeviceKey(key.to_string());
+            let e = g.devices.get(&k).ok_or_else(|| lanusb_core::tr!("dispositivo sconosciuto", "unknown device").to_string())?;
+            (Self::job_device(&k, e), e.settings.priority_of(client))
+        };
+        self.jobs.scan(&dev, client, prio, settings, self.now()).map(|v| v.id).map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn escl_job(&self, id: JobId) -> Option<JobView> {
+        self.jobs.get(id)
+    }
+
+    pub(crate) fn escl_confirm(&self, id: JobId, client: &str) -> bool {
+        self.jobs.confirm(id, Some(client)).is_ok()
+    }
+
+    pub(crate) fn escl_cancel(&self, id: JobId, client: &str) {
+        let _ = self.jobs.cancel(id, Some(client), self.now());
+    }
+
+    pub(crate) fn escl_result(&self, id: JobId, client: &str) -> Option<(PathBuf, &'static str)> {
+        self.jobs.result(id, Some(client)).ok().filter(|(p, _)| p.is_file())
+    }
+
     pub fn identity(&self) -> &Identity {
         &self.identity
     }
@@ -2717,9 +2780,11 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
         }
         None => None,
     };
+    let escl_task = tokio::spawn(crate::escl::announce(server.clone(), listener.local_addr()?.port(), stop.clone()));
     let app = server.router().into_make_service_with_connect_info::<SocketAddr>();
     let res = axum::serve(listener, app).with_graceful_shutdown(shutdown).await;
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    escl_task.abort();
     if let Some(t) = update_task {
         t.abort();
     }

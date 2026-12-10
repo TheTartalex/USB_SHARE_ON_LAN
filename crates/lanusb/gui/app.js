@@ -566,6 +566,7 @@ async function settingsDialog(d) {
       ${d.kind === 'scanner' || (d.functions || []).includes('scan') ? `<label class="field">${L('Scanner (se non riconosciuto)', 'Scanner (if not recognised)')} <input name="scanner_id" value="${esc(st.scanner_id || '')}"></label>` : ''}
       ${d.kind === 'webcam' ? `<label class="field">${L('Videocamera (se non riconosciuta)', 'Camera (if not recognised)')} <input name="camera_id" value="${esc(st.camera_id || '')}"></label>` : ''}
     </div>
+    ${d.kind === 'scanner' || (d.functions || []).includes('scan') ? `<label class="check"><input type="checkbox" name="escl" ${st.escl ? 'checked' : ''}> ${L('Anche come scanner di rete senza driver (eSCL, scansione di rete standard): Windows «Aggiungi scanner», Acquisizione immagine su Mac, Linux e telefoni lo trovano da soli nella rete locale', 'Also as a driverless network scanner (eSCL, standard network scanning): Windows "Add scanner", Image Capture on Mac, Linux and phones find it on the local network')}</label>` : ''}
     ${d.kind === 'storage' ? `<label class="check"><input type="checkbox" name="read_only" ${st.read_only ? 'checked' : ''}> ${L('AutoShare: i client possono solo leggere e scaricare i file', 'AutoShare: clients can only read and download files')}</label>` : ''}
     <h4>${L('Programmi del dispositivo', 'Device programs')}</h4>
     <p class="meta">${L('Programmi di questo PC che usano il dispositivo, trovati da LanUSB o aggiunti a mano: quando sono aperti il dispositivo risulta in uso e non passa ad altri.', 'Programs of this PC that use the device, found by LanUSB or added by hand: while they are open the device is in use and is not handed over.')}</p>
@@ -609,6 +610,7 @@ async function settingsDialog(d) {
   if (f.elements.scanner_id) st.scanner_id = val('scanner_id') || null;
   if (f.elements.camera_id) st.camera_id = val('camera_id') || null;
   if (f.elements.read_only) st.read_only = f.elements.read_only.checked;
+  if (f.elements.escl) st.escl = f.elements.escl.checked;
   st.busy_processes = val('busy').split('\n').map((x) => x.trim()).filter(Boolean);
   st.programs = progs;
   st.hidden_programs = hidden;
