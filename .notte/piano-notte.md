@@ -148,4 +148,81 @@ Piccoli difetti, testi, messaggi d'errore. Niente lavori grandi.
    - la domanda ancora aperta sulle scorciatoie.
 
 ## Note dei blocchi
-(da riempire man mano)
+
+### Esito del Blocco B (ricerca)
+
+**Spunti trovati, con licenza:**
+
+- **ipp-usb** (OpenPrinting, BSD-2, Go):
+  - le multifunzione recenti parlano IPP ed eSCL direttamente sulla USB (interfaccia 07/01/04);
+  - LanUSB ha già `Access::IppUsb`;
+  - spunto: sul server Linux usare ipp-usb (programma esterno) e far arrivare ai client stampa e
+    scansione senza driver.
+- **AirSane** (GPL-3): server eSCL sopra SANE, usato da Windows 10/11, Image Capture e
+  sane-airscan.
+  - Solo idea: il protocollo eSCL è pubblicato da Mopria.
+  - Spunto: il server LanUSB espone ogni scanner AutoShare (anche la parte scanner delle
+    multifunzione) come scanner di rete eSCL, annunciato con mDNS `_uscan._tcp`.
+  - Così si scansiona da Windows («Aggiungi scanner»), da macOS, da Linux e dai telefoni senza
+    driver.
+- **mdns-sd** (MIT/Apache-2.0, crate Rust senza runtime async): per annunciare `_uscan._tcp` e,
+  più avanti, `_ipp._tcp`.
+- **PAPPL** (Apache-2.0, C): IPP Everywhere completo, da usare come riferimento per una futura
+  stampante IPP di LanUSB (stampa senza driver sui client). Non entra stanotte: lavoro grande.
+- **Gutenprint / escputil / selphy_print** (GPL):
+  - Epson: livelli d'inchiostro con il «remote mode» ESC/P (protocollo documentato, campo ST
+    con stato, errori e inchiostri);
+  - DNP: stato del supporto e contatori, tramite i backend CUPS dnpds40 (programma esterno,
+    opzione -s) e i marker CUPS (`marker-levels`);
+  - spunto: leggere i marker CUPS della coda (lpstat / IPP Get-Printer-Attributes) e
+    mostrarli, senza codice GPL.
+- **gphoto2 / libgphoto2** (GPL/LGPL, programma esterno): Nikon e altre PTP.
+  - `gphoto2 --capture-movie --stdout | ffmpeg` dà la vista dal vivo come video; lo scatto
+    remoto c'è con `--capture-image-and-download`.
+  - Spunto: fotocamera AutoShare con scatto remoto, scarico foto e vista dal vivo nello stream
+    video già esistente.
+- **go2rtc / mediamtx** (MIT):
+  - scelta automatica WebRTC > MSE > MJPEG;
+  - H.264/H.265 con ffmpeg (anche encoder hardware);
+  - spunto per una 0.4: H.264 con encoder hardware (ffmpeg h264_nvenc/qsv/amf/vaapi) e nel
+    browser WebCodecs VideoDecoder (optimizeForLatency, Annex B, coda limitata). noVNC lo fa
+    già così.
+- **usbip-win2 / usbipd-win**: isocrono (webcam e audio) e dispositivi compositi; LanUSB usa
+  già usbipd-win e usbip-win2.
+- **VirtualHere** (chiuso): server leggero su Pi e NAS, uso automatico dei dispositivi.
+  LanUSB lo copre già con preferiti e auto-connessione.
+- **nusb** (Rust puro): accesso USB senza libusb, eventi di collegamento (hotplug). Spunto per
+  ridurre i controlli a intervallo.
+- **CCID / smart card via USB/IP**: problemi noti di timeout e sospensione USB. Indicazione: solo
+  USB fisico, niente sospensione, uso esclusivo.
+- **Allocatori**:
+  - glibc tiene la memoria dei thread (arene) dopo i picchi;
+  - con jemalloc la RSS torna alla base a riposo;
+  - con glibc si può chiamare `malloc_trim` o limitare le arene;
+  - spunto per il Blocco E: misurare e, su Linux, chiamare malloc_trim dopo i lavori grandi.
+
+**Priorità stanotte:**
+
+- **C1**: funzioni dei dispositivi compositi dalle interfacce.
+  - Una multifunzione è una stampante con scanner (e lettore di schede): la scansione AutoShare
+    è offerta anche sulle multifunzione.
+  - La GUI mostra le funzioni.
+- **C2**: scanner di rete senza driver (eSCL / AirScan) per ogni scanner AutoShare, con
+  annuncio mDNS.
+  - Opzione del server, spenta all'inizio.
+  - Le scansioni passano dalla stessa coda AutoShare.
+- **D1**: stato dei consumabili (inchiostro, nastro DNP) dai marker CUPS della coda, mostrato
+  nella GUI.
+- **D2**: fotocamere PTP (Nikon e altre) con gphoto2 come programma esterno: riconoscimento,
+  indicazioni e, se c'è tempo, scatto remoto e scarico foto.
+- **D3**: lettori di smart card (CCID, classe 0x0B) riconosciuti, con avviso «solo USB fisico,
+  uso esclusivo».
+- **E**: proxy della GUI in streaming, malloc_trim su Linux, cattura solo con chi guarda,
+  misure.
+
+**Dopo (0.4):**
+
+- stampante IPP Everywhere di LanUSB (stampa senza driver);
+- video H.264 con encoder hardware e WebCodecs;
+- vista dal vivo delle fotocamere come webcam;
+- nusb per gli eventi di collegamento.

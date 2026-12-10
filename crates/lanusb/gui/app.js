@@ -116,6 +116,17 @@ async function act(fn, ok) {
 const KIND = IT
   ? { printer: 'Stampante', scanner: 'Scanner', webcam: 'Webcam', still_camera: 'Fotocamera', storage: 'Memoria', audio: 'Audio', input: 'Mouse/tastiera', bluetooth: 'Bluetooth', network: 'Scheda Wi‑Fi', other: 'Dispositivo' }
   : { printer: 'Printer', scanner: 'Scanner', webcam: 'Webcam', still_camera: 'Camera', storage: 'Storage', audio: 'Audio', input: 'Mouse/keyboard', bluetooth: 'Bluetooth', network: 'Wi‑Fi adapter', other: 'Device' };
+// Funzioni dei dispositivi compositi (server 0.3.9 e successivi).
+const FUNC = IT
+  ? { print: 'stampa', scan: 'scansione', fax: 'fax', card_reader: 'lettore di schede', storage: 'memoria', camera: 'fotocamera', video: 'video', audio: 'audio', input: 'input', smart_card: 'smart card', serial: 'porta seriale', bluetooth: 'Bluetooth', network: 'rete' }
+  : { print: 'print', scan: 'scan', fax: 'fax', card_reader: 'card reader', storage: 'storage', camera: 'camera', video: 'video', audio: 'audio', input: 'input', smart_card: 'smart card', serial: 'serial port', bluetooth: 'Bluetooth', network: 'network' };
+function kindText(d) {
+  const f = Array.isArray(d.functions) ? d.functions : [];
+  if (f.includes('print') && f.includes('scan')) return L('Multifunzione', 'Multifunction') + ': ' + f.map((x) => FUNC[x] || x).join(' · ');
+  if (f.includes('smart_card')) return L('Lettore di smart card', 'Smart card reader');
+  if (f.length > 1) return `${KIND[d.kind] || d.kind} (${f.map((x) => FUNC[x] || x).join(' · ')})`;
+  return KIND[d.kind] || d.kind;
+}
 const ICONS = {
   printer: '<path d="M7 8V3h10v5M6 17H4v-7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7h-2M7 14h10v7H7z"/>',
   scanner: '<rect x="3" y="9" width="18" height="10" rx="2"/><path d="M3 13h18M7 9l2-4h6l2 4"/>',
@@ -335,7 +346,7 @@ function servicesOf(d) {
   if (d.mode !== 'auto_share') return [];
   const v = ['physical'];
   if (d.kind === 'printer') v.push('print');
-  if (d.kind === 'scanner') v.push('scan');
+  if (d.kind === 'scanner' || (d.functions || []).includes('scan')) v.push('scan');
   if (d.kind === 'webcam') v.push('video');
   if (d.kind === 'storage') v.push('files');
   return v;
@@ -420,7 +431,7 @@ function deviceCard(d, own) {
     : '';
   return `<div class="card ${using || mine ? 'hl' : ''} ${!isShared(d) || !d.online ? 'off' : ''}">
     <div class="row"><div class="ico ${esc(d.kind)}">${icon(d.kind)}</div>
-      <div style="flex:1;min-width:0"><div class="name" title="${esc(d.name)}">${esc(d.name)}</div><div class="meta">${esc(KIND[d.kind] || d.kind)} · USB ${esc(d.busid)}</div></div></div>
+      <div style="flex:1;min-width:0"><div class="name" title="${esc(d.name)}">${esc(d.name)}</div><div class="meta">${esc(kindText(d))} · USB ${esc(d.busid)}</div></div></div>
     <div class="pills">${pills.join('')}</div>
     <div class="text">${text}</div>
     ${modeSel}
@@ -552,7 +563,7 @@ async function settingsDialog(d) {
       <label class="field">${L('Condivisione', 'Sharing')} ${sel('mode', SHARE_OPTS(), st.mode === 'disabled' ? 'disabled' : 'auto_share')}</label>
       <label class="field" title="${esc(d.special && SPECIAL[d.special] ? L('Riconosciuto: ', 'Detected: ') + SPECIAL[d.special] : '')}">${L('Uso', 'Usage')} ${sel('usage', USAGE_OPTS(), st.usage || '')}</label>
       ${d.kind === 'printer' ? `<label class="field">${L('Coda di stampa (AutoShare)', 'Print queue (AutoShare)')} ${sel('printer_queue', [['', '—'], ...queues.map((q) => [q, q])], st.printer_queue || '')}</label>` : ''}
-      ${d.kind === 'scanner' ? `<label class="field">${L('Scanner (se non riconosciuto)', 'Scanner (if not recognised)')} <input name="scanner_id" value="${esc(st.scanner_id || '')}"></label>` : ''}
+      ${d.kind === 'scanner' || (d.functions || []).includes('scan') ? `<label class="field">${L('Scanner (se non riconosciuto)', 'Scanner (if not recognised)')} <input name="scanner_id" value="${esc(st.scanner_id || '')}"></label>` : ''}
       ${d.kind === 'webcam' ? `<label class="field">${L('Videocamera (se non riconosciuta)', 'Camera (if not recognised)')} <input name="camera_id" value="${esc(st.camera_id || '')}"></label>` : ''}
     </div>
     ${d.kind === 'storage' ? `<label class="check"><input type="checkbox" name="read_only" ${st.read_only ? 'checked' : ''}> ${L('AutoShare: i client possono solo leggere e scaricare i file', 'AutoShare: clients can only read and download files')}</label>` : ''}
@@ -1593,7 +1604,7 @@ async function pageActivity(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
   main.innerHTML = `<div class="head"><div><h1>${L('Attività e code', 'Activity and queues')}</h1><p class="sub">${L('Scansioni e stampe sui dispositivi AutoShare di', 'Scans and prints on the AutoShare devices of')} ${esc(S.current.name)}</p></div></div><div id="jobs"></div>`;
   async function draw() {
-    const devs = (await srv('/devices')).filter((d) => d.mode === 'auto_share' && (d.kind === 'scanner' || d.kind === 'printer'));
+    const devs = (await srv('/devices')).filter((d) => d.mode === 'auto_share' && (d.kind === 'scanner' || d.kind === 'printer' || (d.functions || []).includes('scan')));
     const lists = await Promise.all(devs.map((d) => srv(`/devices/${enc(d.key)}/jobs`).catch(() => [])));
     if (!alive()) return;
     const jobs = lists.flat();

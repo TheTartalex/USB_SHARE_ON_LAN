@@ -122,6 +122,13 @@ struct DeviceEntry {
 }
 
 impl DeviceEntry {
+    fn functions(&self) -> Vec<lanusb_core::model::Function> {
+        lanusb_core::classify::functions(&self.info, self.kind)
+    }
+    /// Scanner o multifunzione con lo scanner.
+    fn can_scan(&self) -> bool {
+        self.kind == DeviceKind::Scanner || self.functions().contains(&lanusb_core::model::Function::Scan)
+    }
     fn usage(&self) -> Usage {
         effective_usage(self.settings.usage, self.special)
     }
@@ -697,6 +704,7 @@ impl Server {
             pid: e.info.pid,
             serial: e.info.serial.clone(),
             services: services(e),
+            functions: e.functions(),
             special: e.special,
             usage: e.usage(),
         }
@@ -715,11 +723,16 @@ fn services(e: &DeviceEntry) -> Vec<String> {
     match e.kind {
         DeviceKind::Printer if e.settings.printer_queue.is_some() => v.push("print"),
         DeviceKind::Scanner => v.push("scan"),
+        // La multifunzione scansiona anche senza coda di stampa.
+        DeviceKind::Printer => {}
         DeviceKind::Webcam => v.push("video"),
         DeviceKind::Storage => v.push("files"),
         DeviceKind::Bluetooth => v.push("bluetooth"),
         DeviceKind::Network => v.push("internet"),
         _ => {}
+    }
+    if e.kind != DeviceKind::Scanner && e.can_scan() {
+        v.push("scan");
     }
     v.into_iter().map(String::from).collect()
 }
@@ -1531,7 +1544,7 @@ impl Server {
         let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.devices
             .iter()
-            .filter(|(_, e)| e.online && e.settings.mode == Mode::AutoShare && matches!(e.kind, DeviceKind::Scanner | DeviceKind::Printer))
+            .filter(|(_, e)| e.online && e.settings.mode == Mode::AutoShare && (matches!(e.kind, DeviceKind::Scanner | DeviceKind::Printer) || e.can_scan()))
             .map(|(k, e)| Self::job_device(k, e))
             .collect()
     }
@@ -1545,7 +1558,7 @@ impl Server {
             return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è condiviso dal server", "the device is not shared by the server").into()));
         }
         let ok_kind = match kind {
-            JobKind::Scan => e.kind == DeviceKind::Scanner,
+            JobKind::Scan => e.can_scan(),
             JobKind::Print => e.kind == DeviceKind::Printer,
         };
         if !ok_kind {
