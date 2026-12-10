@@ -1191,6 +1191,24 @@ pub fn parse_http_date(s: &str) -> Option<i64> {
     Some(days * 86_400 + hms[0] * 3600 + hms[1] * 60 + hms[2])
 }
 
+/// Caricamenti che vale la pena comprimere: file del disco, cartelle di
+/// scambio, stampe e invii Bluetooth, quando il nome non dice già che il
+/// contenuto è compresso.
+fn upload_route(pq: &str) -> bool {
+    let (path, query) = pq.split_once('?').unwrap_or((pq, ""));
+    let routed = path.ends_with("/file") || path.contains("/exchange/") || path.ends_with("/print") || path.ends_with("/bluetooth/send");
+    if !routed {
+        return false;
+    }
+    let name = query
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| *k == "path" || *k == "name")
+        .map(|(_, v)| v.to_string())
+        .unwrap_or_else(|| path.rsplit('/').next().unwrap_or("").to_string());
+    !crate::transfer::already_compressed(&name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1234,22 +1252,4 @@ mod tests {
         assert_eq!(ApiClient::new("pc-stampa").unwrap().host(), "pc-stampa");
         assert_eq!(ApiClient::new("http://[fe80::1]:7340").unwrap().host(), "fe80::1");
     }
-}
-
-/// Caricamenti che vale la pena comprimere: file del disco, cartelle di
-/// scambio, stampe e invii Bluetooth, quando il nome non dice già che il
-/// contenuto è compresso.
-fn upload_route(pq: &str) -> bool {
-    let (path, query) = pq.split_once('?').unwrap_or((pq, ""));
-    let routed = path.ends_with("/file") || path.contains("/exchange/") || path.ends_with("/print") || path.ends_with("/bluetooth/send");
-    if !routed {
-        return false;
-    }
-    let name = query
-        .split('&')
-        .filter_map(|kv| kv.split_once('='))
-        .find(|(k, _)| *k == "path" || *k == "name")
-        .map(|(_, v)| v.to_string())
-        .unwrap_or_else(|| path.rsplit('/').next().unwrap_or("").to_string());
-    !crate::transfer::already_compressed(&name)
 }
