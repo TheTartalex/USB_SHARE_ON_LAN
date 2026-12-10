@@ -307,3 +307,8 @@ senza corpo non passa più dalla via lenta).
 con `ApiClient::camera_info/camera_get/camera_capture` (scarico a pezzi su
 file, nomi resi sicuri con `format::safe_file_name`). Aiuto in inglese.
 Test in tests/camera.rs.
+
+### Extra: MCP e API locale (04:10)
+- API dell'agente: GET /api/v1/printer?device=&server= (stato, materiali, needs_attention) e POST /api/v1/camera {device, action: list|shoot} (scatto salvato in ~/Pictures/LanUSB, nessun percorso scelto dal chiamante).
+- MCP: strumenti printer_status e camera; test protocol_basics aggiornato; docs/HOMELAB.md aggiornato.
+- Verifica: clippy Linux/Windows/armv7 pulito, test unitari mcp/automation ok. Nessuna prova end-to-end (l'agente usa la configurazione installata del PC).

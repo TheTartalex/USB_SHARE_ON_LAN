@@ -21,7 +21,9 @@ pub fn tools() -> Value {
         { "name": "connect", "description": "Collega un dispositivo del server a questo PC in USB fisico (resta collegato finché non lo si scollega o passa a un altro PC).", "inputSchema": { "type": "object", "properties": { "device": device, "server": server }, "required": ["device"] } },
         { "name": "disconnect", "description": "Scollega un dispositivo collegato da qui, oppure tutti (all=true, come «Scollega tutto»).", "inputSchema": { "type": "object", "properties": { "device": device, "server": server, "all": { "type": "boolean" } } } },
         { "name": "set_favorite", "description": "Aggiunge o toglie un preferito (collegato a ogni accesso; con stream_only solo durante lo streaming di giochi).", "inputSchema": { "type": "object", "properties": { "device": device, "on": { "type": "boolean" }, "stream_only": { "type": "boolean" }, "server": server }, "required": ["device", "on"] } },
-        { "name": "stream", "description": "Segnala l'inizio (active=true) o la fine di una sessione di streaming di giochi: i preferiti «solo durante lo streaming» si collegano o si rilasciano.", "inputSchema": { "type": "object", "properties": { "active": { "type": "boolean" }, "provider": { "type": "string" }, "minutes": { "type": "integer", "minimum": 1 } }, "required": ["active"] } }
+        { "name": "stream", "description": "Segnala l'inizio (active=true) o la fine di una sessione di streaming di giochi: i preferiti «solo durante lo streaming» si collegano o si rilasciano.", "inputSchema": { "type": "object", "properties": { "active": { "type": "boolean" }, "provider": { "type": "string" }, "minutes": { "type": "integer", "minimum": 1 } }, "required": ["active"] } },
+        { "name": "printer_status", "description": "Stato di una stampante condivisa (AutoShare): pronta o ferma, materiali (inchiostro, toner, nastro, carta) e avvisi come carta finita o sportello aperto.", "inputSchema": { "type": "object", "properties": { "device": device, "server": server }, "required": ["device"] } },
+        { "name": "camera", "description": "Fotocamera condivisa (AutoShare, serve gphoto2 sul server): action=list elenca modello e foto sulla scheda; action=shoot scatta e salva la foto in Immagini/LanUSB su questo PC.", "inputSchema": { "type": "object", "properties": { "device": device, "server": server, "action": { "type": "string", "enum": ["list", "shoot"] } }, "required": ["device"] } }
     ])
 }
 
@@ -40,6 +42,12 @@ async fn call_tool(name: &str, args: &Value) -> anyhow::Result<Value> {
         "disconnect" => call(Method::POST, "/api/v1/disconnect", Some(json!({ "device": args.get("device"), "server": server, "all": args.get("all").and_then(Value::as_bool).unwrap_or(false) }))).await,
         "set_favorite" => call(Method::POST, "/api/v1/favorites", Some(json!({ "device": args.get("device"), "on": args.get("on").and_then(Value::as_bool).unwrap_or(true), "stream_only": args.get("stream_only").and_then(Value::as_bool).unwrap_or(false), "server": server }))).await,
         "stream" => call(Method::POST, "/api/v1/stream", Some(json!({ "active": args.get("active").and_then(Value::as_bool).unwrap_or(false), "provider": args.get("provider").and_then(Value::as_str).unwrap_or(""), "minutes": args.get("minutes") }))).await,
+        "printer_status" => {
+            let device = args.get("device").and_then(Value::as_str).unwrap_or("");
+            let q = server.map(|s| format!("&server={}", urlencode(s))).unwrap_or_default();
+            call(Method::GET, &format!("/api/v1/printer?device={}{q}", urlencode(device)), None).await
+        }
+        "camera" => call(Method::POST, "/api/v1/camera", Some(json!({ "device": args.get("device"), "server": server, "action": args.get("action").and_then(Value::as_str).unwrap_or("list") }))).await,
         other => anyhow::bail!("strumento sconosciuto: {other}"),
     }
 }
@@ -110,7 +118,7 @@ mod tests {
         assert!(handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).await.is_none());
         let list = handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" })).await.unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["status", "list_devices", "connect", "disconnect", "set_favorite", "stream"]);
+        assert_eq!(names, ["status", "list_devices", "connect", "disconnect", "set_favorite", "stream", "printer_status", "camera"]);
         let bad = handle(&json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" })).await.unwrap();
         assert_eq!(bad["error"]["code"], -32601);
         assert_eq!(urlencode("Lab PC 1"), "Lab%20PC%201");

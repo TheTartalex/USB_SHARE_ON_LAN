@@ -747,6 +747,11 @@ impl ApiClient {
         Ok((r, sent.load(Ordering::Relaxed)))
     }
 
+    /// Stato della stampante AutoShare: materiali e avvisi.
+    pub async fn printer_supplies(&self, key: &str) -> anyhow::Result<serde_json::Value> {
+        Self::decode(self.send(self.http.get(self.url(&format!("/devices/{}/supplies", enc(key))))).await?).await
+    }
+
     // ------------------------------------------------------------ fotocamere
 
     /// Fotocamera AutoShare: modello e foto sulla scheda.
