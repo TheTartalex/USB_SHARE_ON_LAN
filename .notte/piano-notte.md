@@ -264,3 +264,11 @@ Fatto:
 - verificato: webcam e app remote non catturano senza spettatori.
 Non fatto (0.4): riuso dei buffer di cattura (grab_pixels alloca ogni
 immagine), H.264 al posto dei JPEG.
+
+## Fuori programma (03:45): test instabile della CI
+`two_viewers_one_controller` / `print_wizard_for_one_client` fallivano a volte
+in CI (da 0e558c5). Causa vera nel server: in `remote_viewer` lo stato
+iniziale veniva mandato e solo dopo si segnavano visti i cambiamenti; se il
+programma diventava «in esecuzione» in quell'attimo, la postazione restava
+su «in avvio». Corretto l'ordine. Su un solo core: prima 1 fallimento su 20,
+dopo 0 su 40.

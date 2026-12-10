@@ -1309,6 +1309,9 @@ async fn remote_viewer(s: Arc<Server>, hub: Arc<crate::remote::RemoteHub>, clien
     tracing::info!("App remota «{}»: {client} guarda", hub.app.name);
     let (mut tx, mut rx) = sock.split();
     let state = |hub: &crate::remote::RemoteHub| Message::Text(serde_json::to_string(&hub.state_for(vid)).unwrap_or_default().into());
+    // Prima si segna visto, poi si legge lo stato: un cambiamento che arriva
+    // mentre lo si manda (il programma che parte) non va perso.
+    sub.changed.borrow_and_update();
     let mut ok = tx.send(state(&hub)).await.is_ok();
     // Ai client di prima solo la finestra principale, senza numero.
     // Le zone solo a chi le sa ricomporre.
@@ -1322,7 +1325,6 @@ async fn remote_viewer(s: Arc<Server>, hub: Arc<crate::remote::RemoteHub>, clien
             ok = ok && tx.send(Message::Binary(f)).await.is_ok();
         }
     }
-    sub.changed.borrow_and_update();
     while ok {
         tokio::select! {
             f = sub.frames.recv() => match f {
