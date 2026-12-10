@@ -461,7 +461,7 @@ function deviceCard(d, own) {
       text += `<div class="meta as-note">AutoShare: ${L('lo usano tutti insieme, senza prenderlo', 'everyone uses it together, without taking it')}${holder ? L(` · riprende quando ${esc(holder)} lo rilascia`, ` · resumes when ${esc(holder)} releases it`) : ''}</div>`;
       btn.push(...as);
     } else if (d.kind === 'printer') {
-      text += `<div class="meta">${L('AutoShare: il server non ha indicato la coda di stampa; si usa in USB fisico.', 'AutoShare: the server has not set the print queue; use it as physical USB.')}</div>`;
+      text += `<div class="meta">${L('AutoShare: sul server non c’è ancora una coda di stampa per questa stampante (installa il driver sul server o sceglila in «Impostazioni…» sul PC server); intanto si usa in USB fisico.', 'AutoShare: the server has no print queue for this printer yet (install the driver on the server or pick it in “Settings…” on the server PC); meanwhile use it as physical USB.')}</div>`;
     }
   }
   if (use && use.log && use.log.length) text += `<div class="log">${esc(use.log.slice(-2).join('\n'))}</div>`;

@@ -179,3 +179,48 @@ async fn settings_cannot_be_changed_remotely_is_enforced_by_loopback_check() {
     let err = api.use_device(&cam.key.0, "Banco-1", false).await.unwrap_err();
     assert!(err.to_string().contains("non è condiviso"), "{err}");
 }
+
+/// Collegamento lento (su Windows il primo collegamento di una stampante
+/// installa il driver): oltre il limite dei segni di vita del server.
+#[derive(Default)]
+struct SlowClient(MockClient);
+
+impl lanusb_core::backend::client::ClientBackend for SlowClient {
+    fn attach(&self, host: &str, tcp_port: u16, busid: &str) -> lanusb_core::backend::Result<lanusb_core::backend::client::ImportedPort> {
+        std::thread::sleep(Duration::from_millis(2500));
+        self.0.attach(host, tcp_port, busid)
+    }
+    fn detach(&self, port: u32) -> lanusb_core::backend::Result<()> {
+        self.0.detach(port)
+    }
+    fn ports(&self) -> lanusb_core::backend::Result<Vec<lanusb_core::backend::client::ImportedPort>> {
+        self.0.ports()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn slow_attach_keeps_the_device() {
+    let (api, _stop, _dir) = start_server().await;
+    let dnp = client::find_device(&api.devices().await.unwrap(), "DS620").unwrap().clone();
+    let mut s = api.settings(&dnp.key.0).await.unwrap();
+    s.policy.heartbeat_timeout = Dur::secs(1);
+    api.put_settings(&dnp.key.0, &s).await.unwrap();
+
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let ev = events.clone();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let (api2, dev) = (api.clone(), dnp.clone());
+    let run = tokio::spawn(async move {
+        client::run_use(&api2, &dev, &fast_opts("STRYKERV2"), Arc::new(SlowClient::default()), ProbeSet::default(), move |e| ev.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(e), async move {
+            let _ = stop_rx.await;
+        })
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(4000)).await;
+    assert!(!run.is_finished(), "il dispositivo non doveva essere tolto durante il collegamento");
+    assert!(events.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|e| matches!(e, UseEvent::Attached { .. })));
+    let now = client::find_device(&api.devices().await.unwrap(), "DS620").unwrap().state.holder.clone().map(|h| h.client);
+    assert_eq!(now.as_deref(), Some("STRYKERV2"));
+    stop_tx.send(()).unwrap();
+    assert_eq!(tokio::time::timeout(Duration::from_secs(5), run).await.unwrap().unwrap().unwrap(), UseEnd::Released);
+}

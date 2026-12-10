@@ -143,7 +143,13 @@ i caratteri di controllo, il punto o lo spazio finale e i nomi riservati
 * **materiali**: nastro e carta rimanenti (dove il driver li espone;
   **dalla 0.3.9** la scheda della stampante mostra i livelli e gli avvisi
   — carta finita, coperchio aperto — che la coda di stampa del server
-  riporta, letti da CUPS al massimo una volta al minuto;
+  riporta, letti da CUPS al massimo una volta al minuto; **dalla 0.3.10**
+  anche su Windows: stato della coda (carta o nastro finiti, inceppamento,
+  sportello aperto, spenta), livelli dal driver con la comunicazione
+  bidirezionale di Windows (schema `\Printer.Consumables`, per i driver che
+  la offrono) e, per le stampanti di rete su porta TCP/IP, livelli chiesti
+  in IPP alla stampante; la coda di stampa di una stampante USB si trova da
+  sola (stessa porta USB o modello nel nome) e si salva nelle impostazioni;
   `GET /api/v1/devices/K/supplies`; un avviso nuovo — carta finita,
   inceppamento, consumabile finito o quasi, coperchio aperto, stampante
   spenta — diventa un avvenimento `printer_alert` e una notifica per chi ha

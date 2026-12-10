@@ -20,8 +20,10 @@ async fn fake_github(win: Vec<u8>, deb: Vec<u8>, tamper: bool) -> String {
         ]
     }])
     .to_string();
+    let tag = serde_json::from_str::<serde_json::Value>(&releases).unwrap()[0].to_string();
     let app = Router::new()
         .route("/repos/o/r/releases", get(move || async move { releases }))
+        .route(&format!("/repos/o/r/releases/tags/v{next}"), get(move || async move { tag }))
         .route("/a/1", get(move || async move { win }))
         .route("/a/2", get(move || async move { deb }))
         .route("/a/3", get(move || async move { sums }));
@@ -60,4 +62,19 @@ async fn tampered_package_is_refused() {
     up.set_settings(UpdateSettings { repo: "o/r".into(), ..Default::default() }).unwrap();
     let e = up.check().await.unwrap_err().to_string();
     assert!(e.contains("impronta diversa"), "{e}");
+}
+
+/// Postazione: se il server non dà il pacchetto, la stessa versione da GitHub.
+#[tokio::test]
+async fn workstation_falls_back_to_github_for_the_server_version() {
+    let base = fake_github(b"setup windows".to_vec(), b"pacchetto debian".to_vec(), false).await;
+    let next = Version(Version::current().0, Version::current().1 + 1, 0);
+    let deb = lanusb::updater::package_from_github_at(&base, "o/r", next, PackageTarget::DebianAmd64).await.unwrap();
+    assert_eq!(deb, b"pacchetto debian");
+    // Impronta che non torna: rifiutato.
+    let bad = fake_github(b"setup".to_vec(), b"deb".to_vec(), true).await;
+    let e = lanusb::updater::package_from_github_at(&bad, "o/r", next, PackageTarget::DebianAmd64).await.unwrap_err().to_string();
+    assert!(e.contains("impronta diversa"), "{e}");
+    // Versione che non esiste su GitHub.
+    assert!(lanusb::updater::package_from_github_at(&base, "o/r", Version(9, 9, 9), PackageTarget::DebianAmd64).await.is_err());
 }

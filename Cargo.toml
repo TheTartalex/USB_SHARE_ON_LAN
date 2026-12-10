@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/lanusb-core", "crates/lanusb", "crates/lanusb-shell"]
 
 [workspace.package]
-version = "0.3.9"
+version = "0.3.10"
 edition = "2021"
 license = "Proprietary"
 rust-version = "1.80"

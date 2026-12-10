@@ -1167,9 +1167,41 @@ pub async fn run_use(
     if let Some(t) = &traffic {
         probes.push(TrafficProbe::new(t.clone(), device.usage));
     }
+    // Segni di vita per tutto il collegamento, a parte: su Windows il primo
+    // collegamento di una stampante (installazione del driver) o un tunnel
+    // lento possono durare più del limite del server (15 s). Senza, il server
+    // toglieva il dispositivo a metà e i tentativi successivi venivano
+    // rifiutati con «non è assegnato».
+    let lost: Arc<std::sync::Mutex<Option<UseEnd>>> = Arc::default();
+    let keeper = (!local).then(|| {
+        let (api, lost, every) = (api.clone(), lost.clone(), opts.heartbeat_every);
+        AbortOnDrop(tokio::spawn(async move {
+            loop {
+                match api.heartbeat(session, Default::default()).await {
+                    Ok(r) => {
+                        let end = match r.status {
+                            HeartbeatStatus::Revoked { reason } => Some(UseEnd::Revoked(reason)),
+                            HeartbeatStatus::Unknown => Some(UseEnd::Lost),
+                            HeartbeatStatus::Holding { .. } => None,
+                        };
+                        if end.is_some() {
+                            *lost.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = end;
+                            return;
+                        }
+                    }
+                    Err(e) => tracing::warn!("segno di vita durante il collegamento non riuscito: {e:#}"),
+                }
+                tokio::time::sleep(every).await;
+            }
+        }))
+    });
+    let lost_now = || lost.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let mut port = None;
     for attempt in 1..=opts.attach_attempts {
         if local {
+            break;
+        }
+        if lost_now().is_some() {
             break;
         }
         let target = match (&peer, tunnel_port) {
@@ -1179,8 +1211,10 @@ pub async fn run_use(
                     match crate::tunnel::LocalEndpoint::open(peer.clone(), addr, session, busid.clone(), traffic.clone()).await {
                         Ok(ep) => endpoint = Some(ep),
                         Err(e) => {
+                            if lost_now().is_some() {
+                                break;
+                            }
                             on_event(UseEvent::AttachRetry { attempt, error: format!("{e:#}") });
-                            api.heartbeat(session, Default::default()).await.ok();
                             tokio::time::sleep(Duration::from_secs(1)).await;
                             continue;
                         }
@@ -1208,14 +1242,22 @@ pub async fn run_use(
             Err(e) => {
                 // Il tunnel si riapre al prossimo tentativo (permesso nuovo).
                 endpoint = None;
+                if lost_now().is_some() {
+                    break;
+                }
                 on_event(UseEvent::AttachRetry { attempt, error: e.to_string() });
-                // Il segno di vita tiene viva la sessione durante i tentativi.
-                api.heartbeat(session, Default::default()).await.ok();
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         }
     }
+    drop(keeper);
     if port.is_none() && !local {
+        // Il server l'ha tolto (o non conosce più la sessione) durante il
+        // collegamento: si finisce qui, senza altri tentativi inutili.
+        if let Some(end) = lost_now() {
+            drop(endpoint);
+            return Ok(end);
+        }
         api.release(session).await.ok();
         lanusb_core::tr!(bail!("collegamento USB/IP a {host} ({busid}) non riuscito"), bail!("USB/IP connection to {host} ({busid}) failed"));
     }
@@ -1274,6 +1316,15 @@ pub async fn run_use(
         api.release(session).await.ok();
     }
     Ok(end)
+}
+
+/// Chiude il compito quando esce di scena (anche su `return` anticipato o `?`).
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// Scheda con porta seriale (stampante 3D, laser, CNC).
