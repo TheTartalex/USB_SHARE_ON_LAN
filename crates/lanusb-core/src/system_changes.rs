@@ -459,13 +459,16 @@ pub fn usbip_win2_exe() -> PathBuf {
 }
 
 /// Disinstallazione silenziosa di un programma installato da LanUSB:
-/// MSI con msiexec, gli altri con il loro disinstallatore (Inno Setup).
+/// MSI con msiexec, gli altri con il loro disinstallatore. Per Inno Setup
+/// (`unins000.exe`) sempre con i nostri parametri: la sua
+/// QuietUninstallString (/SILENT) non toglie le finestre di messaggio e il
+/// disinstallatore di usbip-win2 restava fermo fino al limite di 5 minuti.
 fn uninstall_program_script(name: &str) -> String {
     format!(
         "{}\nif (-not $e) {{ exit 0 }}\n\
 $log = Join-Path $env:TEMP ('lanusb-uninstall-' + ($e.DisplayName -replace '[^A-Za-z0-9]', '') + '.log')\n\
 if ($e.PSChildName -match '^\\{{.*\\}}$' -and \"$($e.UninstallString)\" -match 'msiexec') {{ $p = Start-Process msiexec.exe -ArgumentList \"/x $($e.PSChildName) /qn /norestart /l* `\"$log`\"\" -PassThru }} \
-else {{ $u = if ($e.QuietUninstallString) {{ $e.QuietUninstallString }} else {{ \"$($e.UninstallString) /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`\"$log`\"\" }}; $p = Start-Process cmd.exe -ArgumentList \"/c `\"$u`\"\" -PassThru }}\n\
+else {{ $u = if (\"$($e.UninstallString)\" -notmatch 'unins\\d*\\.exe' -and $e.QuietUninstallString) {{ $e.QuietUninstallString }} else {{ \"$($e.UninstallString) /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`\"$log`\"\" }}; $p = Start-Process cmd.exe -ArgumentList \"/c `\"$u`\"\" -PassThru }}\n\
 $null = $p.Handle # senza, ExitCode può restare vuoto\n\
 # Mai fermi per sempre: dopo 5 minuti il disinstallatore (e quello che ha\n\
 # lanciato) si chiude, la voce resta annotata e si riprova la prossima volta.\n\
@@ -1275,6 +1278,8 @@ mod tests {
         let calls = sys.calls.borrow();
         assert!(calls.iter().any(|c| c.contains("'*usbipd-win*'") && c.contains("msiexec.exe")));
         assert!(calls.iter().any(|c| c.contains("'*usbip-win2*'") && c.contains("VERYSILENT")));
+        // Inno Setup: i nostri parametri anche se c'è la QuietUninstallString.
+        assert!(calls.iter().any(|c| c.contains("'*usbip-win2*'") && c.contains(r"-notmatch 'unins\d*\.exe'") && c.contains("/SUPPRESSMSGBOXES /NORESTART")));
     }
 
     /// Installer che si chiude male dopo aver installato: si annota lo stesso

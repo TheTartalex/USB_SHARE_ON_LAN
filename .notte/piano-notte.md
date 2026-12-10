@@ -351,3 +351,7 @@ Test in tests/camera.rs.
 - Controllo su main (48463327387): tutto verde, usbip-win2 installato in 25 s. Sul ramo, 2 volte su 2: l'installer finisce («Need to restart Windows? Yes», «Will not restart Windows automatically») e poi esce con 0xC0000374. Il programma resta installato ma LanUSB lo registrava come fallito → il ripristino non lo toglieva → «usbip-win2 non è stato tolto».
 - Il crash è dell'installer di terze parti (all'uscita), non di LanUSB; sembra legato allo stato della macchina arm64 (riavvio richiesto).
 - install_prereq: dopo un errore, se il programma risulta installato (usbip.exe per usbip-win2, «Programmi e funzionalità» per gli altri) lo annota con un avviso; prova installer_crash_after_install_is_kept.
+
+### Extra: disinstallazione di usbip-win2 ferma 5 minuti
+- 773aea2 tutto verde (offline arm64 compreso; l'installer stavolta non si è chiuso male). Nel registro però, come su main: «✗ programma usbip-win2 … nessuna risposta dopo 5 minuti», e il registro lanusb-uninstall-USBip0981.log non esiste.
+- Causa probabile: si usava la QuietUninstallString di Inno Setup (/SILENT), senza /SUPPRESSMSGBOXES /NORESTART /LOG → il disinstallatore resta su una finestra di messaggio. Ora per unins*.exe sempre UninstallString con i nostri parametri. Verifica: workflow offline su Windows dopo il push.
