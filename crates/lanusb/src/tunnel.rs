@@ -38,6 +38,9 @@ const TAG: usize = 16;
 /// Dati in chiaro per messaggio (il massimo Noise è 65535 cifrati).
 const CHUNK: usize = 32 * 1024;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Accordi non ancora autenticati in corso allo stesso tempo: oltre, le connessioni nuove
+/// vengono chiuse subito (difesa da chi apre connessioni a raffica senza autenticarsi).
+const MAX_HANDSHAKES: usize = 64;
 /// Il principale aspetta la richiesta USB/IP al massimo per questo tempo.
 const FIRST_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// OP_REQ_IMPORT del protocollo USB/IP: intestazione (versione, codice,
@@ -291,6 +294,7 @@ pub trait Gate: Send + Sync + 'static {
 
 /// Accetta tunnel sulla porta indicata finché il compito non viene chiuso.
 pub async fn serve(gate: Arc<dyn Gate>, listener: TcpListener) {
+    let pending = Arc::new(tokio::sync::Semaphore::new(MAX_HANDSHAKES));
     loop {
         let (stream, peer) = match listener.accept().await {
             Ok(x) => x,
@@ -300,16 +304,20 @@ pub async fn serve(gate: Arc<dyn Gate>, listener: TcpListener) {
                 continue;
             }
         };
+        let Ok(permit) = pending.clone().try_acquire_owned() else {
+            tracing::debug!("tunnel USB/IP: troppi accordi in corso, chiudo la connessione da {peer}");
+            continue;
+        };
         let gate = gate.clone();
         tokio::spawn(async move {
-            if let Err(e) = handle(gate, stream, peer).await {
+            if let Err(e) = handle(gate, stream, peer, permit).await {
                 tracing::info!("tunnel USB/IP da {peer}: {e}");
             }
         });
     }
 }
 
-async fn handle(gate: Arc<dyn Gate>, stream: TcpStream, peer: SocketAddr) -> anyhow::Result<()> {
+async fn handle(gate: Arc<dyn Gate>, stream: TcpStream, peer: SocketAddr, permit: tokio::sync::OwnedSemaphorePermit) -> anyhow::Result<()> {
     let _ = stream.set_nodelay(true);
     let mut ch = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
         let mut ch = Channel::responder(stream).await?;
@@ -330,6 +338,7 @@ async fn handle(gate: Arc<dyn Gate>, stream: TcpStream, peer: SocketAddr) -> any
         }
     };
     ch.send_json(&Verdict { ok: true, error: None }).await?;
+    drop(permit);
 
     // Prima richiesta USB/IP: deve essere l'importazione del dispositivo.
     let mut first = Vec::new();

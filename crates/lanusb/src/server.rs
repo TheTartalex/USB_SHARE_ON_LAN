@@ -2775,8 +2775,12 @@ impl Server {
         {
             let mut a = self.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             a.challenges.retain(|_, t| now.duration_since(*t) < CHALLENGE_TTL);
-            if a.challenges.len() > 10_000 {
-                a.challenges.clear();
+            // Pieno (qualcuno chiede /hello di continuo): via la sfida più vecchia, non tutte,
+            // così gli abbinamenti in corso non falliscono.
+            if a.challenges.len() >= 10_000 {
+                if let Some(old) = a.challenges.iter().min_by_key(|(_, t)| **t).map(|(k, _)| k.clone()) {
+                    a.challenges.remove(&old);
+                }
             }
             a.challenges.insert(challenge.clone(), now);
         }
