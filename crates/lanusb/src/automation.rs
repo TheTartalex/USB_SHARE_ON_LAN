@@ -379,9 +379,12 @@ struct CameraReq {
     device: String,
     #[serde(default)]
     server: Option<String>,
-    /// «list» (predefinito) oppure «shoot».
+    /// «list» (predefinito), «shoot» oppure «settings».
     #[serde(default)]
     action: String,
+    /// Con «settings»: impostazioni da cambiare (`{"iso": "400"}`).
+    #[serde(default)]
+    changes: BTreeMap<String, String>,
 }
 
 /// Cartella dove l'API salva le foto scattate: Immagini/LanUSB.
@@ -409,7 +412,11 @@ async fn camera(State(api): State<Arc<Api>>, h: HeaderMap, Json(r): Json<CameraR
                 tokio::fs::write(&path, &data).await?;
                 anyhow::Ok(serde_json::json!({ "key": d.key.0, "name": d.name, "saved": path, "bytes": data.len() }))
             }
-            other => anyhow::bail!("{}: {other}", lanusb_core::tr!("azione sconosciuta (list o shoot)", "unknown action (list or shoot)")),
+            "settings" => {
+                let list = if r.changes.is_empty() { c.camera_settings(&d.key.0, &api.client_name).await? } else { c.camera_set_settings(&d.key.0, &api.client_name, &r.changes).await? };
+                anyhow::Ok(serde_json::json!({ "key": d.key.0, "name": d.name, "settings": list }))
+            }
+            other => anyhow::bail!("{}: {other}", lanusb_core::tr!("azione sconosciuta (list, shoot o settings)", "unknown action (list, shoot or settings)")),
         }
     }
     .await;

@@ -97,7 +97,7 @@ Ogni richiesta vuole l'intestazione `Authorization: Bearer <token>`.
 | GET | `/api/v1/stream` | — | Stato dello streaming di giochi |
 | POST | `/api/v1/stream` | `{"active":true,"provider":"parsec","minutes":240}` | Segnala inizio o fine dello streaming |
 | GET | `/api/v1/printer` | `?device=Epson&server=nas` | Stampante AutoShare: stato, materiali, avvisi (`needs_attention`) |
-| POST | `/api/v1/camera` | `{"device":"Nikon","action":"list"}` oppure `"shoot"` | Fotocamera AutoShare: elenco foto, oppure scatto salvato in Immagini/LanUSB |
+| POST | `/api/v1/camera` | `{"device":"Nikon","action":"list"}`, `"shoot"` oppure `"settings"` (con `"changes":{"iso":"400"}`) | Fotocamera AutoShare: elenco foto, scatto salvato in Immagini/LanUSB, impostazioni di scatto |
 
 `device` accetta il nome, una parte del nome o la chiave del dispositivo.
 `server` si può omettere: vale il server usato per ultimo o l'unico
@@ -183,7 +183,7 @@ Strumenti:
 | `set_favorite` | Aggiunge o toglie un preferito (anche «solo in streaming») |
 | `stream` | Segnala inizio o fine dello streaming di giochi |
 | `printer_status` | Stato di una stampante condivisa: materiali e avvisi (carta finita, sportello aperto…) |
-| `camera` | Fotocamera condivisa: elenco delle foto o scatto salvato su questo PC |
+| `camera` | Fotocamera condivisa: elenco delle foto, scatto salvato su questo PC, impostazioni di scatto |
 
 Configurazione per Claude Desktop (`claude_desktop_config.json`):
 

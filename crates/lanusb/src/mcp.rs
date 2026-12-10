@@ -23,7 +23,7 @@ pub fn tools() -> Value {
         { "name": "set_favorite", "description": "Aggiunge o toglie un preferito (collegato a ogni accesso; con stream_only solo durante lo streaming di giochi).", "inputSchema": { "type": "object", "properties": { "device": device, "on": { "type": "boolean" }, "stream_only": { "type": "boolean" }, "server": server }, "required": ["device", "on"] } },
         { "name": "stream", "description": "Segnala l'inizio (active=true) o la fine di una sessione di streaming di giochi: i preferiti «solo durante lo streaming» si collegano o si rilasciano.", "inputSchema": { "type": "object", "properties": { "active": { "type": "boolean" }, "provider": { "type": "string" }, "minutes": { "type": "integer", "minimum": 1 } }, "required": ["active"] } },
         { "name": "printer_status", "description": "Stato di una stampante condivisa (AutoShare): pronta o ferma, materiali (inchiostro, toner, nastro, carta) e avvisi come carta finita o sportello aperto.", "inputSchema": { "type": "object", "properties": { "device": device, "server": server }, "required": ["device"] } },
-        { "name": "camera", "description": "Fotocamera condivisa (AutoShare, serve gphoto2 sul server): action=list elenca modello e foto sulla scheda; action=shoot scatta e salva la foto in Immagini/LanUSB su questo PC.", "inputSchema": { "type": "object", "properties": { "device": device, "server": server, "action": { "type": "string", "enum": ["list", "shoot"] } }, "required": ["device"] } }
+        { "name": "camera", "description": "Fotocamera condivisa (AutoShare, serve gphoto2 sul server): action=list elenca modello e foto sulla scheda; action=shoot scatta e salva la foto in Immagini/LanUSB su questo PC; action=settings legge le impostazioni di scatto (ISO, tempo, diaframma...) e con changes le cambia, usando solo i valori che la fotocamera offre.", "inputSchema": { "type": "object", "properties": { "device": device, "server": server, "action": { "type": "string", "enum": ["list", "shoot", "settings"] }, "changes": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Per action=settings: nome → valore, es. {\"iso\": \"400\"}" } }, "required": ["device"] } }
     ])
 }
 
@@ -47,7 +47,7 @@ async fn call_tool(name: &str, args: &Value) -> anyhow::Result<Value> {
             let q = server.map(|s| format!("&server={}", urlencode(s))).unwrap_or_default();
             call(Method::GET, &format!("/api/v1/printer?device={}{q}", urlencode(device)), None).await
         }
-        "camera" => call(Method::POST, "/api/v1/camera", Some(json!({ "device": args.get("device"), "server": server, "action": args.get("action").and_then(Value::as_str).unwrap_or("list") }))).await,
+        "camera" => call(Method::POST, "/api/v1/camera", Some(json!({ "device": args.get("device"), "server": server, "action": args.get("action").and_then(Value::as_str).unwrap_or("list"), "changes": args.get("changes").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({})) }))).await,
         other => anyhow::bail!("strumento sconosciuto: {other}"),
     }
 }

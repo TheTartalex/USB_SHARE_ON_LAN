@@ -335,3 +335,8 @@ Test in tests/camera.rs.
 ### Extra: fotocamera come webcam
 - watch_camera: per le fotocamere AutoShare /video e /snapshot usano il mirino gphoto2 (stesso flusso ptp:K della finestra); servizio «video» aggiunto alle fotocamere, quindi «Usa come webcam di questo PC» e `lanusb webcam --to virtual` funzionano; nella GUI niente «Guarda» doppio per le fotocamere.
 - Prova in tests/camera.rs con il gphoto2 finto: servizi camera+video, api.video riceve JPEG, snapshot 200, fotocamera 409 mentre fa da webcam, 200 dopo.
+
+### Extra: MCP camera settings; offline arm64
+- API locale POST /api/v1/camera action=settings (+ changes), strumento MCP camera con action settings.
+- Offline 48461361957 fallito su arm64: l'installer usbip-win2 0.9.8.1 si chiude con 0xC0000374 (danneggiamento heap) dopo ~39 s, lascia un'installazione a metà che il ripristino non toglie («usbip-win2 non è stato tolto»). Stesso errore su 2bdd643. Su main 743aa59 ieri sera lo stesso installer era andato (33 s). Il ramo non tocca setup, packaging né system_changes. Lanciato lo stesso workflow su main come controllo.
+- Cattura finestre Windows (CreateDIBSection + to_vec a ogni fotogramma): riuso dei buffer rimandato, nessuna prova Windows della cattura in CI.
