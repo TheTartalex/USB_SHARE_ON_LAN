@@ -319,3 +319,10 @@ Test in tests/camera.rs.
 - Server GET/PUT /camera/settings (nomi fuori elenco → 400); client camera_settings/camera_set_settings; CLI `lanusb camera NOME settings [nome=valore…]`; GUI pulsante «Impostazioni» con menu, cambio immediato.
 - Prove: unità reads_settings; tests/camera.rs con gphoto2 finto (ISO 200→400 scritto, valore non ammesso e sola lettura rifiutati) e virtuale (vuoto, 400, 503); Playwright con dati finti: pannello corretto, cambio ISO ok.
 - Offline: run 48460096079 annullato (arm64 fermo 80 min oltre il limite di 25: macchina GitHub persa); rilanciato.
+
+### Extra: Windows, lavori in coda senza PowerShell (05:10)
+- Trovato: il riconciliatore conta i lavori di ogni stampante AutoShare ogni 2 s; su Windows lo faceva avviando PowerShell (Get-PrintJob), ~0,5–1 s di CPU a ogni giro per stampante.
+- Ora OpenPrinterW + EnumJobsW (windows-sys, feature Win32_Foundation/Gdi/Graphics_Printing); PowerShell resta solo se la chiamata fallisce. Pausa/ripresa invariate (rare).
+- Prova native_count solo su Windows (CI x64 e arm64): coda inesistente → None; «Microsoft Print to PDF», se c'è, → 0 lavori.
+- wine installato per provarlo qui: wine 9 si blocca all'avvio (free(): invalid pointer anche con cmd), prova lasciata alla CI.
+- Linux: lpstat ogni 2 s costa pochi ms, lasciato com'è. usbipd state ogni 2 s (Windows, .NET) resta: da rivedere con prove su Windows vero.

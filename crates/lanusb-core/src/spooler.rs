@@ -4,7 +4,8 @@
 //! corso" alimenta l'arbitro, e la pausa permette il prestito in USB fisico
 //! (manutenzione DNP / Epson) senza conflitti con le stampe in arrivo.
 //!
-//! * Windows: spooler, via PowerShell.
+//! * Windows: spooler; i lavori si contano con la chiamata di sistema
+//!   (ogni 2 secondi, senza avviare PowerShell), pausa e ripresa via PowerShell.
 //! * Linux / Debian 13: CUPS (`lpstat`, `cupsdisable`, `cupsenable`).
 //!   `cupsdisable` ferma la stampa ma la coda continua ad accettare lavori.
 
@@ -39,8 +40,37 @@ fn powershell(script: &str) -> Result<String> {
     run("powershell.exe", &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
 }
 
+/// Lavori in coda con OpenPrinter/EnumJobs: niente processi da avviare.
+#[cfg(windows)]
+fn native_job_count(queue: &str) -> Option<usize> {
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Graphics::Printing::{ClosePrinter, EnumJobsW, OpenPrinterW};
+    let name: Vec<u16> = queue.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut h: HANDLE = std::ptr::null_mut();
+    // SAFETY: nome terminato da zero, h valido finché non si chiude.
+    if unsafe { OpenPrinterW(name.as_ptr(), &mut h, std::ptr::null()) } == 0 {
+        return None;
+    }
+    let (mut need, mut n) = (0u32, 0u32);
+    // Prima chiamata senza memoria: dice quanta ne serve (0 = coda vuota).
+    let ok = unsafe { EnumJobsW(h, 0, u32::MAX, 1, std::ptr::null_mut(), 0, &mut need, &mut n) } != 0;
+    let count = if ok || need == 0 {
+        Some(n as usize)
+    } else {
+        let mut buf = vec![0u8; need as usize + 1024];
+        let ok = unsafe { EnumJobsW(h, 0, u32::MAX, 1, buf.as_mut_ptr(), buf.len() as u32, &mut need, &mut n) } != 0;
+        ok.then_some(n as usize)
+    };
+    unsafe { ClosePrinter(h) };
+    count
+}
+
 impl PrintSpooler for WindowsSpooler {
     fn job_count(&self, queue: &str) -> Result<usize> {
+        #[cfg(windows)]
+        if let Some(n) = native_job_count(queue) {
+            return Ok(n);
+        }
         let out = powershell(&format!("@(Get-PrintJob -PrinterName {}).Count", ps_quote(queue)))?;
         Ok(out.trim().parse().unwrap_or(0))
     }
@@ -94,6 +124,19 @@ fn parse_lpstat_queues(out: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Conteggio con la chiamata di sistema (gira sulle macchine Windows della CI).
+    #[cfg(windows)]
+    #[test]
+    fn native_count() {
+        assert_eq!(native_job_count("LanUSB coda che non esiste"), None);
+        let pdf = native_job_count("Microsoft Print to PDF");
+        eprintln!("Microsoft Print to PDF: {pdf:?}");
+        if let Some(n) = pdf {
+            assert_eq!(n, 0);
+            assert_eq!(WindowsSpooler.job_count("Microsoft Print to PDF").unwrap(), 0);
+        }
+    }
 
     #[test]
     fn powershell_quoting() {
