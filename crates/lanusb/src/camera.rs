@@ -26,6 +26,16 @@ pub struct CameraFile {
     pub mtime: i64,
 }
 
+/// Le foto della scheda che in `dir` mancano ancora: stesso nome (reso
+/// sicuro) e stessa dimensione vuol dire già scaricata; se la fotocamera non
+/// dice la dimensione basta il nome.
+pub fn missing_in<'a>(files: &'a [CameraFile], dir: &std::path::Path) -> Vec<&'a CameraFile> {
+    files
+        .iter()
+        .filter(|f| !std::fs::metadata(dir.join(crate::format::safe_file_name(&f.name))).is_ok_and(|m| f.size == 0 || m.len() == f.size))
+        .collect()
+}
+
 /// Stato della fotocamera vista dal server.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CameraInfo {
@@ -399,6 +409,18 @@ pub fn live_source(t: &Target) -> crate::video::Source {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finds_new_photos() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = |name: &str, size| super::CameraFile { path: format!("/store/DCIM/{name}"), name: name.into(), size, mime: String::new(), mtime: 0 };
+        let files = [f("A.JPG", 3), f("B.JPG", 3), f("C.NEF", 0), f("D.JPG", 5)];
+        std::fs::write(dir.path().join("A.JPG"), b"abc").unwrap();
+        std::fs::write(dir.path().join("B.JPG"), b"a").unwrap(); // a metà
+        std::fs::write(dir.path().join("C.NEF"), b"xyz").unwrap();
+        let names: Vec<_> = super::missing_in(&files, dir.path()).iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["B.JPG", "D.JPG"]);
+    }
+
     use super::*;
 
     #[test]

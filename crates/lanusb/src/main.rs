@@ -545,12 +545,16 @@ enum SourceArg {
 enum CameraAction {
     /// Foto e video sulla scheda (i più recenti prima).
     List,
-    /// Scarica le foto indicate (percorso o nome) o le ultime N.
+    /// Scarica le foto indicate (percorso o nome), le ultime N o quelle nuove.
     Get {
         files: Vec<String>,
         /// Le ultime N foto della scheda.
         #[arg(long)]
         last: Option<usize>,
+        /// Tutte quelle che nella cartella mancano ancora (stesso nome e
+        /// dimensione = già scaricata): per scaricare a fine servizio.
+        #[arg(long)]
+        new: bool,
         /// Cartella in cui salvarle (predefinita: quella attuale).
         #[arg(long, short)]
         out: Option<PathBuf>,
@@ -724,8 +728,9 @@ mod cli_en {
         ("Condivisione di dispositivi USB in rete locale", "Sharing USB devices over the local network"),
         ("AutoShare: fotocamera del server (serve gphoto2 sul server): foto sulla scheda, scarico e scatto", "AutoShare: the server's camera (needs gphoto2 on the server): photos on the card, download and shooting"),
         ("Foto e video sulla scheda (i più recenti prima)", "Photos and videos on the card (newest first)"),
-        ("Scarica le foto indicate (percorso o nome) o le ultime N", "Downloads the given photos (path or name) or the last N"),
+        ("Scarica le foto indicate (percorso o nome), le ultime N o quelle nuove", "Downloads the given photos (path or name), the last N or the new ones"),
         ("Le ultime N foto della scheda", "The last N photos on the card"),
+        ("Tutte quelle che nella cartella mancano ancora (stesso nome e dimensione = già scaricata): per scaricare a fine servizio", "All those still missing from the folder (same name and size = already downloaded): to download at the end of a shoot"),
         ("Cartella in cui salvarle (predefinita: quella attuale)", "Folder to save them in (default: the current one)"),
         ("Scatta e salva la foto qui", "Takes a photo and saves it here"),
         ("Impostazioni di scatto; con nome=valore le cambia (es. iso=400)", "Shooting settings; with name=value it changes them (e.g. iso=400)"),
@@ -1038,17 +1043,25 @@ async fn run() -> anyhow::Result<()> {
                     }
                     lanusb_core::tr!(println!("{} file", info.files.len()), println!("{} files", info.files.len()));
                 }
-                CameraAction::Get { files, last, out } => {
+                CameraAction::Get { files, last, new, out } => {
                     let info = api.camera_info(&d.key.0, &name).await?;
+                    let dir = out.unwrap_or_else(|| PathBuf::from("."));
                     let mut pick: Vec<&lanusb::camera::CameraFile> = info.files.iter().filter(|f| files.iter().any(|w| *w == f.path || *w == f.name)).collect();
                     if let Some(n) = last {
                         pick.extend(info.files.iter().take(n));
                     }
-                    pick.dedup_by(|a, b| a.path == b.path);
-                    if pick.is_empty() {
-                        lanusb_core::tr!(anyhow::bail!("nessuna foto scelta: indica i nomi (vedi «lanusb camera {device} list») o --last N"), anyhow::bail!("no photo chosen: give the names (see «lanusb camera {device} list») or --last N"));
+                    if new {
+                        pick.extend(lanusb::camera::missing_in(&info.files, &dir));
                     }
-                    let dir = out.unwrap_or_else(|| PathBuf::from("."));
+                    let mut seen = std::collections::HashSet::new();
+                    pick.retain(|f| seen.insert(f.path.as_str()));
+                    if pick.is_empty() && new && files.is_empty() && last.is_none() {
+                        lanusb_core::tr!(println!("Nessuna foto nuova: la cartella le ha già tutte."), println!("No new photos: the folder already has them all."));
+                        return Ok(());
+                    }
+                    if pick.is_empty() {
+                        lanusb_core::tr!(anyhow::bail!("nessuna foto scelta: indica i nomi (vedi «lanusb camera {device} list»), --last N o --new"), anyhow::bail!("no photo chosen: give the names (see «lanusb camera {device} list»), --last N or --new"));
+                    }
                     std::fs::create_dir_all(&dir)?;
                     for f in pick {
                         let dest = dir.join(lanusb::format::safe_file_name(&f.name));

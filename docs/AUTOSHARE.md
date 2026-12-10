@@ -256,6 +256,8 @@ nell'errore (chiudere il file manager o `pkill -f gvfs-gphoto2`).
 
 Da riga di comando (anche per automazioni e photobooth):
 `lanusb camera NOME list`, `lanusb camera NOME get --last 5 -o Foto`,
+`lanusb camera NOME get --new -o Foto` (solo le foto che nella cartella
+mancano ancora: per scaricare a fine servizio senza doppioni),
 `lanusb camera NOME shoot -o scatto.jpg`,
 `lanusb camera NOME settings iso=400 shutterspeed=1/250`.
 
