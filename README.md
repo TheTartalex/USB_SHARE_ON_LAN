@@ -29,7 +29,11 @@ pronti. Funzionano: USB fisico con passaggio automatico, ricerca dei
 server e abbinamento con approvazione, AutoShare con coda di scansioni e
 stampe, webcam condivisa (video MJPEG a più client), **App remota dal
 vivo** (finestra del programma sul client, con mouse e tastiera; una
-client alla volta comanda). Provato con dispositivi simulati e, per la
+client alla volta comanda). Dalla 0.3.9: multifunzione (stampa e
+scansione insieme), scanner di rete standard (eSCL) per tutti gli scanner
+AutoShare, livelli di inchiostro e nastro con avvisi, fotocamere (foto,
+scatto, mirino dal vivo, impostazioni), trasferimenti riprendibili e
+compressi, meno memoria e CPU sul server. Provato con dispositivi simulati e, per la
 cattura delle finestre, su X11 vero; le parti solo Windows sono compilate e
 controllate ma vanno provate su un PC Windows. Cosa manca: vedi
 `docs/PIANO.md`.

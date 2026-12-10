@@ -308,21 +308,26 @@ con `ApiClient::camera_info/camera_get/camera_capture` (scarico a pezzi su
 file, nomi resi sicuri con `format::safe_file_name`). Aiuto in inglese.
 Test in tests/camera.rs.
 
-### Extra: MCP e API locale (04:10)
+### Extra: MCP e API locale
 - API dell'agente: GET /api/v1/printer?device=&server= (stato, materiali, needs_attention) e POST /api/v1/camera {device, action: list|shoot} (scatto salvato in ~/Pictures/LanUSB, nessun percorso scelto dal chiamante).
 - MCP: strumenti printer_status e camera; test protocol_basics aggiornato; docs/HOMELAB.md aggiornato.
 - Verifica: clippy Linux/Windows/armv7 pulito, test unitari mcp/automation ok. Nessuna prova end-to-end (l'agente usa la configurazione installata del PC).
 
-### Extra: impostazioni di scatto delle fotocamere (04:45)
+### Extra: impostazioni di scatto delle fotocamere
 - camera.rs: Setting, SETTINGS (elenco consentito: expprogram, iso, shutterspeed, f-number, aperture, exposurecompensation, whitebalance, focusmode, imagequality, imageformat, capturetarget, batterylevel), parse_config da `--list-all-config` (solo RADIO/MENU/TEXT), set_settings con controllo nome/valori/sola lettura, poi --set-config e rilettura in un solo comando.
 - Fotocamere senza impostazioni (Directory Browse) → elenco vuoto, non errore.
 - Server GET/PUT /camera/settings (nomi fuori elenco → 400); client camera_settings/camera_set_settings; CLI `lanusb camera NOME settings [nome=valore…]`; GUI pulsante «Impostazioni» con menu, cambio immediato.
 - Prove: unità reads_settings; tests/camera.rs con gphoto2 finto (ISO 200→400 scritto, valore non ammesso e sola lettura rifiutati) e virtuale (vuoto, 400, 503); Playwright con dati finti: pannello corretto, cambio ISO ok.
-- Offline: run 48460096079 annullato (arm64 fermo 80 min oltre il limite di 25: macchina GitHub persa); rilanciato.
+- Offline: run 48460096079 annullato per errore mio (avevo letto male l'ora: era partito da pochi minuti, non fermo); rilanciato come 48461361957.
 
-### Extra: Windows, lavori in coda senza PowerShell (05:10)
+### Extra: Windows, lavori in coda senza PowerShell
 - Trovato: il riconciliatore conta i lavori di ogni stampante AutoShare ogni 2 s; su Windows lo faceva avviando PowerShell (Get-PrintJob), ~0,5–1 s di CPU a ogni giro per stampante.
 - Ora OpenPrinterW + EnumJobsW (windows-sys, feature Win32_Foundation/Gdi/Graphics_Printing); PowerShell resta solo se la chiamata fallisce. Pausa/ripresa invariate (rare).
 - Prova native_count solo su Windows (CI x64 e arm64): coda inesistente → None; «Microsoft Print to PDF», se c'è, → 0 lavori.
 - wine installato per provarlo qui: wine 9 si blocca all'avvio (free(): invalid pointer anche con cmd), prova lasciata alla CI.
 - Linux: lpstat ogni 2 s costa pochi ms, lasciato com'è. usbipd state ogni 2 s (Windows, .NET) resta: da rivedere con prove su Windows vero.
+
+### Blocco F anticipato: documenti
+- LICENZE.md: gphoto2 (programma esterno, GPL/LGPL), IPP verso CUPS, mdns-sd e async-compression (MIT/Apache), sezione «Spunti da altri progetti (0.3.9)» con licenze e «nessuna riga copiata» dai GPL.
+- Marchi Apple tolti da AUTOSHARE.md (2 righe già presenti in main), PIANO.md, ARCHITETTURA.md, commento in recognize.rs.
+- PIANO.md: fasi 5 e 7 con le parti fatte nella 0.3.9; README: stato con le novità 0.3.9.

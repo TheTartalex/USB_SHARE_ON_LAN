@@ -25,13 +25,32 @@ verifica con un legale, soprattutto per le voci GPL.
 | [Xpra](https://xpra.org) | App remota nascosta su server Debian | GPL-2.0+ | programma separato installato con apt sul server | No. Il visore sui client lo scriviamo noi (stesso protocollo delle finestre Windows), così non serve distribuire Xpra |
 | [usb.ids](http://www.linux-usb.org/usb.ids) | nomi di riserva dei dispositivi (produttori e modelli) | GPL-2.0-or-later o BSD-3-Clause, a scelta: usiamo la BSD-3-Clause | dentro il programma (`crates/lanusb-core/data/usb-ids.txt`, solo produttori e modelli) | Sì: avviso e licenza in LICENZE-TERZE-PARTI.txt |
 | SANE (`scanimage`) | scanner su Debian/macOS | GPL con eccezione | programma separato | No |
+| [gphoto2](http://gphoto.org) | fotocamere AutoShare (Nikon, Canon, Sony, Fujifilm e altre PTP): foto, scatto, mirino, impostazioni | gphoto2 GPL-2.0+, libgphoto2 LGPL-2.1+ | programma separato installato sul server (`apt install gphoto2`, `brew install gphoto2`), avviato da riga di comando; né incluso né collegato | No |
+| CUPS via IPP (Get-Printer-Attributes) | materiali e avvisi delle stampanti AutoShare | protocollo aperto (RFC 8010/8011) | richieste IPP scritte da noi verso il CUPS del server | No |
 | Epson Scan 2 per Linux (`epsonscan2`) | backend scanner Epson su Debian | licenza Epson (gratuito) | installato dall'utente dal sito Epson | No |
 | CUPS | stampa su Debian/macOS | Apache-2.0 | sistema | No |
 | eSCL / IPP Everywhere | scanner e stampa senza driver | protocolli aperti | implementati da noi | No. Nei testi niente marchi Apple ("AirPrint", "AirScan"): si scrive "stampa/scansione di rete standard" |
 | Firewall, rete, IP | regole e porte | `netsh`, Defender, `ufw`, `firewalld` | strumenti del sistema | No |
+| [mdns-sd](https://github.com/keepsimple1/mdns-sd) | annuncio dello scanner di rete (`_uscan._tcp`) | MIT o Apache-2.0 | libreria Rust inclusa | No (avviso nel file degli avvisi) |
+| [async-compression](https://github.com/Nullus157/async-compression) | caricamenti grandi compressi al volo (zstd) dalla finestra | MIT o Apache-2.0 | libreria Rust inclusa (era già usata da tower-http) | No (avviso nel file degli avvisi) |
 | Librerie Rust (≈195) | tutto il programma | MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, CDLA-Permissive-2.0 (certificati radice) | incluse nell'eseguibile | No: va incluso il file degli avvisi (`LICENZE-TERZE-PARTI.txt`, generato a ogni versione) |
 | Tauri 2 + WebView2 (interfaccia grafica) | app LanUSB | MIT/Apache-2.0; WebView2 ridistribuibile Microsoft | incluse | No |
 | NSIS | installer Windows | zlib | strumento di compilazione | No |
+
+## Spunti da altri progetti (0.3.9)
+
+Studiati per idee e protocolli; **nessuna riga di codice copiata** da
+progetti GPL/LGPL/AGPL:
+
+| Progetto | Licenza | Cosa ne abbiamo preso |
+|---|---|---|
+| ipp-usb (OpenPrinting) | BSD-2-Clause | multifunzione che parlano IPP/eSCL direttamente sulla USB |
+| AirSane | GPL-3.0 | solo l'idea: scanner di rete eSCL sopra SANE. Il protocollo eSCL è pubblicato da Mopria; il server eSCL di LanUSB è scritto da noi |
+| PAPPL | Apache-2.0 | riferimento per una futura stampante di rete standard (IPP Everywhere) |
+| Gutenprint / escputil / selphy_print | GPL | solo l'idea: livelli d'inchiostro e nastro dai marker della coda CUPS, letti con IPP |
+| go2rtc / mediamtx | MIT | scelta del formato video più adatto; spunto per H.264 con codifica hardware |
+| nusb | MIT o Apache-2.0 | eventi di collegamento USB al posto dei controlli a intervallo (da fare) |
+| glibc `malloc_trim` / `mallopt` | interfaccia di sistema | memoria restituita al sistema dopo i lavori grandi (Linux) |
 
 **Scartati per la licenza**: Parsec VDD (driver firmato da Parsec, termini di
 ridistribuzione non pubblici), Amyuni usbmmidd (licenza non chiara),

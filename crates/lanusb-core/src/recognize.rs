@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Protocol {
-    /// Stampante IPP-over-USB: si stampa senza driver (IPP Everywhere / AirPrint).
+    /// Stampante IPP-over-USB: si stampa senza driver (IPP Everywhere, stampa di rete standard).
     IppUsb,
     /// Classe stampante USB con lingua del produttore (serve il driver).
     PrinterClass,

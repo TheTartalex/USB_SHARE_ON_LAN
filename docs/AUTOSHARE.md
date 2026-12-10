@@ -112,7 +112,7 @@ Tre modi di mandare lavori, **una sola coda** sul server:
 | Ingresso | Per chi | Impostazioni |
 |---|---|---|
 | **Stampante di sistema** sul client, con il driver del produttore | Windows: qualsiasi programma, compreso il software originale DNP ed Epson SureLab Order Controller | Quelle del driver scelte dal client (formato, lucido/opaco, taglio 2×6, copie, profilo colore) viaggiano con il lavoro e il server stampa esattamente con quelle |
-| **IPP / AirPrint** | Mac, Debian, PC senza driver | Formato, copie, qualità + **preset LanUSB** del produttore (es. "DS620 15×20 opaco") che il server traduce nelle impostazioni del driver |
+| **IPP (stampa di rete standard)** | Mac, Debian, PC senza driver | Formato, copie, qualità + **preset LanUSB** del produttore (es. "DS620 15×20 opaco") che il server traduce nelle impostazioni del driver |
 | **Cartelle calde** (hot folder) | Flussi photo lab, software che esporta in cartella | Una cartella di rete per preset: le foto lasciate lì si stampano in ordine |
 
 **«Stampa con LanUSB»** (dalla 0.3.5): clic destro su una foto (JPEG,
@@ -308,7 +308,7 @@ disattivato, con la spiegazione del perché.
 |---|---|---|---|---|---|---|
 | USB fisico | ✅ usbipd-win | ✅ kernel | ⚠️ sperimentale¹ | ✅ usbip-win2 | ✅ kernel (`vhci-hcd`) | ❌² |
 | Scanner AutoShare | ✅ WIA | ✅ SANE | ✅ SANE / Image Capture | ✅ app + eSCL | ✅ app + eSCL | ✅ app + eSCL |
-| Stampa AutoShare | ✅ spooler | ✅ CUPS | ✅ CUPS³ | ✅ stampante / IPP | ✅ IPP | ✅ AirPrint |
+| Stampa AutoShare | ✅ spooler | ✅ CUPS | ✅ CUPS³ | ✅ stampante / IPP | ✅ IPP | ✅ IPP (stampa di rete standard) |
 | Webcam AutoShare | ✅ Media Foundation | ✅ V4L2 | ✅ AVFoundation | ✅ webcam virtuale | ✅ v4l2loopback | ✅ Camera Extension⁴ |
 | Trasmissione input | ✅ Raw Input | ✅ evdev | ✅ IOHID⁵ | ✅ SendInput | ✅ uinput | ✅ eventi di sistema⁵ |
 | Fotocamere | ✅ WPD | ✅ libgphoto2 | ✅ libgphoto2 | ✅ app | ✅ app | ✅ app |
