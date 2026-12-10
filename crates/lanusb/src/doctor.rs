@@ -654,7 +654,7 @@ pub async fn run_all() -> Vec<Check> {
         let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_string_lossy().into_owned())).unwrap_or_default();
         let blocked = ps_count(&format!(
             "@(Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue | Where-Object {{ $_.Program -like '{}\\lanusb*.exe' }} | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' -and $_.Enabled -eq 'True' -and $_.DisplayName -notlike 'LanUSB*' }}).Count",
-            exe_dir.replace('\'', "''")
+            lanusb_core::text::ps_escape(&exe_dir)
         ));
         let ports = ps_count(&format!("@(Get-NetFirewallRule -DisplayName '{}' -ErrorAction SilentlyContinue).Count", lanusb_core::system_changes::FIREWALL_RULE_TCP)) > 0;
         out.push(if profile.is_empty() {

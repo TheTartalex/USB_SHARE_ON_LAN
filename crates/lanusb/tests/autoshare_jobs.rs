@@ -144,3 +144,48 @@ async fn scans_and_prints_are_queued_fairly() {
     let list = api.jobs(&v700).await.unwrap();
     assert!(list.len() >= 4);
 }
+
+/// Da 127.0.0.1 si fidano solo i programmi di LanUSB: una pagina web aperta
+/// sul server (stessa macchina) non può approvare postazioni né usare
+/// dispositivi senza abbinarsi.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_pages_on_the_server_are_not_trusted() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::new(ServerConfig {
+        name: "PC-Stampa".into(),
+        data_dir: dir.path().to_path_buf(),
+        backend: Arc::new(MockBackend::sample_lab()),
+        spooler: Arc::new(NoSpooler),
+        share_keeps_local_access: true,
+        tick: Duration::from_millis(50),
+        refresh: Duration::from_millis(100),
+        gather_facts: false,
+        updates: false,
+        launch_via_agent: false,
+        trust_loopback: true,
+        discovery_port: None,
+        scanner: Arc::new(MockScanner::default()),
+        print_sink: Arc::new(MockSink::default()),
+    })
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (_tx, rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(server::serve(srv, listener, async move {
+        let _ = rx.await;
+    }));
+    let http = reqwest::Client::new();
+    let url = |p: &str| format!("http://{addr}/api/v1{p}");
+    // Programma di LanUSB: passa.
+    let r = http.get(url("/clients")).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    // Modulo di un sito che punta a 127.0.0.1 (CSRF).
+    let r = http.post(url("/clients/LAB-1/approve")).header("origin", "http://sito.example").header("sec-fetch-site", "cross-site").send().await.unwrap();
+    assert_eq!(r.status(), 401);
+    // DNS rebinding: stessa origine per il browser, ma resta un browser.
+    let r = http.get(url("/clients")).header("sec-fetch-mode", "cors").header("sec-fetch-site", "same-origin").send().await.unwrap();
+    assert_eq!(r.status(), 401);
+    // Le presentazioni restano aperte a tutti.
+    let r = http.get(url("/hello?nonce=abc")).header("origin", "http://sito.example").send().await.unwrap();
+    assert_ne!(r.status(), 401);
+}

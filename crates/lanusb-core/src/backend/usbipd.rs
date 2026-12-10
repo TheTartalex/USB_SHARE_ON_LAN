@@ -64,7 +64,7 @@ pub struct PnpNames {
 }
 
 fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    crate::text::ps_quote(s)
 }
 
 /// Script PowerShell: per ogni InstanceId, descrizione dal bus e figli

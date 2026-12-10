@@ -472,6 +472,16 @@ impl Arbiter {
         self.holder.as_ref().map(|h| h.client.as_str())
     }
 
+    /// La richiesta è ancora in coda o appena accolta (risponde a `poll`).
+    pub fn knows_request(&self, id: RequestId) -> bool {
+        self.granted.contains_key(&id) || self.queue.iter().any(|w| w.id == id)
+    }
+
+    /// La sessione è in corso o appena revocata (risponde a `heartbeat`).
+    pub fn knows_session(&self, session: SessionId) -> bool {
+        self.revoked.contains_key(&session) || self.holder.as_ref().is_some_and(|h| h.session == session)
+    }
+
     pub fn holder_session(&self) -> Option<SessionId> {
         self.holder.as_ref().map(|h| h.session)
     }
@@ -618,6 +628,22 @@ mod tests {
         assert!(matches!(acts.as_slice(), [Action::Granted { client, .. }] if client == "Banco-1"));
         session_of(&mut a, id, t(1));
         assert_eq!(a.holder_client(), Some("Banco-1"));
+    }
+
+    #[test]
+    fn forgets_finished_requests_and_sessions() {
+        let mut a = arb();
+        let id = queued(a.request("A", Priority::Normal, false, t(0)).unwrap());
+        assert!(a.knows_request(id));
+        a.tick(t(0));
+        let s = session_of(&mut a, id, t(0));
+        assert!(a.knows_session(s));
+        a.release(s, t(1));
+        // Per un po' resta nota, così la postazione legge «rilasciato».
+        assert!(a.knows_session(s));
+        a.tick(t(3600));
+        assert!(!a.knows_session(s));
+        assert!(!a.knows_request(id));
     }
 
     #[test]

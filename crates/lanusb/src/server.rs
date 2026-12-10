@@ -552,6 +552,10 @@ impl Server {
             for (s, k) in new_sessions {
                 inner.sessions.insert(s, k);
             }
+            // Richieste e sessioni finite: l'arbitro le ha già dimenticate.
+            let devices = &inner.devices;
+            inner.requests.retain(|id, k| devices.get(k).is_some_and(|e| e.arbiter.knows_request(*id)));
+            inner.sessions.retain(|s, k| devices.get(k).is_some_and(|e| e.arbiter.knows_session(*s)));
         }
         self.apply(effects);
     }
@@ -1495,11 +1499,15 @@ async fn update_status(State(s): State<Arc<Server>>) -> ApiResult<lanusb_core::u
     }
 }
 
-async fn update_package(State(s): State<Arc<Server>>, Path(target): Path<String>) -> axum::response::Response {
+/// Pacchetto per le postazioni: trasmesso a pezzi dal disco (non resta in
+/// memoria, anche con più postazioni che si aggiornano insieme) e riprendibile.
+async fn update_package(State(s): State<Arc<Server>>, Path(target): Path<String>, headers: axum::http::HeaderMap) -> axum::response::Response {
     let t: Option<lanusb_core::update::PackageTarget> = serde_json::from_value(serde_json::Value::String(target)).ok();
-    let found = t.and_then(|t| s.updater.as_ref()?.package(t));
-    match found.and_then(|(p, _)| std::fs::read(p).ok()) {
-        Some(bytes) => ([(axum::http::header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response(),
+    match t.and_then(|t| s.updater.as_ref()?.package(t)) {
+        Some((p, _)) => {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            crate::transfer::serve_file(&p, &name, Some("application/octet-stream"), &headers, false).await
+        }
         None => (StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!("pacchetto non disponibile", "package not available").into() })).into_response(),
     }
 }
@@ -1934,24 +1942,28 @@ async fn exchange_put(
     // Si scrive a parte e si rinomina alla fine: il programma non vede mai
     // un file a metà.
     let part = dir.join(format!(".{name}.part"));
-    let mut f = tokio::fs::File::create(&part).await.map_err(io)?;
-    let mut stream = body.into_data_stream();
-    let mut size = 0u64;
-    while let Some(chunk) = stream.next().await {
-        let chunk = match chunk {
-            Ok(c) => c,
-            Err(e) => {
-                drop(f);
-                let _ = tokio::fs::remove_file(&part).await;
-                return err(StatusCode::BAD_REQUEST, e.to_string());
+    let written = async {
+        let mut f = tokio::fs::File::create(&part).await.map_err(io)?;
+        let mut stream = body.into_data_stream();
+        let mut size = 0u64;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| (StatusCode::BAD_REQUEST, Json(ApiError { error: e.to_string() })))?;
+            size += chunk.len() as u64;
+            if size > crate::exchange::MAX_UPLOAD as u64 {
+                return Err((StatusCode::PAYLOAD_TOO_LARGE, Json(ApiError { error: lanusb_core::tr!("file troppo grande (massimo 1 GB)", "file too large (1 GB at most)").into() })));
             }
-        };
-        size += chunk.len() as u64;
-        f.write_all(&chunk).await.map_err(io)?;
+            f.write_all(&chunk).await.map_err(io)?;
+        }
+        f.flush().await.map_err(io)?;
+        drop(f);
+        tokio::fs::rename(&part, &path).await.map_err(io)?;
+        Ok(size)
     }
-    f.flush().await.map_err(io)?;
-    drop(f);
-    tokio::fs::rename(&part, &path).await.map_err(io)?;
+    .await;
+    // Interrotto, troppo grande o disco pieno: niente file a metà.
+    let size = written.inspect_err(|_| {
+        let _ = std::fs::remove_file(&part);
+    })?;
     let modified = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     Ok(Json(crate::exchange::FileEntry { name, size, modified }))
 }
@@ -2639,6 +2651,14 @@ async fn video_snapshot(State(s): State<Arc<Server>>, who: Option<axum::Extensio
 /// Percorsi aperti a tutti: servono per presentarsi.
 const PUBLIC_PATHS: [&str; 3] = ["/api/v1/hello", "/api/v1/pair", "/api/v1/auth"];
 
+/// Richiesta fatta da un browser. Da 127.0.0.1 si fidano solo i programmi di
+/// LanUSB (finestra, agente, comandi), che non mandano queste intestazioni:
+/// una pagina web aperta sul server (CSRF, DNS rebinding) deve abbinarsi
+/// come ogni altra postazione.
+fn from_browser(h: &axum::http::HeaderMap) -> bool {
+    h.contains_key(axum::http::header::ORIGIN) || h.contains_key("sec-fetch-mode") || h.contains_key("sec-fetch-site")
+}
+
 async fn require_auth(
     State(s): State<Arc<Server>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -2646,7 +2666,7 @@ async fn require_auth(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let path = req.uri().path();
-    if PUBLIC_PATHS.contains(&path) || (s.cfg.trust_loopback && addr.ip().is_loopback()) {
+    if PUBLIC_PATHS.contains(&path) || (s.cfg.trust_loopback && addr.ip().is_loopback() && !from_browser(req.headers())) {
         return next.run(req).await;
     }
     let token = req
@@ -2755,8 +2775,12 @@ impl Server {
         {
             let mut a = self.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             a.challenges.retain(|_, t| now.duration_since(*t) < CHALLENGE_TTL);
-            if a.challenges.len() > 10_000 {
-                a.challenges.clear();
+            // Pieno (qualcuno chiede /hello di continuo): via la sfida più vecchia, non tutte,
+            // così gli abbinamenti in corso non falliscono.
+            if a.challenges.len() >= 10_000 {
+                if let Some(old) = a.challenges.iter().min_by_key(|(_, t)| **t).map(|(k, _)| k.clone()) {
+                    a.challenges.remove(&old);
+                }
             }
             a.challenges.insert(challenge.clone(), now);
         }
@@ -3174,7 +3198,7 @@ async fn bt_send(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthC
     s.bt_adapter(&key, client.as_deref())?;
     let to = q.to.as_deref().ok_or_else(|| api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!("manca il destinatario", "recipient missing")))?;
     let name = q.name.as_deref().unwrap_or("file");
-    s.bluetooth.enqueue(client.as_deref().unwrap_or("server"), to, name, body.to_vec()).map(Json).map_err(|e| api_err(StatusCode::BAD_REQUEST, e))
+    s.bluetooth.enqueue(client.as_deref().unwrap_or("server"), to, name, Vec::from(body)).map(Json).map_err(|e| api_err(StatusCode::BAD_REQUEST, e))
 }
 
 async fn bt_inbox_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((key, name)): Path<(String, String)>, Query(q): Query<BtQuery>, headers: axum::http::HeaderMap) -> axum::response::Response {

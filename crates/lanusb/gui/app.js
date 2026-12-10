@@ -513,7 +513,7 @@ async function deviceAction(a, key) {
 }
 
 async function scanDialog(d) {
-  const opt = (name, list, sel) => `<select name="${name}">${list.map(([v, l]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const opt = (name, list, sel) => `<select name="${esc(name)}">${list.map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   const v = await dialog(`<h3>${L('Scansione', 'Scan')} · ${esc(d.name)}</h3>
     <div class="fields">
       <label class="field">${L('Originale', 'Original')} ${opt('source', [['flatbed', L('Piano (foto, documenti)', 'Flatbed (photos, documents)')], ['transparency', L('Pellicola / diapositive', 'Film / slides')], ['feeder', L('Alimentatore', 'Feeder')]], 'flatbed')}</label>
@@ -579,8 +579,8 @@ async function settingsDialog(d) {
   } catch (e) { return toast(e.message, true); }
   clients = clients.filter((c) => c.status === 'approved');
   const p = st.policy;
-  const sel = (name, list, cur) => `<select name="${name}">${list.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-  const num = (name, v, label) => `<label class="field">${label} <input type="number" min="0" step="1" name="${name}" value="${v == null ? 0 : Math.round(v)}"></label>`;
+  const sel = (name, list, cur) => `<select name="${esc(name)}">${list.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  const num = (name, v, label) => `<label class="field">${esc(label)} <input type="number" min="0" step="1" name="${esc(name)}" value="${v == null ? 0 : Math.round(v)}"></label>`;
   const kinds = [['', L('Riconosciuto', 'Detected') + ` (${KIND[d.kind] || d.kind})`], ...Object.entries(KIND)];
   const PRIO = [['low', L('Bassa', 'Low')], ['normal', L('Normale', 'Normal')], ['high', L('Alta', 'High')]];
   const progs = [...(st.programs || [])];

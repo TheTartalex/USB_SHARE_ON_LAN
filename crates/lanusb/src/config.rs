@@ -102,11 +102,7 @@ impl InstallConfig {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let p = config_path();
-        if let Some(d) = p.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        std::fs::write(p, serde_json::to_vec_pretty(self)?)
+        lanusb_core::fsutil::write_atomic(&config_path(), &serde_json::to_vec_pretty(self)?)
     }
 }
 

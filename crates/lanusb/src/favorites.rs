@@ -69,10 +69,7 @@ fn load_from(p: &Path) -> Vec<Favorite> {
 }
 
 fn save_to(p: &Path, v: &[Favorite]) -> std::io::Result<()> {
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    std::fs::write(p, serde_json::to_vec_pretty(v).unwrap_or_default())
+    lanusb_core::fsutil::write_atomic(p, &serde_json::to_vec_pretty(v).unwrap_or_default())
 }
 
 /// Aggiunge (`on`) o toglie un preferito.

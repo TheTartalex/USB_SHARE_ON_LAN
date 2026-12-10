@@ -104,7 +104,10 @@ pub fn resolve(root: &Path, rel: &str, must_exist: bool) -> Option<PathBuf> {
     for s in &parts {
         p.push(s);
     }
-    let check = if must_exist || parts.is_empty() { p.clone() } else { p.parent()?.to_path_buf() };
+    // Se il nome c'è già (anche come collegamento simbolico) si controlla lui:
+    // scrivere su un collegamento che punta fuori dal volume non si deve.
+    let exists = std::fs::symlink_metadata(&p).is_ok();
+    let check = if must_exist || exists || parts.is_empty() { p.clone() } else { p.parent()?.to_path_buf() };
     let real = std::fs::canonicalize(&check).ok()?;
     real.starts_with(&base).then_some(p)
 }
@@ -395,7 +398,9 @@ mod win {
     /// Dispositivo USB (istanza) e lettere di unità dei suoi dischi.
     fn find(id: &Ident) -> Vec<Found> {
         let (Some(vid), Some(pid)) = (id.vid, id.pid) else { return Vec::new() };
-        let serial = id.serial.clone().unwrap_or_default().replace('\'', "");
+        // Il numero di serie lo scrive il dispositivo: dentro la stringa e senza
+        // caratteri jolly di -like.
+        let serial = lanusb_core::text::ps_escape(&id.serial.clone().unwrap_or_default().replace(['*', '?', '[', ']', '`'], ""));
         // Dischi figli (anche attraverso un'interfaccia composita) del
         // dispositivo USB, abbinati ai dischi di Windows dal percorso.
         let script = format!(
@@ -585,6 +590,12 @@ mod tests {
         {
             std::os::unix::fs::symlink(t.path(), root.join("fuori")).unwrap();
             assert!(resolve(&root, "fuori", true).is_none());
+            // Scrittura su un collegamento a un file fuori dal volume.
+            std::fs::write(t.path().join("segreto"), b"s").unwrap();
+            std::os::unix::fs::symlink(t.path().join("segreto"), root.join("Foto/link.txt")).unwrap();
+            assert!(resolve(&root, "Foto/link.txt", false).is_none());
+            std::os::unix::fs::symlink(t.path().join("manca"), root.join("Foto/rotto.txt")).unwrap();
+            assert!(resolve(&root, "Foto/rotto.txt", false).is_none());
         }
         let l = list(&root).unwrap();
         assert_eq!(l[0].name, "Foto");

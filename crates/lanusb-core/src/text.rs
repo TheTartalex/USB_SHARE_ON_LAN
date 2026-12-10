@@ -36,6 +36,27 @@ fn legacy(_: &[u8]) -> Option<String> {
     None
 }
 
+/// Contenuto di una stringa PowerShell tra apici singoli. PowerShell prende
+/// come apice anche ‘ ’ ‚ ‛: vanno raddoppiati tutti, altrimenti un nome con
+/// un apice tipografico chiude la stringa e il resto diventa un comando.
+pub fn ps_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    for c in s.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+        if c != '\0' {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Stringa PowerShell tra apici singoli (vedi [`ps_escape`]).
+pub fn ps_quote(s: &str) -> String {
+    format!("'{}'", ps_escape(s))
+}
+
 #[cfg(test)]
 mod tests {
     use super::decode;
@@ -52,5 +73,12 @@ mod tests {
         assert!(s.starts_with("Unit"));
         #[cfg(windows)]
         assert_eq!(s, "Unità");
+    }
+
+    #[test]
+    fn powershell_quotes_cover_typographic_apostrophes() {
+        assert_eq!(super::ps_quote("O'Brien"), "'O''Brien'");
+        assert_eq!(super::ps_quote("a\u{2019}); calc; (\u{2018}"), "'a\u{2019}\u{2019}); calc; (\u{2018}\u{2018}'");
+        assert_eq!(super::ps_escape("x\u{201A}\u{201B}\0y"), "x\u{201A}\u{201A}\u{201B}\u{201B}y");
     }
 }

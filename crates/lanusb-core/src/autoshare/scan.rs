@@ -266,7 +266,7 @@ fn wia_format(f: ScanFormat) -> &'static str {
 }
 
 fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    crate::text::ps_quote(s)
 }
 
 /// Script PowerShell (WIA Automation) per una scansione.
