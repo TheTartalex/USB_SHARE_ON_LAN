@@ -267,10 +267,10 @@ impl Journal {
 
     fn save(&self) {
         if let Some(p) = &self.path {
-            if let Some(d) = p.parent() {
-                let _ = std::fs::create_dir_all(d);
+            // Serve per ripristinare il sistema: mai a metà.
+            if let Err(e) = crate::fsutil::write_atomic(p, &serde_json::to_vec_pretty(self).unwrap_or_default()) {
+                tracing::warn!("registro delle modifiche non salvato ({}): {e}", p.display());
             }
-            let _ = std::fs::write(p, serde_json::to_vec_pretty(self).unwrap_or_default());
         }
     }
 

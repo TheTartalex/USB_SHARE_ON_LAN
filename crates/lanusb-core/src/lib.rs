@@ -25,6 +25,7 @@ pub mod catalog;
 pub mod classify;
 pub mod fairqueue;
 pub mod i18n;
+pub mod fsutil;
 pub mod identity;
 pub mod media;
 pub mod model;

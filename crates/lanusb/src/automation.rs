@@ -59,10 +59,7 @@ pub fn save(c: &Config) -> std::io::Result<()> {
 }
 
 fn save_to(p: &Path, c: &Config) -> std::io::Result<()> {
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    std::fs::write(p, serde_json::to_vec_pretty(c).unwrap_or_default())?;
+    lanusb_core::fsutil::write_atomic(p, &serde_json::to_vec_pretty(c).unwrap_or_default())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
