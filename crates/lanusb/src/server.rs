@@ -739,7 +739,8 @@ fn services(e: &DeviceEntry) -> Vec<String> {
         DeviceKind::Storage => v.push("files"),
         DeviceKind::Bluetooth => v.push("bluetooth"),
         DeviceKind::Network => v.push("internet"),
-        DeviceKind::StillCamera if e.settings.mode == Mode::AutoShare => v.push("camera"),
+        // Il mirino dal vivo si usa anche come webcam («video»).
+        DeviceKind::StillCamera if e.settings.mode == Mode::AutoShare => v.extend(["camera", "video"]),
         _ => {}
     }
     if e.kind != DeviceKind::Scanner && e.can_scan() {
@@ -2367,6 +2368,13 @@ impl Server {
     /// Si aggancia al flusso della webcam `key` (AutoShare, postazione ammessa).
     fn watch_camera(&self, key: &str, client: Option<&str>) -> Result<crate::video::Viewer, (StatusCode, Json<ApiError>)> {
         let fail = |c: StatusCode, m: String| (c, Json(ApiError { error: m }));
+        // Fotocamera: il mirino dal vivo (gphoto2) fa da webcam, nello stesso
+        // flusso della finestra «Foto e scatto».
+        let still = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).devices.get(&DeviceKey(key.to_string())).is_some_and(|e| e.kind == DeviceKind::StillCamera);
+        if still {
+            let t = self.camera_target(key, client)?;
+            return self.video.watch(&format!("ptp:{key}"), || Ok(crate::camera::live_source(&t))).map_err(|e| fail(StatusCode::SERVICE_UNAVAILABLE, e));
+        }
         let (desc, busid, camera_id) = {
             let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device").into()))?;

@@ -232,6 +232,10 @@ tutte, e i tasti premuti arrivano a tutte.
   reflex alza lo specchio). Mentre qualcuno guarda dal vivo la fotocamera è
   occupata: scatto ed elenco lo dicono; chiuso l'ultimo mirino, il server la
   libera subito.
+* usare il mirino come **webcam** di una postazione («Usa come webcam di
+  questo PC» o `lanusb webcam NOME --to virtual`): Zoom, Teams, OBS o il
+  programma di acquisizione la vedono come «LanUSB Webcam»; intanto la
+  fotocamera è occupata come con il mirino aperto;
 * cambiare le **impostazioni di scatto** («Impostazioni»): programma di
   esposizione, ISO, tempo, diaframma, compensazione, bilanciamento del
   bianco, messa a fuoco, qualità e formato, dove salvare la foto, con il

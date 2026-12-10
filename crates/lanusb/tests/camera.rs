@@ -92,7 +92,8 @@ async fn camera_photos_over_autoshare() {
     s.mode = Mode::AutoShare;
     api.put_settings(&d.key.0, &s).await.unwrap();
     let devs = api.devices().await.unwrap();
-    assert!(client::find_device(&devs, "D750").unwrap().services.contains(&"camera".to_string()));
+    let sv = &client::find_device(&devs, "D750").unwrap().services;
+    assert!(sv.contains(&"camera".to_string()) && sv.contains(&"video".to_string()), "{sv:?}");
 
     let info: serde_json::Value = http.get(&base).send().await.unwrap().json().await.unwrap();
     assert_eq!(info["available"], true, "{info}");
@@ -189,5 +190,19 @@ async fn camera_photos_over_autoshare() {
         assert_eq!(r.status(), 200, "libera appena nessuno guarda");
         assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
         eprintln!("liberata in {:?}", t0.elapsed());
+
+        // Il mirino fa da webcam: lo stesso flusso dall'indirizzo video (quello
+        // della webcam virtuale dei client), che tiene occupata la fotocamera.
+        let video = base.replace("/camera", "/video");
+        let mut rx = api.video(&d.key.0, "Banco-1", Some(10)).await.unwrap();
+        let frame = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap();
+        assert!(frame.starts_with(&[0xFF, 0xD8]), "{} byte", frame.len());
+        let snap = http.get(video.replace("/video", "/snapshot")).send().await.unwrap();
+        assert_eq!(snap.status(), 200);
+        let r = http.get(&base).send().await.unwrap();
+        assert_eq!(r.status(), 409, "occupata mentre fa da webcam");
+        drop(rx);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(http.get(&base).send().await.unwrap().status(), 200, "libera chiusa la webcam");
     }
 }

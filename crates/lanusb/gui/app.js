@@ -439,7 +439,8 @@ function deviceCard(d, own) {
     if (sv.includes('print')) as.push(`<button class="btn" type="button" data-act="print" data-key="${k}">${L('Stampa foto…', 'Print photo…')}</button>`);
     if (sv.includes('video')) {
       const vc = S.uses.find((u) => u.key === 'vcam:' + d.key && u.running);
-      as.push(`<button class="btn" type="button" data-act="watch" data-key="${k}">${L('Guarda', 'Watch')}</button>`);
+      // La fotocamera ha già il mirino dal vivo nella sua finestra.
+      if (d.kind !== 'still_camera') as.push(`<button class="btn" type="button" data-act="watch" data-key="${k}">${L('Guarda', 'Watch')}</button>`);
       as.push(vc ? `<button class="btn" type="button" data-act="vcam-stop" data-key="${k}">${L('Ferma webcam virtuale', 'Stop virtual webcam')}</button>`
         : `<button class="btn" type="button" data-act="vcam" data-key="${k}" title="${L('Appare ai programmi di questo PC come «LanUSB Webcam»', 'Shows up to the programs on this PC as «LanUSB Webcam»')}">${L('Usa come webcam di questo PC', 'Use as webcam on this PC')}</button>`);
       if (vc) text += `<br><b>${L('Attiva come «LanUSB Webcam» su questo PC', 'Active as «LanUSB Webcam» on this PC')}</b>: ${L('sceglila in Zoom, Teams o nel programma di acquisizione.', 'pick it in Zoom, Teams or the capture program.')}` + (vc.log && vc.log.length ? `<div class="log">${esc(vc.log.slice(-1).join(''))}</div>` : '');

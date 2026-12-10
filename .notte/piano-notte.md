@@ -331,3 +331,7 @@ Test in tests/camera.rs.
 - LICENZE.md: gphoto2 (programma esterno, GPL/LGPL), IPP verso CUPS, mdns-sd e async-compression (MIT/Apache), sezione «Spunti da altri progetti (0.3.9)» con licenze e «nessuna riga copiata» dai GPL.
 - Marchi Apple tolti da AUTOSHARE.md (2 righe già presenti in main), PIANO.md, ARCHITETTURA.md, commento in recognize.rs.
 - PIANO.md: fasi 5 e 7 con le parti fatte nella 0.3.9; README: stato con le novità 0.3.9.
+
+### Extra: fotocamera come webcam
+- watch_camera: per le fotocamere AutoShare /video e /snapshot usano il mirino gphoto2 (stesso flusso ptp:K della finestra); servizio «video» aggiunto alle fotocamere, quindi «Usa come webcam di questo PC» e `lanusb webcam --to virtual` funzionano; nella GUI niente «Guarda» doppio per le fotocamere.
+- Prova in tests/camera.rs con il gphoto2 finto: servizi camera+video, api.video riceve JPEG, snapshot 200, fotocamera 409 mentre fa da webcam, 200 dopo.
