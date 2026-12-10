@@ -282,3 +282,16 @@ dopo 0 su 40.
 - GUI: pulsante «Dal vivo» / «Ferma dal vivo» nel dialogo della fotocamera.
 - Test con un gphoto2 finto che manda immagini (tests/camera.rs).
 - Messaggi del video resi neutri («il dispositivo non dà immagini»).
+
+## Extra (04:30): avvisi delle stampanti
+- Il server legge ogni minuto lo stato delle code delle stampanti AutoShare
+  (CUPS); un avviso nuovo (carta finita, inceppamento, consumabile finito o
+  quasi, coperchio aperto, stampante spenta) → avvenimento `printer_alert`
+  → notifica a chi ha stampato per ultimo. Alla prima lettura niente avvisi.
+- Compatibilità: `EventKind::Other` (`#[serde(other)]`) così le postazioni
+  da questa versione in poi ignorano tipi di avvenimento futuri invece di
+  scartare la pagina intera. ATTENZIONE: una postazione 0.3.8 con un
+  principale nuovo smette di ricevere le notifiche finché non si aggiorna
+  (se nel registro c'è un `printer_alert`); gli aggiornamenti automatici
+  allineano in fretta. Da dire nel resoconto.
+- Test vero con CUPS (`printer_alert_from_cups`, a mano): passato.

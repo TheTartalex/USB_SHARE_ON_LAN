@@ -1629,6 +1629,44 @@ impl Server {
         })
     }
 
+    /// Stampanti AutoShare: ogni minuto lo stato della coda; un avviso nuovo
+    /// (carta finita, inceppamento, consumabile) diventa un avvenimento,
+    /// notificato a chi ha stampato per ultimo con LanUSB.
+    fn spawn_printer_watch(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let s = self.clone();
+        tokio::spawn(async move {
+            let mut seen: HashMap<DeviceKey, std::collections::BTreeMap<String, String>> = HashMap::new();
+            loop {
+                let queues: Vec<(DeviceKey, String, String)> = {
+                    let g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    g.devices
+                        .iter()
+                        .filter(|(_, e)| e.online && e.settings.mode == Mode::AutoShare && e.kind == DeviceKind::Printer)
+                        .filter_map(|(k, e)| {
+                            let name = e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone());
+                            e.settings.printer_queue.clone().map(|q| (k.clone(), q, name))
+                        })
+                        .collect()
+                };
+                seen.retain(|k, _| queues.iter().any(|q| &q.0 == k));
+                for (key, queue, name) in queues {
+                    let Some(st) = crate::supplies::cups_status(&queue).await else { continue };
+                    let now = crate::supplies::alerts(&st);
+                    let before = seen.insert(key.clone(), now.clone());
+                    // Alla prima lettura niente avvisi per lo stato che c'era già.
+                    let Some(before) = before else { continue };
+                    for (reason, text) in now.iter().filter(|(r, _)| !before.contains_key(*r)) {
+                        let client = s.jobs.list(&key).last().map(|j| j.client.clone()).unwrap_or_default();
+                        tracing::warn!("stampante {name}: {text}");
+                        s.events.push(&key.0, &name, crate::events::EventKind::PrinterAlert { client, reason: reason.clone(), text: text.clone() });
+                    }
+                }
+                // Ogni minuto (nelle prove, con l'aggiornamento rapido, prima).
+                tokio::time::sleep((s.cfg.refresh * 30).min(Duration::from_secs(60))).await;
+            }
+        })
+    }
+
     /// Lavoratore: avvia i lavori pronti e li esegue in parallelo tra
     /// dispositivi diversi (uno alla volta per dispositivo).
     fn spawn_job_worker(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
@@ -2932,6 +2970,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     });
     let job_worker = server.spawn_job_worker();
     let job_watcher = server.spawn_job_watcher();
+    let printer_watch = server.spawn_printer_watch();
     let discovery_task = match server.cfg.discovery_port {
         Some(port) => {
             let http_port = listener.local_addr()?.port();
@@ -2958,6 +2997,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     }
     job_worker.abort();
     job_watcher.abort();
+    printer_watch.abort();
     let _ = tokio::task::spawn_blocking(move || worker.join()).await;
     res.map_err(Into::into)
 }

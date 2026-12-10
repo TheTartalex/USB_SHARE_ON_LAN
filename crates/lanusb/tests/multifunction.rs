@@ -206,3 +206,76 @@ async fn escl_with_sane_airscan() {
     assert!(png.starts_with(b"\x89PNG"), "{} byte", png.len());
     println!("scanimage via eSCL: {} byte", png.len());
 }
+
+/// Avvisi della stampante con CUPS vero: la coda «Prova_DNP» usa un backend
+/// di prova che segnala «carta finita» se esiste /tmp/lanusb-alert.
+/// `cargo test --test multifunction -- --ignored printer_alert`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore]
+async fn printer_alert_from_cups() {
+    let lp = |flag: bool| {
+        if flag {
+            std::fs::write("/tmp/lanusb-alert", b"1").unwrap();
+        } else {
+            let _ = std::fs::remove_file("/tmp/lanusb-alert");
+        }
+        let mut c = std::process::Command::new("lp").args(["-d", "Prova_DNP"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+        use std::io::Write;
+        c.stdin.take().unwrap().write_all(b"prova\n").unwrap();
+        c.wait().unwrap();
+    };
+    lp(false);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::new(ServerConfig {
+        name: "PC-Stampa".into(),
+        data_dir: dir.path().to_path_buf(),
+        backend: Arc::new(MockBackend::new(vec![dev("1-2", "DNP DS620", &[(0x07, 0x01, 0x02)])])),
+        spooler: Arc::new(NoSpooler),
+        share_keeps_local_access: true,
+        tick: Duration::from_millis(50),
+        refresh: Duration::from_millis(100),
+        gather_facts: false,
+        updates: false,
+        launch_via_agent: false,
+        trust_loopback: true,
+        discovery_port: None,
+        scanner: Arc::new(MockScanner { delay: Duration::from_millis(10) }),
+        print_sink: Arc::new(lanusb_core::autoshare::print::MockSink::default()),
+    })
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(server::serve(srv, listener, std::future::pending::<()>()));
+    let api = ApiClient::new(&addr).unwrap();
+    let mut devs = vec![];
+    for _ in 0..50 {
+        devs = api.devices().await.unwrap_or_default();
+        if !devs.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let dnp = client::find_device(&devs, "DS620").unwrap().clone();
+    let mut s = api.settings(&dnp.key.0).await.unwrap();
+    s.mode = Mode::AutoShare;
+    s.printer_queue = Some("Prova_DNP".into());
+    api.put_settings(&dnp.key.0, &s).await.unwrap();
+    let start = api.events(u64::MAX, 0).await.unwrap().last;
+    // Prima lettura (stato normale), poi la carta finisce.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    lp(true);
+    let mut found = None;
+    for _ in 0..20 {
+        let page = api.events(start, 2).await.unwrap();
+        found = page.events.into_iter().find(|e| matches!(e.kind, lanusb::events::EventKind::PrinterAlert { .. }));
+        if found.is_some() {
+            break;
+        }
+    }
+    lp(false);
+    let e = found.expect("avviso della stampante");
+    assert!(lanusb::events::describe(&e).contains("carta") || lanusb::events::describe(&e).contains("paper"), "{}", lanusb::events::describe(&e));
+    let lanusb::events::EventKind::PrinterAlert { reason, .. } = &e.kind else { unreachable!() };
+    assert_eq!(reason, "media-empty");
+}

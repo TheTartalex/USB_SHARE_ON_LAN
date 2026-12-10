@@ -160,6 +160,32 @@ pub fn status_from(b: &[u8]) -> Option<PrinterStatus> {
     Some(PrinterStatus { state, reasons, message, supplies })
 }
 
+/// Avvisi che meritano una notifica: motivo di base (senza «-report»,
+/// «-warning», «-error») e testo. I «-report» sono solo informativi.
+pub fn alerts(st: &PrinterStatus) -> std::collections::BTreeMap<String, String> {
+    st.reasons
+        .iter()
+        .filter(|r| !r.ends_with("-report"))
+        .filter_map(|r| {
+            let base = r.trim_end_matches("-warning").trim_end_matches("-error");
+            alert_text(base).map(|t| (base.to_string(), t))
+        })
+        .collect()
+}
+
+fn alert_text(base: &str) -> Option<String> {
+    let t = match base {
+        "media-empty" | "media-needed" => lanusb_core::tr!("carta o supporto finito", "out of paper or media"),
+        "media-jam" => lanusb_core::tr!("carta inceppata", "paper jam"),
+        "marker-supply-empty" | "toner-empty" => lanusb_core::tr!("consumabile finito (inchiostro, nastro o toner)", "supply empty (ink, ribbon or toner)"),
+        "marker-supply-low" | "toner-low" => lanusb_core::tr!("consumabile quasi finito", "supply running low"),
+        "cover-open" | "door-open" => lanusb_core::tr!("coperchio o sportello aperto", "cover or door open"),
+        "offline" => lanusb_core::tr!("stampante spenta o non raggiungibile", "printer off or unreachable"),
+        _ => return None,
+    };
+    Some(t.to_string())
+}
+
 /// Stato della coda `queue` sul CUPS locale (None se CUPS non risponde o la
 /// coda non c'è).
 pub async fn cups_status(queue: &str) -> Option<PrinterStatus> {
@@ -212,6 +238,8 @@ mod tests {
         let s = status_from(&reply()).unwrap();
         assert_eq!(s.state.as_deref(), Some("idle"));
         assert_eq!(s.reasons, vec!["marker-supply-low-warning".to_string()]);
+        let a = alerts(&PrinterStatus { reasons: vec!["media-empty-error".into(), "marker-supply-low-report".into(), "paused".into()], ..Default::default() });
+        assert_eq!(a.keys().collect::<Vec<_>>(), vec!["media-empty"]);
         assert_eq!(s.message, None);
         assert_eq!(s.supplies.len(), 3);
         assert_eq!(s.supplies[0], Supply { name: "Ribbon 15x20".into(), level: Some(37), color: Some("#00FFFF".into()), kind: Some("ribbon-wax".into()), low: false });

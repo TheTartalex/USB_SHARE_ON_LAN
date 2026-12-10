@@ -142,7 +142,10 @@ i caratteri di controllo, il punto o lo spazio finale e i nomi riservati
   **dalla 0.3.9** la scheda della stampante mostra i livelli e gli avvisi
   — carta finita, coperchio aperto — che la coda di stampa del server
   riporta, letti da CUPS al massimo una volta al minuto;
-  `GET /api/v1/devices/K/supplies`),
+  `GET /api/v1/devices/K/supplies`; un avviso nuovo — carta finita,
+  inceppamento, consumabile finito o quasi, coperchio aperto, stampante
+  spenta — diventa un avvenimento `printer_alert` e una notifica per chi ha
+  stampato per ultimo con LanUSB),
   avviso prima di accettare un lavoro più grande di quanto resta, pausa
   automatica e notifica a fine carta.
 
