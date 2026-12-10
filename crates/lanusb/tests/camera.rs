@@ -121,4 +121,38 @@ async fn camera_photos_over_autoshare() {
     assert_eq!(r.status(), 503);
     let e: serde_json::Value = r.json().await.unwrap();
     assert!(e["error"].as_str().unwrap().contains("USB"), "{e}");
+    // La fotocamera virtuale non ha la visione dal vivo: errore spiegato.
+    let t0 = std::time::Instant::now();
+    let r = http.get(format!("{base}/live?once=1")).send().await.unwrap();
+    assert_eq!(r.status(), 503);
+    eprintln!("errore dal vivo in {:?}: {}", t0.elapsed(), r.text().await.unwrap());
+
+    // Visione dal vivo con un gphoto2 finto che manda immagini: mentre
+    // qualcuno guarda la fotocamera è occupata; chiusa, torna libera subito.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let real = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v gphoto2"]).output().unwrap().stdout).unwrap().trim().to_string();
+        let bin = tempfile::tempdir().unwrap();
+        let fake = bin.path().join("gphoto2");
+        std::fs::write(&fake, format!("#!/bin/sh\nfor a in \"$@\"; do if [ \"$a\" = --capture-movie ]; then while true; do printf '\\377\\330\\377\\340dalvivo\\377\\331'; sleep 0.05; done; fi; done\nexec {real} \"$@\"\n")).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap_or_default()));
+        let once = http.get(format!("{base}/live?once=1")).send().await.unwrap();
+        assert_eq!(once.status(), 200);
+        assert!(once.bytes().await.unwrap().starts_with(&[0xFF, 0xD8]));
+        let mut live = http.get(format!("{base}/live")).send().await.unwrap();
+        assert!(live.headers()["content-type"].to_str().unwrap().starts_with("multipart/x-mixed-replace"));
+        let part = live.chunk().await.unwrap().unwrap();
+        assert!(part.windows(7).any(|w| w == b"dalvivo") || live.chunk().await.unwrap().is_some());
+        let r = http.get(&base).send().await.unwrap();
+        assert_eq!(r.status(), 409, "occupata mentre si guarda");
+        drop(live);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let t0 = std::time::Instant::now();
+        let r = http.get(&base).send().await.unwrap();
+        assert_eq!(r.status(), 200, "libera appena nessuno guarda");
+        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+        eprintln!("liberata in {:?}", t0.elapsed());
+    }
 }

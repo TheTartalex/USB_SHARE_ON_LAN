@@ -753,8 +753,19 @@ async function cameraDialog(d) {
     if (name) a.download = name;
   };
   const msg = (t) => { if ($('#cam-msg')) $('#cam-msg').textContent = t; };
+  // Visione dal vivo: chiudendola il server libera subito la fotocamera.
+  let live = false;
+  const stopLive = async () => {
+    if (!live) return;
+    live = false;
+    const img = $('#camimg');
+    if (img) { img.onerror = null; img.src = 'about:blank'; img.hidden = true; }
+    if ($('#cam-live')) $('#cam-live').textContent = L('Dal vivo', 'Live');
+    await new Promise((r) => setTimeout(r, 400));
+  };
   const fail = async (r) => { const j = await r.json().catch(() => null); return (j && j.error) || `HTTP ${r.status}`; };
   async function list() {
+    await stopLive();
     msg(L('Lettura della scheda…', 'Reading the card…'));
     let info;
     try { info = await (await fetch(`${base}?${q}`, { cache: 'no-store' })).json(); } catch (e) { return msg(L('Server non raggiungibile: ', 'Server not reachable: ') + e.message); }
@@ -770,6 +781,7 @@ async function cameraDialog(d) {
     <p class="meta" id="cam-msg"></p>
     <div class="dlg-actions" style="justify-content:flex-start">
       <button class="btn p" type="button" id="cam-shot">${L('Scatta', 'Shoot')}</button>
+      <button class="btn" type="button" id="cam-live" title="${L('Il mirino in diretta, visibile da tutte le postazioni (sulle reflex alza lo specchio)', 'The viewfinder live, visible from every workstation (on DSLRs it raises the mirror)')}">${L('Dal vivo', 'Live')}</button>
       <button class="btn" type="button" id="cam-prev" title="${L('Un fotogramma dal vivo (sulle reflex alza lo specchio)', 'One live frame (on DSLRs it raises the mirror)')}">${L('Anteprima', 'Preview')}</button>
       <a class="btn" id="cam-save" hidden>${L('Salva la foto', 'Save the photo')}</a>
       <button class="btn" type="button" id="cam-list">${L('Aggiorna elenco', 'Refresh list')}</button>
@@ -779,7 +791,25 @@ async function cameraDialog(d) {
     wide: true,
     onOpen: () => {
       $('#cam-list').onclick = list;
+      $('#cam-live').onclick = async () => {
+        if (live) { await stopLive(); return msg(''); }
+        live = true;
+        $('#cam-live').textContent = L('Ferma dal vivo', 'Stop live');
+        $('#cam-save').hidden = true;
+        const img = $('#camimg');
+        img.hidden = false;
+        msg(L('Collegamento al mirino…', 'Connecting to the viewfinder…'));
+        img.onload = () => live && msg(L('Dal vivo dalla fotocamera', 'Live from the camera'));
+        img.onerror = async () => {
+          if (!live) return;
+          await stopLive();
+          const r = await fetch(`${base}/live?once=1&${q}`, { cache: 'no-store' }).catch((e) => ({ ok: false, json: async () => ({ error: e.message }) }));
+          msg(L('Dal vivo non disponibile: ', 'Live view not available: ') + (r.ok ? L('riprova', 'try again') : await fail(r)));
+        };
+        img.src = `${base}/live?${q}`;
+      };
       $('#cam-prev').onclick = async () => {
+        await stopLive();
         msg(L('Anteprima…', 'Preview…'));
         const r = await fetch(`${base}/preview?${q}`, { cache: 'no-store' }).catch((e) => ({ ok: false, json: async () => ({ error: e.message }) }));
         if (!r.ok) return msg(await fail(r));
@@ -788,6 +818,7 @@ async function cameraDialog(d) {
       };
       $('#cam-shot').onclick = async (ev) => {
         ev.target.disabled = true;
+        await stopLive();
         msg(L('Scatto in corso…', 'Shooting…'));
         const r = await fetch(`${base}/capture?${q}`, { method: 'POST' }).catch((e) => ({ ok: false, json: async () => ({ error: e.message }) }));
         if ($('#cam-shot')) $('#cam-shot').disabled = false;
@@ -801,6 +832,9 @@ async function cameraDialog(d) {
       list();
     },
   });
+  // Chiudendo si smette di guardare: la fotocamera torna libera.
+  const img = $('#camimg');
+  if (img) { img.onerror = null; img.src = 'about:blank'; }
   if (shot) URL.revokeObjectURL(shot);
 }
 

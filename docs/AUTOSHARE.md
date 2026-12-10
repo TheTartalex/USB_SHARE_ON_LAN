@@ -224,8 +224,11 @@ tutte, e i tasti premuti arrivano a tutte.
   legge, senza restare in memoria sul server;
 * **scattare** dal client: la foto (il JPEG se la fotocamera salva
   RAW+JPEG) arriva subito al client e resta anche sulla scheda;
-* chiedere un'**anteprima** dal vivo (un fotogramma; sulle reflex alza lo
-  specchio).
+* chiedere un'**anteprima** (un fotogramma) o aprire il **mirino dal
+  vivo**, visibile da tutte le postazioni insieme come una webcam (sulle
+  reflex alza lo specchio). Mentre qualcuno guarda dal vivo la fotocamera è
+  occupata: scatto ed elenco lo dicono; chiuso l'ultimo mirino, il server la
+  libera subito.
 
 Il lavoro lo fa **gphoto2**, che va installato sul server
 (`sudo apt install gphoto2`, `brew install gphoto2`): LanUSB lo avvia come
@@ -238,10 +241,10 @@ nell'errore (chiudere il file manager o `pkill -f gvfs-gphoto2`).
 
 API: `GET /api/v1/devices/K/camera` (modello e file),
 `GET …/camera/file?path=…`, `POST …/camera/capture`,
-`GET …/camera/preview`.
+`GET …/camera/preview`, `GET …/camera/live` (MJPEG; `?once=1` una sola
+immagine).
 
-Più avanti: live view continuo (gphoto2 `--capture-movie` → video come per
-le webcam), comandi di scatto (ISO, tempi, diaframma) a un client alla
+Più avanti: comandi di scatto (ISO, tempi, diaframma) a un client alla
 volta, scarico automatico in una cartella condivisa.
 
 ## Chiavette e lettori di schede

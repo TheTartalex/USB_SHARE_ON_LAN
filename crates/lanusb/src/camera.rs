@@ -277,6 +277,22 @@ pub async fn preview(t: &Target) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Il messaggio per gphoto2 mancante.
+pub fn missing() -> String {
+    not_installed(std::io::ErrorKind::NotFound.into())
+}
+
+/// Visione dal vivo: gphoto2 manda le immagini (MJPEG) finché lo si ferma.
+/// Va nel flusso video condiviso, come una webcam.
+pub fn live_source(t: &Target) -> crate::video::Source {
+    let mut args = vec!["--port".to_string(), t.port.clone()];
+    if let Some(m) = &t.camera {
+        args.extend(["--camera".to_string(), m.clone()]);
+    }
+    args.extend(["--capture-movie".to_string(), "--stdout".to_string()]);
+    crate::video::Source::Ffmpeg { exe: "gphoto2".into(), args }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

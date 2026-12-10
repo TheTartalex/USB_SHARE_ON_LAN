@@ -272,3 +272,13 @@ iniziale veniva mandato e solo dopo si segnavano visti i cambiamenti; se il
 programma diventava «in esecuzione» in quell'attimo, la postazione restava
 su «in avvio». Corretto l'ordine. Su un solo core: prima 1 fallimento su 20,
 dopo 0 su 40.
+
+## Extra (04:10): mirino dal vivo delle fotocamere
+- `GET /api/v1/devices/K/camera/live` (MJPEG, `?once=1`): gphoto2
+  `--capture-movie --stdout` nel flusso video condiviso (chiave `ptp:K`),
+  visibile da più postazioni insieme. `VideoHub::free` ferma subito il
+  flusso senza spettatori (prima aspettava 10 s) così scatto/elenco/scarico
+  riprendono la fotocamera in ~130 ms; con spettatori: 409 spiegato.
+- GUI: pulsante «Dal vivo» / «Ferma dal vivo» nel dialogo della fotocamera.
+- Test con un gphoto2 finto che manda immagini (tests/camera.rs).
+- Messaggi del video resi neutri («il dispositivo non dà immagini»).

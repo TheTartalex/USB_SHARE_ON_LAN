@@ -327,6 +327,9 @@ struct Hub {
     last: Mutex<Option<Bytes>>,
     viewers: AtomicUsize,
     error: Mutex<Option<String>>,
+    /// Da fermare subito, senza aspettare [`IDLE_STOP`] (il dispositivo
+    /// serve ad altro).
+    stop_now: std::sync::atomic::AtomicBool,
 }
 
 /// Chi guarda un flusso. Lasciandolo andare si smette di guardare.
@@ -381,7 +384,7 @@ impl VideoHubs {
         }
         let src = source()?;
         let (tx, rx) = broadcast::channel(8);
-        let hub = Arc::new(Hub { tx: Mutex::new(Some(tx)), last: Mutex::new(None), viewers: AtomicUsize::new(1), error: Mutex::new(None) });
+        let hub = Arc::new(Hub { tx: Mutex::new(Some(tx)), last: Mutex::new(None), viewers: AtomicUsize::new(1), error: Mutex::new(None), stop_now: Default::default() });
         g.insert(key.to_string(), hub.clone());
         let me = self.clone();
         let k = key.to_string();
@@ -399,6 +402,26 @@ impl VideoHubs {
         });
         tracing::info!("flusso video {key} avviato");
         Ok(Viewer { rx, first: None, hub })
+    }
+
+    /// Il flusso `key` lascia libero il dispositivo: se nessuno guarda più lo
+    /// ferma subito e aspetta (fino a 4 s) che sia chiuso; se qualcuno guarda,
+    /// Err con quante postazioni.
+    pub async fn free(&self, key: &str) -> Result<(), usize> {
+        let hub = self.hubs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(key).cloned();
+        let Some(h) = hub else { return Ok(()) };
+        let n = h.viewers.load(Ordering::SeqCst);
+        if n > 0 {
+            return Err(n);
+        }
+        h.stop_now.store(true, Ordering::SeqCst);
+        for _ in 0..40 {
+            if !self.hubs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(key).is_some_and(|x| Arc::ptr_eq(x, &h)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok(())
     }
 
     /// Postazioni che guardano ora ogni flusso.
@@ -444,6 +467,9 @@ async fn produce(hub: &Hub, src: Source) {
 
 /// Nessuno guarda da più di 10 s?
 fn should_stop(hub: &Hub, idle_since: &mut Option<std::time::Instant>) -> bool {
+    if hub.stop_now.load(Ordering::SeqCst) {
+        return true;
+    }
     if hub.viewers.load(Ordering::SeqCst) > 0 {
         *idle_since = None;
         return false;
@@ -494,7 +520,7 @@ async fn run_ffmpeg(hub: &Hub, exe: &Path, args: &[String], idle_since: &mut Opt
                 let msg = err_task.await.unwrap_or_default();
                 tracing::warn!("cattura video: nessuna immagine in {} s; ffmpeg dice: {}", FIRST_FRAME.as_secs(), msg.trim());
                 let msg = msg.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
-                return Err(lanusb_core::tr!(format!("la webcam non manda immagini (forse è usata da un altro programma) {msg}"), format!("the webcam sends no images (maybe another program uses it) {msg}")));
+                return Err(lanusb_core::tr!(format!("il dispositivo non manda immagini (forse è usato da un altro programma) {msg}"), format!("the device sends no images (maybe another program uses it) {msg}")));
             }
             Err(_) => continue, // nessun dato per ora: si ricontrolla chi guarda
             Ok(Ok(0)) => break,
@@ -513,7 +539,7 @@ async fn run_ffmpeg(hub: &Hub, exe: &Path, args: &[String], idle_since: &mut Opt
         tracing::warn!("cattura video terminata dopo {frames} immagini; ffmpeg dice: {}", msg.trim());
     }
     let msg = msg.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
-    Err(if frames == 0 { lanusb_core::tr!(format!("la webcam non dà immagini: {msg}"), format!("the webcam gives no images: {msg}")) } else { lanusb_core::tr!(format!("cattura interrotta: {msg}"), format!("capture interrupted: {msg}")) })
+    Err(if frames == 0 { lanusb_core::tr!(format!("il dispositivo non dà immagini: {msg}"), format!("the device gives no images: {msg}")) } else { lanusb_core::tr!(format!("cattura interrotta: {msg}"), format!("capture interrupted: {msg}")) })
 }
 
 /// Immagini di prova (JPEG minimo valido con un contatore nei commenti): servono a provare il trasporto senza webcam né ffmpeg.

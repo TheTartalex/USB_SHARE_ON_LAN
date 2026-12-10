@@ -329,6 +329,7 @@ impl Server {
             .route("/api/v1/devices/{key}/camera/file", get(camera_file))
             .route("/api/v1/devices/{key}/camera/capture", post(camera_capture))
             .route("/api/v1/devices/{key}/camera/preview", get(camera_preview))
+            .route("/api/v1/devices/{key}/camera/live", get(camera_live))
             .route("/api/v1/devices/{key}/video", get(video_stream))
             .route("/api/v1/devices/{key}/storage", get(storage_info))
             .route("/api/v1/devices/{key}/files", get(storage_list))
@@ -2385,8 +2386,49 @@ struct CameraQuery {
     path: String,
 }
 
+/// Prima di usare la fotocamera con gphoto2 la visione dal vivo deve
+/// lasciarla: si ferma se nessuno guarda, altrimenti si spiega.
+async fn camera_free(s: &Arc<Server>, key: &str) -> Result<(), (StatusCode, Json<ApiError>)> {
+    s.video.free(&format!("ptp:{key}")).await.map_err(|n| {
+        (StatusCode::CONFLICT, Json(ApiError { error: lanusb_core::tr!(format!("visione dal vivo aperta su {n} postazioni: chiudila e riprova"), format!("live view open on {n} workstations: close it and try again")) }))
+    })
+}
+
+#[derive(serde::Deserialize, Default)]
+struct LiveQuery {
+    #[serde(default)]
+    client: Option<String>,
+    #[serde(default)]
+    fps: Option<u32>,
+    /// Una sola immagine (o l'errore spiegato), per controllare.
+    #[serde(default, deserialize_with = "flag")]
+    once: bool,
+}
+
+async fn camera_live(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<LiveQuery>) -> axum::response::Response {
+    let t = match s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref()) {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
+    if !crate::camera::installed().await {
+        return camera_fail(crate::camera::missing());
+    }
+    let mut viewer = match s.video.watch(&format!("ptp:{key}"), || Ok(crate::camera::live_source(&t))) {
+        Ok(v) => v,
+        Err(e) => return camera_fail(e),
+    };
+    if !q.once {
+        return mjpeg_response(viewer, q.fps);
+    }
+    match tokio::time::timeout(Duration::from_secs(18), viewer.next()).await {
+        Ok(Some(f)) => ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], f).into_response(),
+        _ => camera_fail(viewer.error().unwrap_or_else(|| lanusb_core::tr!("la fotocamera non manda la visione dal vivo", "the camera sends no live view").into())),
+    }
+}
+
 async fn camera_info(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<CameraQuery>) -> ApiResult<crate::camera::CameraInfo> {
     let t = s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref())?;
+    camera_free(&s, &key).await?;
     Ok(Json(crate::camera::info(&t).await))
 }
 
@@ -2404,6 +2446,9 @@ async fn camera_file(State(s): State<Arc<Server>>, who: Option<axum::Extension<A
         Ok(t) => t,
         Err(e) => return e.into_response(),
     };
+    if let Err(e) = camera_free(&s, &key).await {
+        return e.into_response();
+    }
     match crate::camera::file(&t, &q.path).await {
         Ok((body, name)) => ([(axum::http::header::CONTENT_TYPE, crate::camera::mime_for(&name).to_string()), (axum::http::header::CONTENT_DISPOSITION, attachment(&name))], body).into_response(),
         Err(e) => camera_fail(e),
@@ -2416,6 +2461,9 @@ async fn camera_capture(State(s): State<Arc<Server>>, who: Option<axum::Extensio
         Ok(t) => t,
         Err(e) => return e.into_response(),
     };
+    if let Err(e) = camera_free(&s, &key).await {
+        return e.into_response();
+    }
     match crate::camera::capture(&t).await {
         Ok((bytes, name)) => {
             tracing::info!("fotocamera {key}: scatto per {} ({name}, {} byte)", client.as_deref().unwrap_or("?"), bytes.len());
@@ -2430,6 +2478,9 @@ async fn camera_preview(State(s): State<Arc<Server>>, who: Option<axum::Extensio
         Ok(t) => t,
         Err(e) => return e.into_response(),
     };
+    if let Err(e) = camera_free(&s, &key).await {
+        return e.into_response();
+    }
     match crate::camera::preview(&t).await {
         Ok(jpeg) => ([(axum::http::header::CONTENT_TYPE, "image/jpeg"), (axum::http::header::CACHE_CONTROL, "no-store")], jpeg).into_response(),
         Err(e) => camera_fail(e),
@@ -2450,7 +2501,12 @@ async fn video_stream(State(s): State<Arc<Server>>, who: Option<axum::Extension<
         Ok(v) => v,
         Err(e) => return e.into_response(),
     };
-    let min_gap = q.fps.filter(|f| *f > 0).map(|f| Duration::from_millis(1000 / f.min(120) as u64));
+    mjpeg_response(viewer, q.fps)
+}
+
+/// Le immagini di chi guarda, come flusso MJPEG (anche nel browser).
+fn mjpeg_response(viewer: crate::video::Viewer, fps: Option<u32>) -> axum::response::Response {
+    let min_gap = fps.filter(|f| *f > 0).map(|f| Duration::from_millis(1000 / f.min(120) as u64));
     let stream = futures_util::stream::unfold((viewer, None::<std::time::Instant>), move |(mut v, mut last)| async move {
         loop {
             let frame = v.next().await?;
