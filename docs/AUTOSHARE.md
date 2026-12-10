@@ -246,7 +246,8 @@ tutte, e i tasti premuti arrivano a tutte.
 
 Il lavoro lo fa **gphoto2**, che va installato sul server
 (`sudo apt install gphoto2`, `brew install gphoto2`): LanUSB lo avvia come
-programma esterno, non include la sua libreria. Un comando alla volta per
+programma esterno, non include la sua libreria; se manca, la Diagnostica lo
+segnala e lo installa con un clic. Un comando alla volta per
 fotocamera. Se la fotocamera è in **USB fisico** su una postazione, la
 scheda lo dice: in quel momento la usa il programma di quella postazione
 (Nikon NX Tether, EOS Utility, Lightroom, Capture One, digiCamControl).
