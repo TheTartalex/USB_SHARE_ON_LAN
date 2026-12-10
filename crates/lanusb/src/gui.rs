@@ -89,8 +89,10 @@ pub fn user_dir() -> PathBuf {
     } else if cfg!(target_os = "macos") {
         std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Library/Application Support/LanUSB")
     } else {
+        // Vuota o relativa: per lo standard XDG va ignorata.
         std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
             .unwrap_or_else(std::env::temp_dir)
             .join("lanusb")
@@ -279,6 +281,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/uses/stop-all", post(stop_all_uses))
         .route("/api/disconnect-all", post(disconnect_all))
         .route("/api/favorites", get(get_favorites).post(set_favorite))
+        .route("/api/shortcuts", get(get_shortcuts).post(set_shortcuts))
         .route("/api/float", post(open_float))
         .route("/api/stage", post(stage_file))
         .route("/api/stage/{id}", get(staged_info))
@@ -1013,6 +1016,38 @@ async fn stop_all_uses(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
 async fn disconnect_all(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
     crate::favorites::set_paused(true);
     stop_all_uses(State(g)).await
+}
+
+/// Scorciatoie di questo client (Impostazioni).
+async fn get_shortcuts() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "prefs": crate::client_shortcuts::load(), "available": crate::client_shortcuts::available() }))
+}
+
+/// Salva e applica subito le scorciatoie; le icone dei programmi remoti si
+/// aggiornano dietro (servono i principali).
+async fn set_shortcuts(Json(p): Json<crate::client_shortcuts::ShortcutPrefs>) -> Response {
+    let p = match crate::client_shortcuts::normalize(p) {
+        Ok(p) => p,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, e),
+    };
+    if let Err(e) = crate::client_shortcuts::save(&p) {
+        return fail(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+    let errors = tokio::task::spawn_blocking({
+        let p = p.clone();
+        move || crate::client_shortcuts::apply_local(&p, &crate::client_shortcuts::launcher())
+    })
+    .await
+    .unwrap_or_default();
+    for e in &errors {
+        tracing::warn!("scorciatoie: {e}");
+    }
+    tokio::spawn(async {
+        for e in crate::client_shortcuts::sync_remote_apps().await {
+            tracing::warn!("icone dei programmi remoti: {e}");
+        }
+    });
+    Json(serde_json::json!({ "prefs": p, "errors": errors })).into_response()
 }
 
 async fn get_favorites() -> Json<serde_json::Value> {

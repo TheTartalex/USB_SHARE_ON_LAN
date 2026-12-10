@@ -137,8 +137,9 @@ inglese.
   (contrasto, tastiera).
 
 **Stato (dicembre 2026)**:
-- ✅ `lanusb gui` (collegamento **LanUSB** nel menu Start/desktop, nel menu
-  applicazioni di Debian e in Applicazioni su macOS): pagina web locale su
+- ✅ `lanusb gui` (icona nella tray su Windows, LanUSB.app in Applicazioni
+  su macOS; collegamenti nel menu Start/applicazioni e sul desktop solo se
+  scelti in Impostazioni → Scorciatoie, dalla 0.3.11): pagina web locale su
   127.0.0.1 aperta in una finestra senza barre (Edge su Windows, già
   presente su 10/11; Chromium/Chrome su Debian e macOS; altrimenti il
   browser predefinito). Scelta al posto di Tauri: nessun runtime in più da

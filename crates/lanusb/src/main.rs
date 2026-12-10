@@ -220,6 +220,27 @@ enum Cmd {
         /// Togli tutte le icone create da LanUSB.
         #[arg(long)]
         remove_all: bool,
+        /// Scorciatoie di questo client: combinazione per «Scollega tutto» (es. Ctrl+Alt+Shift+U; "" = nessuna).
+        #[arg(long)]
+        hotkey: Option<String>,
+        /// Icona di LanUSB nel menu Start / applicazioni.
+        #[arg(long)]
+        app_menu: Option<bool>,
+        /// Icona di LanUSB sul desktop.
+        #[arg(long)]
+        app_desktop: Option<bool>,
+        /// «Stampa con LanUSB» nel menu del tasto destro delle immagini.
+        #[arg(long)]
+        print_menu: Option<bool>,
+        /// Icone dei programmi remoti nel menu Start / applicazioni.
+        #[arg(long)]
+        apps_menu: Option<bool>,
+        /// Icone dei programmi remoti sul desktop.
+        #[arg(long)]
+        apps_desktop: Option<bool>,
+        /// Mostra le scorciatoie scelte su questo client.
+        #[arg(long)]
+        show: bool,
     },
     /// AutoShare: scansione dallo scanner del server (in coda con le
     /// altri client). Il file arriva su questo PC.
@@ -800,6 +821,13 @@ mod cli_en {
         ("Code di stampa disponibili sul PC server", "Print queues available on the server PC"),
         ("App remote offerte a questo client da un server", "Remote apps offered to this client by a server"),
         ("Crea, aggiorna o toglie le icone delle App remote (menu e desktop)", "Creates, updates or removes the icons of the remote apps (menu and desktop)"),
+        ("Scorciatoie di questo client: combinazione per «Scollega tutto» (es. Ctrl+Alt+Shift+U; \"\" = nessuna)", "Shortcuts of this client: key combination for \"Disconnect all\" (e.g. Ctrl+Alt+Shift+U; \"\" = none)"),
+        ("Icona di LanUSB nel menu Start / applicazioni", "LanUSB icon in the Start / applications menu"),
+        ("Icona di LanUSB sul desktop", "LanUSB icon on the desktop"),
+        ("«Stampa con LanUSB» nel menu del tasto destro delle immagini", "\"Print with LanUSB\" in the right-click menu of pictures"),
+        ("Icone dei programmi remoti nel menu Start / applicazioni", "Icons of the remote programs in the Start / applications menu"),
+        ("Icone dei programmi remoti sul desktop", "Icons of the remote programs on the desktop"),
+        ("Mostra le scorciatoie scelte su questo client", "Shows the shortcuts chosen on this client"),
         ("Server da cui prendere i programmi (ripetibile; vuoto = quelli già usati)", "Servers to take the programs from (repeatable; empty = those already used)"),
         ("Ripeti ogni N secondi (per tenerle aggiornate)", "Repeat every N seconds (to keep them up to date)"),
         ("Togli tutte le icone create da LanUSB", "Remove all icons created by LanUSB"),
@@ -1689,8 +1717,36 @@ async fn run() -> anyhow::Result<()> {
             }
         }
 
-        Cmd::Shortcuts { servers, name, watch, remove_all } => {
+        Cmd::Shortcuts { servers, name, watch, remove_all, hotkey, app_menu, app_desktop, print_menu, apps_menu, apps_desktop, show } => {
             use lanusb_core::shortcuts::{default_places, Platform};
+            let mut prefs = lanusb::client_shortcuts::load();
+            let before = prefs.clone();
+            if let Some(h) = hotkey {
+                prefs.disconnect_all = h;
+            }
+            for (v, slot) in [(app_menu, &mut prefs.app_menu), (app_desktop, &mut prefs.app_desktop), (print_menu, &mut prefs.print_menu), (apps_menu, &mut prefs.remote_apps_menu), (apps_desktop, &mut prefs.remote_apps_desktop)] {
+                if let Some(v) = v {
+                    *slot = v;
+                }
+            }
+            let prefs = lanusb::client_shortcuts::normalize(prefs).map_err(|e| anyhow::anyhow!(e))?;
+            if prefs != before {
+                lanusb::client_shortcuts::save(&prefs)?;
+                for e in tokio::task::spawn_blocking({
+                    let p = prefs.clone();
+                    move || lanusb::client_shortcuts::apply_local(&p, &lanusb::client_shortcuts::launcher())
+                })
+                .await?
+                {
+                    eprintln!("{e}");
+                }
+            }
+            if show || prefs != before {
+                println!("{}", serde_json::to_string_pretty(&prefs)?);
+            }
+            if show {
+                return Ok(());
+            }
             let platform = Platform::current();
             let places = default_places(platform).context(lanusb_core::tr!("cartelle dell'utente non trovate", "user folders not found"))?;
             if remove_all {
@@ -1937,16 +1993,16 @@ async fn run_agent() -> anyhow::Result<()> {
         }
     }
 
-    // Windows 11: «Stampa con LanUSB» nel menu breve anche per questo utente
-    // (il setup registra il pacchetto solo per chi installa).
-    if work && cfg!(windows) {
-        if let Some(dir) = exe.parent().map(std::path::Path::to_path_buf) {
-            tokio::task::spawn_blocking(move || match lanusb_core::system_changes::register_shell_menu_for_user(&lanusb_core::system_changes::RealSys, &dir) {
-                Ok(true) => tracing::info!("menu di Windows 11 registrato per questo utente"),
-                Ok(false) => {}
-                Err(e) => tracing::warn!("menu di Windows 11 non registrato: {e}"),
-            });
-        }
+    // Scorciatoie scelte nelle Impostazioni da questo utente (di default
+    // nessuna): icona di LanUSB e «Stampa con LanUSB». Quelle delle versioni
+    // precedenti, se non scelte, si tolgono.
+    if serve || work {
+        tokio::task::spawn_blocking(|| {
+            let prefs = lanusb::client_shortcuts::load();
+            for e in lanusb::client_shortcuts::apply_local(&prefs, &lanusb::client_shortcuts::launcher()) {
+                tracing::warn!("scorciatoie: {e}");
+            }
+        });
     }
 
     // Postazione: notifiche dei lavori AutoShare (scansione pronta, stampa
@@ -2230,6 +2286,22 @@ fn purge_everything(data: &std::path::Path) {
     let manifests: Vec<PathBuf> = user_dirs.iter().map(|d| d.join("shortcuts.json")).filter(|m| m.exists()).collect();
     for f in sc::shortcut_files_from_manifests(&manifests) {
         let _ = if f.is_dir() { std::fs::remove_dir_all(&f) } else { std::fs::remove_file(&f) };
+    }
+    // «Stampa con LanUSB» scelto dagli utenti: Linux accanto ai dati
+    // (~/.local/share/applications), Windows nel registro di ogni utente
+    // con la sessione caricata.
+    if platform == Platform::Linux {
+        for d in &user_dirs {
+            if let Some(share) = d.parent() {
+                let _ = std::fs::remove_file(share.join("applications/lanusb-print.desktop"));
+            }
+        }
+    }
+    if platform == Platform::Windows {
+        let _ = lanusb_core::backend::run(
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-Command", "Get-ChildItem Registry::HKEY_USERS | ForEach-Object { foreach ($e in '.jpg','.jpeg','.png','.tif','.tiff','.bmp','.gif') { Remove-Item -LiteralPath ('Registry::' + $_.Name + '\\Software\\Classes\\SystemFileAssociations\\' + $e + '\\shell\\LanUSB.Print') -Recurse -Force -ErrorAction SilentlyContinue } }"],
+        );
     }
     for d in user_dirs {
         let _ = if d.is_dir() { std::fs::remove_dir_all(&d) } else { std::fs::remove_file(&d) };

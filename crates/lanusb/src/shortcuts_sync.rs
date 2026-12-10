@@ -31,7 +31,14 @@ fn save_icon(dir: &Path, name: &str, png: &[u8], platform: Platform) -> Option<P
 }
 
 /// Sincronizza le icone. `servers` vuoto = quelli già noti (dal manifesto).
+/// Menu e desktop seguono le scelte delle Impostazioni di questo client
+/// (di default nessuna icona: quelle già fatte si tolgono).
 pub async fn sync(servers: &[String], client_name: &str, places: &Places, platform: Platform, launcher: &Path) -> SyncReport {
+    sync_with(&crate::client_shortcuts::load(), servers, client_name, places, platform, launcher).await
+}
+
+/// Come [`sync`], con le scelte date (prove).
+pub async fn sync_with(prefs: &crate::client_shortcuts::ShortcutPrefs, servers: &[String], client_name: &str, places: &Places, platform: Platform, launcher: &Path) -> SyncReport {
     let mut report = SyncReport::default();
     let mut manifest = Manifest::load(&places.manifest);
     let wanted: Vec<String> = if servers.is_empty() { manifest.servers.clone() } else { servers.to_vec() };
@@ -59,7 +66,8 @@ pub async fn sync(servers: &[String], client_name: &str, places: &Places, platfo
         for o in &offers {
             let key_slug = shortcuts::slug(&format!("{server}-{}", o.id));
             let mut icon = None;
-            if o.has_icon {
+            // Icone vere scaricate solo se servono.
+            if o.has_icon && (prefs.remote_apps_menu || prefs.remote_apps_desktop) {
                 let cached = places.icon_dir.join(format!("{key_slug}-{}.{}", o.tag, platform.icon_ext()));
                 icon = if cached.exists() {
                     Some(cached)
@@ -69,7 +77,9 @@ pub async fn sync(servers: &[String], client_name: &str, places: &Places, platfo
                     None
                 };
             }
-            specs.push(ShortcutSpec::new(server, &info.name, o, icon.or_else(|| default_icon.clone())));
+            if let Some(spec) = crate::client_shortcuts::remote_app_spec(ShortcutSpec::new(server, &info.name, o, icon.or_else(|| default_icon.clone())), prefs) {
+                specs.push(spec);
+            }
         }
         let (s, m) = shortcuts::plan_for_server(server, &specs, &manifest, platform, launcher, places, &exists);
         steps.extend(s);

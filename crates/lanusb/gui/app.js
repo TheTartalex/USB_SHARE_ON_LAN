@@ -303,7 +303,7 @@ const isFav = (d) => !!favOf(d);
 
 async function pageDevices(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
-  main.innerHTML = `<div class="head"><div><h1>${L('Dispositivi', 'Devices')}</h1><p class="sub" id="dev-sub"></p></div><div class="actions"><span id="dev-fav"></span><button class="btn" type="button" id="dev-disc" title="${L('Rilascia i dispositivi presi da questo PC e mette in pausa i preferiti (anche Ctrl+Alt+Maiusc+U)', 'Releases the devices taken by this PC and pauses favorites (also Ctrl+Alt+Shift+U)')}">${L('Scollega tutto', 'Disconnect all')}</button><button class="btn" type="button" id="dev-refresh">${L('Aggiorna', 'Refresh')}</button></div></div><div class="grid" id="devs"></div>`;
+  main.innerHTML = `<div class="head"><div><h1>${L('Dispositivi', 'Devices')}</h1><p class="sub" id="dev-sub"></p></div><div class="actions"><span id="dev-fav"></span><button class="btn" type="button" id="dev-disc" title="${L('Rilascia i dispositivi presi da questo PC e mette in pausa i preferiti (combinazione di tasti nelle Impostazioni)', 'Releases the devices taken by this PC and pauses favorites (key combination in Settings)')}">${L('Scollega tutto', 'Disconnect all')}</button><button class="btn" type="button" id="dev-refresh">${L('Aggiorna', 'Refresh')}</button></div></div><div class="grid" id="devs"></div>`;
   $('#dev-refresh').onclick = () => draw();
   $('#dev-disc').onclick = async () => { const r = await act(() => call('/api/disconnect-all', { method: 'POST' })); if (r) toast(L(`Scollegati ${r.stopped} dispositivi; preferiti in pausa`, `Disconnected ${r.stopped} devices; favorites paused`)); draw(); };
   const own = S.current && S.current.id === S.me.id;
@@ -2007,7 +2007,9 @@ async function pageSettings(main, _arg, alive) {
       <div class="actions"><button class="btn p" type="button" id="as-save" disabled>${L('Salva', 'Save')}</button></div>`
       : `<p class="meta">${L("LanUSB non è installato su questo PC (avviato dalla riga di comando): l'avvio automatico si sceglie dopo l'installazione.", 'LanUSB is not installed on this PC (started from the command line): automatic start can be chosen after installation.')}</p>`}
     </div>
+    <div class="card" id="sc-card"><div class="name">${L('Scorciatoie', 'Shortcuts')}</div><p class="meta">${L('Lettura…', 'Reading…')}</p></div>
     <div class="card"><div class="name">${L('Lingua', 'Language')}</div><p class="meta">${L('Italiano, come il sistema. Con il sistema in un\'altra lingua LanUSB usa l\'inglese.', 'English. LanUSB uses Italian when the system is in Italian, English for every other language.')}</p></div>`;
+  shortcutsCard($('#sc-card'), alive);
   if (!st.installed) return;
   const radios = [...main.querySelectorAll('input[name=as]')];
   const sel = radios.find((r) => r.value === cur);
@@ -2021,6 +2023,62 @@ async function pageSettings(main, _arg, alive) {
     const r = await act(() => call('/api/settings/autostart', { method: 'POST', json: { client: v.includes('c'), server: v.includes('s') } }), L('Avvio automatico salvato', 'Automatic start saved'));
     if (r) route();
     else { save.disabled = false; save.textContent = L('Salva', 'Save'); }
+  };
+}
+
+// Scorciatoie di questo client: di default nessuna, ognuna si sceglie qui.
+async function shortcutsCard(box, alive) {
+  let data;
+  try { data = await call('/api/shortcuts'); } catch (e) { box.innerHTML = `<div class="name">${L('Scorciatoie', 'Shortcuts')}</div><p class="meta">${esc(e.message)}</p>`; return; }
+  if (!alive()) return;
+  const av = data.available || {};
+  let p = data.prefs || {};
+  const menu = S.os === 'windows' ? L('menu Start', 'Start menu') : L('menu delle applicazioni', 'applications menu');
+  // «Ctrl+Alt+Shift+U» → in italiano «Ctrl+Alt+Maiusc+U».
+  const keyLabel = (k) => (k ? k.split('+').map((x) => (x === 'Shift' ? L('Maiusc', 'Shift') : x)).join('+') : L('nessuna', 'none'));
+  const check = (id, on, t, d) => `<label class="choice"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span><b>${t}</b>${d ? `<span class="meta">${d}</span>` : ''}</span></label>`;
+  box.innerHTML = `<div class="name">${L('Scorciatoie', 'Shortcuts')}</div>
+    <p class="meta">${L('Solo per questo PC e questo utente. Di default non ce n\'è nessuna.', 'Only for this PC and this user. None by default.')}</p>
+    ${av.hotkey ? `<div class="row"><span>${L('«Scollega tutto» da qualunque programma', '"Disconnect all" from any program')}</span>
+      <input class="in" id="sc-key" readonly style="max-width:14em" value="${esc(keyLabel(p.disconnect_all))}" title="${L('Clicca e premi la combinazione (es. Ctrl+Alt+Maiusc+U). Canc per nessuna.', 'Click and press the combination (e.g. Ctrl+Alt+Shift+U). Delete for none.')}">
+      <button class="btn" type="button" id="sc-key-none">${L('Nessuna', 'None')}</button></div>` : ''}
+    <div class="choices">
+      ${av.app_icon ? check('sc-app-menu', p.app_menu, L(`LanUSB nel ${menu}`, `LanUSB in the ${menu}`), '') : ''}
+      ${av.app_icon ? check('sc-app-desktop', p.app_desktop, L('LanUSB sul desktop', 'LanUSB on the desktop'), '') : ''}
+      ${av.print_menu ? check('sc-print', p.print_menu, L('«Stampa con LanUSB» nel tasto destro delle immagini', '"Print with LanUSB" in the right-click menu of pictures'), L('Stampa sulle stampanti AutoShare del server.', 'Prints on the AutoShare printers of the server.')) : ''}
+      ${check('sc-apps-menu', p.remote_apps_menu, L(`Programmi remoti nel ${menu}`, `Remote programs in the ${menu}`), L('Un\'icona per ogni programma che il server offre a questo client.', 'One icon for each program the server offers to this client.'))}
+      ${check('sc-apps-desktop', p.remote_apps_desktop, L('Programmi remoti sul desktop', 'Remote programs on the desktop'), L('Solo quelli che il server propone sul desktop.', 'Only those the server proposes on the desktop.'))}
+    </div>
+    <p class="meta">${L('Senza icone LanUSB si apre dall\'icona vicino all\'orologio.', 'Without icons, LanUSB opens from the icon next to the clock.')}</p>
+    <div class="actions"><button class="btn p" type="button" id="sc-save" disabled>${L('Salva', 'Save')}</button></div>`;
+  const save = box.querySelector('#sc-save');
+  let key = p.disconnect_all || '';
+  const dirty = () => (save.disabled = false);
+  box.querySelectorAll('input[type=checkbox]').forEach((c) => (c.onchange = dirty));
+  const keyIn = box.querySelector('#sc-key');
+  if (keyIn) {
+    keyIn.onkeydown = (e) => {
+      e.preventDefault();
+      if (e.key === 'Escape') { keyIn.blur(); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') { key = ''; keyIn.value = keyLabel(''); dirty(); return; }
+      const m = /^(Key([A-Z])|Digit([0-9])|(F[0-9]{1,2}))$/.exec(e.code);
+      if (!m) return; // solo modificatori, o un tasto che non si può usare
+      if (!(e.ctrlKey || e.altKey || e.metaKey)) { toast(L('Serve anche Ctrl, Alt o Win.', 'Ctrl, Alt or Win is needed too.'), true); return; }
+      key = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win', m[2] || m[3] || m[4]].filter(Boolean).join('+');
+      keyIn.value = keyLabel(key);
+      dirty();
+    };
+    box.querySelector('#sc-key-none').onclick = () => { key = ''; keyIn.value = keyLabel(''); dirty(); };
+  }
+  const val = (id) => { const c = box.querySelector('#' + id); return c ? c.checked : false; };
+  save.onclick = async () => {
+    save.disabled = true;
+    const body = { disconnect_all: key, app_menu: val('sc-app-menu'), app_desktop: val('sc-app-desktop'), print_menu: val('sc-print'), remote_apps_menu: val('sc-apps-menu'), remote_apps_desktop: val('sc-apps-desktop') };
+    const r = await act(() => call('/api/shortcuts', { method: 'POST', json: body }));
+    if (!r) { save.disabled = false; return; }
+    p = r.prefs;
+    if (r.errors && r.errors.length) toast(L('Salvate, con errori: ', 'Saved, with errors: ') + r.errors.join(' · '), true);
+    else toast(L('Scorciatoie salvate', 'Shortcuts saved'));
   };
 }
 

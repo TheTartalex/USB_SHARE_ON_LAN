@@ -83,7 +83,16 @@ async fn icons_follow_the_main_pc() {
     std::fs::create_dir_all(home.join("Scrivania")).unwrap();
     let launcher = std::path::Path::new("/usr/bin/lanusb");
 
-    let r = shortcuts_sync::sync(std::slice::from_ref(&addr), "Banco-1", &places, Platform::Linux, launcher).await;
+    // Di default (dalla 0.3.11) nessuna icona: si scelgono nelle Impostazioni.
+    let none = lanusb::client_shortcuts::ShortcutPrefs::default();
+    let r = shortcuts_sync::sync_with(&none, std::slice::from_ref(&addr), "Banco-1", &places, Platform::Linux, launcher).await;
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert_eq!((r.offered, r.written, r.removed), (1, 0, 0));
+    assert!(!places.menu_dir.exists());
+
+    // Menu e desktop scelti: due icone.
+    let both = lanusb::client_shortcuts::ShortcutPrefs { remote_apps_menu: true, remote_apps_desktop: true, ..Default::default() };
+    let r = shortcuts_sync::sync_with(&both, std::slice::from_ref(&addr), "Banco-1", &places, Platform::Linux, launcher).await;
     assert!(r.errors.is_empty(), "{:?}", r.errors);
     assert_eq!((r.offered, r.written, r.removed), (1, 2, 0));
     let menu: Vec<_> = std::fs::read_dir(&places.menu_dir).unwrap().flatten().map(|e| e.path()).collect();
@@ -96,8 +105,16 @@ async fn icons_follow_the_main_pc() {
     assert!(places.icon_dir.join("lanusb.png").exists());
 
     // Senza --server si usano i principali già noti; nulla da cambiare.
-    let r = shortcuts_sync::sync(&[], "Banco-1", &places, Platform::Linux, launcher).await;
+    let r = shortcuts_sync::sync_with(&both, &[], "Banco-1", &places, Platform::Linux, launcher).await;
     assert_eq!((r.written, r.removed), (0, 0));
+    // Tolto il desktop nelle Impostazioni: resta solo il menu.
+    let menu_only = lanusb::client_shortcuts::ShortcutPrefs { remote_apps_menu: true, ..Default::default() };
+    let r = shortcuts_sync::sync_with(&menu_only, &[], "Banco-1", &places, Platform::Linux, launcher).await;
+    assert_eq!((r.written, r.removed), (0, 1));
+    assert_eq!(std::fs::read_dir(home.join("Scrivania")).unwrap().count(), 0);
+    // E di nuovo anche sul desktop.
+    let r = shortcuts_sync::sync_with(&both, &[], "Banco-1", &places, Platform::Linux, launcher).await;
+    assert_eq!((r.written, r.removed), (1, 0));
 
     // Aprire dall'icona.
     let o = api.apps("Banco-1").await.unwrap();
@@ -107,13 +124,13 @@ async fn icons_follow_the_main_pc() {
     // Il programma viene tolto sul principale: le icone spariscono.
     s.remote_apps.remove(0);
     api.put_settings(&scanner.key.0, &s).await.unwrap();
-    let r = shortcuts_sync::sync(&[], "Banco-1", &places, Platform::Linux, launcher).await;
+    let r = shortcuts_sync::sync_with(&both, &[], "Banco-1", &places, Platform::Linux, launcher).await;
     assert_eq!((r.offered, r.removed), (0, 2));
     assert_eq!(std::fs::read_dir(&places.menu_dir).unwrap().count(), 0);
 
     // Principale spento: le icone restano, si segnala.
     let _ = tx.send(());
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let r = shortcuts_sync::sync(&[], "Banco-1", &places, Platform::Linux, launcher).await;
+    let r = shortcuts_sync::sync_with(&both, &[], "Banco-1", &places, Platform::Linux, launcher).await;
     assert_eq!(r.unreachable.len(), 1);
 }

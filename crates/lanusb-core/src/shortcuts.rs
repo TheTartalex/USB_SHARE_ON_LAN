@@ -159,11 +159,19 @@ pub struct ShortcutSpec {
     /// Indirizzo del principale.
     pub server: String,
     pub app_id: String,
+    /// Icona nel menu Start / applicazioni.
+    pub menu: bool,
     pub desktop: bool,
     /// File icona già pronto per questo sistema (None = icona di LanUSB).
     pub icon: Option<PathBuf>,
     pub tag: String,
+    /// Argomenti di `lanusb` (vuoto = apre il programma remoto `app_id`).
+    pub launch: Vec<String>,
 }
+
+/// Chiave del manifesto dell'icona di LanUSB stessa (non è di nessun
+/// principale: la sincronizzazione dei programmi remoti non la tocca).
+pub const APP_KEY: &str = "~lanusb";
 
 impl ShortcutSpec {
     pub fn new(server: &str, server_label: &str, offer: &RemoteAppOffer, icon: Option<PathBuf>) -> Self {
@@ -172,14 +180,24 @@ impl ShortcutSpec {
             title: format!("{} · {} ({})", offer.name, offer.device_name, server_label),
             server: server.to_string(),
             app_id: offer.id.clone(),
+            menu: true,
             desktop: offer.desktop,
             icon,
             tag: offer.tag.clone(),
+            launch: Vec::new(),
         }
+    }
+
+    /// Icona della finestra di LanUSB (menu e/o desktop).
+    pub fn lanusb(menu: bool, desktop: bool, icon: Option<PathBuf>) -> Self {
+        Self { key: APP_KEY.into(), title: "LanUSB".into(), server: String::new(), app_id: String::new(), menu, desktop, icon, tag: String::new(), launch: vec!["gui".into()] }
     }
 
     /// Argomenti per aprire il programma con `lanusb`.
     pub fn args(&self) -> Vec<String> {
+        if !self.launch.is_empty() {
+            return self.launch.clone();
+        }
         vec!["open-app".into(), self.app_id.clone(), "--server".into(), self.server.clone()]
     }
 
@@ -270,15 +288,23 @@ fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-/// File da scrivere per un collegamento: nel menu e, se scelto, sul desktop.
+/// File da scrivere per un collegamento: nel menu e/o sul desktop.
 pub fn render(spec: &ShortcutSpec, platform: Platform, launcher: &Path, places: &Places) -> Vec<Planned> {
-    let mut dirs = vec![places.menu_dir.clone()];
+    let mut dirs = Vec::new();
+    if spec.menu {
+        dirs.push(places.menu_dir.clone());
+    }
     if spec.desktop {
         if let Some(d) = &places.desktop_dir {
             dirs.push(d.clone());
         }
     }
-    let description = crate::tr!(format!("{} sul PC {} (aperto con LanUSB)", spec.title, spec.server), format!("{} on PC {} (opened with LanUSB)", spec.title, spec.server));
+    let description = if spec.launch.is_empty() {
+        crate::tr!(format!("{} sul PC {} (aperto con LanUSB)", spec.title, spec.server), format!("{} on PC {} (opened with LanUSB)", spec.title, spec.server))
+    } else {
+        crate::tr!("Dispositivi USB condivisi in rete", "USB devices shared over the network").to_string()
+    };
+    let categories = if spec.launch.is_empty() { "Graphics;" } else { "Utility;System;" };
     let (name, file) = match platform {
         Platform::Windows => (
             format!("{}.lnk", file_name(&spec.title)),
@@ -297,7 +323,7 @@ pub fn render(spec: &ShortcutSpec, platform: Platform, launcher: &Path, places: 
             }
             let icon = one_line(&spec.icon.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "lanusb".into()));
             let text = format!(
-                "[Desktop Entry]\nType=Application\nVersion=1.0\nName={}\nComment={}\nExec={exec}\nIcon={icon}\nTerminal=false\nCategories=Graphics;\nX-LanUSB-Key={}\n",
+                "[Desktop Entry]\nType=Application\nVersion=1.0\nName={}\nComment={}\nExec={exec}\nIcon={icon}\nTerminal=false\nCategories={categories}\nX-LanUSB-Key={}\n",
                 one_line(&spec.title),
                 one_line(&description),
                 one_line(&spec.key)
@@ -380,6 +406,12 @@ pub fn plan(specs: &[ShortcutSpec], old: &Manifest, platform: Platform, launcher
 pub fn plan_for_server(server: &str, specs: &[ShortcutSpec], old: &Manifest, platform: Platform, launcher: &Path, places: &Places, exists: &dyn Fn(&Path) -> bool) -> (Vec<Step>, Manifest) {
     let prefix = format!("{}/", slug(server));
     plan_scoped(specs, old, platform, launcher, places, exists, &|k| k.starts_with(&prefix))
+}
+
+/// Come [`plan`], ma tocca solo la voce `key` del manifesto (l'icona di
+/// LanUSB stessa, [`APP_KEY`]).
+pub fn plan_for_key(key: &str, specs: &[ShortcutSpec], old: &Manifest, platform: Platform, launcher: &Path, places: &Places, exists: &dyn Fn(&Path) -> bool) -> (Vec<Step>, Manifest) {
+    plan_scoped(specs, old, platform, launcher, places, exists, &|k| k == key)
 }
 
 fn plan_scoped(
@@ -615,7 +647,8 @@ pub fn icon_for_platform(png: &[u8], platform: Platform) -> Option<Vec<u8>> {
 
 /// Cartelle predefinite dell'utente corrente.
 pub fn default_places(platform: Platform) -> Option<Places> {
-    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    // Vuote o relative (XDG: da ignorare) valgono come assenti.
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from).filter(|p| p.is_absolute());
     match platform {
         Platform::Windows => {
             let appdata = env("APPDATA")?;

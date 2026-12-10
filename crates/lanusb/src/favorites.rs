@@ -2,7 +2,7 @@
 //! L'agente li collega all'accesso e li ricollega se cadono (rete, server
 //! riavviato, passaggio a un altro client): tre tentativi ravvicinati, poi
 //! un nuovo giro ogni cinque minuti. «Scollega tutto» (menu dell'icona,
-//! Ctrl+Alt+Maiusc+U, `lanusb disconnect-all`, pulsante della finestra) li
+//! combinazione di tasti scelta, `lanusb disconnect-all`, pulsante della finestra) li
 //! mette in pausa fino al prossimo accesso o a «Riprendi i preferiti».
 //!
 //! Un preferito «solo durante lo streaming» (volante, controller) si

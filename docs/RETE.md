@@ -136,7 +136,8 @@ laboratorio:
   Tre tentativi ravvicinati, poi un nuovo giro ogni cinque minuti. I
   preferiti sono di ogni utente.
 - **Scollega tutto**: pulsante nella pagina Dispositivi, voce nel menu
-  dell'icona, **Ctrl+Alt+Maiusc+U** da qualunque programma o
+  dell'icona, una combinazione di tasti da qualunque programma (se scelta
+  in Impostazioni → Scorciatoie, es. Ctrl+Alt+Maiusc+U) o
   `lanusb disconnect-all`. Rilascia tutti i dispositivi presi da questo PC
   e mette in pausa i preferiti fino al prossimo accesso o a «Riprendi i
   preferiti».

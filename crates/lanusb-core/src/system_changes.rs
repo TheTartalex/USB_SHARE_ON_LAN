@@ -970,9 +970,11 @@ fn register_shell_package(sys: &dyn Sys, msix: &Path, dir: &Path) -> Result<bool
     Ok(out.trim().ends_with("added"))
 }
 
-/// Setup: certificato del pacchetto tra le «Persone attendibili» e
-/// pacchetto registrato, entrambi annotati. I certificati delle versioni
-/// precedenti, annotati da noi, si tolgono.
+/// Setup: certificato del pacchetto tra le «Persone attendibili»,
+/// annotato insieme al pacchetto (che ogni utente registra per sé solo se
+/// sceglie «Stampa con LanUSB» nelle Impostazioni; la disinstallazione lo
+/// toglie a tutti). I certificati delle versioni precedenti, annotati da
+/// noi, si tolgono.
 fn shell_menu_setup(sys: &dyn Sys, dir: &Path, journal: &mut Journal, log: &mut Vec<String>) {
     let Some((msix, cer)) = shell_menu_files(dir) else { return };
     let what = crate::tr!("menu di Windows 11", "Windows 11 menu");
@@ -999,13 +1001,9 @@ fn shell_menu_setup(sys: &dyn Sys, dir: &Path, journal: &mut Journal, log: &mut 
             return;
         }
     };
-    match register_shell_package(sys, &msix, dir) {
-        Ok(added) => {
-            journal.record(Change::AppxPackage { name: SHELL_PACKAGE.into() });
-            log.push(if added { format!("✓ {what}") } else { crate::tr!(format!("· {what}: già a posto"), format!("· {what}: already fine")) });
-        }
-        Err(e) => log.push(format!("✗ {what}: {e}")),
-    }
+    let _ = msix;
+    journal.record(Change::AppxPackage { name: SHELL_PACKAGE.into() });
+    log.push(crate::tr!(format!("✓ {what} (si attiva per ogni utente dalle Impostazioni)"), format!("✓ {what} (each user turns it on in Settings)")));
     let old: Vec<Change> = journal.changes.iter().filter(|c| matches!(c, Change::TrustedPeople { thumbprint } if !thumbprint.eq_ignore_ascii_case(&current))).cloned().collect();
     for c in old {
         if c.revert(sys).is_ok() {
@@ -1024,6 +1022,15 @@ pub fn register_shell_menu_for_user(sys: &dyn Sys, dir: &Path) -> Result<bool> {
         return Ok(false);
     }
     register_shell_package(sys, &msix, dir)
+}
+
+/// Toglie il menu di Windows 11 per l'utente della sessione (nessun
+/// permesso da amministratore).
+pub fn unregister_shell_menu_for_user(sys: &dyn Sys) -> Result<()> {
+    if !windows_11(sys) {
+        return Ok(());
+    }
+    sys.powershell(&format!("Get-AppxPackage -Name {n} | Remove-AppxPackage", n = ps_quote(SHELL_PACKAGE))).map(drop)
 }
 
 /// File del driver dello schermo virtuale incluso in LanUSB (cartella `vdd`).
@@ -1351,7 +1358,7 @@ mod tests {
         }
         let sys = Fake {
             calls: RefCell::new(vec![]),
-            answers: vec![("OSVersion", Ok("22631")), ("TrustedPeople','LocalMachine'", Ok("added NEW1")), ("Add-AppxPackage", Ok("added"))],
+            answers: vec![("OSVersion", Ok("22631")), ("TrustedPeople','LocalMachine'", Ok("added NEW1"))],
         };
         let mut j = Journal::in_memory();
         j.record(Change::TrustedPeople { thumbprint: "OLD0".into() });
@@ -1360,7 +1367,8 @@ mod tests {
         assert!(log.iter().any(|l| l.starts_with('✓')), "{log:?}");
         assert_eq!(j.changes, vec![Change::TrustedPeople { thumbprint: "NEW1".into() }, Change::AppxPackage { name: SHELL_PACKAGE.into() }]);
         let calls = sys.calls.borrow();
-        assert!(calls.iter().any(|c| c.contains("Add-AppxPackage") && c.contains("Program Files àè") && c.contains(&shell_package_version())));
+        // Il pacchetto non si registra più col setup: lo sceglie ogni utente.
+        assert!(!calls.iter().any(|c| c.contains("Add-AppxPackage")));
         assert!(calls.iter().any(|c| c.contains("TrustedPeople") && c.contains("OLD0") && c.contains("Remove-Item")), "certificato vecchio tolto");
 
         // Windows 10: niente.

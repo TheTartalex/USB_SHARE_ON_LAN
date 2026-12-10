@@ -231,7 +231,11 @@ la sezione **App remote**:
 ## Icone sui client
 
 Ogni client abbinato riceve dal server l'elenco dei programmi
-offerti (solo quelli a cui è ammessa) e crea **le icone da sola**:
+offerti (solo quelli a cui è ammessa) e crea **le icone da sola**, se
+scelto nelle sue **Impostazioni → Scorciatoie** (dalla 0.3.11 di default
+nessuna icona: «Programmi remoti nel menu Start» e «sul desktop», oppure
+`lanusb shortcuts --apps-menu true --apps-desktop true`). I programmi si
+aprono comunque dalla pagina Programmi della finestra di LanUSB.
 
 * **Windows**: collegamento nel menu Start (cartella "LanUSB") e, se
   scelto, sul **desktop**; Windows 10 e 11 allo stesso modo.

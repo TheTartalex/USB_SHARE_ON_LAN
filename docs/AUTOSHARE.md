@@ -117,7 +117,9 @@ Tre modi di mandare lavori, **una sola coda** sul server:
 | **IPP (stampa di rete standard)** | Mac, Debian, PC senza driver | Formato, copie, qualità + **preset LanUSB** del produttore (es. "DS620 15×20 opaco") che il server traduce nelle impostazioni del driver |
 | **Cartelle calde** (hot folder) | Flussi photo lab, software che esporta in cartella | Una cartella di rete per preset: le foto lasciate lì si stampano in ordine |
 
-**«Stampa con LanUSB»** (dalla 0.3.5): clic destro su una foto (JPEG,
+**«Stampa con LanUSB»** (dalla 0.3.5; dalla 0.3.11 si attiva per ogni
+client in Impostazioni → Scorciatoie, o `lanusb shortcuts --print-menu true`):
+clic destro su una foto (JPEG,
 PNG, TIFF, BMP, GIF) in Esplora file di Windows (su Windows 11 anche nel
 menu breve, oltre che sotto «Mostra altre opzioni») o in "Apri con" su
 Debian. LanUSB copia la foto nella cartella di scambio del client sul

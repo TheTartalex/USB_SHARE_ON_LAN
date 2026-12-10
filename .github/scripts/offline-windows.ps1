@@ -72,15 +72,32 @@ Get-CimInstance Win32_VideoController | ForEach-Object { Write-Host "scheda vide
 & (Join-Path $dir 'ffmpeg.exe') -hide_banner -version | Select-Object -First 1
 & (Join-Path $dir 'lanusb.exe') doctor | Select-String 'usbip|ffmpeg|USB/IP'
 
-# Menu di Windows 11: pacchetto registrato dal setup del client (solo da
-# Windows 11 in poi; Windows Server 2025 ha lo stesso numero di build).
+# Scorciatoie (dalla 0.3.11 nessuna di default): «Stampa con LanUSB» non
+# c'è finché l'utente non la sceglie; poi c'è (menu classico e, da Windows 11
+# in poi, menu breve); tolta la scelta, sparisce. Windows Server 2025 ha lo
+# stesso numero di build di Windows 11 ma può rifiutare il pacchetto.
 $build = [Environment]::OSVersion.Version.Build
+$verb = 'HKCU:\Software\Classes\SystemFileAssociations\.jpg\shell\LanUSB.Print'
+if (Get-AppxPackage -Name 'LanUSB.Menu') { throw 'menu di Windows 11 registrato senza che l''utente lo scegliesse' }
+if (Test-Path $verb) { throw '«Stampa con LanUSB» presente senza che l''utente lo scegliesse' }
+if (Test-Path 'Registry::HKEY_LOCAL_MACHINE\Software\Classes\SystemFileAssociations\.jpg\shell\LanUSB.Print') { throw '«Stampa con LanUSB» ancora per tutti gli utenti' }
+$lanusb = Join-Path $dir 'lanusb.exe'
+& $lanusb shortcuts --print-menu true --show | Write-Host
+if (-not (Test-Path "$verb\command")) { throw '«Stampa con LanUSB» non aggiunto' }
+Write-Host "comando: $((Get-ItemProperty "$verb\command").'(default)')"
 $menu = Get-AppxPackage -Name 'LanUSB.Menu'
 if ($build -ge 22000) {
   if ($menu) { Write-Host "menu di Windows 11 registrato: $($menu.PackageFullName) in $($menu.InstallLocation)" }
-  elseif ($server -and $log -match 'menu di Windows 11|Windows 11 menu') { Write-Host 'menu di Windows 11: non registrato su Windows Server (il setup lo segnala)' }
-  else { throw 'menu di Windows 11 non registrato dal setup' }
+  elseif ($server) { Write-Host 'menu di Windows 11: non registrato su Windows Server' }
+  else { throw 'menu di Windows 11 non registrato' }
 }
+& $lanusb shortcuts --print-menu false --show | Write-Host
+if (Test-Path $verb) { throw '«Stampa con LanUSB» non tolto' }
+if (Get-AppxPackage -Name 'LanUSB.Menu') { throw 'menu di Windows 11 non tolto per l''utente' }
+# Di nuovo attivo: la disinstallazione deve toglierlo.
+& $lanusb shortcuts --print-menu true --app-menu true | Out-Null
+$lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'LanUSB\LanUSB.lnk'
+if (-not (Test-Path $lnk)) { throw "icona di LanUSB nel menu Start non creata ($lnk)" }
 $ro = "$env:RUNNER_TEMP\revert.out"; $re = "$env:RUNNER_TEMP\revert.err"
 $p = Start-Process (Join-Path $dir 'lanusb.exe') -ArgumentList 'system', 'revert', '--purge' -RedirectStandardOutput $ro -RedirectStandardError $re -PassThru -NoNewWindow
 $fermo = -not $p.WaitForExit(15 * 60 * 1000)

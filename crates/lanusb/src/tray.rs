@@ -1,6 +1,7 @@
 //! Icona di LanUSB nell'area di notifica (Windows): clic = apre la finestra
 //! di LanUSB; tasto destro = menu (Apri, Scollega tutto, Diagnostica,
-//! Impostazioni). Ctrl+Alt+Maiusc+U = Scollega tutto, da qualunque programma.
+//! Impostazioni). «Scollega tutto» anche con una combinazione di tasti, da
+//! qualunque programma, se scelta nelle Impostazioni (di default nessuna).
 //! Sugli altri sistemi non fa niente (Debian e macOS: collegamento
 //! «LanUSB» nel menu delle applicazioni).
 
@@ -33,6 +34,33 @@ mod imp {
     const HOTKEY_DISCONNECT_ALL: i32 = 1;
 
     static LAUNCHER: OnceLock<PathBuf> = OnceLock::new();
+    /// Combinazione registrata adesso (None = nessuna).
+    static HOTKEY: std::sync::Mutex<Option<crate::client_shortcuts::Hotkey>> = std::sync::Mutex::new(None);
+    const HOTKEY_TIMER: usize = 2;
+
+    /// Registra la combinazione scelta nelle Impostazioni (se è cambiata).
+    unsafe fn update_hotkey(hwnd: HWND) {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT};
+        let wanted = crate::client_shortcuts::disconnect_all_hotkey(&crate::client_shortcuts::load());
+        let mut cur = HOTKEY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *cur == wanted {
+            return;
+        }
+        if cur.is_some() {
+            UnregisterHotKey(hwnd, HOTKEY_DISCONNECT_ALL);
+        }
+        *cur = None;
+        if let Some(h) = wanted {
+            let (mods, vk) = h.windows_codes();
+            // Se un altro programma usa già la combinazione, resta la voce del menu.
+            if RegisterHotKey(hwnd, HOTKEY_DISCONNECT_ALL, mods | MOD_NOREPEAT, vk) != 0 {
+                *cur = Some(h);
+                tracing::info!("«Scollega tutto» con {}", h.canonical());
+            } else {
+                tracing::warn!("combinazione {} già usata da un altro programma", h.canonical());
+            }
+        }
+    }
     static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
     static ICON: OnceLock<isize> = OnceLock::new();
 
@@ -89,14 +117,18 @@ mod imp {
         if m.is_null() {
             return;
         }
+        let mut disconnect = lanusb_core::tr!("Scollega tutto", "Disconnect all").to_string();
+        if let Some(h) = *HOTKEY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+            disconnect = format!("{disconnect}\t{}", h.label(lanusb_core::i18n::italian()));
+        }
         let items = [
-            (CMD_OPEN, lanusb_core::tr!("Apri LanUSB", "Open LanUSB")),
-            (CMD_DISCONNECT_ALL, lanusb_core::tr!("Scollega tutto\tCtrl+Alt+Maiusc+U", "Disconnect all\tCtrl+Alt+Shift+U")),
-            (CMD_DOCTOR, lanusb_core::tr!("Diagnostica", "Diagnostics")),
-            (CMD_SETTINGS, lanusb_core::tr!("Impostazioni", "Settings")),
+            (CMD_OPEN, lanusb_core::tr!("Apri LanUSB", "Open LanUSB").to_string()),
+            (CMD_DISCONNECT_ALL, disconnect),
+            (CMD_DOCTOR, lanusb_core::tr!("Diagnostica", "Diagnostics").to_string()),
+            (CMD_SETTINGS, lanusb_core::tr!("Impostazioni", "Settings").to_string()),
         ];
         for (id, label) in items {
-            let t = w(label);
+            let t = w(&label);
             AppendMenuW(m, MF_STRING, id, t.as_ptr());
         }
         SetMenuDefaultItem(m, CMD_OPEN as u32, 0);
@@ -133,6 +165,10 @@ mod imp {
             if !add(hwnd) {
                 SetTimer(hwnd, RETRY_TIMER, 2000, None);
             }
+            return 0;
+        }
+        if msg == WM_TIMER && wp == HOTKEY_TIMER {
+            update_hotkey(hwnd);
             return 0;
         }
         if msg == WM_TIMER && wp == RETRY_TIMER {
@@ -176,11 +212,9 @@ mod imp {
                 tracing::info!("area di notifica non ancora pronta: riprovo");
                 SetTimer(hwnd, RETRY_TIMER, 2000, None);
             }
-            // Se un altro programma usa già la combinazione, resta la voce del menu.
-            {
-                use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};
-                RegisterHotKey(hwnd, HOTKEY_DISCONNECT_ALL, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, u32::from(b'U'));
-            }
+            // Combinazione scelta nelle Impostazioni: si ricontrolla ogni 3 s.
+            update_hotkey(hwnd);
+            SetTimer(hwnd, HOTKEY_TIMER, 3000, None);
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                 TranslateMessage(&msg);
