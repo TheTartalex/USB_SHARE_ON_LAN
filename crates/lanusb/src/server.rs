@@ -552,6 +552,10 @@ impl Server {
             for (s, k) in new_sessions {
                 inner.sessions.insert(s, k);
             }
+            // Richieste e sessioni finite: l'arbitro le ha già dimenticate.
+            let devices = &inner.devices;
+            inner.requests.retain(|id, k| devices.get(k).is_some_and(|e| e.arbiter.knows_request(*id)));
+            inner.sessions.retain(|s, k| devices.get(k).is_some_and(|e| e.arbiter.knows_session(*s)));
         }
         self.apply(effects);
     }

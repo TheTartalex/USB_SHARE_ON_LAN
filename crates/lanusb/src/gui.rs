@@ -680,7 +680,8 @@ impl Gui {
         }
         let hint = self.hint.clone();
         self.connect_to(hint.as_deref()).await.map_err(|e| fail(StatusCode::SERVICE_UNAVAILABLE, format!("{e:#}")))?;
-        Ok(self.current.lock().await.as_ref().map(|(a, _)| a.clone()).expect("collegato"))
+        // «Dimentica» può arrivare nel frattempo da un'altra richiesta.
+        self.current.lock().await.as_ref().map(|(a, _)| a.clone()).ok_or_else(|| fail(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("nessun server collegato", "no server connected")))
     }
 }
 
