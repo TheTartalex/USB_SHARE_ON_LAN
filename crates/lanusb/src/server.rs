@@ -1495,11 +1495,15 @@ async fn update_status(State(s): State<Arc<Server>>) -> ApiResult<lanusb_core::u
     }
 }
 
-async fn update_package(State(s): State<Arc<Server>>, Path(target): Path<String>) -> axum::response::Response {
+/// Pacchetto per le postazioni: trasmesso a pezzi dal disco (non resta in
+/// memoria, anche con più postazioni che si aggiornano insieme) e riprendibile.
+async fn update_package(State(s): State<Arc<Server>>, Path(target): Path<String>, headers: axum::http::HeaderMap) -> axum::response::Response {
     let t: Option<lanusb_core::update::PackageTarget> = serde_json::from_value(serde_json::Value::String(target)).ok();
-    let found = t.and_then(|t| s.updater.as_ref()?.package(t));
-    match found.and_then(|(p, _)| std::fs::read(p).ok()) {
-        Some(bytes) => ([(axum::http::header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response(),
+    match t.and_then(|t| s.updater.as_ref()?.package(t)) {
+        Some((p, _)) => {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            crate::transfer::serve_file(&p, &name, Some("application/octet-stream"), &headers, false).await
+        }
         None => (StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!("pacchetto non disponibile", "package not available").into() })).into_response(),
     }
 }
@@ -2639,6 +2643,14 @@ async fn video_snapshot(State(s): State<Arc<Server>>, who: Option<axum::Extensio
 /// Percorsi aperti a tutti: servono per presentarsi.
 const PUBLIC_PATHS: [&str; 3] = ["/api/v1/hello", "/api/v1/pair", "/api/v1/auth"];
 
+/// Richiesta fatta da un browser. Da 127.0.0.1 si fidano solo i programmi di
+/// LanUSB (finestra, agente, comandi), che non mandano queste intestazioni:
+/// una pagina web aperta sul server (CSRF, DNS rebinding) deve abbinarsi
+/// come ogni altra postazione.
+fn from_browser(h: &axum::http::HeaderMap) -> bool {
+    h.contains_key(axum::http::header::ORIGIN) || h.contains_key("sec-fetch-mode") || h.contains_key("sec-fetch-site")
+}
+
 async fn require_auth(
     State(s): State<Arc<Server>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -2646,7 +2658,7 @@ async fn require_auth(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let path = req.uri().path();
-    if PUBLIC_PATHS.contains(&path) || (s.cfg.trust_loopback && addr.ip().is_loopback()) {
+    if PUBLIC_PATHS.contains(&path) || (s.cfg.trust_loopback && addr.ip().is_loopback() && !from_browser(req.headers())) {
         return next.run(req).await;
     }
     let token = req
