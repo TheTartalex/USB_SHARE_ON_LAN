@@ -340,12 +340,11 @@ Section "LanUSB" SecMain
     File "deps\usbip-win2.exe"
     File /nonfatal "deps\FONTI.txt"
     File /nonfatal "deps\LICENSE-ffmpeg.txt"
-    ; ffmpeg serve al principale (webcam AutoShare, App remote).
-    ${If} $Role != "client"
-    ${OrIf} ${FileExists} "$INSTDIR\ffmpeg.exe"
-      SetOutPath "$INSTDIR"
-      File "deps\ffmpeg.exe"
-    ${EndIf}
+    ; ffmpeg: sul principale cattura e codifica (webcam AutoShare, App
+    ; remote); sui client decodifica H.264/H.265/AV1 col chip video per la
+    ; webcam virtuale (senza, la webcam arriva in MJPEG: molta più rete).
+    SetOutPath "$INSTDIR"
+    File "deps\ffmpeg.exe"
   !endif
   !if /FileExists "deps\vdd\nefconc.exe"
     SetOutPath "$INSTDIR\vdd"

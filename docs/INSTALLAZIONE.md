@@ -60,7 +60,7 @@ Che cosa fa, **annotando ogni modifica con lo stato di prima**
 | Eccezione di Microsoft Defender per `lanusb.exe` e `lanusbw.exe` (mai cartelle, mai disattivazioni) | Defender | sempre (se c'era già, resta com'era) |
 | Attività pianificate `\LanUSB\Servizio` (all'avvio, come sistema) e `\LanUSB\Agente` (all'accesso di ogni utente) | Utilità di pianificazione | sempre |
 | usbipd-win (server) / usbip-win2 (client), dagli installer inclusi | programmi | solo se non c'erano già |
-| ffmpeg (`C:\Program Files\LanUSB\ffmpeg.exe`) | file del programma | server |
+| ffmpeg (`C:\Program Files\LanUSB\ffmpeg.exe`) | file del programma | server e client (dalla 0.3.11: sui client decodifica il video della webcam col chip video) |
 | Webcam virtuale «LanUSB Webcam» (filtro DirectShow, 64 e 32 bit) | registro dei componenti | client |
 | Sospensione selettiva USB spenta; "consenti al computer di spegnere il dispositivo" tolto su hub USB e schede di rete | risparmio energetico | server |
 | Niente sospensione né ibernazione con l'alimentazione collegata | risparmio energetico | server, se scelto |

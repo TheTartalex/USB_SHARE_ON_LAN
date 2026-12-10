@@ -35,8 +35,12 @@ use tokio_util::sync::CancellationToken;
 const NOISE: &str = "Noise_NN_25519_ChaChaPoly_SHA256";
 const PROLOGUE: &[u8] = b"lanusb-usbip-tunnel/1";
 const TAG: usize = 16;
-/// Dati in chiaro per messaggio (il massimo Noise è 65535 cifrati).
-const CHUNK: usize = 32 * 1024;
+/// Dati in chiaro per messaggio: il massimo Noise (65535 byte cifrati)
+/// meno l'etichetta. Chi riceve accetta qualunque lunghezza fino a lì.
+const CHUNK: usize = 65535 - TAG;
+/// Quanto si legge in una volta dal lato in chiaro: più messaggi cifrati
+/// partono con una sola scrittura.
+const READ_BUF: usize = 256 * 1024;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Accordi non ancora autenticati in corso allo stesso tempo: oltre, le connessioni nuove
 /// vengono chiuse subito (difesa da chi apre connessioni a raffica senza autenticarsi).
@@ -132,15 +136,19 @@ struct Sealer {
 }
 
 impl Sealer {
+    /// Cifra `plain` (a pezzi da [`CHUNK`]) e spedisce tutti i messaggi
+    /// con una sola scrittura.
     async fn send<W: AsyncWrite + Unpin>(&mut self, w: &mut W, plain: &[u8]) -> std::io::Result<()> {
+        self.out.clear();
         for part in plain.chunks(CHUNK).chain(plain.is_empty().then_some(&[][..])) {
-            self.out.resize(2 + part.len() + TAG, 0);
-            let n = self.t.write_message(self.nonce, part, &mut self.out[2..]).map_err(bad)?;
+            let at = self.out.len();
+            self.out.resize(at + 2 + part.len() + TAG, 0);
+            let n = self.t.write_message(self.nonce, part, &mut self.out[at + 2..]).map_err(bad)?;
             self.nonce += 1;
-            self.out[..2].copy_from_slice(&(n as u16).to_be_bytes());
-            w.write_all(&self.out[..2 + n]).await?;
+            self.out[at..at + 2].copy_from_slice(&(n as u16).to_be_bytes());
+            self.out.truncate(at + 2 + n);
         }
-        Ok(())
+        w.write_all(&self.out).await
     }
 }
 
@@ -164,6 +172,12 @@ impl Opener {
     }
 }
 
+/// C'è già un messaggio intero nel buffer di lettura (si può decifrare
+/// senza aspettare la rete)?
+fn frame_ready(buf: &[u8]) -> bool {
+    buf.len() >= 2 && buf.len() >= 2 + usize::from(u16::from_be_bytes([buf[0], buf[1]]))
+}
+
 /// Connessione cifrata già stabilita.
 pub struct Channel {
     reader: BufReader<tokio::net::tcp::OwnedReadHalf>,
@@ -180,7 +194,7 @@ impl Channel {
         let t = Arc::new(state.into_stateless_transport_mode().map_err(bad)?);
         let (r, w) = stream.into_split();
         Ok(Self {
-            reader: BufReader::with_capacity(64 * 1024, r),
+            reader: BufReader::with_capacity(READ_BUF, r),
             writer: w,
             tx: Sealer { t: t.clone(), nonce: 0, out: Vec::new() },
             rx: Opener { t, nonce: 0, frame: Vec::new(), plain: Vec::new() },
@@ -241,12 +255,12 @@ impl Channel {
                 t.add(n);
             }
         };
-        let (mut pr, mut pw) = plain.into_split();
+        let (mut pr, pw) = plain.into_split();
         let Channel { mut reader, mut writer, mut tx, mut rx, .. } = self;
         // Ogni direzione, quando la sua sorgente chiude, chiude l'uscita
         // corrispondente (mezza chiusura TCP) e l'altra continua.
         let up = async {
-            let mut buf = vec![0u8; CHUNK];
+            let mut buf = vec![0u8; READ_BUF];
             loop {
                 let n = pr.read(&mut buf).await?;
                 if n == 0 {
@@ -257,12 +271,19 @@ impl Channel {
             }
         };
         let down = async {
+            // Tanti messaggi piccoli (richieste USB) in una sola scrittura:
+            // si svuota quando non ce ne sono altri già arrivati.
+            let mut pw = tokio::io::BufWriter::with_capacity(READ_BUF, pw);
             if !initial.is_empty() {
                 pw.write_all(&initial).await?;
+                pw.flush().await?;
             }
             while let Some(d) = rx.recv(&mut reader).await? {
                 count(d.len());
                 pw.write_all(d).await?;
+                if !frame_ready(reader.buffer()) {
+                    pw.flush().await?;
+                }
             }
             pw.shutdown().await
         };
@@ -574,11 +595,25 @@ mod tests {
         let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         let (mut r, mut w) = s.into_split();
         let send = big.clone();
-        let writer = tokio::spawn(async move { w.write_all(&send).await.unwrap() });
+        let writer = tokio::spawn(async move {
+            w.write_all(&send).await.unwrap();
+            w
+        });
         let mut back = vec![0u8; big.len()];
         r.read_exact(&mut back).await.unwrap();
-        writer.await.unwrap();
+        let mut w = writer.await.unwrap();
         assert_eq!(back, big);
+        // Tanti messaggi piccoli uno alla volta (come le richieste USB):
+        // nessuno resta fermo nei buffer.
+        let t0 = std::time::Instant::now();
+        for i in 0..200u8 {
+            let msg = [i; 48];
+            w.write_all(&msg).await.unwrap();
+            let mut got = [0u8; 48];
+            tokio::time::timeout(Duration::from_secs(2), r.read_exact(&mut got)).await.expect("risposta trattenuta").unwrap();
+            assert_eq!(got, msg);
+        }
+        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
         assert_eq!(gate.seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 1);
         // Andata e ritorno contati (più la richiesta e la risposta iniziali).
         assert!(traffic.total() >= 2 * big.len() as u64, "{}", traffic.total());
@@ -594,5 +629,45 @@ mod tests {
         // Un principale diverso da quello abbinato: la postazione non si fida.
         let wrong = Peer { server_key: Identity::generate().public(), ..peer };
         assert!(connect(&wrong, &addr, session, "1-4").await.is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn tunnel_throughput() {
+        let server = Identity::generate();
+        let client = Identity::generate();
+        let session = SessionId(uuid::Uuid::new_v4());
+        let usbip = fake_usbipd().await;
+        let gate = Arc::new(TestGate { me: server.clone(), client_key: client.public(), usbip, busid: "1-4".into(), session, seen: Mutex::default() });
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        tokio::spawn(serve(gate.clone(), l));
+        let peer = Peer { identity: client.clone(), server_id: server.id(), server_key: server.public() };
+        let ep = LocalEndpoint::open(peer.clone(), addr.clone(), session, "1-4".into(), None).await.unwrap();
+        let mut s = TcpStream::connect(("127.0.0.1", ep.port)).await.unwrap();
+        s.write_all(&import("1-4")).await.unwrap();
+        let mut ok = [0u8; 2];
+        s.read_exact(&mut ok).await.unwrap();
+        let (mut r, mut w) = s.into_split();
+        let total = 512usize << 20;
+        let t0 = std::time::Instant::now();
+        let writer = tokio::spawn(async move {
+            let block = vec![7u8; 1 << 20];
+            for _ in 0..(total >> 20) { w.write_all(&block).await.unwrap(); }
+            w
+        });
+        let mut buf = vec![0u8; 1 << 20];
+        let mut got = 0;
+        while got < total { got += r.read(&mut buf).await.unwrap(); }
+        let mut w = writer.await.unwrap();
+        let bulk = total as f64 / 1e6 / t0.elapsed().as_secs_f64();
+        let t1 = std::time::Instant::now();
+        for i in 0..5000u32 {
+            w.write_all(&[i as u8; 48]).await.unwrap();
+            let mut g = [0u8; 48];
+            r.read_exact(&mut g).await.unwrap();
+        }
+        let rtt = t1.elapsed().as_secs_f64() / 5000.0 * 1e6;
+        println!("BENCH bulk {bulk:.0} MB/s (andata+ritorno), ping-pong {rtt:.0} µs");
     }
 }

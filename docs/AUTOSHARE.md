@@ -187,6 +187,68 @@ CUPS. Da verificare in Fase 0: driver DNP ed Epson per Debian e per macOS.
   intraorali) viene inoltrato a tutti i client collegati, o solo a
   quella in regia (impostabile).
 
+### Video adattivo, fino a 6K e 120 fps (dalla 0.3.11)
+
+* **Modalità di cattura**: il server chiede alla webcam l'elenco delle
+  modalità (DirectShow su Windows, V4L2 su Linux) e sceglie la più alta
+  che dà almeno 24 fps, fino a **6144×3456** e **120 fps**; a parità
+  preferisce l'MJPEG della webcam (nessuna ricodifica). Nelle
+  impostazioni della webcam (GUI o `lanusb settings WEBCAM
+  --video-mode 3840x2160@60`) si può scegliere «più immagini al secondo»
+  o una modalità precisa.
+* **Trasmissione adattiva**: per ogni client il server tiene una scala di
+  gradini (originale, 2160p, 1440p, 1080p, 720p, 540p, 360p, 240p). Ogni
+  secondo il client dice quante immagini mostra davvero e quanto tempo
+  impiega a decodificarle; il server misura quante ne riesce a spedire.
+  Se le immagini mostrate scendono sotto **24 fps** (o sotto la frequenza
+  della webcam, se è più bassa) il server scende di un gradino
+  (di due se è sotto la metà); dopo qualche secondo prova a risalire, e se
+  il tentativo fallisce aspetta il doppio prima di riprovare. Il collo di
+  bottiglia è indicato nella finestra: *limitato dalla rete*, *da questo
+  PC* o *dal server*. Più client che guardano allo stesso gradino
+  condividono la stessa codifica.
+* **Codifiche** (scelte da sole; o fisse nelle impostazioni, `--video-codec`):
+
+  | Codifica | Rete (1080p30) | CPU server | Quando |
+  |---|---|---|---|
+  | MJPEG originale | 30–80 Mbit/s | nessuna | rete veloce, nessun chip video |
+  | H.264 | ~5 Mbit/s | chip video | quasi ovunque |
+  | H.265 | ~3 Mbit/s | chip video | GPU dal 2016 circa |
+  | AV1 | ~2,5 Mbit/s | chip video | GPU recenti (RTX 40, Arc, RDNA3) |
+
+  All'avvio il server prova davvero i codificatori del chip video presenti
+  (NVIDIA NVENC, Intel Quick Sync, AMD AMF, VAAPI su Linux, Media
+  Foundation, V4L2 M2M sul Raspberry) e usa il migliore che sia il server
+  sia il client sanno gestire nel chip video (AV1, poi H.265, poi H.264).
+  Senza chip video si resta in MJPEG: la codifica col processore si usa
+  solo se scelta esplicitamente nelle impostazioni. VP9 non conviene:
+  pochi chip video lo codificano e AV1 lo supera. Su Windows l'ffmpeg
+  incluso è in versione LGPL (niente x264/x265, che sono GPL): bastano i
+  codificatori del chip video.
+* **Latenza**: si spediscono singoli fotogrammi senza attesa (niente
+  fotogrammi B, un fotogramma chiave al secondo); chi rimane indietro salta
+  al fotogramma chiave successivo invece di accumulare ritardo.
+
+### Registrare con OBS (dalla 0.3.11)
+
+Due modi, sul client:
+
+1. **Webcam virtuale** («Usa come webcam di questo PC»): in OBS
+   *Sorgente → Dispositivo di acquisizione video → LanUSB Webcam* (su
+   Linux il dispositivo v4l2loopback). Va bene anche per Zoom, Teams e i
+   programmi di acquisizione.
+2. **«Per OBS / registrazione»** (pulsante nella scheda della webcam, o
+   `lanusb webcam WEBCAM --serve`): il client apre un piccolo servizio
+   solo su `127.0.0.1` e mostra due indirizzi:
+   * `http://127.0.0.1:PORTA/` per *Sorgente browser* (video adattivo, con
+     H.264/H.265/AV1 decodificati da OBS stesso);
+   * `http://127.0.0.1:PORTA/video.mjpeg` per *Sorgente multimediale*
+     (anche VLC o `ffmpeg -i URL` per registrare senza OBS).
+
+   La porta è fissa per ogni webcam (47800–47999), così la scena di OBS
+   resta valida tra un avvio e l'altro. `…/snapshot.jpg` dà l'ultima
+   immagine.
+
 ---
 
 ## Mouse e tastiere: trasmissione dell'input

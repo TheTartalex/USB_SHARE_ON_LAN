@@ -32,6 +32,8 @@ use tokio::io::AsyncBufReadExt;
 
 const INDEX: &str = include_str!("../gui/index.html");
 const APP_JS: &str = include_str!("../gui/app.js");
+/// Lettore del video (anche per la pagina di OBS, vedi `obs`).
+pub const PLAYER_JS: &str = include_str!("../gui/player.js");
 const STYLE: &str = include_str!("../gui/style.css");
 const ICON: &str = include_str!("../../../assets/icon/lanusb-48.svg");
 const COOKIE: &str = "lanusb_gui";
@@ -287,6 +289,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], APP_JS) }))
+        .route("/player.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], PLAYER_JS) }))
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STYLE) }))
         .route("/icon.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], ICON) }))
         .merge(api)
@@ -899,6 +902,8 @@ struct UseReq {
 
 /// Chiave dell'uso «webcam virtuale» di una webcam (accanto all'uso USB).
 const VCAM_PREFIX: &str = "vcam:";
+/// Webcam per OBS e programmi di registrazione (`lanusb webcam --serve`).
+const OBS_PREFIX: &str = "obs:";
 /// Disco in AutoShare collegato come unità di rete (`lanusb drive`).
 const DRIVE_PREFIX: &str = "drive:";
 
@@ -918,15 +923,19 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
     if let Some(dev) = key.strip_prefix(VCAM_PREFIX) {
         // La webcam del principale come «LanUSB Webcam» di questo PC.
         cmd.args(["webcam", dev, "--server", &server, "--to", "virtual"]);
+    } else if let Some(dev) = key.strip_prefix(OBS_PREFIX) {
+        // Pagina e indirizzo locali da dare a OBS (o VLC, ffmpeg...).
+        cmd.args(["webcam", dev, "--server", &server, "--serve"]);
     } else if let Some(dev) = key.strip_prefix(DRIVE_PREFIX) {
         cmd.args(["drive", dev, "--server", &server, "--release-on-stdin-close"]);
     } else {
         cmd.args(["use", &key, "--server", &server, "--release-on-stdin-close"]);
     }
-    if r.urgent && !key.starts_with(DRIVE_PREFIX) {
+    let plain = key.starts_with(DRIVE_PREFIX) || key.starts_with(OBS_PREFIX);
+    if r.urgent && !plain {
         cmd.arg("--urgent");
     }
-    if r.borrow && !key.starts_with(DRIVE_PREFIX) {
+    if r.borrow && !plain {
         cmd.arg("--borrow");
     }
     cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);

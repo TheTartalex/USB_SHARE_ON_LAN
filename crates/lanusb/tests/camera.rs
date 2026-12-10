@@ -194,9 +194,10 @@ async fn camera_photos_over_autoshare() {
         // Il mirino fa da webcam: lo stesso flusso dall'indirizzo video (quello
         // della webcam virtuale dei client), che tiene occupata la fotocamera.
         let video = base.replace("/camera", "/video");
-        let mut rx = api.video(&d.key.0, "Banco-1", Some(10)).await.unwrap();
+        let feed = api.video_feed(&d.key.0, "Banco-1", &lanusb::client::VideoOpts { fps: Some(10), adaptive: true, ..Default::default() }).await.unwrap();
+        let mut rx = feed.rx;
         let frame = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap();
-        assert!(frame.starts_with(&[0xFF, 0xD8]), "{} byte", frame.len());
+        assert!(frame.data.starts_with(&[0xFF, 0xD8]), "{} byte", frame.data.len());
         let snap = http.get(video.replace("/video", "/snapshot")).send().await.unwrap();
         assert_eq!(snap.status(), 200);
         let r = http.get(&base).send().await.unwrap();

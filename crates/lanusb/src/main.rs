@@ -185,6 +185,12 @@ enum Cmd {
         /// long-jobs (stampa 3D, laser, CNC: il lavoro non si interrompe).
         #[arg(long, value_enum)]
         usage: Option<UsageArg>,
+        /// Webcam: modalità di cattura (auto, max-fps, o LxA@fps come 3840x2160@60; "" = auto).
+        #[arg(long)]
+        video_mode: Option<String>,
+        /// Webcam: codifica (auto, mjpeg, h264, h265, av1; "" = auto).
+        #[arg(long)]
+        video_codec: Option<String>,
     },
     /// Code di stampa disponibili sul PC server.
     PrintQueues {
@@ -304,6 +310,10 @@ enum Cmd {
         /// Immagini al secondo massime (rete lenta).
         #[arg(long)]
         fps: Option<u32>,
+        /// Per OBS e programmi di registrazione: pagina e indirizzo locali
+        /// (http://127.0.0.1:PORTA/ e /video.mjpeg). Porta facoltativa.
+        #[arg(long, num_args = 0..=1, default_missing_value = "0", value_name = "PORTA")]
+        serve: Option<u16>,
         #[arg(long)]
         name: Option<String>,
     },
@@ -767,6 +777,8 @@ mod cli_en {
         ("Nome mostrato", "Name shown"),
         ("Tipo di dispositivo (se riconosciuto male)", "Device type (if recognised wrongly)"),
         ("Coda di stampa del server per AutoShare (\"\" per togliere)", "Server print queue for AutoShare (\"\" to remove)"),
+        ("Webcam: modalità di cattura (auto, max-fps, o LxA@fps come 3840x2160@60; \"\" = auto)", "Webcam: capture mode (auto, max-fps, or WxH@fps like 3840x2160@60; \"\" = auto)"),
+        ("Webcam: codifica (auto, mjpeg, h264, h265, av1; \"\" = auto)", "Webcam: codec (auto, mjpeg, h264, h265, av1; \"\" = auto)"),
         ("Programmi che indicano \"in uso\" (sostituisce l'elenco; \"\" per svuotare)", "Programs that mean \"in use\" (replaces the list; \"\" to empty it)"),
         ("I client possono usarlo in USB fisico", "Clients can use it as physical USB"),
         ("Condiviso: ogni client sceglie USB fisico o AutoShare", "Shared: each client chooses physical USB or AutoShare"),
@@ -1198,7 +1210,7 @@ async fn run() -> anyhow::Result<()> {
             }
         }
 
-        Cmd::Webcam { device, server, snapshot, record, to, fps, name } => {
+        Cmd::Webcam { device, server, snapshot, record, to, fps, serve, name } => {
             let name = name.unwrap_or_else(client::default_client_name);
             let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
             let devs = api.devices().await?;
@@ -1209,10 +1221,15 @@ async fn run() -> anyhow::Result<()> {
                 lanusb_core::tr!(println!("Immagine salvata in {}.", path.display()), println!("Image saved to {}.", path.display()));
                 return Ok(());
             }
-            if record.is_none() && to.is_none() {
-                lanusb_core::tr!(bail!("indica --snapshot FILE, --record FILE oppure --to virtual (per vedere la webcam usa l'interfaccia: lanusb gui)"), bail!("give --snapshot FILE, --record FILE or --to virtual (to watch the webcam use the interface: lanusb gui)"));
+            if let Some(port) = serve {
+                let stop = async {
+                    let _ = tokio::signal::ctrl_c().await;
+                };
+                return lanusb::obs::serve(api, &d.key.0, &name, &d.name, port, stop).await;
             }
-            let mut rx = api.video(&d.key.0, &name, fps).await?;
+            if record.is_none() && to.is_none() {
+                lanusb_core::tr!(bail!("indica --snapshot FILE, --record FILE, --to virtual oppure --serve (per OBS; per vedere la webcam usa l'interfaccia: lanusb gui)"), bail!("give --snapshot FILE, --record FILE, --to virtual or --serve (for OBS; to watch the webcam use the interface: lanusb gui)"));
+            }
             let mut file = match &record {
                 Some(p) => Some(std::fs::File::create(p).with_context(|| lanusb_core::tr!(format!("non riesco a creare {}", p.display()), format!("cannot create {}", p.display())))?),
                 None => None,
@@ -1225,7 +1242,17 @@ async fn run() -> anyhow::Result<()> {
                 }
                 None => None,
             };
+            // Registrazione: il flusso originale in MJPEG. Webcam virtuale:
+            // trasmissione adattiva, compressa nel chip video se si può.
+            let opts = if file.is_some() {
+                client::VideoOpts { fps, adaptive: false, ..Default::default() }
+            } else {
+                client::VideoOpts { fps, accept: lanusb::vcam::accepts(), max_height: Some(lanusb::vcam::MAX_HEIGHT), adaptive: true }
+            };
+            let feed = api.video_feed(&d.key.0, &name, &opts).await?;
+            let (mut rx, stats) = (feed.rx, feed.stats);
             let mut frames = 0u64;
+            let mut shown_info: Option<String> = None;
             loop {
                 let f = tokio::select! {
                     f = rx.recv() => f,
@@ -1233,12 +1260,20 @@ async fn run() -> anyhow::Result<()> {
                 };
                 let Some(f) = f else { break };
                 frames += 1;
+                let t = std::time::Instant::now();
                 use std::io::Write;
                 if let Some(w) = file.as_mut() {
-                    w.write_all(&f)?;
+                    w.write_all(&f.data)?;
                 }
                 if let Some(s) = sink.as_mut() {
                     s.frame(&f)?;
+                }
+                stats.shown(t.elapsed());
+                // Cambio di gradino o di codec: una riga per saperlo.
+                let now = format!("{} {}", f.codec.label(), f.size.map(|(w, h)| format!("{w}x{h}")).unwrap_or_default());
+                if f.key && shown_info.as_deref() != Some(now.as_str()) {
+                    println!("Video: {now}");
+                    shown_info = Some(now);
                 }
             }
             drop(sink);
@@ -1563,6 +1598,8 @@ async fn run() -> anyhow::Result<()> {
             busy_max,
             priorities,
             usage,
+            video_mode,
+            video_codec,
         } => {
             let api = ApiClient::new(&server)?;
             let devs = api.devices().await?;
@@ -1614,6 +1651,19 @@ async fn run() -> anyhow::Result<()> {
                     UsageArg::Gaming => Some(Usage::Gaming),
                     UsageArg::LongJobs => Some(Usage::LongJobs),
                 };
+            }
+            let auto = |v: String| Some(v.trim().to_lowercase()).filter(|v| !v.is_empty() && v != "auto");
+            if let Some(v) = video_mode {
+                s.video_mode = auto(v);
+            }
+            if let Some(v) = video_codec {
+                let v = auto(v);
+                if let Some(c) = &v {
+                    if lanusb_core::abr::VideoCodec::parse(c).is_none() {
+                        anyhow::bail!(lanusb_core::tr!(format!("codifica sconosciuta: {c} (auto, mjpeg, h264, h265, av1)"), format!("unknown codec: {c} (auto, mjpeg, h264, h265, av1)")));
+                    }
+                }
+                s.video_codec = v;
             }
             if s != before {
                 api.put_settings(&d.key.0, &s).await?;

@@ -443,7 +443,16 @@ function deviceCard(d, own) {
       if (d.kind !== 'still_camera') as.push(`<button class="btn" type="button" data-act="watch" data-key="${k}">${L('Guarda', 'Watch')}</button>`);
       as.push(vc ? `<button class="btn" type="button" data-act="vcam-stop" data-key="${k}">${L('Ferma webcam virtuale', 'Stop virtual webcam')}</button>`
         : `<button class="btn" type="button" data-act="vcam" data-key="${k}" title="${L('Appare ai programmi di questo PC come «LanUSB Webcam»', 'Shows up to the programs on this PC as «LanUSB Webcam»')}">${L('Usa come webcam di questo PC', 'Use as webcam on this PC')}</button>`);
-      if (vc) text += `<br><b>${L('Attiva come «LanUSB Webcam» su questo PC', 'Active as «LanUSB Webcam» on this PC')}</b>: ${L('sceglila in Zoom, Teams o nel programma di acquisizione.', 'pick it in Zoom, Teams or the capture program.')}` + (vc.log && vc.log.length ? `<div class="log">${esc(vc.log.slice(-1).join(''))}</div>` : '');
+      if (vc) text += `<br><b>${L('Attiva come «LanUSB Webcam» su questo PC', 'Active as «LanUSB Webcam» on this PC')}</b>: ${L('sceglila in Zoom, Teams, OBS (Dispositivo di acquisizione video) o nel programma di acquisizione.', 'pick it in Zoom, Teams, OBS (Video Capture Device) or the capture program.')}` + (vc.log && vc.log.length ? `<div class="log">${esc(vc.log.slice(-1).join(''))}</div>` : '');
+      // OBS e programmi di registrazione: pagina e indirizzo locali.
+      const ob = S.uses.find((u) => u.key === 'obs:' + d.key && u.running);
+      as.push(ob ? `<button class="btn" type="button" data-act="obs-stop" data-key="${k}">${L('Ferma per OBS', 'Stop for OBS')}</button>`
+        : `<button class="btn" type="button" data-act="obs" data-key="${k}" title="${L('Indirizzi da incollare in OBS (Sorgente browser o Sorgente multimediale), VLC o ffmpeg', 'Addresses to paste into OBS (Browser source or Media source), VLC or ffmpeg')}">${L('Per OBS / registrazione', 'For OBS / recording')}</button>`);
+      if (ob) {
+        const line = (ob.log || []).find((l) => l.includes('http://127.0.0.1')) || '';
+        const urls = line.match(/http:\/\/127\.0\.0\.1:\d+\/\S*/g) || [];
+        text += `<br><b>${L('Per OBS', 'For OBS')}</b>: ${urls.length ? `${L('Sorgente browser', 'Browser source')} <code>${esc(urls[0])}</code> ${L('(consigliata: decodifica nel chip video)', '(recommended: decoding in the video chip)')}${urls[1] ? ` · ${L('Sorgente multimediale', 'Media source')} <code>${esc(urls[1])}</code>` : ''}` : L('avvio…', 'starting…')}`;
+      }
     }
     if (sv.includes('camera')) {
       as.push(`<button class="btn" type="button" data-act="camera" data-key="${k}" title="${L('Foto sulla scheda, scatto e anteprima, dal server (serve gphoto2 sul server)', 'Photos on the card, shooting and preview, from the server (needs gphoto2 on the server)')}">${L('Foto e scatto…', 'Photos and shooting…')}</button>`);
@@ -508,6 +517,8 @@ async function deviceAction(a, key) {
   else if (a === 'vcam') await act(() => call(`/api/use/${enc('vcam:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: ora è «LanUSB Webcam» su questo PC`, `${d.name}: now «LanUSB Webcam» on this PC`));
   else if (a === 'drive') await act(() => call(`/api/use/${enc('drive:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: collegamento come unità di rete…`, `${d.name}: connecting as network drive…`));
   else if (a === 'drive-stop') await act(() => call(`/api/use/${enc('drive:' + key)}`, { method: 'DELETE' }), L('Unità scollegata', 'Drive disconnected'));
+  else if (a === 'obs') await act(() => call(`/api/use/${enc('obs:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: pronta per OBS (indirizzi nella scheda del dispositivo)`, `${d.name}: ready for OBS (addresses on the device card)`));
+  else if (a === 'obs-stop') await act(() => call(`/api/use/${enc('obs:' + key)}`, { method: 'DELETE' }), L('Fermata per OBS', 'Stopped for OBS'));
   else if (a === 'vcam-stop') await act(() => call(`/api/use/${enc('vcam:' + key)}`, { method: 'DELETE' }), L('Webcam virtuale fermata', 'Virtual webcam stopped'));
   route();
 }
@@ -573,9 +584,9 @@ async function pagePrint(main, id) {
 // Impostazioni complete di un dispositivo (solo sul principale a cui è collegato).
 async function settingsDialog(d) {
   const path = `/devices/${enc(d.key)}/settings`;
-  let st, queues = [], clients = [];
+  let st, queues = [], clients = [], vmodes = null;
   try {
-    [st, queues, clients] = await Promise.all([srv(path), srv('/print-queues').catch(() => []), S.local ? loc('/clients').catch(() => []) : []]);
+    [st, queues, clients, vmodes] = await Promise.all([srv(path), srv('/print-queues').catch(() => []), S.local ? loc('/clients').catch(() => []) : [], d.kind === 'webcam' ? srv(`/devices/${enc(d.key)}/video/modes`).catch(() => null) : null]);
   } catch (e) { return toast(e.message, true); }
   clients = clients.filter((c) => c.status === 'approved');
   const p = st.policy;
@@ -607,7 +618,9 @@ async function settingsDialog(d) {
       ${d.kind === 'printer' ? `<label class="field">${L('Coda di stampa (AutoShare)', 'Print queue (AutoShare)')} ${sel('printer_queue', [['', '—'], ...queues.map((q) => [q, q])], st.printer_queue || '')}</label>` : ''}
       ${d.kind === 'scanner' || (d.functions || []).includes('scan') ? `<label class="field">${L('Scanner (se non riconosciuto)', 'Scanner (if not recognised)')} <input name="scanner_id" value="${esc(st.scanner_id || '')}"></label>` : ''}
       ${d.kind === 'webcam' ? `<label class="field">${L('Videocamera (se non riconosciuta)', 'Camera (if not recognised)')} <input name="camera_id" value="${esc(st.camera_id || '')}"></label>` : ''}
+      ${d.kind === 'webcam' ? videoSettingsFields(st, vmodes) : ''}
     </div>
+    ${d.kind === 'webcam' ? `<p class="meta">${esc(videoEncodersText(vmodes))}</p>` : ''}
     ${d.kind === 'scanner' || (d.functions || []).includes('scan') ? `<label class="check"><input type="checkbox" name="escl" ${st.escl ? 'checked' : ''}> ${L('Anche come scanner di rete senza driver (eSCL, scansione di rete standard): Windows «Aggiungi scanner», Acquisizione immagine su Mac, Linux e telefoni lo trovano da soli nella rete locale', 'Also as a driverless network scanner (eSCL, standard network scanning): Windows "Add scanner", Image Capture on Mac, Linux and phones find it on the local network')}</label>` : ''}
     ${d.kind === 'storage' ? `<label class="check"><input type="checkbox" name="read_only" ${st.read_only ? 'checked' : ''}> ${L('AutoShare: i client possono solo leggere e scaricare i file', 'AutoShare: clients can only read and download files')}</label>` : ''}
     <h4>${L('Programmi del dispositivo', 'Device programs')}</h4>
@@ -651,6 +664,8 @@ async function settingsDialog(d) {
   if (f.elements.printer_queue) st.printer_queue = val('printer_queue') || null;
   if (f.elements.scanner_id) st.scanner_id = val('scanner_id') || null;
   if (f.elements.camera_id) st.camera_id = val('camera_id') || null;
+  if (f.elements.video_mode) st.video_mode = val('video_mode') || null;
+  if (f.elements.video_codec) st.video_codec = val('video_codec') || null;
   if (f.elements.read_only) st.read_only = f.elements.read_only.checked;
   if (f.elements.escl) st.escl = f.elements.escl.checked;
   st.busy_processes = val('busy').split('\n').map((x) => x.trim()).filter(Boolean);
@@ -872,35 +887,55 @@ async function cameraDialog(d) {
   if (shot) URL.revokeObjectURL(shot);
 }
 
+// Impostazioni video della webcam: modalità di cattura (fino a 6K e 120
+// fps) e codec verso le postazioni.
+function videoSettingsFields(st, vm) {
+  const modes = (vm && vm.modes) || [];
+  const label = (m) => `${m.width}×${m.height}${m.fps ? ' · ' + Math.round(m.fps) + ' fps' : ''}${m.codec === 'raw' ? L(' (non compresso)', ' (uncompressed)') : ''}`;
+  const value = (m) => `${m.width}x${m.height}${m.fps ? '@' + Math.round(m.fps) : ''}`;
+  const opts = [['', L('Automatica (la più alta con almeno 24 fps)', 'Automatic (highest with at least 24 fps)')], ['max_fps', L('Più immagini al secondo', 'Most frames per second')]];
+  const seen = new Set();
+  for (const m of modes) { const v = value(m); if (!seen.has(v)) { seen.add(v); opts.push([v, label(m)]); } }
+  if (st.video_mode && !opts.some((o) => o[0] === st.video_mode)) opts.push([st.video_mode, st.video_mode]);
+  const codecs = [['', L('Automatico (il migliore nel chip video)', 'Automatic (best in the video chip)')], ['mjpeg', L('MJPEG (nessuna ricodifica, più rete)', 'MJPEG (no re-encoding, more network)')], ['h264', 'H.264'], ['hevc', 'H.265 / HEVC'], ['av1', 'AV1']];
+  return `<label class="field" title="${L('Si applica alla prossima apertura del video', 'Applies the next time the video is opened')}">${L('Modalità della webcam', 'Webcam mode')} ${sel('video_mode', opts, st.video_mode || '')}</label>
+    <label class="field">${L('Codec verso le postazioni', 'Codec to the workstations')} ${sel('video_codec', codecs, st.video_codec || '')}</label>`;
+}
+
+function videoEncodersText(vm) {
+  if (!vm) return '';
+  if (!vm.ffmpeg) return L('ffmpeg manca sul server: niente video.', 'ffmpeg is missing on the server: no video.');
+  const hw = (vm.encoders || []).filter((e) => e.hw);
+  const names = { av1: 'AV1', hevc: 'H.265', h264: 'H.264' };
+  const t = hw.length ? hw.map((e) => `${names[e.codec] || e.codec} (${e.name})`).join(', ') : L('nessuno: il video viaggia in MJPEG', 'none: the video travels as MJPEG');
+  return L('Codifica nel chip video del server: ', 'Encoding in the server video chip: ') + t + L('. La trasmissione si adatta da sola a rete e PC per restare sopra i 24 fps.', '. The stream adapts by itself to network and PCs to stay above 24 fps.');
+}
+
 async function webcamDialog(d) {
-  const src = `/api/p/s/devices/${enc(d.key)}/video?client=${enc(S.me.name)}`;
+  let stop = null;
   await dialog(`<h3>${esc(d.name)}</h3>
-    <img class="cam" id="cam" alt="${L('Video della webcam', 'Webcam video')}" src="${src}">
+    <canvas class="cam" id="cam" aria-label="${L('Video della webcam', 'Webcam video')}"></canvas>
     <p class="meta" id="cam-msg">${L('Collegamento al video…', 'Connecting to the video…')}</p>
+    <p class="meta" id="cam-stats"></p>
     <div class="dlg-actions"><a class="btn" href="/api/p/s/devices/${enc(d.key)}/snapshot?client=${enc(S.me.name)}" download="${esc(d.name)}.jpg">${L('Scatta foto', 'Take photo')}</a><button class="btn p" value="">${L('Chiudi', 'Close')}</button></div>`, {
     wide: true,
     onOpen: () => {
-      const img = $('#cam');
       let live = false;
-      // Il motivo vero lo dice il server (l'immagine non porta il testo dell'errore).
-      const why = async () => {
-        if (live || !img.isConnected) return;
-        let msg = L('Video non disponibile: la webcam è collegata e libera sul server?', 'Video not available: is the webcam plugged in and free on the server?');
-        try {
-          const r = await fetch(`/api/p/s/devices/${enc(d.key)}/snapshot?client=${enc(S.me.name)}`, { cache: 'no-store' });
-          if (r.ok) { msg = L('Il video arriva a scatti: riprova tra poco', 'The video is stalling: try again shortly'); }
-          else { const j = await r.json().catch(() => null); if (j && j.error) msg = L('Video non disponibile: ', 'Video not available: ') + j.error; }
-        } catch (e) { msg = L('Server non raggiungibile: ', 'Server not reachable: ') + e.message; }
-        if (!live && img.isConnected) $('#cam-msg').textContent = msg;
+      const q = `client=${enc(S.me.name)}`;
+      const urls = {
+        stream: (accept, sid) => `/api/p/s/devices/${enc(d.key)}/video?${q}&sid=${sid}${accept.length ? '&accept=' + accept.join(',') : ''}`,
+        feedback: `/api/p/s/devices/${enc(d.key)}/video/feedback?${q}`,
       };
-      img.onload = () => { live = true; $('#cam-msg').textContent = L('Dal vivo dal server', 'Live from the server'); };
-      img.onerror = () => { live = false; why(); };
-      setTimeout(why, 20000);
+      stop = videoPlayer($('#cam'), urls, {
+        onLive: () => { if (!live) { live = true; $('#cam-msg').textContent = L('Dal vivo dal server, trasmissione adattiva', 'Live from the server, adaptive streaming'); } },
+        onInfo: (t) => { if ($('#cam-stats')) $('#cam-stats').textContent = t; },
+        onError: (m) => { if ($('#cam-msg')) $('#cam-msg').textContent = m; },
+      });
+      setTimeout(() => { if (!live && $('#cam-msg')) $('#cam-msg').textContent = L('Il video non arriva: la webcam è collegata e libera sul server?', 'No video yet: is the webcam plugged in and free on the server?'); }, 20000);
     },
   });
   // Chiudendo si smette di guardare (il principale ferma la cattura).
-  const img = $('#cam');
-  if (img) img.src = 'about:blank';
+  if (stop) stop();
 }
 
 // ------------------------------------------------------------ Bluetooth

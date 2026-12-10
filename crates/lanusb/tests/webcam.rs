@@ -78,17 +78,66 @@ async fn webcam_is_shared_with_all_clients() {
     assert!(api.snapshot(&cam, "LAB-9").await.unwrap_err().to_string().contains("non è ammesso"));
 
     // Due postazioni guardano insieme: un solo flusso sul principale.
-    let mut a = api.video(&cam, "LAB-1", None).await.unwrap();
-    let mut b = api.video(&cam, "LAB-2", Some(5)).await.unwrap();
+    let mut a = api.video_feed(&cam, "LAB-1", &client::VideoOpts { adaptive: true, ..Default::default() }).await.unwrap();
+    let mut b = api.video_feed(&cam, "LAB-2", &client::VideoOpts { fps: Some(5), adaptive: true, ..Default::default() }).await.unwrap();
     for _ in 0..3 {
-        let f = tokio::time::timeout(Duration::from_secs(10), a.recv()).await.unwrap().unwrap();
-        assert!(f.starts_with(&[0xFF, 0xD8]));
+        let f = tokio::time::timeout(Duration::from_secs(10), a.rx.recv()).await.unwrap().unwrap();
+        assert!(f.data.starts_with(&[0xFF, 0xD8]));
+        a.stats.shown(Duration::from_millis(2));
     }
-    let f = tokio::time::timeout(Duration::from_secs(10), b.recv()).await.unwrap().unwrap();
-    assert!(f.ends_with(&[0xFF, 0xD9]));
+    let f = tokio::time::timeout(Duration::from_secs(10), b.rx.recv()).await.unwrap().unwrap();
+    assert!(f.data.ends_with(&[0xFF, 0xD9]));
+    // Il riscontro arriva al server senza errori.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
     let viewers = srv.video_viewers();
     assert_eq!(viewers.len(), 1, "{viewers:?}");
     assert_eq!(viewers[0].1, 2);
+
+    // Per OBS: pagina e MJPEG locali (`lanusb webcam --serve`).
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let port = lanusb::obs::default_port(&cam);
+    let (api2, cam2) = (api.clone(), cam.clone());
+    tokio::spawn(async move {
+        lanusb::obs::serve(api2, &cam2, "LAB-1", "Futudent", 0, async move {
+            let _ = stop_rx.await;
+        })
+        .await
+    });
+    let http = reqwest::Client::new();
+    let base = format!("http://127.0.0.1:{port}");
+    let mut page = None;
+    for _ in 0..50 {
+        if let Ok(r) = http.get(format!("{base}/")).send().await {
+            page = Some(r.text().await.unwrap());
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let page = page.expect("server per OBS");
+    assert!(page.contains("/player.js") && page.contains("Futudent"), "{page}");
+    assert!(http.get(format!("{base}/player.js")).send().await.unwrap().text().await.unwrap().contains("function videoPlayer"));
+    // Un sito che punta a 127.0.0.1 con un altro nome non passa.
+    let evil = http.get(format!("{base}/video.mjpeg")).header("Host", "evil.example").send().await.unwrap();
+    assert_eq!(evil.status(), 403);
+    let mut r = http.get(format!("{base}/video.mjpeg")).send().await.unwrap();
+    assert!(r.headers()["content-type"].to_str().unwrap().starts_with("multipart/x-mixed-replace"));
+    let mut parts = lanusb::video::PartReader::default();
+    let mut got = Vec::new();
+    while got.is_empty() {
+        let c = tokio::time::timeout(Duration::from_secs(10), r.chunk()).await.unwrap().unwrap().unwrap();
+        got = parts.push(&c);
+    }
+    assert!(got[0].data.starts_with(&[0xFF, 0xD8]));
+    drop(r);
+    // OBS legge le sorgenti multimediali con ffmpeg: lo stesso qui.
+    if let Some(ff) = lanusb::video::find_ffmpeg() {
+        let url = format!("{base}/video.mjpeg");
+        let out = tokio::task::spawn_blocking(move || std::process::Command::new(ff).args(["-hide_banner", "-loglevel", "error", "-i", &url, "-frames:v", "3", "-f", "null", "-"]).output().unwrap()).await.unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+    let snap = http.get(format!("{base}/snapshot.jpg")).send().await.unwrap().bytes().await.unwrap();
+    assert!(snap.starts_with(&[0xFF, 0xD8]));
+    let _ = stop_tx.send(());
     drop(a);
     drop(b);
     // Le postazioni hanno smesso: il principale se ne accorge.

@@ -31,6 +31,40 @@ pub struct ApiClient {
     features: Arc<tokio::sync::OnceCell<Vec<String>>>,
 }
 
+/// Cosa chiede la postazione al flusso della webcam.
+#[derive(Debug, Clone, Default)]
+pub struct VideoOpts {
+    /// Immagini al secondo massime.
+    pub fps: Option<u32>,
+    /// Codec che si sanno decodificare (vuoto = solo MJPEG).
+    pub accept: Vec<lanusb_core::abr::VideoCodec>,
+    /// Altezza massima utile.
+    pub max_height: Option<u32>,
+    /// false = sempre il flusso originale (registrazioni).
+    pub adaptive: bool,
+}
+
+/// Flusso della webcam ricevuto.
+pub struct VideoFeed {
+    pub rx: tokio::sync::mpsc::Receiver<crate::video::Part>,
+    pub stats: Arc<FeedStats>,
+}
+
+/// Quante immagini si mostrano e quanto costano (per il riscontro).
+#[derive(Default)]
+pub struct FeedStats {
+    shown: std::sync::atomic::AtomicU64,
+    busy_us: std::sync::atomic::AtomicU64,
+}
+
+impl FeedStats {
+    /// Un'immagine mostrata, in `took`.
+    pub fn shown(&self, took: Duration) {
+        self.shown.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.busy_us.fetch_add(took.as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Blocchi dei caricamenti (dalla 0.3.9): avanzamento visibile, ripresa
 /// senza ricominciare da capo, compressione blocco per blocco.
 pub const UPLOAD_CHUNK: usize = 8 << 20;
@@ -170,15 +204,76 @@ impl ApiClient {
 
     // ------------------------------------------------------------ webcam
 
-    /// Immagini JPEG della webcam, una alla volta, finché il flusso dura.
-    pub async fn video(&self, key: &str, client: &str, fps: Option<u32>) -> anyhow::Result<tokio::sync::mpsc::Receiver<bytes::Bytes>> {
-        let mut q = vec![("client", client.to_string())];
-        if let Some(f) = fps {
+    /// Immagini della webcam (JPEG o fotogrammi compressi), una alla volta,
+    /// finché il flusso dura. Ogni secondo si riferisce al server quante se
+    /// ne riescono a mostrare: il server sceglie misura e codec di conseguenza.
+    pub async fn video_feed(&self, key: &str, client: &str, o: &VideoOpts) -> anyhow::Result<VideoFeed> {
+        let sid = format!("{:x}{:x}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_nanos());
+        let mut q = vec![("client", client.to_string()), ("sid", sid.clone())];
+        if let Some(f) = o.fps {
             q.push(("fps", f.to_string()));
         }
+        if !o.accept.is_empty() {
+            q.push(("accept", o.accept.iter().map(|c| c.name()).collect::<Vec<_>>().join(",")));
+        }
+        if let Some(h) = o.max_height {
+            q.push(("max_h", h.to_string()));
+        }
+        if !o.adaptive {
+            q.push(("adaptive", "0".into()));
+        }
+        let r = self.video_request(key, &q).await?;
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let stats = Arc::new(FeedStats::default());
+        tokio::spawn(async move {
+            use futures_util::StreamExt;
+            let mut parts = crate::video::PartReader::default();
+            let mut body = r.bytes_stream();
+            let mut wait_key = false;
+            while let Some(Ok(chunk)) = body.next().await {
+                for p in parts.push(&chunk) {
+                    // Chi guarda è lento: si salta l'immagine invece di
+                    // accumulare ritardo (nei compressi fino al prossimo
+                    // fotogramma chiave).
+                    if wait_key && !p.key {
+                        continue;
+                    }
+                    wait_key = false;
+                    match tx.try_send(p) {
+                        Ok(()) => {}
+                        Err(tokio::sync::mpsc::error::TrySendError::Full(p)) => wait_key = p.codec != lanusb_core::abr::VideoCodec::Mjpeg,
+                        Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return,
+                    }
+                }
+            }
+        });
+        // Riscontro al server, finché si guarda.
+        let me = self.clone();
+        let (k, c, st) = (key.to_string(), client.to_string(), stats.clone());
+        tokio::spawn(async move {
+            let mut last = (0u64, 0u64);
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if Arc::strong_count(&st) == 1 {
+                    return; // nessuno guarda più
+                }
+                let now = (st.shown.load(std::sync::atomic::Ordering::Relaxed), st.busy_us.load(std::sync::atomic::Ordering::Relaxed));
+                let n = now.0 - last.0;
+                let decode_ms = if n > 0 { (now.1 - last.1) as f64 / n as f64 / 1000.0 } else { 0.0 };
+                last = now;
+                let body = serde_json::json!({ "sid": sid, "fps": n as f64, "decode_ms": decode_ms });
+                me.video_feedback(&k, &c, &body).await;
+            }
+        });
+        Ok(VideoFeed { rx, stats })
+    }
+
+    /// Il flusso video della webcam così come lo manda il server (parti
+    /// multipart), con i parametri `q` (client, sid, accept, max_h...).
+    pub async fn video_request(&self, key: &str, q: &[(&str, String)]) -> anyhow::Result<reqwest::Response> {
         // Nessun limite di tempo sul flusso (solo sulla connessione).
         let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).build()?;
-        let mut rb = http.get(self.url(&format!("/devices/{}/video", enc(key)))).query(&q);
+        let mut rb = http.get(self.url(&format!("/devices/{}/video", enc(key)))).query(q);
         if let Some(sess) = &self.session {
             if let Some(t) = sess.token.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
                 rb = rb.bearer_auth(t);
@@ -189,21 +284,12 @@ impl ApiClient {
             let msg = r.json::<ApiError>().await.map(|e| e.error).unwrap_or_else(|_| lanusb_core::tr!("video non disponibile", "video not available").into());
             bail!("{msg}");
         }
-        let (tx, rx) = tokio::sync::mpsc::channel(4);
-        tokio::spawn(async move {
-            use futures_util::StreamExt;
-            let mut split = crate::video::MjpegSplitter::default();
-            let mut body = r.bytes_stream();
-            while let Some(Ok(chunk)) = body.next().await {
-                for f in split.push(&chunk) {
-                    // Chi guarda è lento: si salta l'immagine invece di accumulare ritardo.
-                    if let Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) = tx.try_send(f) {
-                        return;
-                    }
-                }
-            }
-        });
-        Ok(rx)
+        Ok(r)
+    }
+
+    /// Riscontro di chi guarda (`{"sid", "fps", "decode_ms"}`).
+    pub async fn video_feedback(&self, key: &str, client: &str, body: &serde_json::Value) {
+        let _ = self.send(self.http.post(self.url(&format!("/devices/{}/video/feedback", enc(key)))).query(&[("client", client)]).json(body).timeout(Duration::from_secs(3))).await;
     }
 
     pub async fn snapshot(&self, key: &str, client: &str) -> anyhow::Result<Vec<u8>> {
@@ -690,7 +776,7 @@ impl ApiClient {
     {
         use futures_util::StreamExt;
         use reqwest::header;
-        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::atomic::AtomicU64;
         if self.session.is_some() {
             let _ = self.send(self.http.get(self.url("/info")).timeout(Duration::from_secs(20))).await;
         }
@@ -705,7 +791,7 @@ impl ApiClient {
             let sent = sent.clone();
             move |r: std::io::Result<bytes::Bytes>| {
                 if let Ok(b) = &r {
-                    sent.fetch_add(b.len() as u64, Ordering::Relaxed);
+                    sent.fetch_add(b.len() as u64, std::sync::atomic::Ordering::Relaxed);
                 }
                 r
             }
@@ -744,7 +830,7 @@ impl ApiClient {
             Box::pin(joined.map(count))
         };
         let r = self.send(rb.body(reqwest::Body::wrap_stream(stream))).await?;
-        Ok((r, sent.load(Ordering::Relaxed)))
+        Ok((r, sent.load(std::sync::atomic::Ordering::Relaxed)))
     }
 
     /// Stato della stampante AutoShare: materiali e avvisi.
