@@ -244,3 +244,23 @@ Piccoli difetti, testi, messaggi d'errore. Niente lavori grandi.
 - Docs: AUTOSHARE.md (fotocamere, smart card, consumabili).
 - Da ricordare in chiusura: «dalla 0.3.9» nei documenti se la versione
   diventa 0.4.0; LICENZE.md: gphoto2 (LGPL, programma esterno) e mdns-sd.
+
+## Esito del Blocco E (03:55 circa)
+
+Misure (server in release, backend di prova, container Linux):
+- a riposo: 11,4 MB di RAM, 7 thread, CPU 0%;
+- carico: 8 download da 200 MB + caricamento da 100 MB + ZIP insieme
+  (1,8 GB in 1,6 s): picco 27 MB, CPU 2,5 s; trasferimenti già in streaming;
+- dopo il carico la RAM restava a 25 MB (glibc trattiene) → con `mem.rs`
+  (M_ARENA_MAX=4 e malloc_trim ogni 30 s, solo Linux glibc) picco 24,6 MB
+  e ritorno a 16 MB.
+Fatto:
+- proxy della GUI: i caricamenti oltre 8 MB passano in streaming (prima
+  restavano interi in memoria, fino a 1 GB, più una copia compressa); zstd
+  al volo solo se l'inizio si comprime; accesso rinnovato prima (un flusso
+  non si rispedisce). Test in `tests/transfers.rs`.
+- app remote: cattura adattiva, 4 immagini/s quando le finestre sono ferme
+  e nessuno le usa da 2 s; piena al primo cambiamento o input.
+- verificato: webcam e app remote non catturano senza spettatori.
+Non fatto (0.4): riuso dei buffer di cattura (grab_pixels alloca ogni
+immagine), H.264 al posto dei JPEG.

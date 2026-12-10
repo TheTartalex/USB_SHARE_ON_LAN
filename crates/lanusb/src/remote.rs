@@ -702,6 +702,10 @@ const MAX_PATCHES: usize = 24;
 /// Anche da ferma, ogni tanto un'immagine intera: chi l'avesse persa si
 /// rimette in pari.
 const KEEPALIVE: Duration = Duration::from_secs(3);
+/// Ferma e senza input da tanto: si cattura più di rado (meno CPU), finché
+/// qualcosa non cambia.
+const CALM_AFTER: Duration = Duration::from_secs(2);
+const CALM_PERIOD: Duration = Duration::from_millis(250);
 
 /// Codifica di una finestra: confronta con l'immagine precedente e manda
 /// solo le zone cambiate (se i client le sanno ricomporre), oppure tutta;
@@ -727,6 +731,11 @@ pub struct Rect {
 }
 
 impl Coder {
+    /// Nessun cambiamento da [`CALM_AFTER`].
+    pub fn calm(&self, now: Instant) -> bool {
+        self.changed_at.is_some_and(|t| now.duration_since(t) >= CALM_AFTER)
+    }
+
     /// Immagini da mandare per `px` (anche nessuna, se nulla è cambiato).
     pub fn frame(&mut self, id: u64, px: Pixels, patches: bool, key: bool) -> Vec<Bytes> {
         let now = Instant::now();
@@ -980,6 +989,7 @@ pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<Input>
     let mut patches = false;
     let mut key = true;
     let mut coders: HashMap<u64, Coder> = HashMap::new();
+    let mut last_input = Instant::now();
     if let Some(msg) = s.notice() {
         if !out(HostOut::Msg(HostMsg::Notice { msg })) {
             return;
@@ -1029,7 +1039,9 @@ pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<Input>
             }
         }
         if now >= next_frame {
-            next_frame = now + period;
+            // Finestre ferme e nessuno che le usa: più di rado.
+            let calm = pixels_calm(&coders, now) && now.duration_since(last_input) >= CALM_AFTER;
+            next_frame = now + if calm { period.max(CALM_PERIOD) } else { period };
             coders.retain(|id, _| windows.iter().any(|w| w.id == *id));
             let pixels = s.gives_pixels();
             for w in windows.clone() {
@@ -1065,6 +1077,7 @@ pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<Input>
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
         };
+        last_input = Instant::now();
         // Si prende tutto quello che è arrivato e si saltano i movimenti
         // superati da altri movimenti nella stessa finestra.
         let mut batch = vec![first];
@@ -1105,6 +1118,12 @@ pub fn run_host(mut s: Box<dyn Surface>, input: std::sync::mpsc::Receiver<Input>
             i += 1;
         }
     }
+}
+
+/// Tutte le finestre codificate a zone sono ferme da un po' (con le
+/// superfici che danno già il JPEG non si sa: si resta alla frequenza piena).
+fn pixels_calm(coders: &HashMap<u64, Coder>, now: Instant) -> bool {
+    !coders.is_empty() && coders.values().all(|c| c.calm(now))
 }
 
 /// Avvia la cattura nello stesso processo del servizio (Debian, prove).

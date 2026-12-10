@@ -680,6 +680,73 @@ impl ApiClient {
         self.send(rb).await.map(|r| (r, sent))
     }
 
+    /// Come [`Self::forward`], per i caricamenti grandi: il corpo passa in
+    /// streaming senza essere tenuto in memoria (né copiato per comprimerlo).
+    /// Un flusso non si può rispedire: l'accesso si rinnova prima, con una
+    /// richiesta leggera. Restituisce anche i byte davvero spediti.
+    pub async fn forward_stream<S>(&self, method: reqwest::Method, path_and_query: &str, headers: &reqwest::header::HeaderMap, body: S, len: Option<u64>) -> reqwest::Result<(reqwest::Response, u64)>
+    where
+        S: futures_util::Stream<Item = std::io::Result<bytes::Bytes>> + Send + Unpin + 'static,
+    {
+        use futures_util::StreamExt;
+        use reqwest::header;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        if self.session.is_some() {
+            let _ = self.send(self.http.get(self.url("/info")).timeout(Duration::from_secs(20))).await;
+        }
+        let mut rb = self.http.request(method.clone(), self.url(path_and_query)).timeout(Duration::from_secs(6 * 3600));
+        for h in [header::CONTENT_TYPE, header::RANGE, header::IF_RANGE] {
+            if let Some(v) = headers.get(&h) {
+                rb = rb.header(h, v);
+            }
+        }
+        let sent = Arc::new(AtomicU64::new(0));
+        let count = {
+            let sent = sent.clone();
+            move |r: std::io::Result<bytes::Bytes>| {
+                if let Ok(b) = &r {
+                    sent.fetch_add(b.len() as u64, Ordering::Relaxed);
+                }
+                r
+            }
+        };
+        let mut body = body;
+        let wants_zstd = matches!(method, reqwest::Method::PUT | reqwest::Method::POST) && upload_route(path_and_query) && self.has("zstd").await;
+        // Si guarda l'inizio: se non si comprime (foto, video, archivi), si
+        // spedisce così com'è.
+        let mut head = bytes::BytesMut::new();
+        let mut early: Option<std::io::Result<bytes::Bytes>> = None;
+        if wants_zstd {
+            while head.len() < crate::transfer::PROBE {
+                match body.next().await {
+                    Some(Ok(b)) => head.extend_from_slice(&b),
+                    // L'errore resta nel flusso: la richiesta fallisce lì.
+                    Some(Err(e)) => {
+                        early = Some(Err(e));
+                        break;
+                    }
+                    None => break,
+                }
+            }
+        }
+        let head = head.freeze();
+        let compress = early.is_none() && wants_zstd && crate::transfer::compressible(&head);
+        let first = (!head.is_empty()).then(|| Ok(head)).into_iter().chain(early);
+        let joined = futures_util::stream::iter(first).chain(body);
+        let stream: std::pin::Pin<Box<dyn futures_util::Stream<Item = std::io::Result<bytes::Bytes>> + Send>> = if compress {
+            let enc = async_compression::tokio::bufread::ZstdEncoder::with_quality(tokio_util::io::StreamReader::new(joined), async_compression::Level::Precise(1));
+            rb = rb.header(header::CONTENT_ENCODING, "zstd");
+            Box::pin(tokio_util::io::ReaderStream::with_capacity(enc, 256 * 1024).map(count))
+        } else {
+            if let Some(l) = len {
+                rb = rb.header(header::CONTENT_LENGTH, l);
+            }
+            Box::pin(joined.map(count))
+        };
+        let r = self.send(rb.body(reqwest::Body::wrap_stream(stream))).await?;
+        Ok((r, sent.load(Ordering::Relaxed)))
+    }
+
     /// L'agente chiede la prossima finestra da trasmettere.
     pub async fn agent_next_stream(&self) -> anyhow::Result<Option<crate::server::StreamRequest>> {
         let r = self.send(self.http.get(self.url("/agent/streams")).timeout(Duration::from_secs(40))).await?;

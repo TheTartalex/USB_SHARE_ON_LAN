@@ -162,6 +162,21 @@ async fn compressed_chunked_resumable_transfers() {
     let mut head = [0u8; 4];
     zip.as_ref().read_exact(&mut head).unwrap();
     assert_eq!(head, [0x50, 0x4b, 0x03, 0x04]);
+
+    // 6. Caricamento grande dalla GUI in streaming: compresso al volo se
+    //    conviene, così com'è se no; identico all'arrivo.
+    let chunks = |data: Vec<u8>| futures_util::stream::iter(data.chunks(64 * 1024).map(|c| Ok(bytes::Bytes::copy_from_slice(c))).collect::<Vec<_>>());
+    let big = "Una riga ripetuta per la prova del caricamento in streaming.\n".repeat(300_000).into_bytes();
+    let h = reqwest::header::HeaderMap::new();
+    let (r, sent) = api.forward_stream(reqwest::Method::PUT, &format!("/devices/{key}/file?client=X&path=grande.txt"), &h, chunks(big.clone()), Some(big.len() as u64)).await.unwrap();
+    assert!(r.status().is_success(), "{}", r.text().await.unwrap());
+    assert_eq!(std::fs::read(root.join("grande.txt")).unwrap(), big);
+    assert!(sent * 20 < big.len() as u64, "in rete {sent} byte su {}", big.len());
+    let rnd = noise(3 << 20);
+    let (r, sent) = api.forward_stream(reqwest::Method::PUT, &format!("/devices/{key}/file?client=X&path=rumore.bin"), &h, chunks(rnd.clone()), Some(rnd.len() as u64)).await.unwrap();
+    assert!(r.status().is_success());
+    assert_eq!(sent, rnd.len() as u64);
+    assert_eq!(std::fs::read(root.join("rumore.bin")).unwrap(), rnd);
 }
 
 fn urlencode(s: &str) -> String {

@@ -112,11 +112,23 @@ pub fn compression_layer() -> tower_http::compression::CompressionLayer<Compress
     tower_http::compression::CompressionLayer::new().quality(tower_http::CompressionLevel::Fastest).compress_when(Compressible)
 }
 
+/// Quanto si guarda dell'inizio di un caricamento per decidere se comprimerlo.
+pub const PROBE: usize = 256 * 1024;
+
+/// L'inizio dei dati si comprime almeno del 10%? (Foto, video e archivi no.)
+pub fn compressible(head: &[u8]) -> bool {
+    if head.len() < 16 * 1024 {
+        return false;
+    }
+    let sample = &head[..head.len().min(PROBE)];
+    zstd::bulk::compress(sample, 1).map(|z| z.len() * 10 <= sample.len() * 9).unwrap_or(false)
+}
+
 /// Compressione di un blocco caricato: Some solo se fa risparmiare almeno
 /// il 10%. Si prova prima su un pezzo, così i dati che non si comprimono
 /// costano pochissimo.
 pub fn squeeze(data: &[u8]) -> Option<Vec<u8>> {
-    const SAMPLE: usize = 256 * 1024;
+    const SAMPLE: usize = PROBE;
     if data.len() < 16 * 1024 {
         return None;
     }

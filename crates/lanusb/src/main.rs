@@ -1688,6 +1688,7 @@ async fn run() -> anyhow::Result<()> {
 }
 
 async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>, backend: BackendChoice, via_agent: bool, stop: impl std::future::Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
+    lanusb::mem::start_trimmer();
     let (backend, keeps_local) = host_backend(backend)?;
     let backend_is_real = backend.name() != "mock";
     let data_dir = data_dir.unwrap_or_else(default_data_dir);

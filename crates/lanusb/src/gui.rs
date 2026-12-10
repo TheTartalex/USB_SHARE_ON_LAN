@@ -17,7 +17,7 @@
 
 use crate::client::ApiClient;
 use crate::net::Connector;
-use axum::body::{Body, Bytes};
+use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -129,6 +129,7 @@ fn enc(s: &str) -> String {
 /// Apre l'interfaccia (sulla pagina `page`, es. "app/ID"), riusando
 /// l'istanza già avviata se c'è.
 pub async fn run(page: Option<String>, server: Option<String>, open_window: bool, print: Option<PathBuf>) -> anyhow::Result<()> {
+    crate::mem::start_trimmer();
     // «Stampa con LanUSB» dal menu dei file: la pagina di stampa con il file.
     let print = match print {
         Some(f) => Some(std::fs::canonicalize(&f).map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?).filter(|f| f.is_file()),
@@ -729,13 +730,30 @@ async fn forget(State(g): State<Arc<Gui>>, Json(r): Json<ConnectReq>) -> Respons
 }
 
 /// Gira la richiesta al principale (`s`) o al servizio di questo PC (`local`).
-async fn proxy(State(g): State<Arc<Gui>>, Path((target, rest)): Path<(String, String)>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
+/// Oltre questa misura un caricamento passa in streaming, senza restare in
+/// memoria nella GUI.
+const STREAM_FROM: u64 = 8 << 20;
+
+async fn proxy(State(g): State<Arc<Gui>>, Path((target, rest)): Path<(String, String)>, method: Method, uri: Uri, headers: HeaderMap, body: Body) -> Response {
     let api = match g.api(&target).await {
         Ok(a) => a,
         Err(r) => return r,
     };
     let pq = format!("/{rest}{}", uri.query().map(|q| format!("?{q}")).unwrap_or_default());
-    match api.forward(method, &pq, &headers, body).await {
+    let len = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+    let has_body = !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
+    let res = if has_body && len.is_none_or(|l| l > STREAM_FROM) {
+        use futures_util::TryStreamExt;
+        let stream = body.into_data_stream().map_err(std::io::Error::other);
+        api.forward_stream(method, &pq, &headers, stream, len).await.map(|(r, n)| (r, n as usize))
+    } else {
+        let body = match axum::body::to_bytes(body, crate::exchange::MAX_UPLOAD).await {
+            Ok(b) => b,
+            Err(e) => return fail(StatusCode::PAYLOAD_TOO_LARGE, e),
+        };
+        api.forward(method, &pq, &headers, body).await
+    };
+    match res {
         Ok((r, sent)) => {
             let mut b = Response::builder().status(r.status().as_u16());
             // reqwest scompatta da sé le risposte compresse: la lunghezza
