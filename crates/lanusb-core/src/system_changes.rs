@@ -498,6 +498,14 @@ pub fn install_prereq(sys: &dyn Sys, deps_dir: &Path, p: &Prereq) -> Result<Opti
             Err(crate::backend::BackendError::Failed { code: Some(3010), .. }) | Ok(_) => {}
             Err(crate::backend::BackendError::Failed { cmd, code, stderr }) => {
                 let why = install_log_reason(&std::fs::read_to_string(&log).unwrap_or_default());
+                // Installer che finisce il lavoro e poi si chiude male (visto
+                // con usbip-win2 su Windows arm64: 0xC0000374 dopo «Need to
+                // restart Windows? Yes»): il programma c'è, va annotato così
+                // la disinstallazione lo toglie.
+                if present_after_failure(sys, p) {
+                    tracing::warn!("{}: l'installer è uscito con {code:?} ma il programma risulta installato; lo tengo ({why})", p.installed_name);
+                    return Ok(Some(Change::Program { name: p.installed_name.into() }));
+                }
                 return Err(crate::backend::BackendError::Failed { cmd, code, stderr: [stderr, why].into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(" · ") });
             }
             Err(e) => return Err(e),
@@ -518,6 +526,14 @@ pub fn install_prereq(sys: &dyn Sys, deps_dir: &Path, p: &Prereq) -> Result<Opti
         args.extend(["--scope", "machine"]);
     }
     sys.run("winget", &args).map(|_| Some(Change::WingetPackage { id: p.winget_id.into() }))
+}
+
+/// Dopo un errore dell'installer: il programma risulta installato lo stesso?
+fn present_after_failure(sys: &dyn Sys, p: &Prereq) -> bool {
+    if p.installed_name == USBIP_WIN2.installed_name && cfg!(windows) && !cfg!(test) {
+        return usbip_win2_exe().is_file();
+    }
+    sys.powershell(&format!("{}; if ($e) {{ 'presente' }}", arp_lookup(p.installed_name))).is_ok_and(|o| o.contains("presente"))
 }
 
 /// Le righe utili del registro di un'installazione (Inno Setup o MSI).
@@ -1259,6 +1275,21 @@ mod tests {
         let calls = sys.calls.borrow();
         assert!(calls.iter().any(|c| c.contains("'*usbipd-win*'") && c.contains("msiexec.exe")));
         assert!(calls.iter().any(|c| c.contains("'*usbip-win2*'") && c.contains("VERYSILENT")));
+    }
+
+    /// Installer che si chiude male dopo aver installato: si annota lo stesso
+    /// (così si toglie alla disinstallazione); se non ha installato, errore.
+    #[test]
+    fn installer_crash_after_install_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("deps")).unwrap();
+        std::fs::write(dir.path().join("deps").join("usbip-win2.exe"), b"exe").unwrap();
+        let crash = Err("uscita -1073740940");
+        let sys = Fake { answers: vec![("usbip-win2.exe /VERYSILENT", crash), ("if ($e) { 'presente' }", Ok("presente"))], ..Default::default() };
+        let r = install_prereq(&sys, &dir.path().join("deps"), &USBIP_WIN2).unwrap();
+        assert_eq!(r, Some(Change::Program { name: "usbip-win2".into() }));
+        let sys = Fake { answers: vec![("usbip-win2.exe /VERYSILENT", crash)], ..Default::default() };
+        assert!(install_prereq(&sys, &dir.path().join("deps"), &USBIP_WIN2).is_err());
     }
 
     #[test]

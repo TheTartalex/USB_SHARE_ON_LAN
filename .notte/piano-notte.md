@@ -346,3 +346,8 @@ Test in tests/camera.rs.
 - jobs.rs: code per (dispositivo, funzione); list() unisce le code (in corso, in coda, finiti dal più recente); finish() trova la coda giusta dal lavoro.
 - Avviso stampante: il client è ora chi stampa adesso o per ultimo (prima prendeva il lavoro finito più vecchio).
 - Prova multifunction_prints_and_scans_together (stampa trattenuta + scansione da un'altra postazione): passa; con il codice vecchio fallisce «scansione ferma dietro la stampa». Guardia Drop per non lasciare tokio in attesa della stampa trattenuta.
+
+### Extra: installer che si chiude male dopo aver installato (causa del rosso offline arm64)
+- Controllo su main (48463327387): tutto verde, usbip-win2 installato in 25 s. Sul ramo, 2 volte su 2: l'installer finisce («Need to restart Windows? Yes», «Will not restart Windows automatically») e poi esce con 0xC0000374. Il programma resta installato ma LanUSB lo registrava come fallito → il ripristino non lo toglieva → «usbip-win2 non è stato tolto».
+- Il crash è dell'installer di terze parti (all'uscita), non di LanUSB; sembra legato allo stato della macchina arm64 (riavvio richiesto).
+- install_prereq: dopo un errore, se il programma risulta installato (usbip.exe per usbip-win2, «Programmi e funzionalità» per gli altri) lo annota con un avviso; prova installer_crash_after_install_is_kept.
