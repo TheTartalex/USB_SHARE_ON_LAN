@@ -275,6 +275,9 @@ async fn printer_alert_from_cups() {
     }
     lp(false);
     let e = found.expect("avviso della stampante");
+    // Le postazioni 0.3.8 non lo ricevono (non saprebbero leggerlo).
+    let old: serde_json::Value = reqwest::get(format!("http://{addr}/api/v1/events?since={start}")).await.unwrap().json().await.unwrap();
+    assert!(old["events"].as_array().unwrap().iter().all(|e| e["event"] != "printer_alert"), "{old}");
     assert!(lanusb::events::describe(&e).contains("carta") || lanusb::events::describe(&e).contains("paper"), "{}", lanusb::events::describe(&e));
     let lanusb::events::EventKind::PrinterAlert { reason, .. } = &e.kind else { unreachable!() };
     assert_eq!(reason, "media-empty");

@@ -850,7 +850,7 @@ impl ApiClient {
 
     /// Avvenimenti dopo `since` (attesa lunga fino a `wait` secondi).
     pub async fn events(&self, since: u64, wait: u64) -> anyhow::Result<crate::events::EventPage> {
-        let req = self.http.get(self.url(&format!("/events?since={since}&wait={wait}"))).timeout(Duration::from_secs(wait + 15));
+        let req = self.http.get(self.url(&format!("/events?since={since}&wait={wait}&ext=1"))).timeout(Duration::from_secs(wait + 15));
         Self::decode(self.send(req).await?).await
     }
 

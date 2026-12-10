@@ -290,8 +290,6 @@ dopo 0 su 40.
   → notifica a chi ha stampato per ultimo. Alla prima lettura niente avvisi.
 - Compatibilità: `EventKind::Other` (`#[serde(other)]`) così le postazioni
   da questa versione in poi ignorano tipi di avvenimento futuri invece di
-  scartare la pagina intera. ATTENZIONE: una postazione 0.3.8 con un
-  principale nuovo smette di ricevere le notifiche finché non si aggiorna
-  (se nel registro c'è un `printer_alert`); gli aggiornamenti automatici
-  allineano in fretta. Da dire nel resoconto.
+  scartare la pagina intera. Le postazioni 0.3.8 non ricevono mai i
+  `printer_alert`: il server li manda solo a chi chiede `ext=1` (dalla 0.3.9).
 - Test vero con CUPS (`printer_alert_from_cups`, a mano): passato.

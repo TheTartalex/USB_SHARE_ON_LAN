@@ -1703,11 +1703,20 @@ struct EventsQuery {
     #[serde(default)]
     wait: u64,
     client: Option<String>,
+    /// Livello degli avvenimenti che la postazione conosce: 0 fino alla
+    /// 0.3.8 (non sa scartare quelli nuovi), 1 dalla 0.3.9 (avvisi delle
+    /// stampanti e tipi futuri ignorati).
+    #[serde(default)]
+    ext: u32,
 }
 
 async fn list_events(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Query(q): Query<EventsQuery>) -> Json<crate::events::EventPage> {
     let me = requester(&who, q.client.as_deref());
-    Json(s.events.since(q.since, Duration::from_secs(q.wait.min(30)), me.as_deref()).await)
+    let mut page = s.events.since(q.since, Duration::from_secs(q.wait.min(30)), me.as_deref()).await;
+    if q.ext < 1 {
+        page.events.retain(|e| !matches!(e.kind, crate::events::EventKind::PrinterAlert { .. }));
+    }
+    Json(page)
 }
 
 /// Chi fa la richiesta: la postazione riconosciuta, oppure (dallo stesso
