@@ -303,7 +303,7 @@ const isFav = (d) => !!favOf(d);
 
 async function pageDevices(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
-  main.innerHTML = `<div class="head"><div><h1>${L('Dispositivi', 'Devices')}</h1><p class="sub" id="dev-sub"></p></div><div class="actions"><span id="dev-fav"></span><button class="btn" type="button" id="dev-disc" title="${L('Rilascia i dispositivi presi da questo PC e mette in pausa i preferiti (anche Ctrl+Alt+Maiusc+U)', 'Releases the devices taken by this PC and pauses favorites (also Ctrl+Alt+Shift+U)')}">${L('Scollega tutto', 'Disconnect all')}</button><button class="btn" type="button" id="dev-refresh">${L('Aggiorna', 'Refresh')}</button></div></div><div class="grid" id="devs"></div>`;
+  main.innerHTML = `<div class="head"><div><h1>${L('Dispositivi', 'Devices')}</h1><p class="sub" id="dev-sub"></p></div><div class="actions"><span id="dev-fav"></span><button class="btn" type="button" id="dev-disc" title="${L('Rilascia i dispositivi presi da questo PC e mette in pausa i preferiti (combinazione di tasti nelle Impostazioni)', 'Releases the devices taken by this PC and pauses favorites (key combination in Settings)')}">${L('Scollega tutto', 'Disconnect all')}</button><button class="btn" type="button" id="dev-refresh">${L('Aggiorna', 'Refresh')}</button></div></div><div class="grid" id="devs"></div>`;
   $('#dev-refresh').onclick = () => draw();
   $('#dev-disc').onclick = async () => { const r = await act(() => call('/api/disconnect-all', { method: 'POST' })); if (r) toast(L(`Scollegati ${r.stopped} dispositivi; preferiti in pausa`, `Disconnected ${r.stopped} devices; favorites paused`)); draw(); };
   const own = S.current && S.current.id === S.me.id;
@@ -443,7 +443,16 @@ function deviceCard(d, own) {
       if (d.kind !== 'still_camera') as.push(`<button class="btn" type="button" data-act="watch" data-key="${k}">${L('Guarda', 'Watch')}</button>`);
       as.push(vc ? `<button class="btn" type="button" data-act="vcam-stop" data-key="${k}">${L('Ferma webcam virtuale', 'Stop virtual webcam')}</button>`
         : `<button class="btn" type="button" data-act="vcam" data-key="${k}" title="${L('Appare ai programmi di questo PC come «LanUSB Webcam»', 'Shows up to the programs on this PC as «LanUSB Webcam»')}">${L('Usa come webcam di questo PC', 'Use as webcam on this PC')}</button>`);
-      if (vc) text += `<br><b>${L('Attiva come «LanUSB Webcam» su questo PC', 'Active as «LanUSB Webcam» on this PC')}</b>: ${L('sceglila in Zoom, Teams o nel programma di acquisizione.', 'pick it in Zoom, Teams or the capture program.')}` + (vc.log && vc.log.length ? `<div class="log">${esc(vc.log.slice(-1).join(''))}</div>` : '');
+      if (vc) text += `<br><b>${L('Attiva come «LanUSB Webcam» su questo PC', 'Active as «LanUSB Webcam» on this PC')}</b>: ${L('sceglila in Zoom, Teams, OBS (Dispositivo di acquisizione video) o nel programma di acquisizione.', 'pick it in Zoom, Teams, OBS (Video Capture Device) or the capture program.')}` + (vc.log && vc.log.length ? `<div class="log">${esc(vc.log.slice(-1).join(''))}</div>` : '');
+      // OBS e programmi di registrazione: pagina e indirizzo locali.
+      const ob = S.uses.find((u) => u.key === 'obs:' + d.key && u.running);
+      as.push(ob ? `<button class="btn" type="button" data-act="obs-stop" data-key="${k}">${L('Ferma per OBS', 'Stop for OBS')}</button>`
+        : `<button class="btn" type="button" data-act="obs" data-key="${k}" title="${L('Indirizzi da incollare in OBS (Sorgente browser o Sorgente multimediale), VLC o ffmpeg', 'Addresses to paste into OBS (Browser source or Media source), VLC or ffmpeg')}">${L('Per OBS / registrazione', 'For OBS / recording')}</button>`);
+      if (ob) {
+        const line = (ob.log || []).find((l) => l.includes('http://127.0.0.1')) || '';
+        const urls = line.match(/http:\/\/127\.0\.0\.1:\d+\/\S*/g) || [];
+        text += `<br><b>${L('Per OBS', 'For OBS')}</b>: ${urls.length ? `${L('Sorgente browser', 'Browser source')} <code>${esc(urls[0])}</code> ${L('(consigliata: decodifica nel chip video)', '(recommended: decoding in the video chip)')}${urls[1] ? ` · ${L('Sorgente multimediale', 'Media source')} <code>${esc(urls[1])}</code>` : ''}` : L('avvio…', 'starting…')}`;
+      }
     }
     if (sv.includes('camera')) {
       as.push(`<button class="btn" type="button" data-act="camera" data-key="${k}" title="${L('Foto sulla scheda, scatto e anteprima, dal server (serve gphoto2 sul server)', 'Photos on the card, shooting and preview, from the server (needs gphoto2 on the server)')}">${L('Foto e scatto…', 'Photos and shooting…')}</button>`);
@@ -508,6 +517,8 @@ async function deviceAction(a, key) {
   else if (a === 'vcam') await act(() => call(`/api/use/${enc('vcam:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: ora è «LanUSB Webcam» su questo PC`, `${d.name}: now «LanUSB Webcam» on this PC`));
   else if (a === 'drive') await act(() => call(`/api/use/${enc('drive:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: collegamento come unità di rete…`, `${d.name}: connecting as network drive…`));
   else if (a === 'drive-stop') await act(() => call(`/api/use/${enc('drive:' + key)}`, { method: 'DELETE' }), L('Unità scollegata', 'Drive disconnected'));
+  else if (a === 'obs') await act(() => call(`/api/use/${enc('obs:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: pronta per OBS (indirizzi nella scheda del dispositivo)`, `${d.name}: ready for OBS (addresses on the device card)`));
+  else if (a === 'obs-stop') await act(() => call(`/api/use/${enc('obs:' + key)}`, { method: 'DELETE' }), L('Fermata per OBS', 'Stopped for OBS'));
   else if (a === 'vcam-stop') await act(() => call(`/api/use/${enc('vcam:' + key)}`, { method: 'DELETE' }), L('Webcam virtuale fermata', 'Virtual webcam stopped'));
   route();
 }
@@ -573,9 +584,9 @@ async function pagePrint(main, id) {
 // Impostazioni complete di un dispositivo (solo sul principale a cui è collegato).
 async function settingsDialog(d) {
   const path = `/devices/${enc(d.key)}/settings`;
-  let st, queues = [], clients = [];
+  let st, queues = [], clients = [], vmodes = null;
   try {
-    [st, queues, clients] = await Promise.all([srv(path), srv('/print-queues').catch(() => []), S.local ? loc('/clients').catch(() => []) : []]);
+    [st, queues, clients, vmodes] = await Promise.all([srv(path), srv('/print-queues').catch(() => []), S.local ? loc('/clients').catch(() => []) : [], d.kind === 'webcam' ? srv(`/devices/${enc(d.key)}/video/modes`).catch(() => null) : null]);
   } catch (e) { return toast(e.message, true); }
   clients = clients.filter((c) => c.status === 'approved');
   const p = st.policy;
@@ -607,7 +618,9 @@ async function settingsDialog(d) {
       ${d.kind === 'printer' ? `<label class="field">${L('Coda di stampa (AutoShare)', 'Print queue (AutoShare)')} ${sel('printer_queue', [['', '—'], ...queues.map((q) => [q, q])], st.printer_queue || '')}</label>` : ''}
       ${d.kind === 'scanner' || (d.functions || []).includes('scan') ? `<label class="field">${L('Scanner (se non riconosciuto)', 'Scanner (if not recognised)')} <input name="scanner_id" value="${esc(st.scanner_id || '')}"></label>` : ''}
       ${d.kind === 'webcam' ? `<label class="field">${L('Videocamera (se non riconosciuta)', 'Camera (if not recognised)')} <input name="camera_id" value="${esc(st.camera_id || '')}"></label>` : ''}
+      ${d.kind === 'webcam' ? videoSettingsFields(st, vmodes) : ''}
     </div>
+    ${d.kind === 'webcam' ? `<p class="meta">${esc(videoEncodersText(vmodes))}</p>` : ''}
     ${d.kind === 'scanner' || (d.functions || []).includes('scan') ? `<label class="check"><input type="checkbox" name="escl" ${st.escl ? 'checked' : ''}> ${L('Anche come scanner di rete senza driver (eSCL, scansione di rete standard): Windows «Aggiungi scanner», Acquisizione immagine su Mac, Linux e telefoni lo trovano da soli nella rete locale', 'Also as a driverless network scanner (eSCL, standard network scanning): Windows "Add scanner", Image Capture on Mac, Linux and phones find it on the local network')}</label>` : ''}
     ${d.kind === 'storage' ? `<label class="check"><input type="checkbox" name="read_only" ${st.read_only ? 'checked' : ''}> ${L('AutoShare: i client possono solo leggere e scaricare i file', 'AutoShare: clients can only read and download files')}</label>` : ''}
     <h4>${L('Programmi del dispositivo', 'Device programs')}</h4>
@@ -651,6 +664,8 @@ async function settingsDialog(d) {
   if (f.elements.printer_queue) st.printer_queue = val('printer_queue') || null;
   if (f.elements.scanner_id) st.scanner_id = val('scanner_id') || null;
   if (f.elements.camera_id) st.camera_id = val('camera_id') || null;
+  if (f.elements.video_mode) st.video_mode = val('video_mode') || null;
+  if (f.elements.video_codec) st.video_codec = val('video_codec') || null;
   if (f.elements.read_only) st.read_only = f.elements.read_only.checked;
   if (f.elements.escl) st.escl = f.elements.escl.checked;
   st.busy_processes = val('busy').split('\n').map((x) => x.trim()).filter(Boolean);
@@ -872,35 +887,55 @@ async function cameraDialog(d) {
   if (shot) URL.revokeObjectURL(shot);
 }
 
+// Impostazioni video della webcam: modalità di cattura (fino a 6K e 120
+// fps) e codec verso le postazioni.
+function videoSettingsFields(st, vm) {
+  const modes = (vm && vm.modes) || [];
+  const label = (m) => `${m.width}×${m.height}${m.fps ? ' · ' + Math.round(m.fps) + ' fps' : ''}${m.codec === 'raw' ? L(' (non compresso)', ' (uncompressed)') : ''}`;
+  const value = (m) => `${m.width}x${m.height}${m.fps ? '@' + Math.round(m.fps) : ''}`;
+  const opts = [['', L('Automatica (la più alta con almeno 24 fps)', 'Automatic (highest with at least 24 fps)')], ['max_fps', L('Più immagini al secondo', 'Most frames per second')]];
+  const seen = new Set();
+  for (const m of modes) { const v = value(m); if (!seen.has(v)) { seen.add(v); opts.push([v, label(m)]); } }
+  if (st.video_mode && !opts.some((o) => o[0] === st.video_mode)) opts.push([st.video_mode, st.video_mode]);
+  const codecs = [['', L('Automatico (il migliore nel chip video)', 'Automatic (best in the video chip)')], ['mjpeg', L('MJPEG (nessuna ricodifica, più rete)', 'MJPEG (no re-encoding, more network)')], ['h264', 'H.264'], ['hevc', 'H.265 / HEVC'], ['av1', 'AV1']];
+  return `<label class="field" title="${L('Si applica alla prossima apertura del video', 'Applies the next time the video is opened')}">${L('Modalità della webcam', 'Webcam mode')} ${sel('video_mode', opts, st.video_mode || '')}</label>
+    <label class="field">${L('Codec verso le postazioni', 'Codec to the workstations')} ${sel('video_codec', codecs, st.video_codec || '')}</label>`;
+}
+
+function videoEncodersText(vm) {
+  if (!vm) return '';
+  if (!vm.ffmpeg) return L('ffmpeg manca sul server: niente video.', 'ffmpeg is missing on the server: no video.');
+  const hw = (vm.encoders || []).filter((e) => e.hw);
+  const names = { av1: 'AV1', hevc: 'H.265', h264: 'H.264' };
+  const t = hw.length ? hw.map((e) => `${names[e.codec] || e.codec} (${e.name})`).join(', ') : L('nessuno: il video viaggia in MJPEG', 'none: the video travels as MJPEG');
+  return L('Codifica nel chip video del server: ', 'Encoding in the server video chip: ') + t + L('. La trasmissione si adatta da sola a rete e PC per restare sopra i 24 fps.', '. The stream adapts by itself to network and PCs to stay above 24 fps.');
+}
+
 async function webcamDialog(d) {
-  const src = `/api/p/s/devices/${enc(d.key)}/video?client=${enc(S.me.name)}`;
+  let stop = null;
   await dialog(`<h3>${esc(d.name)}</h3>
-    <img class="cam" id="cam" alt="${L('Video della webcam', 'Webcam video')}" src="${src}">
+    <canvas class="cam" id="cam" aria-label="${L('Video della webcam', 'Webcam video')}"></canvas>
     <p class="meta" id="cam-msg">${L('Collegamento al video…', 'Connecting to the video…')}</p>
+    <p class="meta" id="cam-stats"></p>
     <div class="dlg-actions"><a class="btn" href="/api/p/s/devices/${enc(d.key)}/snapshot?client=${enc(S.me.name)}" download="${esc(d.name)}.jpg">${L('Scatta foto', 'Take photo')}</a><button class="btn p" value="">${L('Chiudi', 'Close')}</button></div>`, {
     wide: true,
     onOpen: () => {
-      const img = $('#cam');
       let live = false;
-      // Il motivo vero lo dice il server (l'immagine non porta il testo dell'errore).
-      const why = async () => {
-        if (live || !img.isConnected) return;
-        let msg = L('Video non disponibile: la webcam è collegata e libera sul server?', 'Video not available: is the webcam plugged in and free on the server?');
-        try {
-          const r = await fetch(`/api/p/s/devices/${enc(d.key)}/snapshot?client=${enc(S.me.name)}`, { cache: 'no-store' });
-          if (r.ok) { msg = L('Il video arriva a scatti: riprova tra poco', 'The video is stalling: try again shortly'); }
-          else { const j = await r.json().catch(() => null); if (j && j.error) msg = L('Video non disponibile: ', 'Video not available: ') + j.error; }
-        } catch (e) { msg = L('Server non raggiungibile: ', 'Server not reachable: ') + e.message; }
-        if (!live && img.isConnected) $('#cam-msg').textContent = msg;
+      const q = `client=${enc(S.me.name)}`;
+      const urls = {
+        stream: (accept, sid) => `/api/p/s/devices/${enc(d.key)}/video?${q}&sid=${sid}${accept.length ? '&accept=' + accept.join(',') : ''}`,
+        feedback: `/api/p/s/devices/${enc(d.key)}/video/feedback?${q}`,
       };
-      img.onload = () => { live = true; $('#cam-msg').textContent = L('Dal vivo dal server', 'Live from the server'); };
-      img.onerror = () => { live = false; why(); };
-      setTimeout(why, 20000);
+      stop = videoPlayer($('#cam'), urls, {
+        onLive: () => { if (!live) { live = true; $('#cam-msg').textContent = L('Dal vivo dal server, trasmissione adattiva', 'Live from the server, adaptive streaming'); } },
+        onInfo: (t) => { if ($('#cam-stats')) $('#cam-stats').textContent = t; },
+        onError: (m) => { if ($('#cam-msg')) $('#cam-msg').textContent = m; },
+      });
+      setTimeout(() => { if (!live && $('#cam-msg')) $('#cam-msg').textContent = L('Il video non arriva: la webcam è collegata e libera sul server?', 'No video yet: is the webcam plugged in and free on the server?'); }, 20000);
     },
   });
   // Chiudendo si smette di guardare (il principale ferma la cattura).
-  const img = $('#cam');
-  if (img) img.src = 'about:blank';
+  if (stop) stop();
 }
 
 // ------------------------------------------------------------ Bluetooth
@@ -1972,7 +2007,9 @@ async function pageSettings(main, _arg, alive) {
       <div class="actions"><button class="btn p" type="button" id="as-save" disabled>${L('Salva', 'Save')}</button></div>`
       : `<p class="meta">${L("LanUSB non è installato su questo PC (avviato dalla riga di comando): l'avvio automatico si sceglie dopo l'installazione.", 'LanUSB is not installed on this PC (started from the command line): automatic start can be chosen after installation.')}</p>`}
     </div>
+    <div class="card" id="sc-card"><div class="name">${L('Scorciatoie', 'Shortcuts')}</div><p class="meta">${L('Lettura…', 'Reading…')}</p></div>
     <div class="card"><div class="name">${L('Lingua', 'Language')}</div><p class="meta">${L('Italiano, come il sistema. Con il sistema in un\'altra lingua LanUSB usa l\'inglese.', 'English. LanUSB uses Italian when the system is in Italian, English for every other language.')}</p></div>`;
+  shortcutsCard($('#sc-card'), alive);
   if (!st.installed) return;
   const radios = [...main.querySelectorAll('input[name=as]')];
   const sel = radios.find((r) => r.value === cur);
@@ -1986,6 +2023,62 @@ async function pageSettings(main, _arg, alive) {
     const r = await act(() => call('/api/settings/autostart', { method: 'POST', json: { client: v.includes('c'), server: v.includes('s') } }), L('Avvio automatico salvato', 'Automatic start saved'));
     if (r) route();
     else { save.disabled = false; save.textContent = L('Salva', 'Save'); }
+  };
+}
+
+// Scorciatoie di questo client: di default nessuna, ognuna si sceglie qui.
+async function shortcutsCard(box, alive) {
+  let data;
+  try { data = await call('/api/shortcuts'); } catch (e) { box.innerHTML = `<div class="name">${L('Scorciatoie', 'Shortcuts')}</div><p class="meta">${esc(e.message)}</p>`; return; }
+  if (!alive()) return;
+  const av = data.available || {};
+  let p = data.prefs || {};
+  const menu = S.os === 'windows' ? L('menu Start', 'Start menu') : L('menu delle applicazioni', 'applications menu');
+  // «Ctrl+Alt+Shift+U» → in italiano «Ctrl+Alt+Maiusc+U».
+  const keyLabel = (k) => (k ? k.split('+').map((x) => (x === 'Shift' ? L('Maiusc', 'Shift') : x)).join('+') : L('nessuna', 'none'));
+  const check = (id, on, t, d) => `<label class="choice"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><span><b>${t}</b>${d ? `<span class="meta">${d}</span>` : ''}</span></label>`;
+  box.innerHTML = `<div class="name">${L('Scorciatoie', 'Shortcuts')}</div>
+    <p class="meta">${L('Solo per questo PC e questo utente. Di default non ce n\'è nessuna.', 'Only for this PC and this user. None by default.')}</p>
+    ${av.hotkey ? `<div class="row"><span>${L('«Scollega tutto» da qualunque programma', '"Disconnect all" from any program')}</span>
+      <input class="in" id="sc-key" readonly style="max-width:14em" value="${esc(keyLabel(p.disconnect_all))}" title="${L('Clicca e premi la combinazione (es. Ctrl+Alt+Maiusc+U). Canc per nessuna.', 'Click and press the combination (e.g. Ctrl+Alt+Shift+U). Delete for none.')}">
+      <button class="btn" type="button" id="sc-key-none">${L('Nessuna', 'None')}</button></div>` : ''}
+    <div class="choices">
+      ${av.app_icon ? check('sc-app-menu', p.app_menu, L(`LanUSB nel ${menu}`, `LanUSB in the ${menu}`), '') : ''}
+      ${av.app_icon ? check('sc-app-desktop', p.app_desktop, L('LanUSB sul desktop', 'LanUSB on the desktop'), '') : ''}
+      ${av.print_menu ? check('sc-print', p.print_menu, L('«Stampa con LanUSB» nel tasto destro delle immagini', '"Print with LanUSB" in the right-click menu of pictures'), L('Stampa sulle stampanti AutoShare del server.', 'Prints on the AutoShare printers of the server.')) : ''}
+      ${check('sc-apps-menu', p.remote_apps_menu, L(`Programmi remoti nel ${menu}`, `Remote programs in the ${menu}`), L('Un\'icona per ogni programma che il server offre a questo client.', 'One icon for each program the server offers to this client.'))}
+      ${check('sc-apps-desktop', p.remote_apps_desktop, L('Programmi remoti sul desktop', 'Remote programs on the desktop'), L('Solo quelli che il server propone sul desktop.', 'Only those the server proposes on the desktop.'))}
+    </div>
+    <p class="meta">${L('Senza icone LanUSB si apre dall\'icona vicino all\'orologio.', 'Without icons, LanUSB opens from the icon next to the clock.')}</p>
+    <div class="actions"><button class="btn p" type="button" id="sc-save" disabled>${L('Salva', 'Save')}</button></div>`;
+  const save = box.querySelector('#sc-save');
+  let key = p.disconnect_all || '';
+  const dirty = () => (save.disabled = false);
+  box.querySelectorAll('input[type=checkbox]').forEach((c) => (c.onchange = dirty));
+  const keyIn = box.querySelector('#sc-key');
+  if (keyIn) {
+    keyIn.onkeydown = (e) => {
+      e.preventDefault();
+      if (e.key === 'Escape') { keyIn.blur(); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') { key = ''; keyIn.value = keyLabel(''); dirty(); return; }
+      const m = /^(Key([A-Z])|Digit([0-9])|(F[0-9]{1,2}))$/.exec(e.code);
+      if (!m) return; // solo modificatori, o un tasto che non si può usare
+      if (!(e.ctrlKey || e.altKey || e.metaKey)) { toast(L('Serve anche Ctrl, Alt o Win.', 'Ctrl, Alt or Win is needed too.'), true); return; }
+      key = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Win', m[2] || m[3] || m[4]].filter(Boolean).join('+');
+      keyIn.value = keyLabel(key);
+      dirty();
+    };
+    box.querySelector('#sc-key-none').onclick = () => { key = ''; keyIn.value = keyLabel(''); dirty(); };
+  }
+  const val = (id) => { const c = box.querySelector('#' + id); return c ? c.checked : false; };
+  save.onclick = async () => {
+    save.disabled = true;
+    const body = { disconnect_all: key, app_menu: val('sc-app-menu'), app_desktop: val('sc-app-desktop'), print_menu: val('sc-print'), remote_apps_menu: val('sc-apps-menu'), remote_apps_desktop: val('sc-apps-desktop') };
+    const r = await act(() => call('/api/shortcuts', { method: 'POST', json: body }));
+    if (!r) { save.disabled = false; return; }
+    p = r.prefs;
+    if (r.errors && r.errors.length) toast(L('Salvate, con errori: ', 'Saved, with errors: ') + r.errors.join(' · '), true);
+    else toast(L('Scorciatoie salvate', 'Shortcuts saved'));
   };
 }
 

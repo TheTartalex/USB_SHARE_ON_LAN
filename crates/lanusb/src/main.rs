@@ -185,6 +185,12 @@ enum Cmd {
         /// long-jobs (stampa 3D, laser, CNC: il lavoro non si interrompe).
         #[arg(long, value_enum)]
         usage: Option<UsageArg>,
+        /// Webcam: modalità di cattura (auto, max-fps, o LxA@fps come 3840x2160@60; "" = auto).
+        #[arg(long)]
+        video_mode: Option<String>,
+        /// Webcam: codifica (auto, mjpeg, h264, h265, av1; "" = auto).
+        #[arg(long)]
+        video_codec: Option<String>,
     },
     /// Code di stampa disponibili sul PC server.
     PrintQueues {
@@ -214,6 +220,27 @@ enum Cmd {
         /// Togli tutte le icone create da LanUSB.
         #[arg(long)]
         remove_all: bool,
+        /// Scorciatoie di questo client: combinazione per «Scollega tutto» (es. Ctrl+Alt+Shift+U; "" = nessuna).
+        #[arg(long)]
+        hotkey: Option<String>,
+        /// Icona di LanUSB nel menu Start / applicazioni.
+        #[arg(long)]
+        app_menu: Option<bool>,
+        /// Icona di LanUSB sul desktop.
+        #[arg(long)]
+        app_desktop: Option<bool>,
+        /// «Stampa con LanUSB» nel menu del tasto destro delle immagini.
+        #[arg(long)]
+        print_menu: Option<bool>,
+        /// Icone dei programmi remoti nel menu Start / applicazioni.
+        #[arg(long)]
+        apps_menu: Option<bool>,
+        /// Icone dei programmi remoti sul desktop.
+        #[arg(long)]
+        apps_desktop: Option<bool>,
+        /// Mostra le scorciatoie scelte su questo client.
+        #[arg(long)]
+        show: bool,
     },
     /// AutoShare: scansione dallo scanner del server (in coda con le
     /// altri client). Il file arriva su questo PC.
@@ -304,6 +331,10 @@ enum Cmd {
         /// Immagini al secondo massime (rete lenta).
         #[arg(long)]
         fps: Option<u32>,
+        /// Per OBS e programmi di registrazione: pagina e indirizzo locali
+        /// (http://127.0.0.1:PORTA/ e /video.mjpeg). Porta facoltativa.
+        #[arg(long, num_args = 0..=1, default_missing_value = "0", value_name = "PORTA")]
+        serve: Option<u16>,
         #[arg(long)]
         name: Option<String>,
     },
@@ -767,6 +798,8 @@ mod cli_en {
         ("Nome mostrato", "Name shown"),
         ("Tipo di dispositivo (se riconosciuto male)", "Device type (if recognised wrongly)"),
         ("Coda di stampa del server per AutoShare (\"\" per togliere)", "Server print queue for AutoShare (\"\" to remove)"),
+        ("Webcam: modalità di cattura (auto, max-fps, o LxA@fps come 3840x2160@60; \"\" = auto)", "Webcam: capture mode (auto, max-fps, or WxH@fps like 3840x2160@60; \"\" = auto)"),
+        ("Webcam: codifica (auto, mjpeg, h264, h265, av1; \"\" = auto)", "Webcam: codec (auto, mjpeg, h264, h265, av1; \"\" = auto)"),
         ("Programmi che indicano \"in uso\" (sostituisce l'elenco; \"\" per svuotare)", "Programs that mean \"in use\" (replaces the list; \"\" to empty it)"),
         ("I client possono usarlo in USB fisico", "Clients can use it as physical USB"),
         ("Condiviso: ogni client sceglie USB fisico o AutoShare", "Shared: each client chooses physical USB or AutoShare"),
@@ -788,6 +821,13 @@ mod cli_en {
         ("Code di stampa disponibili sul PC server", "Print queues available on the server PC"),
         ("App remote offerte a questo client da un server", "Remote apps offered to this client by a server"),
         ("Crea, aggiorna o toglie le icone delle App remote (menu e desktop)", "Creates, updates or removes the icons of the remote apps (menu and desktop)"),
+        ("Scorciatoie di questo client: combinazione per «Scollega tutto» (es. Ctrl+Alt+Shift+U; \"\" = nessuna)", "Shortcuts of this client: key combination for \"Disconnect all\" (e.g. Ctrl+Alt+Shift+U; \"\" = none)"),
+        ("Icona di LanUSB nel menu Start / applicazioni", "LanUSB icon in the Start / applications menu"),
+        ("Icona di LanUSB sul desktop", "LanUSB icon on the desktop"),
+        ("«Stampa con LanUSB» nel menu del tasto destro delle immagini", "\"Print with LanUSB\" in the right-click menu of pictures"),
+        ("Icone dei programmi remoti nel menu Start / applicazioni", "Icons of the remote programs in the Start / applications menu"),
+        ("Icone dei programmi remoti sul desktop", "Icons of the remote programs on the desktop"),
+        ("Mostra le scorciatoie scelte su questo client", "Shows the shortcuts chosen on this client"),
         ("Server da cui prendere i programmi (ripetibile; vuoto = quelli già usati)", "Servers to take the programs from (repeatable; empty = those already used)"),
         ("Ripeti ogni N secondi (per tenerle aggiornate)", "Repeat every N seconds (to keep them up to date)"),
         ("Togli tutte le icone create da LanUSB", "Remove all icons created by LanUSB"),
@@ -1198,7 +1238,7 @@ async fn run() -> anyhow::Result<()> {
             }
         }
 
-        Cmd::Webcam { device, server, snapshot, record, to, fps, name } => {
+        Cmd::Webcam { device, server, snapshot, record, to, fps, serve, name } => {
             let name = name.unwrap_or_else(client::default_client_name);
             let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
             let devs = api.devices().await?;
@@ -1209,10 +1249,15 @@ async fn run() -> anyhow::Result<()> {
                 lanusb_core::tr!(println!("Immagine salvata in {}.", path.display()), println!("Image saved to {}.", path.display()));
                 return Ok(());
             }
-            if record.is_none() && to.is_none() {
-                lanusb_core::tr!(bail!("indica --snapshot FILE, --record FILE oppure --to virtual (per vedere la webcam usa l'interfaccia: lanusb gui)"), bail!("give --snapshot FILE, --record FILE or --to virtual (to watch the webcam use the interface: lanusb gui)"));
+            if let Some(port) = serve {
+                let stop = async {
+                    let _ = tokio::signal::ctrl_c().await;
+                };
+                return lanusb::obs::serve(api, &d.key.0, &name, &d.name, port, stop).await;
             }
-            let mut rx = api.video(&d.key.0, &name, fps).await?;
+            if record.is_none() && to.is_none() {
+                lanusb_core::tr!(bail!("indica --snapshot FILE, --record FILE, --to virtual oppure --serve (per OBS; per vedere la webcam usa l'interfaccia: lanusb gui)"), bail!("give --snapshot FILE, --record FILE, --to virtual or --serve (for OBS; to watch the webcam use the interface: lanusb gui)"));
+            }
             let mut file = match &record {
                 Some(p) => Some(std::fs::File::create(p).with_context(|| lanusb_core::tr!(format!("non riesco a creare {}", p.display()), format!("cannot create {}", p.display())))?),
                 None => None,
@@ -1225,7 +1270,17 @@ async fn run() -> anyhow::Result<()> {
                 }
                 None => None,
             };
+            // Registrazione: il flusso originale in MJPEG. Webcam virtuale:
+            // trasmissione adattiva, compressa nel chip video se si può.
+            let opts = if file.is_some() {
+                client::VideoOpts { fps, adaptive: false, ..Default::default() }
+            } else {
+                client::VideoOpts { fps, accept: lanusb::vcam::accepts(), max_height: Some(lanusb::vcam::MAX_HEIGHT), adaptive: true }
+            };
+            let feed = api.video_feed(&d.key.0, &name, &opts).await?;
+            let (mut rx, stats) = (feed.rx, feed.stats);
             let mut frames = 0u64;
+            let mut shown_info: Option<String> = None;
             loop {
                 let f = tokio::select! {
                     f = rx.recv() => f,
@@ -1233,12 +1288,20 @@ async fn run() -> anyhow::Result<()> {
                 };
                 let Some(f) = f else { break };
                 frames += 1;
+                let t = std::time::Instant::now();
                 use std::io::Write;
                 if let Some(w) = file.as_mut() {
-                    w.write_all(&f)?;
+                    w.write_all(&f.data)?;
                 }
                 if let Some(s) = sink.as_mut() {
                     s.frame(&f)?;
+                }
+                stats.shown(t.elapsed());
+                // Cambio di gradino o di codec: una riga per saperlo.
+                let now = format!("{} {}", f.codec.label(), f.size.map(|(w, h)| format!("{w}x{h}")).unwrap_or_default());
+                if f.key && shown_info.as_deref() != Some(now.as_str()) {
+                    println!("Video: {now}");
+                    shown_info = Some(now);
                 }
             }
             drop(sink);
@@ -1563,6 +1626,8 @@ async fn run() -> anyhow::Result<()> {
             busy_max,
             priorities,
             usage,
+            video_mode,
+            video_codec,
         } => {
             let api = ApiClient::new(&server)?;
             let devs = api.devices().await?;
@@ -1615,6 +1680,19 @@ async fn run() -> anyhow::Result<()> {
                     UsageArg::LongJobs => Some(Usage::LongJobs),
                 };
             }
+            let auto = |v: String| Some(v.trim().to_lowercase()).filter(|v| !v.is_empty() && v != "auto");
+            if let Some(v) = video_mode {
+                s.video_mode = auto(v);
+            }
+            if let Some(v) = video_codec {
+                let v = auto(v);
+                if let Some(c) = &v {
+                    if lanusb_core::abr::VideoCodec::parse(c).is_none() {
+                        anyhow::bail!(lanusb_core::tr!(format!("codifica sconosciuta: {c} (auto, mjpeg, h264, h265, av1)"), format!("unknown codec: {c} (auto, mjpeg, h264, h265, av1)")));
+                    }
+                }
+                s.video_codec = v;
+            }
             if s != before {
                 api.put_settings(&d.key.0, &s).await?;
                 lanusb_core::tr!(println!("Impostazioni di {} salvate.", d.name), println!("Settings of {} saved.", d.name));
@@ -1639,8 +1717,36 @@ async fn run() -> anyhow::Result<()> {
             }
         }
 
-        Cmd::Shortcuts { servers, name, watch, remove_all } => {
+        Cmd::Shortcuts { servers, name, watch, remove_all, hotkey, app_menu, app_desktop, print_menu, apps_menu, apps_desktop, show } => {
             use lanusb_core::shortcuts::{default_places, Platform};
+            let mut prefs = lanusb::client_shortcuts::load();
+            let before = prefs.clone();
+            if let Some(h) = hotkey {
+                prefs.disconnect_all = h;
+            }
+            for (v, slot) in [(app_menu, &mut prefs.app_menu), (app_desktop, &mut prefs.app_desktop), (print_menu, &mut prefs.print_menu), (apps_menu, &mut prefs.remote_apps_menu), (apps_desktop, &mut prefs.remote_apps_desktop)] {
+                if let Some(v) = v {
+                    *slot = v;
+                }
+            }
+            let prefs = lanusb::client_shortcuts::normalize(prefs).map_err(|e| anyhow::anyhow!(e))?;
+            if prefs != before {
+                lanusb::client_shortcuts::save(&prefs)?;
+                for e in tokio::task::spawn_blocking({
+                    let p = prefs.clone();
+                    move || lanusb::client_shortcuts::apply_local(&p, &lanusb::client_shortcuts::launcher())
+                })
+                .await?
+                {
+                    eprintln!("{e}");
+                }
+            }
+            if show || prefs != before {
+                println!("{}", serde_json::to_string_pretty(&prefs)?);
+            }
+            if show {
+                return Ok(());
+            }
             let platform = Platform::current();
             let places = default_places(platform).context(lanusb_core::tr!("cartelle dell'utente non trovate", "user folders not found"))?;
             if remove_all {
@@ -1887,16 +1993,16 @@ async fn run_agent() -> anyhow::Result<()> {
         }
     }
 
-    // Windows 11: «Stampa con LanUSB» nel menu breve anche per questo utente
-    // (il setup registra il pacchetto solo per chi installa).
-    if work && cfg!(windows) {
-        if let Some(dir) = exe.parent().map(std::path::Path::to_path_buf) {
-            tokio::task::spawn_blocking(move || match lanusb_core::system_changes::register_shell_menu_for_user(&lanusb_core::system_changes::RealSys, &dir) {
-                Ok(true) => tracing::info!("menu di Windows 11 registrato per questo utente"),
-                Ok(false) => {}
-                Err(e) => tracing::warn!("menu di Windows 11 non registrato: {e}"),
-            });
-        }
+    // Scorciatoie scelte nelle Impostazioni da questo utente (di default
+    // nessuna): icona di LanUSB e «Stampa con LanUSB». Quelle delle versioni
+    // precedenti, se non scelte, si tolgono.
+    if serve || work {
+        tokio::task::spawn_blocking(|| {
+            let prefs = lanusb::client_shortcuts::load();
+            for e in lanusb::client_shortcuts::apply_local(&prefs, &lanusb::client_shortcuts::launcher()) {
+                tracing::warn!("scorciatoie: {e}");
+            }
+        });
     }
 
     // Postazione: notifiche dei lavori AutoShare (scansione pronta, stampa
@@ -2180,6 +2286,22 @@ fn purge_everything(data: &std::path::Path) {
     let manifests: Vec<PathBuf> = user_dirs.iter().map(|d| d.join("shortcuts.json")).filter(|m| m.exists()).collect();
     for f in sc::shortcut_files_from_manifests(&manifests) {
         let _ = if f.is_dir() { std::fs::remove_dir_all(&f) } else { std::fs::remove_file(&f) };
+    }
+    // «Stampa con LanUSB» scelto dagli utenti: Linux accanto ai dati
+    // (~/.local/share/applications), Windows nel registro di ogni utente
+    // con la sessione caricata.
+    if platform == Platform::Linux {
+        for d in &user_dirs {
+            if let Some(share) = d.parent() {
+                let _ = std::fs::remove_file(share.join("applications/lanusb-print.desktop"));
+            }
+        }
+    }
+    if platform == Platform::Windows {
+        let _ = lanusb_core::backend::run(
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-Command", "Get-ChildItem Registry::HKEY_USERS | ForEach-Object { foreach ($e in '.jpg','.jpeg','.png','.tif','.tiff','.bmp','.gif') { Remove-Item -LiteralPath ('Registry::' + $_.Name + '\\Software\\Classes\\SystemFileAssociations\\' + $e + '\\shell\\LanUSB.Print') -Recurse -Force -ErrorAction SilentlyContinue } }"],
+        );
     }
     for d in user_dirs {
         let _ = if d.is_dir() { std::fs::remove_dir_all(&d) } else { std::fs::remove_file(&d) };

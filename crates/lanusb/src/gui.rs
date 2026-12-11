@@ -32,6 +32,8 @@ use tokio::io::AsyncBufReadExt;
 
 const INDEX: &str = include_str!("../gui/index.html");
 const APP_JS: &str = include_str!("../gui/app.js");
+/// Lettore del video (anche per la pagina di OBS, vedi `obs`).
+pub const PLAYER_JS: &str = include_str!("../gui/player.js");
 const STYLE: &str = include_str!("../gui/style.css");
 const ICON: &str = include_str!("../../../assets/icon/lanusb-48.svg");
 const COOKIE: &str = "lanusb_gui";
@@ -87,8 +89,10 @@ pub fn user_dir() -> PathBuf {
     } else if cfg!(target_os = "macos") {
         std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Library/Application Support/LanUSB")
     } else {
+        // Vuota o relativa: per lo standard XDG va ignorata.
         std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
             .unwrap_or_else(std::env::temp_dir)
             .join("lanusb")
@@ -277,6 +281,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/uses/stop-all", post(stop_all_uses))
         .route("/api/disconnect-all", post(disconnect_all))
         .route("/api/favorites", get(get_favorites).post(set_favorite))
+        .route("/api/shortcuts", get(get_shortcuts).post(set_shortcuts))
         .route("/api/float", post(open_float))
         .route("/api/stage", post(stage_file))
         .route("/api/stage/{id}", get(staged_info))
@@ -287,6 +292,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], APP_JS) }))
+        .route("/player.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], PLAYER_JS) }))
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STYLE) }))
         .route("/icon.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], ICON) }))
         .merge(api)
@@ -899,6 +905,8 @@ struct UseReq {
 
 /// Chiave dell'uso «webcam virtuale» di una webcam (accanto all'uso USB).
 const VCAM_PREFIX: &str = "vcam:";
+/// Webcam per OBS e programmi di registrazione (`lanusb webcam --serve`).
+const OBS_PREFIX: &str = "obs:";
 /// Disco in AutoShare collegato come unità di rete (`lanusb drive`).
 const DRIVE_PREFIX: &str = "drive:";
 
@@ -918,15 +926,19 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
     if let Some(dev) = key.strip_prefix(VCAM_PREFIX) {
         // La webcam del principale come «LanUSB Webcam» di questo PC.
         cmd.args(["webcam", dev, "--server", &server, "--to", "virtual"]);
+    } else if let Some(dev) = key.strip_prefix(OBS_PREFIX) {
+        // Pagina e indirizzo locali da dare a OBS (o VLC, ffmpeg...).
+        cmd.args(["webcam", dev, "--server", &server, "--serve"]);
     } else if let Some(dev) = key.strip_prefix(DRIVE_PREFIX) {
         cmd.args(["drive", dev, "--server", &server, "--release-on-stdin-close"]);
     } else {
         cmd.args(["use", &key, "--server", &server, "--release-on-stdin-close"]);
     }
-    if r.urgent && !key.starts_with(DRIVE_PREFIX) {
+    let plain = key.starts_with(DRIVE_PREFIX) || key.starts_with(OBS_PREFIX);
+    if r.urgent && !plain {
         cmd.arg("--urgent");
     }
-    if r.borrow && !key.starts_with(DRIVE_PREFIX) {
+    if r.borrow && !plain {
         cmd.arg("--borrow");
     }
     cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
@@ -1004,6 +1016,38 @@ async fn stop_all_uses(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
 async fn disconnect_all(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
     crate::favorites::set_paused(true);
     stop_all_uses(State(g)).await
+}
+
+/// Scorciatoie di questo client (Impostazioni).
+async fn get_shortcuts() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "prefs": crate::client_shortcuts::load(), "available": crate::client_shortcuts::available() }))
+}
+
+/// Salva e applica subito le scorciatoie; le icone dei programmi remoti si
+/// aggiornano dietro (servono i principali).
+async fn set_shortcuts(Json(p): Json<crate::client_shortcuts::ShortcutPrefs>) -> Response {
+    let p = match crate::client_shortcuts::normalize(p) {
+        Ok(p) => p,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, e),
+    };
+    if let Err(e) = crate::client_shortcuts::save(&p) {
+        return fail(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
+    let errors = tokio::task::spawn_blocking({
+        let p = p.clone();
+        move || crate::client_shortcuts::apply_local(&p, &crate::client_shortcuts::launcher())
+    })
+    .await
+    .unwrap_or_default();
+    for e in &errors {
+        tracing::warn!("scorciatoie: {e}");
+    }
+    tokio::spawn(async {
+        for e in crate::client_shortcuts::sync_remote_apps().await {
+            tracing::warn!("icone dei programmi remoti: {e}");
+        }
+    });
+    Json(serde_json::json!({ "prefs": p, "errors": errors })).into_response()
 }
 
 async fn get_favorites() -> Json<serde_json::Value> {

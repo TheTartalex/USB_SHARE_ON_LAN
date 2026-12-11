@@ -102,8 +102,6 @@ LangString WelcomeText ${LANG_ENGLISH} "LanUSB shares scanners, printers, webcam
 LangString WelcomeText ${LANG_ITALIAN} "LanUSB condivide in rete locale scanner, stampanti, webcam e altri dispositivi USB tra il server e i client.$\r$\n$\r$\nTutte le modifiche al sistema vengono annotate e la disinstallazione le annulla."
 LangString Need64 ${LANG_ENGLISH} "LanUSB needs 64-bit Windows."
 LangString Need64 ${LANG_ITALIAN} "LanUSB richiede Windows a 64 bit."
-LangString PrintVerb ${LANG_ENGLISH} "Print with LanUSB"
-LangString PrintVerb ${LANG_ITALIAN} "Stampa con LanUSB"
 LangString NeedArm ${LANG_ENGLISH} "This PC runs Windows on ARM: use LanUSB-Setup-${VERSION}-arm64.exe (the drivers of this installer are for x64 PCs)."
 LangString NeedArm ${LANG_ITALIAN} "Questo PC ha Windows su ARM: usa LanUSB-Setup-${VERSION}-arm64.exe (i driver di questo installer sono per PC x64)."
 LangString NeedX64 ${LANG_ENGLISH} "This installer is for Windows on ARM: on this PC use LanUSB-Setup-${VERSION}-x64.exe."
@@ -267,12 +265,6 @@ FunctionEnd
   Sleep 800
 !macroend
 
-!macro PrintVerb EXT
-  WriteRegStr HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\LanUSB.Print" "MUIVerb" "$(PrintVerb)"
-  WriteRegStr HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\LanUSB.Print" "Icon" "$INSTDIR\lanusb.ico"
-  WriteRegStr HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\LanUSB.Print\command" "" '"$INSTDIR\lanusbw.exe" gui --print "%1"'
-!macroend
-
 !macro UnPrintVerb EXT
   DeleteRegKey HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\LanUSB.Print"
 !macroend
@@ -340,12 +332,11 @@ Section "LanUSB" SecMain
     File "deps\usbip-win2.exe"
     File /nonfatal "deps\FONTI.txt"
     File /nonfatal "deps\LICENSE-ffmpeg.txt"
-    ; ffmpeg serve al principale (webcam AutoShare, App remote).
-    ${If} $Role != "client"
-    ${OrIf} ${FileExists} "$INSTDIR\ffmpeg.exe"
-      SetOutPath "$INSTDIR"
-      File "deps\ffmpeg.exe"
-    ${EndIf}
+    ; ffmpeg: sul principale cattura e codifica (webcam AutoShare, App
+    ; remote); sui client decodifica H.264/H.265/AV1 col chip video per la
+    ; webcam virtuale (senza, la webcam arriva in MJPEG: molta più rete).
+    SetOutPath "$INSTDIR"
+    File "deps\ffmpeg.exe"
   !endif
   !if /FileExists "deps\vdd\nefconc.exe"
     SetOutPath "$INSTDIR\vdd"
@@ -354,9 +345,12 @@ Section "LanUSB" SecMain
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\${UNINSTALLER}"
 
-  ; Finestra di LanUSB (interfaccia grafica) nel menu Start e sul desktop.
-  CreateShortCut "$SMPROGRAMS\LanUSB.lnk" "$INSTDIR\lanusbw.exe" "gui" "$INSTDIR\lanusb.ico" 0
-  CreateShortCut "$DESKTOP\LanUSB.lnk" "$INSTDIR\lanusbw.exe" "gui" "$INSTDIR\lanusb.ico" 0
+  ; Dalla 0.3.11 nessuna scorciatoia di default: icona di LanUSB nel menu
+  ; Start e sul desktop, «Stampa con LanUSB» e icone dei programmi remoti
+  ; si scelgono per ogni client in Impostazioni → Scorciatoie (le crea
+  ; l'agente per l'utente). Si tolgono quelle messe dalle versioni prima.
+  Delete "$SMPROGRAMS\LanUSB.lnk"
+  Delete "$DESKTOP\LanUSB.lnk"
 
   ; Notifiche: nome e icona "LanUSB" nel Centro notifiche, e indirizzi
   ; lanusb:// per i pulsanti ("Cedi ora", "Mi servono 5 min").
@@ -367,15 +361,15 @@ Section "LanUSB" SecMain
   WriteRegStr HKLM "Software\Classes\lanusb\DefaultIcon" "" "$INSTDIR\lanusb.ico"
   WriteRegStr HKLM "Software\Classes\lanusb\shell\open\command" "" '"$INSTDIR\lanusbw.exe" "%1"'
 
-  ; «Stampa con LanUSB» nel menu delle immagini (le stampanti AutoShare
-  ; del server stampano da sé questi formati).
-  !insertmacro PrintVerb ".jpg"
-  !insertmacro PrintVerb ".jpeg"
-  !insertmacro PrintVerb ".png"
-  !insertmacro PrintVerb ".tif"
-  !insertmacro PrintVerb ".tiff"
-  !insertmacro PrintVerb ".bmp"
-  !insertmacro PrintVerb ".gif"
+  ; «Stampa con LanUSB» per tutti gli utenti (versioni prima della 0.3.11):
+  ; ora è una scelta di ogni utente (HKCU), quindi quella comune si toglie.
+  !insertmacro UnPrintVerb ".jpg"
+  !insertmacro UnPrintVerb ".jpeg"
+  !insertmacro UnPrintVerb ".png"
+  !insertmacro UnPrintVerb ".tif"
+  !insertmacro UnPrintVerb ".tiff"
+  !insertmacro UnPrintVerb ".bmp"
+  !insertmacro UnPrintVerb ".gif"
 
   ; Le postazioni vedono le webcam del principale come "LanUSB Webcam" in
   ; qualsiasi programma (Zoom, Teams, programmi di acquisizione...).
@@ -499,4 +493,8 @@ Section "Uninstall"
   !insertmacro UnPrintVerb ".bmp"
   !insertmacro UnPrintVerb ".gif"
   DeleteRegKey HKCU "Software\Classes\AppUserModelId\LanUSB"
+  ; «Stampa con LanUSB» scelto dagli utenti (HKCU): si toglie a tutti quelli
+  ; con la sessione caricata (gli altri hanno solo una voce che non fa nulla).
+  nsExec::Exec `powershell.exe -NoProfile -NonInteractive -Command "Get-ChildItem Registry::HKEY_USERS | ForEach-Object { foreach ($$e in '.jpg','.jpeg','.png','.tif','.tiff','.bmp','.gif') { Remove-Item -LiteralPath ('Registry::' + $$_.Name + '\Software\Classes\SystemFileAssociations\' + $$e + '\shell\LanUSB.Print') -Recurse -Force -ErrorAction SilentlyContinue } }"`
+  Pop $0
 SectionEnd

@@ -60,13 +60,29 @@ Che cosa fa, **annotando ogni modifica con lo stato di prima**
 | Eccezione di Microsoft Defender per `lanusb.exe` e `lanusbw.exe` (mai cartelle, mai disattivazioni) | Defender | sempre (se c'era già, resta com'era) |
 | Attività pianificate `\LanUSB\Servizio` (all'avvio, come sistema) e `\LanUSB\Agente` (all'accesso di ogni utente) | Utilità di pianificazione | sempre |
 | usbipd-win (server) / usbip-win2 (client), dagli installer inclusi | programmi | solo se non c'erano già |
-| ffmpeg (`C:\Program Files\LanUSB\ffmpeg.exe`) | file del programma | server |
+| ffmpeg (`C:\Program Files\LanUSB\ffmpeg.exe`) | file del programma | server e client (dalla 0.3.11: sui client decodifica il video della webcam col chip video) |
 | Webcam virtuale «LanUSB Webcam» (filtro DirectShow, 64 e 32 bit) | registro dei componenti | client |
 | Sospensione selettiva USB spenta; "consenti al computer di spegnere il dispositivo" tolto su hub USB e schede di rete | risparmio energetico | server |
 | Niente sospensione né ibernazione con l'alimentazione collegata | risparmio energetico | server, se scelto |
 | Driver dello schermo virtuale (firmato) | driver | solo attivando "Nascosto" per un'App remota |
-| «Stampa con LanUSB» sulle foto: voce del menu classico di Esplora file | registro `HKLM\Software\Classes\SystemFileAssociations` | sempre |
-| «Stampa con LanUSB» nel menu breve di Windows 11: certificato del pacchetto (creato con la versione, chiave privata buttata) tra le «Persone attendibili» del computer e pacchetto `LanUSB.Menu` registrato (i file restano in `C:\Program Files\LanUSB`; l'agente lo registra anche per gli altri utenti al loro accesso) | certificati, app | client su Windows 11 |
+| «Stampa con LanUSB» nel menu breve di Windows 11: certificato del pacchetto (creato con la versione, chiave privata buttata) tra le «Persone attendibili» del computer (il pacchetto `LanUSB.Menu` lo registra per sé ogni utente che sceglie la voce) | certificati | client su Windows 11 |
+
+**Scorciatoie (dalla 0.3.11 nessuna di default).** L'installazione non crea
+icone né voci di menu. Ogni utente di ogni client sceglie in **Impostazioni →
+Scorciatoie** (o con `lanusb shortcuts`):
+
+| Scorciatoia | Dove finisce |
+|---|---|
+| Combinazione di tasti per «Scollega tutto» (es. Ctrl+Alt+Maiusc+U) | icona vicino all'orologio (Windows) |
+| LanUSB nel menu Start / applicazioni | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\LanUSB`, `~/.local/share/applications` |
+| LanUSB sul desktop | desktop dell'utente |
+| «Stampa con LanUSB» nel tasto destro delle immagini | `HKCU\Software\Classes\SystemFileAssociations` (+ menu breve di Windows 11), `~/.local/share/applications/lanusb-print.desktop` («Apri con») |
+| Programmi remoti nel menu Start e/o sul desktop | come sopra |
+
+Senza icone, LanUSB si apre dall'icona vicino all'orologio (compare entro un
+minuto dall'installazione) o con `lanusbw gui`. Aggiornando da una versione
+precedente le icone e le voci create prima si tolgono: si rimettono dalle
+Impostazioni. La disinstallazione toglie tutto quello che è stato scelto.
 
 **Non tocca mai**: SmartScreen, Controllo account utente, aggiornamenti di
 Windows, impostazioni generali di firewall e antivirus.

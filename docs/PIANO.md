@@ -137,8 +137,9 @@ inglese.
   (contrasto, tastiera).
 
 **Stato (dicembre 2026)**:
-- ✅ `lanusb gui` (collegamento **LanUSB** nel menu Start/desktop, nel menu
-  applicazioni di Debian e in Applicazioni su macOS): pagina web locale su
+- ✅ `lanusb gui` (icona nella tray su Windows, LanUSB.app in Applicazioni
+  su macOS; collegamenti nel menu Start/applicazioni e sul desktop solo se
+  scelti in Impostazioni → Scorciatoie, dalla 0.3.11): pagina web locale su
   127.0.0.1 aperta in una finestra senza barre (Edge su Windows, già
   presente su 10/11; Chromium/Chrome su Debian e macOS; altrimenti il
   browser predefinito). Scelta al posto di Tauri: nessun runtime in più da
@@ -268,6 +269,16 @@ si sceglie, si rifinisce.
   Futudent Recording Software.
 - macOS client: **Camera Extension** (CoreMediaIO, API ufficiale Apple):
   da fare, serve la firma Apple. Intanto la webcam si guarda nella finestra.
+- ✅ **Fatto (0.3.11)**: modalità di cattura fino a 6K/120 fps; scala di
+  gradini con regolatore adattivo per client (minimo 24 fps, collo di
+  bottiglia rete / client / server dal riscontro ogni secondo);
+  codificatori del chip video provati all'avvio (NVENC, Quick Sync, AMF,
+  VAAPI, Media Foundation, V4L2 M2M) con AV1 > H.265 > H.264 > MJPEG;
+  gradini condivisi tra i client; webcam virtuale che decodifica col chip
+  video; pagina e flusso MJPEG locali per OBS (`--serve`). **Provato**:
+  codifica e decodifica con i codificatori software (x264, x265,
+  SVT-AV1) e nel browser (Chromium: MJPEG, H.264, AV1). **Da verificare
+  sul campo**: codificatori del chip video, webcam 4K/6K reali e 120 fps.
 - 🧪 T-60…T-63: 3 client in videochiamata con la stessa webcam, latenza
   < 150 ms, 1080p30 stabile per 1 ora.
 

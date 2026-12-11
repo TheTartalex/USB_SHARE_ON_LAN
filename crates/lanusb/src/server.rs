@@ -335,6 +335,8 @@ impl Server {
             .route("/api/v1/devices/{key}/camera/live", get(camera_live))
             .route("/api/v1/devices/{key}/camera/settings", get(camera_settings).put(camera_set_settings))
             .route("/api/v1/devices/{key}/video", get(video_stream))
+            .route("/api/v1/devices/{key}/video/feedback", post(video_feedback))
+            .route("/api/v1/devices/{key}/video/modes", get(video_modes))
             .route("/api/v1/devices/{key}/storage", get(storage_info))
             .route("/api/v1/devices/{key}/files", get(storage_list))
             .route("/api/v1/devices/{key}/file", get(storage_get).put(storage_put).delete(storage_delete).layer(axum::extract::DefaultBodyLimit::disable()))
@@ -387,6 +389,11 @@ impl Server {
 
     /// Avvia il thread riconciliatore. Si ferma quando `stop` diventa vero.
     pub fn spawn_reconciler(self: &Arc<Self>, stop: Arc<std::sync::atomic::AtomicBool>) -> std::thread::JoinHandle<()> {
+        // Codificatori video del chip video: si provano una volta, dietro
+        // (LANUSB_VIDEO_PROBE=1 anche con dispositivi finti, per le prove).
+        if self.cfg.gather_facts || std::env::var_os("LANUSB_VIDEO_PROBE").is_some() {
+            self.video.start_probe();
+        }
         let me = self.clone();
         std::thread::Builder::new()
             .name("lanusb-reconciler".into())
@@ -952,7 +959,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 }
 
 /// Vedi [`ServerInfo::features`].
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -2428,6 +2435,25 @@ struct VideoQuery {
     /// Immagini al secondo massime per questa postazione (rete lenta).
     #[serde(default)]
     fps: Option<u32>,
+    /// Codec che la postazione sa decodificare («hevc,h264»; vuoto = MJPEG).
+    #[serde(default)]
+    accept: Option<String>,
+    /// Altezza massima utile (es. la webcam virtuale arriva a 2160).
+    #[serde(default)]
+    max_h: Option<u32>,
+    /// Identifica questa visione per il riscontro.
+    #[serde(default)]
+    sid: Option<String>,
+    /// adaptive=0: sempre il flusso originale.
+    #[serde(default)]
+    adaptive: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct FeedbackBody {
+    sid: String,
+    #[serde(flatten)]
+    feedback: crate::video::Feedback,
 }
 
 impl Server {
@@ -2441,7 +2467,7 @@ impl Server {
             let t = self.camera_target(key, client)?;
             return self.video.watch(&format!("ptp:{key}"), || Ok(crate::camera::live_source(&t))).map_err(|e| fail(StatusCode::SERVICE_UNAVAILABLE, e));
         }
-        let (desc, busid, camera_id) = {
+        let (desc, busid, camera_id, video_mode) = {
             let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device").into()))?;
             if e.kind != DeviceKind::Webcam {
@@ -2458,12 +2484,24 @@ impl Server {
                     return Err(fail(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {c} non è ammesso per questa webcam"), format!("client {c} is not allowed for this webcam"))));
                 }
             }
-            (e.info.description.clone(), e.info.busid.clone(), e.settings.camera_id.clone())
+            (e.info.description.clone(), e.info.busid.clone(), e.settings.camera_id.clone(), e.settings.video_mode.clone())
         };
         let mock = !self.cfg.gather_facts;
+        let hubs = self.video.clone();
         self.video
-            .watch(&format!("cam:{key}"), || crate::video::camera_source(&desc, &busid, camera_id.as_deref(), mock))
+            .watch(&format!("cam:{key}"), || {
+                crate::video::camera_source(&desc, &busid, camera_id.as_deref(), mock, video_mode.as_deref()).map(|c| {
+                    hubs.set_modes(&format!("cam:{key}"), c.modes, c.chosen);
+                    c.source
+                })
+            })
             .map_err(|e| fail(StatusCode::SERVICE_UNAVAILABLE, e))
+    }
+
+    /// Codec scelto nelle impostazioni della webcam.
+    fn video_codec_setting(&self, key: &str) -> Option<lanusb_core::abr::VideoCodec> {
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        g.devices.get(&DeviceKey(key.to_string())).and_then(|e| e.settings.video_codec.as_deref().and_then(lanusb_core::abr::VideoCodec::parse))
     }
 
     /// Flussi video attivi e quante postazioni guardano.
@@ -2543,7 +2581,7 @@ async fn camera_live(State(s): State<Arc<Server>>, who: Option<axum::Extension<A
         return mjpeg_response(viewer, q.fps);
     }
     match tokio::time::timeout(Duration::from_secs(18), viewer.next()).await {
-        Ok(Some(f)) => ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], f).into_response(),
+        Ok(Some(f)) => ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], f.data).into_response(),
         _ => camera_fail(viewer.error().unwrap_or_else(|| lanusb_core::tr!("la fotocamera non manda la visione dal vivo", "the camera sends no live view").into())),
     }
 }
@@ -2656,7 +2694,51 @@ async fn video_stream(State(s): State<Arc<Server>>, who: Option<axum::Extension<
         Ok(v) => v,
         Err(e) => return e.into_response(),
     };
-    mjpeg_response(viewer, q.fps)
+    let adaptive = !matches!(q.adaptive.as_deref(), Some("0" | "false" | "no"));
+    // La fotocamera (mirino dal vivo) resta com'è.
+    let still = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).devices.get(&DeviceKey(key.clone())).is_some_and(|e| e.kind == DeviceKind::StillCamera);
+    if still || !adaptive {
+        return mjpeg_response(viewer, q.fps);
+    }
+    let (accept, accept_sw) = q.accept.as_deref().map(lanusb_core::abr::VideoCodec::parse_accept).unwrap_or_default();
+    let opts = crate::video::SendOpts {
+        accept,
+        accept_sw,
+        wanted: s.video_codec_setting(&key),
+        max_height: q.max_h.filter(|h| *h > 0),
+        max_fps: q.fps.filter(|f| *f > 0),
+        sid: q.sid.map(|sid| format!("{}|{sid}", client.as_deref().unwrap_or(""))),
+        adaptive,
+        client: client.unwrap_or_else(|| "?".into()),
+    };
+    let rx = crate::video::adaptive_stream(s.video.clone(), format!("cam:{key}"), viewer, opts);
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|b| (Ok::<_, std::convert::Infallible>(b), rx)) });
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, format!("multipart/x-mixed-replace; boundary={}", crate::video::BOUNDARY)),
+            (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response()
+}
+
+/// Riscontro della postazione: quante immagini riesce a mostrare.
+async fn video_feedback(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Query(q): Query<VideoQuery>, Json(b): Json<FeedbackBody>) -> StatusCode {
+    let client = requester(&who, q.client.as_deref());
+    s.video.feedback(&format!("{}|{}", client.as_deref().unwrap_or(""), b.sid), b.feedback);
+    StatusCode::NO_CONTENT
+}
+
+/// Modalità della webcam e codificatori del server (per le impostazioni).
+async fn video_modes(State(s): State<Arc<Server>>, Path(key): Path<String>) -> Json<serde_json::Value> {
+    let (modes, chosen) = s.video.modes(&format!("cam:{key}")).unwrap_or_default();
+    Json(serde_json::json!({
+        "modes": modes,
+        "chosen": chosen,
+        "encoders": s.video.encoders(),
+        "ffmpeg": crate::video::find_ffmpeg().is_some(),
+    }))
 }
 
 /// Le immagini di chi guarda, come flusso MJPEG (anche nel browser).
@@ -2671,7 +2753,7 @@ fn mjpeg_response(viewer: crate::video::Viewer, fps: Option<u32>) -> axum::respo
                 }
             }
             last = Some(std::time::Instant::now());
-            return Some((Ok::<_, std::convert::Infallible>(crate::video::multipart_part(&frame)), (v, last)));
+            return Some((Ok::<_, std::convert::Infallible>(crate::video::multipart_part(&frame.data)), (v, last)));
         }
     });
     (
@@ -2691,7 +2773,7 @@ async fn video_snapshot(State(s): State<Arc<Server>>, who: Option<axum::Extensio
         Err(e) => return e.into_response(),
     };
     match tokio::time::timeout(Duration::from_secs(18), viewer.next()).await {
-        Ok(Some(f)) => ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], f).into_response(),
+        Ok(Some(f)) => ([(axum::http::header::CONTENT_TYPE, "image/jpeg")], f.data).into_response(),
         _ => {
             let msg = viewer.error().unwrap_or_else(|| lanusb_core::tr!("nessuna immagine dalla webcam", "no image from the webcam").into());
             (StatusCode::SERVICE_UNAVAILABLE, Json(ApiError { error: msg })).into_response()

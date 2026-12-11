@@ -11,16 +11,31 @@
 //! * **macOS**: serve una Camera Extension firmata da Apple: non ancora.
 
 use anyhow::{bail, Context};
+use lanusb_core::abr::VideoCodec;
 use lanusb_core::tr;
 use std::path::{Path, PathBuf};
+
+/// Il filtro di Windows arriva a 4K: oltre si riduce già sul server.
+pub const MAX_WIDTH: u32 = 3840;
+pub const MAX_HEIGHT: u32 = 2160;
+
+/// Codec che la webcam virtuale sa ricevere oltre al MJPEG: tutti, se c'è
+/// ffmpeg su questo PC (decodifica nel chip video).
+pub fn accepts() -> Vec<VideoCodec> {
+    if crate::video::find_ffmpeg().is_some() {
+        vec![VideoCodec::Av1, VideoCodec::Hevc, VideoCodec::H264]
+    } else {
+        Vec::new()
+    }
+}
 
 /// Nome con cui la webcam virtuale appare ai programmi.
 pub const NAME: &str = "LanUSB Webcam";
 
 /// Destinazione delle immagini.
 pub trait Sink: Send {
-    /// Un'immagine JPEG dalla rete.
-    fn frame(&mut self, jpeg: &[u8]) -> anyhow::Result<()>;
+    /// Un'immagine dalla rete (JPEG o fotogramma compresso).
+    fn frame(&mut self, p: &crate::video::Part) -> anyhow::Result<()>;
     /// Come la vedono i programmi ("LanUSB Webcam", "/dev/video10").
     fn label(&self) -> String;
 }
@@ -203,7 +218,21 @@ pub fn install() -> Result<String, String> {
 /// JPEG → RGBA con le righe dal basso verso l'alto (formato del filtro
 /// DirectShow). Restituisce larghezza, altezza e pixel.
 pub fn jpeg_to_rgba_bottom_up(jpeg: &[u8]) -> anyhow::Result<(u32, u32, Vec<u8>)> {
+    jpeg_to_rgba_fit(jpeg, usize::MAX)
+}
+
+/// Come [`jpeg_to_rgba_bottom_up`], decodificando già ridotta (1/2, 1/4,
+/// 1/8: costa meno) se i pixel RGBA supererebbero `max_bytes`.
+pub fn jpeg_to_rgba_fit(jpeg: &[u8], max_bytes: usize) -> anyhow::Result<(u32, u32, Vec<u8>)> {
     let mut d = jpeg_decoder::Decoder::new(jpeg);
+    d.read_info().context("JPEG")?;
+    let info = d.info().context("JPEG")?;
+    let (w, h) = (usize::from(info.width), usize::from(info.height));
+    if w * h * 4 > max_bytes {
+        if let Some(k) = [2usize, 4, 8].into_iter().find(|k| (w / k) * (h / k) * 4 <= max_bytes) {
+            d.scale((w / k) as u16, (h / k) as u16).context("JPEG")?;
+        }
+    }
     let px = d.decode().context("JPEG")?;
     let info = d.info().context("JPEG")?;
     let (w, h) = (info.width as usize, info.height as usize);
@@ -232,29 +261,51 @@ pub fn jpeg_to_rgba_bottom_up(jpeg: &[u8]) -> anyhow::Result<(u32, u32, Vec<u8>)
 #[cfg(target_os = "linux")]
 struct V4l2 {
     dev: PathBuf,
-    child: std::process::Child,
+    /// ffmpeg che decodifica e scrive nel dispositivo (si avvia alla prima
+    /// immagine, quando si sanno codec e misura).
+    child: Option<(std::process::Child, VideoCodec)>,
+    size: Option<(u32, u32)>,
 }
 
 #[cfg(target_os = "linux")]
 impl V4l2 {
     fn start(dev: &Path) -> anyhow::Result<Self> {
-        let ff = crate::video::find_ffmpeg().context(tr!("serve ffmpeg (apt install ffmpeg)", "ffmpeg is needed (apt install ffmpeg)"))?;
-        let child = std::process::Command::new(ff)
-            .args(["-hide_banner", "-loglevel", "error", "-f", "mjpeg", "-i", "pipe:0", "-pix_fmt", "yuv420p", "-f", "v4l2"])
-            .arg(dev)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .context(tr!("ffmpeg non parte", "ffmpeg does not start"))?;
-        Ok(Self { dev: dev.to_path_buf(), child })
+        crate::video::find_ffmpeg().context(tr!("serve ffmpeg (apt install ffmpeg)", "ffmpeg is needed (apt install ffmpeg)"))?;
+        Ok(Self { dev: dev.to_path_buf(), child: None, size: None })
+    }
+
+    fn stop(&mut self) {
+        if let Some((mut c, _)) = self.child.take() {
+            drop(c.stdin.take());
+            let _ = c.wait();
+        }
     }
 }
 
 #[cfg(target_os = "linux")]
 impl Sink for V4l2 {
-    fn frame(&mut self, jpeg: &[u8]) -> anyhow::Result<()> {
+    fn frame(&mut self, p: &crate::video::Part) -> anyhow::Result<()> {
         use std::io::Write;
-        let ok = self.child.stdin.as_mut().is_some_and(|i| i.write_all(jpeg).is_ok());
+        if self.child.as_ref().is_some_and(|(_, c)| *c != p.codec) {
+            self.stop();
+        }
+        if self.child.is_none() {
+            if !p.key {
+                return Ok(()); // si aspetta un fotogramma che si decodifica da solo
+            }
+            // Misura fissa per tutta la sessione: i cambi di gradino non
+            // cambiano la webcam vista dai programmi.
+            let (w, h) = *self.size.get_or_insert_with(|| crate::video::fit_size(p.size.or_else(|| lanusb_core::abr::jpeg_size(&p.data)), MAX_WIDTH, MAX_HEIGHT));
+            let out: Vec<String> = ["-vf", &format!("scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"), "-pix_fmt", "yuv420p", "-f", "v4l2", &self.dev.to_string_lossy()].iter().map(|x| x.to_string()).collect();
+            let mut c = crate::video::spawn_decoder(p.codec, &out).context(tr!("ffmpeg non parte", "ffmpeg does not start"))?;
+            if let Some(i) = c.stdin.as_mut() {
+                let _ = i.write_all(crate::video::decoder_preamble(p.codec));
+            }
+            self.child = Some((c, p.codec));
+        }
+        let ok = self.child.as_mut().and_then(|(c, _)| c.stdin.as_mut()).is_some_and(|i| i.write_all(&crate::video::decoder_bytes(p)).is_ok());
         if !ok {
+            self.stop();
             bail!(tr!(
                 format!("la webcam virtuale {} non accetta il video (modulo v4l2loopback caricato?)", self.dev.display()),
                 format!("the virtual webcam {} does not accept the video (v4l2loopback module loaded?)", self.dev.display())
@@ -274,8 +325,7 @@ impl Sink for V4l2 {
 #[cfg(target_os = "linux")]
 impl Drop for V4l2 {
     fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
+        self.stop();
     }
 }
 
@@ -285,6 +335,7 @@ impl Drop for V4l2 {
 #[cfg(windows)]
 pub mod win {
     use super::*;
+    use std::sync::{Arc, Mutex};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::Memory::{MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, MEMORY_MAPPED_VIEW_ADDRESS};
     use windows_sys::Win32::System::Threading::{CreateEventW, OpenEventW, OpenMutexW, ReleaseMutex, SetEvent, WaitForSingleObject};
@@ -299,7 +350,8 @@ pub mod win {
     /// Dopo quanto il filtro mostra "trasmissione ferma" (ms).
     const TIMEOUT_MS: i32 = 2000;
 
-    pub struct UnityCapture {
+    /// Gli oggetti condivisi con il filtro.
+    struct Shm {
         slot: u32,
         mutex: HANDLE,
         want: HANDLE,
@@ -310,8 +362,8 @@ pub mod win {
         waiting_told: bool,
     }
 
-    // Le maniglie si usano da un thread alla volta.
-    unsafe impl Send for UnityCapture {}
+    // Le maniglie si usano da un thread alla volta (dietro un Mutex).
+    unsafe impl Send for Shm {}
 
     fn name(base: &str, slot: u32) -> Vec<u16> {
         // Webcam 0: nome senza numero (compatibile con il filtro).
@@ -323,8 +375,12 @@ pub mod win {
         n
     }
 
-    impl UnityCapture {
-        pub fn new(slot: u32) -> Self {
+    fn label(slot: u32) -> String {
+        if slot == 0 { NAME.to_string() } else { format!("{NAME} #{}", slot + 1) }
+    }
+
+    impl Shm {
+        fn new(slot: u32) -> Self {
             Self { slot, mutex: std::ptr::null_mut(), want: std::ptr::null_mut(), sent: std::ptr::null_mut(), file: std::ptr::null_mut(), view: std::ptr::null_mut(), waiting_told: false }
         }
 
@@ -334,11 +390,11 @@ pub mod win {
             if !self.view.is_null() {
                 return true;
             }
-            unsafe {
+            let ok = unsafe {
                 if self.mutex.is_null() {
                     self.mutex = OpenMutexW(SYNCHRONIZE, 0, name("UnityCapture_Mutx", self.slot).as_ptr());
                     if self.mutex.is_null() {
-                        return false;
+                        return self.tell_waiting();
                     }
                 }
                 WaitForSingleObject(self.mutex, 0xFFFF_FFFF);
@@ -367,7 +423,43 @@ pub mod win {
                 })();
                 ReleaseMutex(self.mutex);
                 ok
+            };
+            ok || self.tell_waiting()
+        }
+
+        fn tell_waiting(&mut self) -> bool {
+            if !self.waiting_told {
+                self.waiting_told = true;
+                println!("{}", tr!(format!("In attesa che un programma apra «{}»…", label(self.slot)), format!("Waiting for a program to open «{}»…", label(self.slot))));
             }
+            false
+        }
+
+        /// Byte massimi di un'immagine (li scrive il filtro).
+        fn max(&self) -> usize {
+            unsafe { std::ptr::read_unaligned(self.view as *const u32) as usize }
+        }
+
+        /// Pixel RGBA dal basso verso l'alto.
+        fn write(&mut self, w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<()> {
+            if !self.open() {
+                return Ok(());
+            }
+            if rgba.len() > self.max() {
+                bail!(tr!("immagine troppo grande per la webcam virtuale", "image too large for the virtual webcam"));
+            }
+            unsafe {
+                WaitForSingleObject(self.mutex, 0xFFFF_FFFF);
+                let hdr = self.view as *mut i32;
+                // [0] = maxSize (lo scrive il filtro).
+                for (i, v) in [w as i32, h as i32, w as i32, 0, RESIZE_LINEAR, 0, TIMEOUT_MS].into_iter().enumerate() {
+                    std::ptr::write_unaligned(hdr.add(1 + i), v);
+                }
+                std::ptr::copy_nonoverlapping(rgba.as_ptr(), self.view.add(HEADER), rgba.len());
+                ReleaseMutex(self.mutex);
+                SetEvent(self.sent);
+            }
+            Ok(())
         }
 
         fn close(&mut self) {
@@ -385,42 +477,102 @@ pub mod win {
         }
     }
 
-    impl Sink for UnityCapture {
-        fn frame(&mut self, jpeg: &[u8]) -> anyhow::Result<()> {
-            if !self.open() {
-                if !self.waiting_told {
-                    self.waiting_told = true;
-                    println!("{}", tr!(format!("In attesa che un programma apra «{}»…", self.label()), format!("Waiting for a program to open «{}»…", self.label())));
-                }
-                return Ok(());
+    impl Drop for Shm {
+        fn drop(&mut self) {
+            self.close();
+        }
+    }
+
+    /// ffmpeg che decodifica i fotogrammi compressi (nel chip video) e un
+    /// thread che porta ogni immagine al filtro appena è pronta.
+    struct Decoder {
+        child: std::process::Child,
+        codec: VideoCodec,
+        reader: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Drop for Decoder {
+        fn drop(&mut self) {
+            drop(self.child.stdin.take());
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            if let Some(r) = self.reader.take() {
+                let _ = r.join();
             }
-            let (w, h, rgba) = jpeg_to_rgba_bottom_up(jpeg)?;
-            unsafe {
-                let max = std::ptr::read_unaligned(self.view as *const u32) as usize;
-                if rgba.len() > max {
-                    bail!(tr!("immagine troppo grande per la webcam virtuale", "image too large for the virtual webcam"));
+        }
+    }
+
+    pub struct UnityCapture {
+        slot: u32,
+        shm: Arc<Mutex<Shm>>,
+        decoder: Option<Decoder>,
+        size: Option<(u32, u32)>,
+    }
+
+    impl UnityCapture {
+        pub fn new(slot: u32) -> Self {
+            Self { slot, shm: Arc::new(Mutex::new(Shm::new(slot))), decoder: None, size: None }
+        }
+
+        fn start_decoder(&mut self, p: &crate::video::Part) -> anyhow::Result<()> {
+            use std::io::{Read, Write};
+            // Misura fissa per tutta la sessione: i cambi di gradino non
+            // cambiano la webcam vista dai programmi.
+            let (w, h) = *self.size.get_or_insert_with(|| crate::video::fit_size(p.size, MAX_WIDTH, MAX_HEIGHT));
+            // Il filtro vuole le righe dal basso verso l'alto.
+            let out: Vec<String> = ["-vf", &format!("scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,vflip"), "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"].iter().map(|x| x.to_string()).collect();
+            let mut child = crate::video::spawn_decoder(p.codec, &out).context(tr!("ffmpeg non parte", "ffmpeg does not start"))?;
+            if let Some(i) = child.stdin.as_mut() {
+                let _ = i.write_all(crate::video::decoder_preamble(p.codec));
+            }
+            let mut stdout = child.stdout.take().context("ffmpeg")?;
+            let shm = self.shm.clone();
+            let reader = std::thread::spawn(move || {
+                let mut buf = vec![0u8; (w * h * 4) as usize];
+                while stdout.read_exact(&mut buf).is_ok() {
+                    let mut g = shm.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if let Err(e) = g.write(w, h, &buf) {
+                        eprintln!("{e}");
+                    }
                 }
-                WaitForSingleObject(self.mutex, 0xFFFF_FFFF);
-                let hdr = self.view as *mut i32;
-                // [0] = maxSize (lo scrive il filtro).
-                for (i, v) in [w as i32, h as i32, w as i32, 0, RESIZE_LINEAR, 0, TIMEOUT_MS].into_iter().enumerate() {
-                    std::ptr::write_unaligned(hdr.add(1 + i), v);
+            });
+            self.decoder = Some(Decoder { child, codec: p.codec, reader: Some(reader) });
+            Ok(())
+        }
+    }
+
+    impl Sink for UnityCapture {
+        fn frame(&mut self, p: &crate::video::Part) -> anyhow::Result<()> {
+            use std::io::Write;
+            if p.codec == VideoCodec::Mjpeg {
+                self.decoder = None;
+                let mut shm = self.shm.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !shm.open() {
+                    return Ok(());
                 }
-                std::ptr::copy_nonoverlapping(rgba.as_ptr(), self.view.add(HEADER), rgba.len());
-                ReleaseMutex(self.mutex);
-                SetEvent(self.sent);
+                let max = shm.max();
+                let (w, h, rgba) = jpeg_to_rgba_fit(&p.data, max)?;
+                return shm.write(w, h, &rgba);
+            }
+            if self.decoder.as_ref().is_some_and(|d| d.codec != p.codec) {
+                self.decoder = None;
+            }
+            if self.decoder.is_none() {
+                if !p.key {
+                    return Ok(()); // si aspetta un fotogramma che si decodifica da solo
+                }
+                self.start_decoder(p)?;
+            }
+            let ok = self.decoder.as_mut().and_then(|d| d.child.stdin.as_mut()).is_some_and(|i| i.write_all(&crate::video::decoder_bytes(p)).is_ok());
+            if !ok {
+                self.decoder = None;
+                bail!(tr!("il decodificatore video si è fermato: riparte al prossimo fotogramma chiave", "the video decoder stopped: it restarts at the next key frame"));
             }
             Ok(())
         }
 
         fn label(&self) -> String {
-            if self.slot == 0 { NAME.to_string() } else { format!("{NAME} #{}", self.slot + 1) }
-        }
-    }
-
-    impl Drop for UnityCapture {
-        fn drop(&mut self) {
-            self.close();
+            label(self.slot)
         }
     }
 }
@@ -452,6 +604,9 @@ mod tests {
         assert!(last[0] > 200 && last[2] < 60, "{last:?}");
         // Anche l'immagine di prova del principale.
         assert!(jpeg_to_rgba_bottom_up(&crate::video::test_jpeg(1)).is_ok());
+        // Troppo grande per il filtro: decodificata già a metà.
+        let (sw, sh, spx) = jpeg_to_rgba_fit(&jpeg, 16 * 8 * 4).unwrap();
+        assert_eq!((sw, sh, spx.len()), (16, 8, 16 * 8 * 4));
     }
 
     #[test]

@@ -41,7 +41,7 @@ Copy-Item $f (Join-Path $Out 'usbipd-win.msi')
 $f = Get-Asset 'vadimgrn/usbip-win2' "(?i)-$mine\.exe$"
 Copy-Item $f (Join-Path $Out 'usbip-win2.exe')
 
-# ffmpeg: build LGPL (LanUSB usa solo MJPEG), solo ffmpeg.exe.
+# ffmpeg: build LGPL (codificatori del chip video NVENC/QSV/AMF/MF, niente x264/x265 GPL), solo ffmpeg.exe.
 $plat = if ($Arch -eq 'arm64') { 'winarm64' } else { 'win64' }
 $re = "^ffmpeg-(n[0-9.]+|master)-latest-$plat-lgpl(-[0-9.]+)?\.zip$"
 try { $f = Get-Asset 'FFmpeg-Builds/FFmpeg-Builds' $re 'latest' } catch { $f = Get-Asset 'BtbN/FFmpeg-Builds' $re 'latest' }

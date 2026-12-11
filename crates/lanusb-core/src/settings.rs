@@ -38,6 +38,14 @@ pub struct DeviceSettings {
     /// /dev/videoN), se il riconoscimento automatico non basta.
     #[serde(default)]
     pub camera_id: Option<String>,
+    /// Webcam: modalità di cattura («auto», «max_fps» o «1920x1080@60»;
+    /// vuoto = auto: la risoluzione più alta con almeno 24 fps, fino a 6K).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_mode: Option<String>,
+    /// Webcam: codec verso le postazioni («mjpeg», «h264», «hevc», «av1»;
+    /// vuoto = auto: il migliore che server e postazione fanno nel chip video).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_codec: Option<String>,
     /// Stampa AutoShare: preset del produttore offerti alle postazioni.
     pub print_presets: BTreeMap<String, PrintSettings>,
     /// Programmi del produttore offerti come App remota (quanti se ne vuole).
@@ -102,6 +110,8 @@ impl DeviceSettings {
             allowed_clients: Vec::new(),
             scanner_id: None,
             camera_id: None,
+            video_mode: None,
+            video_codec: None,
             print_presets: BTreeMap::new(),
             remote_apps: Vec::new(),
             read_only: false,
