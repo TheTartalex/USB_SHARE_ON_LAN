@@ -257,7 +257,10 @@ pub fn init(kind: Kind, what: &str) {
     let _ = LOG.set(file);
     let console_filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "lanusb=info,lanusb_core=info".into());
     let file_filter = tracing_subscriber::EnvFilter::try_from_env("LANUSB_LOG").unwrap_or_else(|_| "warn,lanusb=info,lanusb_core=info".into());
-    let console = tracing_subscriber::fmt::layer().with_target(false).with_filter(console_filter);
+    // Colori solo su un terminale vero: l'installer e chi legge da pipe
+    // vedrebbero i codici di escape come caratteri strani.
+    let colors = std::io::IsTerminal::is_terminal(&std::io::stdout()) && std::env::var_os("NO_COLOR").is_none();
+    let console = tracing_subscriber::fmt::layer().with_target(false).with_ansi(colors).with_filter(console_filter);
     let to_file = tracing_subscriber::fmt::layer().with_target(false).with_ansi(false).with_timer(Stamp).with_writer(MakeFile).with_filter(file_filter);
     let _ = tracing_subscriber::registry().with(console).with(to_file).try_init();
     install_panic_hook();

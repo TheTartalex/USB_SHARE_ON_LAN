@@ -121,6 +121,35 @@ fn package_for(tool: &str) -> Option<&'static str> {
     }
 }
 
+/// Perché lo schermo virtuale non c'è, dallo stato del dispositivo
+/// («none», «OK 0», «Error 52»…): chi guarda la diagnostica sa cosa fare.
+pub fn virtual_display_problem(state: &str) -> String {
+    let state = state.trim();
+    let first = state.lines().next().unwrap_or_default();
+    let code: Option<u32> = first.split_whitespace().nth(1).and_then(|c| c.parse().ok());
+    let tail = tr!("le App remote in modalità Nascosto restano visibili (Specchio)", "remote apps in Hidden mode stay visible (Mirror)");
+    if state.is_empty() || state == "none" {
+        return tr!(format!("driver non installato: {tail}"), format!("driver not installed: {tail}"));
+    }
+    if lanusb_core::system_changes::virtual_display_ok(state) {
+        return tr!(
+            format!("driver attivo ma Windows non usa lo schermo virtuale (schermi duplicati o «solo schermo del PC»): «Installa» lo aggiunge esteso; {tail}"),
+            format!("driver running but Windows does not use the virtual screen (duplicated displays or «PC screen only»): «Install» adds it extended; {tail}")
+        );
+    }
+    let why = match code {
+        Some(52) => tr!("Windows non accetta la firma del driver", "Windows does not accept the driver signature"),
+        Some(28) => tr!("driver non legato al dispositivo", "driver not bound to the device"),
+        Some(22) => tr!("dispositivo disattivato in Gestione dispositivi", "device disabled in Device Manager"),
+        Some(10) | Some(43) => tr!("il driver non parte", "the driver does not start"),
+        Some(14) | Some(1) => tr!("serve un riavvio del PC", "the PC needs a restart"),
+        Some(31) | Some(39) => tr!("Windows non riesce a caricare il driver", "Windows cannot load the driver"),
+        _ => tr!("il dispositivo non funziona", "the device does not work"),
+    };
+    let code = code.map(|c| format!(" ({} {c})", tr!("codice", "code"))).unwrap_or_default();
+    format!("{why}{code}: {tail}")
+}
+
 /// Driver dello schermo virtuale accanto al programma (cartella `vdd`).
 fn virtual_display_files() -> Option<(PathBuf, PathBuf)> {
     lanusb_core::system_changes::virtual_display_files(std::env::current_exe().ok()?.parent()?)
@@ -138,8 +167,15 @@ fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
         use std::os::windows::process::CommandExt;
         c.creation_flags(0x0800_0000);
     }
+    // PowerShell 5 con i moduli di PowerShell 7 (variabile ereditata) non
+    // trova Get-NetFirewallRule e simili: risultati vuoti, falsi allarmi.
+    if cmd.to_ascii_lowercase().starts_with("powershell") {
+        c.env_remove("PSModulePath");
+    }
+    let start = std::time::Instant::now();
     let o = c.output().map_err(|e| format!("{cmd}: {e}"))?;
     let text = format!("{}{}", lanusb_core::text::decode(&o.stdout), lanusb_core::text::decode(&o.stderr)).trim().to_string();
+    lanusb_core::backend::log_cmd(&format!("{cmd} {}", args.join(" ")), start.elapsed(), o.status.code(), &lanusb_core::text::decode(&o.stderr));
     if o.status.success() {
         Ok(text)
     } else {
@@ -224,8 +260,17 @@ pub fn apply_fix(id: &str) -> Result<String, String> {
         "virtual-display" => {
             let (inf, nefcon) = virtual_display_files().ok_or("vdd")?;
             let mut journal = Journal::load(&data);
-            let r = sc::install_virtual_display(&RealSys, &mut journal, &inf, &nefcon).map_err(|e| e.to_string());
-            r.map(|_| tr!("schermo virtuale installato", "virtual screen installed").into())
+            sc::install_virtual_display(&RealSys, &mut journal, &inf, &nefcon).map_err(|e| e.to_string())?;
+            // Driver a posto: Windows deve anche usarlo (esteso, non duplicato).
+            #[cfg(windows)]
+            if !crate::remote::win::attach_virtual_display(true) {
+                return Err(tr!(
+                    "driver installato, ma Windows non usa lo schermo virtuale: Impostazioni → Schermo → «Estendi questi schermi»",
+                    "driver installed, but Windows does not use the virtual screen: Settings → Display → «Extend these displays»"
+                )
+                .into());
+            }
+            Ok(tr!("schermo virtuale installato", "virtual screen installed").into())
         }
         "vcam" => crate::vcam::install(),
         "webdav" => {
@@ -528,14 +573,8 @@ pub async fn run_all() -> Vec<Check> {
         out.push(if crate::remote::win::virtual_display_present() {
             check(srv, tr!("Schermo virtuale", "Virtual screen"), Status::Ok, tr!("presente: modalità Nascosto disponibile", "present: Hidden mode available"), None)
         } else {
-            check(
-                srv,
-                tr!("Schermo virtuale", "Virtual screen"),
-                Status::Warn,
-                tr!("assente: le App remote in modalità Nascosto restano visibili (Specchio)", "missing: remote apps in Hidden mode stay visible (Mirror)"),
-                Some("lanusb system virtual-display".into()),
-            )
-            .fix("virtual-display")
+            let state = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &lanusb_core::system_changes::virtual_display_state_script()]).unwrap_or_else(|e| e);
+            check(srv, tr!("Schermo virtuale", "Virtual screen"), Status::Warn, virtual_display_problem(&state), Some("lanusb system virtual-display".into())).fix("virtual-display")
         });
     }
 
@@ -649,14 +688,22 @@ pub async fn run_all() -> Vec<Check> {
         // private e di dominio, ma nei laboratori la rete è spesso «pubblica»).
         let profile = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", "(Get-NetFirewallRule -DisplayName 'LanUSB' -ErrorAction SilentlyContinue | Select-Object -First 1).Profile"]).unwrap_or_default();
         let public = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", "@(Get-NetConnectionProfile | Where-Object NetworkCategory -eq 'Public').Count"]).ok().and_then(|o| o.trim().parse::<u32>().ok()).unwrap_or(0) > 0;
-        let profile = profile.trim();
+        // Se PowerShell non risponde si chiede a netsh (come fa l'installazione):
+        // niente «regola assente» quando la regola c'è.
+        let netsh_has = |rule: &str| run("netsh", &["advfirewall", "firewall", "show", "rule", &format!("name={rule}")]).is_ok();
+        let profile = match profile.trim() {
+            "" if netsh_has(lanusb_core::system_changes::FIREWALL_RULE) => "Any",
+            p => p,
+        }
+        .to_string();
+        let profile = profile.as_str();
         let ps_count = |script: &str| run("powershell", &["-NoProfile", "-NonInteractive", "-Command", script]).ok().and_then(|o| o.trim().parse::<u32>().ok()).unwrap_or(0);
         let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_string_lossy().into_owned())).unwrap_or_default();
         let blocked = ps_count(&format!(
             "@(Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue | Where-Object {{ $_.Program -like '{}\\lanusb*.exe' }} | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' -and $_.Enabled -eq 'True' -and $_.DisplayName -notlike 'LanUSB*' }}).Count",
             lanusb_core::text::ps_escape(&exe_dir)
         ));
-        let ports = ps_count(&format!("@(Get-NetFirewallRule -DisplayName '{}' -ErrorAction SilentlyContinue).Count", lanusb_core::system_changes::FIREWALL_RULE_TCP)) > 0;
+        let ports = ps_count(&format!("@(Get-NetFirewallRule -DisplayName '{}' -ErrorAction SilentlyContinue).Count", lanusb_core::system_changes::FIREWALL_RULE_TCP)) > 0 || netsh_has(lanusb_core::system_changes::FIREWALL_RULE_TCP);
         out.push(if profile.is_empty() {
             check(net, "Firewall", Status::Warn, tr!("regola «LanUSB» assente: i client non trovano questo PC", "«LanUSB» rule missing: clients cannot find this PC"), None).fix("setup")
         } else if profile != "Any" && public {
@@ -683,7 +730,8 @@ pub async fn run_all() -> Vec<Check> {
             check(net, "Firewall", Status::Ok, tr!("regole di LanUSB presenti (solo dalla rete locale)", "LanUSB rules present (local network only)"), None)
         });
         if crate::config::InstallConfig::load().role.is_some_and(|r| r.server()) {
-            let block = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &format!("@(Get-NetFirewallRule -DisplayName '{}' -ErrorAction SilentlyContinue).Count", lanusb_core::system_changes::FIREWALL_RULE_BLOCK_USBIP)]).ok().and_then(|o| o.trim().parse::<u32>().ok()).unwrap_or(0) > 0;
+            let block = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &format!("@(Get-NetFirewallRule -DisplayName '{}' -ErrorAction SilentlyContinue).Count", lanusb_core::system_changes::FIREWALL_RULE_BLOCK_USBIP)]).ok().and_then(|o| o.trim().parse::<u32>().ok()).unwrap_or(0) > 0
+                || netsh_has(lanusb_core::system_changes::FIREWALL_RULE_BLOCK_USBIP);
             out.push(if block {
                 check(net, "USB/IP", Status::Ok, tr!("porta 3240 chiusa alla rete: si passa solo dal tunnel cifrato", "port 3240 closed to the network: only the encrypted tunnel gets through"), None)
             } else {
@@ -758,4 +806,18 @@ fn webdav_state() -> Option<WebDav> {
         .and_then(|d| u64::from_str_radix(d.data.trim_start_matches("0x"), 16).ok())
         .unwrap_or(50_000_000);
     Some(WebDav { disabled: start == 4, limit })
+}
+
+#[cfg(test)]
+mod virtual_display_tests {
+    use super::virtual_display_problem;
+
+    #[test]
+    fn reasons() {
+        assert!(virtual_display_problem("none").contains("non installato") || virtual_display_problem("none").contains("not installed"));
+        assert!(virtual_display_problem("OK 0").contains("duplicat"));
+        let e = virtual_display_problem("Error 52");
+        assert!(e.contains("52") && (e.contains("firma") || e.contains("signature")));
+        assert!(virtual_display_problem("Unknown 28").contains("28"));
+    }
 }

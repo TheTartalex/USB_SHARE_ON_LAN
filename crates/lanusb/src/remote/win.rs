@@ -234,6 +234,59 @@ pub fn virtual_display_present() -> bool {
     monitors().iter().any(|m| m.2)
 }
 
+/// Driver attivo ma schermo non usato da Windows (duplicato o «solo lo
+/// schermo del PC»): lo aggiunge al desktop, esteso in diagonale rispetto
+/// ai monitor veri. Con `extend` (solo su richiesta, da «Installa»), se
+/// non basta passa Windows a «Estendi» come Win+P. `true` se ora è collegato.
+pub fn attach_virtual_display(extend: bool) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{ChangeDisplaySettingsExW, EnumDisplayDevicesW, EnumDisplaySettingsW, DEVMODEW, DISPLAY_DEVICEW};
+    if virtual_display_present() {
+        return true;
+    }
+    let real: Vec<Rect> = monitors().iter().filter(|m| !m.2).map(|m| m.1).collect();
+    let (ox, oy) = virtual_monitor_origin(&real);
+    for i in 0..16u32 {
+        let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
+        dd.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+        if unsafe { EnumDisplayDevicesW(std::ptr::null(), i, &mut dd, 0) } == 0 {
+            break;
+        }
+        if dd.StateFlags & 0x1 != 0 || !is_virtual_display(&wide_str(&dd.DeviceString)) {
+            continue;
+        }
+        let wname = wide_z(&wide_str(&dd.DeviceName));
+        let mut dm: DEVMODEW = unsafe { std::mem::zeroed() };
+        dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+        unsafe {
+            // Ultima modalità salvata (ENUM_REGISTRY_SETTINGS), se c'è.
+            let saved = EnumDisplaySettingsW(wname.as_ptr(), u32::MAX - 1, &mut dm) != 0 && dm.dmPelsWidth > 0;
+            if !saved {
+                dm = std::mem::zeroed();
+                dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+                dm.dmPelsWidth = 1920;
+                dm.dmPelsHeight = 1080;
+            }
+            dm.Anonymous1.Anonymous2.dmPosition.x = ox;
+            dm.Anonymous1.Anonymous2.dmPosition.y = oy;
+            // DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT
+            dm.dmFields = 0x20 | 0x80000 | 0x100000;
+            // CDS_UPDATEREGISTRY | CDS_NORESET, poi si applica tutto insieme.
+            let r = ChangeDisplaySettingsExW(wname.as_ptr(), &dm, std::ptr::null_mut(), 0x1 | 0x1000_0000, std::ptr::null());
+            tracing::info!("schermo virtuale: aggiunto al desktop ({}x{} in {ox},{oy}): risultato {r}", dm.dmPelsWidth, dm.dmPelsHeight);
+            if r == 0 {
+                ChangeDisplaySettingsExW(std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), 0, std::ptr::null());
+            }
+        }
+    }
+    if !virtual_display_present() && extend {
+        use windows_sys::Win32::Devices::Display::{SetDisplayConfig, SDC_APPLY, SDC_TOPOLOGY_EXTEND};
+        let r = unsafe { SetDisplayConfig(0, std::ptr::null(), 0, std::ptr::null(), SDC_APPLY | SDC_TOPOLOGY_EXTEND) };
+        tracing::info!("schermo virtuale: schermi in «Estendi»: risultato {r}");
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+    }
+    virtual_display_present()
+}
+
 /// Il monitor simulato dal driver dello schermo virtuale.
 pub fn is_virtual_display(device_string: &str) -> bool {
     let d = device_string.to_ascii_lowercase();
@@ -244,6 +297,7 @@ pub fn is_virtual_display(device_string: &str) -> bool {
 /// [`virtual_monitor_origin`]) e restituisce dove sta.
 fn place_virtual_monitor() -> Option<Rect> {
     use windows_sys::Win32::Graphics::Gdi::{ChangeDisplaySettingsExW, EnumDisplaySettingsW, DEVMODEW};
+    attach_virtual_display(false);
     let mons = monitors();
     let (name, vr, _) = mons.iter().find(|m| m.2)?.clone();
     let real: Vec<Rect> = mons.iter().filter(|m| !m.2).map(|m| m.1).collect();
