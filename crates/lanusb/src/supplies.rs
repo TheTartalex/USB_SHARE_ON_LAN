@@ -65,11 +65,16 @@ fn attr(out: &mut Vec<u8>, tag: u8, name: &str, value: &[u8]) {
 
 /// Richiesta Get-Printer-Attributes per la coda `uri`.
 pub fn get_printer_attributes(uri: &str) -> Vec<u8> {
+    ipp_request(uri, WANTED)
+}
+
+/// Get-Printer-Attributes con gli attributi `wanted`.
+pub(crate) fn ipp_request(uri: &str, wanted: &[&str]) -> Vec<u8> {
     let mut v = vec![2, 0, 0x00, 0x0B, 0, 0, 0, 1, TAG_OPERATION];
     attr(&mut v, TAG_CHARSET, "attributes-charset", b"utf-8");
     attr(&mut v, TAG_LANGUAGE, "attributes-natural-language", b"en");
     attr(&mut v, TAG_URI, "printer-uri", uri.as_bytes());
-    for (i, w) in WANTED.iter().enumerate() {
+    for (i, w) in wanted.iter().enumerate() {
         // I valori in più dello stesso attributo hanno il nome vuoto.
         attr(&mut v, TAG_KEYWORD, if i == 0 { "requested-attributes" } else { "" }, w.as_bytes());
     }
@@ -79,13 +84,13 @@ pub fn get_printer_attributes(uri: &str) -> Vec<u8> {
 
 /// Un valore IPP: testo o numero.
 #[derive(Debug, Clone, PartialEq)]
-enum Val {
+pub(crate) enum Val {
     Int(i32),
     Text(String),
 }
 
 /// Attributi di una risposta IPP (nome → valori), oltre al codice di stato.
-fn parse(b: &[u8]) -> Option<(u16, HashMap<String, Vec<Val>>)> {
+pub(crate) fn parse(b: &[u8]) -> Option<(u16, HashMap<String, Vec<Val>>)> {
     if b.len() < 8 {
         return None;
     }

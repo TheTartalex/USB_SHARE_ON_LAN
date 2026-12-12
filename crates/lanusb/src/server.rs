@@ -182,6 +182,7 @@ pub struct Server {
     jobs: crate::jobs::JobsService,
     video: Arc<crate::video::VideoHubs>,
     audio: Arc<crate::audio::AudioHubs>,
+    images: Arc<crate::device_image::DeviceImages>,
     remote: crate::remote::RemoteHubs,
     /// Programmi aperti per una sola volta («Stampa immagini» di una foto),
     /// per numero, con il client che li ha chiesti.
@@ -269,6 +270,7 @@ impl Server {
             jobs,
             video: Arc::new(crate::video::VideoHubs::default()),
             audio: Arc::new(crate::audio::AudioHubs::default()),
+            images: Arc::new(crate::device_image::DeviceImages::new(&cfg.data_dir)),
             remote: crate::remote::RemoteHubs::default(),
             adhoc_apps: Mutex::new(HashMap::new()),
             streams: Mutex::new(Default::default()),
@@ -308,6 +310,7 @@ impl Server {
             .route("/api/v1/events", get(list_events))
             .route("/api/v1/devices", get(devices))
             .route("/api/v1/devices/{key}/settings", get(get_settings).put(put_settings))
+            .route("/api/v1/devices/{key}/image", get(device_image).put(put_device_image).delete(delete_device_image).layer(axum::extract::DefaultBodyLimit::max(crate::device_image::MAX_UPLOAD + 1024)))
             .route("/api/v1/devices/{key}/use", post(use_device))
             .route("/api/v1/devices/{key}/profile", get(device_profile))
             .route("/api/v1/programs", get(programs_status))
@@ -769,6 +772,27 @@ impl Server {
         Some(p)
     }
 
+    /// Segno dell'immagine del dispositivo; la prima volta la cerca in
+    /// sottofondo (comparirà al prossimo aggiornamento della finestra).
+    fn device_image_token(&self, key: &DeviceKey, e: &DeviceEntry) -> Option<String> {
+        if self.images.start_lookup(&key.0) {
+            let lookup = crate::device_image::Lookup { vid: e.info.vid, pid: e.info.pid, queue: e.settings.printer_queue.clone(), system: self.cfg.gather_facts };
+            let (images, k) = (self.images.clone(), key.0.clone());
+            match tokio::runtime::Handle::try_current() {
+                Ok(h) => {
+                    h.spawn(async move {
+                        images.resolve(&k, lookup).await;
+                    });
+                }
+                Err(_) => {
+                    // Fuori dal runtime (non succede): si riproverà.
+                    self.images.cancel_lookup(&k);
+                }
+            }
+        }
+        self.images.token(&key.0)
+    }
+
     fn device_view(&self, key: &DeviceKey, e: &DeviceEntry, now: Millis) -> DeviceView {
         DeviceView {
             key: key.clone(),
@@ -789,6 +813,7 @@ impl Server {
             functions: e.functions(),
             special: e.special,
             usage: e.usage(),
+            image: self.device_image_token(key, e),
         }
     }
 }
@@ -1004,6 +1029,49 @@ async fn get_settings(State(s): State<Arc<Server>>, Path(key): Path<String>) -> 
 }
 
 /// Le impostazioni si cambiano solo dal PC a cui il dispositivo è collegato.
+/// Immagine vera del dispositivo (vedi [`crate::device_image`]).
+async fn device_image(State(s): State<Arc<Server>>, Path(key): Path<String>) -> axum::response::Response {
+    let img = match s.images.get(&key) {
+        Some(i) => Some(i),
+        None => {
+            let lookup = {
+                let g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                g.devices.get(&DeviceKey(key.clone())).map(|e| crate::device_image::Lookup { vid: e.info.vid, pid: e.info.pid, queue: e.settings.printer_queue.clone(), system: s.cfg.gather_facts })
+            };
+            match lookup {
+                Some(l) => s.images.resolve(&key, l).await,
+                None => None,
+            }
+        }
+    };
+    match img {
+        Some(i) => ([(axum::http::header::CONTENT_TYPE, i.content_type.to_string()), (axum::http::header::CACHE_CONTROL, "max-age=86400".to_string())], i.bytes.clone()).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!("nessuna immagine per questo dispositivo", "no image for this device").into() })).into_response(),
+    }
+}
+
+/// Foto scelta per il dispositivo (solo dal PC a cui è collegato).
+async fn put_device_image(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(key): Path<String>, body: axum::body::Bytes) -> ApiResult<serde_json::Value> {
+    if !addr.ip().is_loopback() {
+        return err(StatusCode::FORBIDDEN, lanusb_core::tr!("l'immagine si cambia solo dal PC a cui il dispositivo è collegato", "the image can only be changed from the PC the device is plugged into"));
+    }
+    if !s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).devices.contains_key(&DeviceKey(key.clone())) {
+        return err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device"));
+    }
+    match s.images.set_custom(&key, &body) {
+        Ok(i) => Ok(Json(serde_json::json!({ "image": i.token() }))),
+        Err(e) => err(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+async fn delete_device_image(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(key): Path<String>) -> StatusCode {
+    if !addr.ip().is_loopback() {
+        return StatusCode::FORBIDDEN;
+    }
+    s.images.remove_custom(&key);
+    StatusCode::NO_CONTENT
+}
+
 async fn put_settings(
     State(s): State<Arc<Server>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,

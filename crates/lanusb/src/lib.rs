@@ -4,6 +4,7 @@ pub mod audio;
 pub mod automation;
 pub mod client;
 pub mod config;
+pub mod device_image;
 pub mod discovery;
 pub mod doctor;
 pub mod drive;

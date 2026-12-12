@@ -139,6 +139,11 @@ const ICONS = {
   other: '<path d="M12 3v12M9 6l3-3 3 3M7 12v3a5 5 0 0 0 10 0v-3"/>',
 };
 const icon = (k) => `<svg viewBox="0 0 24 24">${ICONS[k] || ICONS.other}</svg>`;
+// Immagine vera del dispositivo (dalla 0.3.12) o il disegno del tipo.
+const imageUrl = (d) => `/api/p/s/devices/${enc(d.key)}/image?v=${enc(d.image)}`;
+const deviceIcon = (d) => d.image
+  ? `<div class="ico photo"><img src="${imageUrl(d)}" alt="" loading="lazy" data-kind="${esc(d.kind)}"></div>`
+  : `<div class="ico ${esc(d.kind)}">${icon(d.kind)}</div>`;
 // Gaming e maker (dalla 0.3.7): categoria riconosciuta e uso.
 const SPECIAL = IT
   ? { controller: '🎮 Controller', sim_rig: '🏎 Volante/simulatore', vr: '🥽 VR', printer3d: '🧱 Stampante 3D', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Porta seriale' }
@@ -500,7 +505,7 @@ function deviceCard(d, own) {
        <button class="btn" type="button" data-act="settings" data-key="${k}">${L('Impostazioni…', 'Settings…')}</button></div>`
     : '';
   return `<div class="card ${using || mine ? 'hl' : ''} ${!isShared(d) || !d.online ? 'off' : ''}">
-    <div class="row"><div class="ico ${esc(d.kind)}">${icon(d.kind)}</div>
+    <div class="row">${deviceIcon(d)}
       <div style="flex:1;min-width:0"><div class="name" title="${esc(d.name)}">${esc(d.name)}</div><div class="meta">${esc(kindText(d))} · USB ${esc(d.busid)}</div></div></div>
     <div class="pills">${pills.join('')}</div>
     <div class="text">${text}</div>
@@ -649,6 +654,13 @@ async function settingsDialog(d) {
     ${d.kind === 'webcam' ? `<p class="meta">${esc(videoEncodersText(vmodes))}</p>` : ''}
     ${d.kind === 'scanner' || (d.functions || []).includes('scan') ? `<label class="check"><input type="checkbox" name="escl" ${st.escl ? 'checked' : ''}> ${L('Anche come scanner di rete senza driver (eSCL, scansione di rete standard): Windows «Aggiungi scanner», Acquisizione immagine su Mac, Linux e telefoni lo trovano da soli nella rete locale', 'Also as a driverless network scanner (eSCL, standard network scanning): Windows "Add scanner", Image Capture on Mac, Linux and phones find it on the local network')}</label>` : ''}
     ${d.kind === 'storage' ? `<label class="check"><input type="checkbox" name="read_only" ${st.read_only ? 'checked' : ''}> ${L('AutoShare: i client possono solo leggere e scaricare i file', 'AutoShare: clients can only read and download files')}</label>` : ''}
+    <h4>${L('Immagine del dispositivo', 'Device image')}</h4>
+    <div class="img-row">
+      <div id="img-prev">${d.image ? `<img class="dev-photo" src="${imageUrl(d)}" alt="">` : `<span class="meta">${L('Nessuna immagine: si vede il disegno del tipo.', 'No image: the type drawing is shown.')}</span>`}</div>
+      <label class="btn">${L('Scegli foto…', 'Choose photo…')}<input type="file" id="img-file" accept="image/png,image/jpeg,image/webp,image/gif,.ico" hidden></label>
+      ${d.image && d.image.startsWith('custom') ? `<button class="btn" type="button" id="img-del">${L('Togli foto scelta', 'Remove chosen photo')}</button>` : ''}
+    </div>
+    <p class="meta">${L('LanUSB usa da sola l’immagine del produttore quando c’è: su Windows quella di «Dispositivi e stampanti», su Debian quella che dà la stampante. Qui puoi sceglierne una tua (PNG, JPEG, WebP, GIF o ICO, al massimo 4 MB), vista da tutte le postazioni.', 'LanUSB uses the manufacturer image by itself when there is one: on Windows the one from “Devices and Printers”, on Debian the one the printer provides. Here you can choose your own (PNG, JPEG, WebP, GIF or ICO, 4 MB at most), seen by all workstations.')}</p>
     <h4>${L('Programmi del dispositivo', 'Device programs')}</h4>
     <p class="meta">${L('Programmi di questo PC che usano il dispositivo, trovati da LanUSB o aggiunti a mano: quando sono aperti il dispositivo risulta in uso e non passa ad altri.', 'Programs of this PC that use the device, found by LanUSB or added by hand: while they are open the device is in use and is not handed over.')}</p>
     <div id="pg-list"><p class="meta">${L('Lettura…', 'Reading…')}</p></div>
@@ -677,6 +689,23 @@ async function settingsDialog(d) {
       $('#ra-add').onclick = () => { $('#ra-list').insertAdjacentHTML('beforeend', appRow()); bindDel(); };
       bindDel();
       programsSection(d, progs, hidden);
+      const imgPath = `/devices/${enc(d.key)}/image`;
+      $('#img-file').onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        try {
+          const r = await srv(imgPath, { method: 'PUT', body: file, headers: { 'content-type': file.type || 'application/octet-stream' } });
+          $('#img-prev').innerHTML = `<img class="dev-photo" src="/api/p/s${imgPath}?v=${enc(r.image)}" alt="">`;
+          toast(L('Immagine salvata', 'Image saved'));
+        } catch (err) { toast(err.message, true); }
+      };
+      if ($('#img-del')) $('#img-del').onclick = async () => {
+        try {
+          await srv(imgPath, { method: 'DELETE' });
+          $('#img-prev').innerHTML = `<span class="meta">${L('Foto tolta: al prossimo aggiornamento si vede l’immagine del produttore, se c’è.', 'Photo removed: at the next refresh the manufacturer image is shown, if any.')}</span>`;
+          $('#img-del').remove();
+        } catch (err) { toast(err.message, true); }
+      };
     },
   });
   if (v !== 'ok') return;
@@ -2341,6 +2370,15 @@ const WIN = Math.random().toString(36).slice(2) + Date.now().toString(36);
 const ping = () => fetch(`/api/ping?w=${WIN}`, { method: 'POST', credentials: 'same-origin' }).catch(() => {});
 setInterval(ping, 5000);
 ping();
+// Immagine del dispositivo che non arriva: torna il disegno del tipo.
+document.addEventListener('error', (e) => {
+  const t = e.target;
+  if (t && t.tagName === 'IMG' && t.dataset.kind && t.parentNode) {
+    t.parentNode.classList.remove('photo');
+    t.parentNode.classList.add(t.dataset.kind);
+    t.outerHTML = icon(t.dataset.kind);
+  }
+}, true);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) ping(); });
 window.addEventListener('pagehide', () => navigator.sendBeacon(`/api/bye?w=${WIN}`));
 // Sul principale: avviso delle postazioni in attesa in ogni pagina.
