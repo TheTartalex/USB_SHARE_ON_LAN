@@ -2800,8 +2800,11 @@ async fn watch_blocking(s: &Arc<Server>, key: &str, client: Option<String>) -> R
         .unwrap_or_else(|e| Err((StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: format!("errore interno: {e}") }))))
 }
 
-async fn video_stream(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>) -> axum::response::Response {
+async fn video_stream(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>) -> axum::response::Response {
     let client = requester(&who, q.client.as_deref());
+    // Dallo stesso PC (127.0.0.1 col nome del server): niente rete da
+    // risparmiare, si manda l'originale senza ricodificare.
+    let same_pc = addr.ip().is_loopback() && client.as_deref().is_none_or(|c| c.eq_ignore_ascii_case(&s.cfg.name));
     let viewer = match watch_blocking(&s, &key, client.clone()).await {
         Ok(v) => v,
         Err(e) => return e.into_response(),
@@ -2809,7 +2812,7 @@ async fn video_stream(State(s): State<Arc<Server>>, who: Option<axum::Extension<
     let adaptive = !matches!(q.adaptive.as_deref(), Some("0" | "false" | "no"));
     // La fotocamera (mirino dal vivo) resta com'è.
     let still = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).devices.get(&DeviceKey(key.clone())).is_some_and(|e| e.kind == DeviceKind::StillCamera);
-    if still || !adaptive {
+    if still || !adaptive || same_pc {
         return mjpeg_response(viewer, q.fps);
     }
     let (accept, accept_sw) = q.accept.as_deref().map(lanusb_core::abr::VideoCodec::parse_accept).unwrap_or_default();

@@ -986,9 +986,16 @@ async fn stop_use(State(g): State<Arc<Gui>>, Path(key): Path<String>) -> StatusC
     // Fuori dal lucchetto: gli altri dispositivi non aspettano questo.
     let u = g.uses.lock().await.remove(&key);
     if let Some(u) = u {
-        finish_use(u, key.starts_with(VCAM_PREFIX)).await;
+        finish_use(u, kill_now(&key)).await;
     }
     StatusCode::NO_CONTENT
+}
+
+/// Comandi che non hanno niente da rilasciare: si chiudono subito, così la
+/// webcam del server si libera senza aspettare (prima «Ferma per OBS»
+/// lasciava la webcam accesa per una ventina di secondi).
+fn kill_now(key: &str) -> bool {
+    [VCAM_PREFIX, OBS_PREFIX, AOBS_PREFIX].iter().any(|p| key.starts_with(p))
 }
 
 /// Il comando rilascia e chiude da solo appena gli si chiude l'ingresso: si

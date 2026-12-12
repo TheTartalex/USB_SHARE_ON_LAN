@@ -1483,6 +1483,11 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let (mut base_n, mut cur_n) = (base.produced(), cur.viewer.produced());
     let mut why = String::new();
+    // Misure degli ultimi secondi (webcam, codificate, inviate): a 15-20 fps
+    // un secondo solo sbaglia di 1-2 immagini e basta a far scendere di
+    // gradino. Dopo un cambio si aspetta che il codificatore nuovo sia partito.
+    let mut window: VecDeque<(f64, f64, f64, f64)> = VecDeque::new();
+    let mut warmup = 2u32;
     loop {
         tokio::select! {
             f = cur.viewer.next() => {
@@ -1533,6 +1538,8 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
                         if let Some(n) = next.take() {
                             cur = n;
                             cur_n = cur.viewer.produced().saturating_sub(1);
+                            window.clear();
+                            warmup = 2;
                             queue.clear();
                             wait_key = false;
                             queue.push_back(f);
@@ -1575,19 +1582,29 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
                 }
                 let fb = o.sid.as_deref().and_then(|s| hubs.recent_feedback(s));
                 let expected = if coded { src.min(cur.rendition.out.fps) } else { src };
-                let sample = abr::AbrSample {
-                    source_fps: expected,
-                    sent_fps: sent as f64,
-                    stalled: stalled.as_secs_f64().min(1.0),
-                    client_fps: fb.map(|f| f.fps),
-                    client_busy: fb.map(|f| f.decode_ms * f.fps / 1000.0),
-                    encoder_fps,
-                };
+                let (sent_now, stalled_now) = (sent as f64, stalled.as_secs_f64().min(1.0));
                 sent = 0;
                 stalled = Duration::ZERO;
                 if !o.adaptive || next.is_some() {
                     continue;
                 }
+                if warmup > 0 {
+                    warmup -= 1;
+                    continue;
+                }
+                window.push_back((expected, encoder_fps.unwrap_or(f64::INFINITY), sent_now, stalled_now));
+                if window.len() > 3 {
+                    window.pop_front();
+                }
+                let avg = |f: fn(&(f64, f64, f64, f64)) -> f64| window.iter().map(f).sum::<f64>() / window.len() as f64;
+                let sample = abr::AbrSample {
+                    source_fps: avg(|w| w.0),
+                    sent_fps: avg(|w| w.2),
+                    stalled: avg(|w| w.3),
+                    client_fps: fb.map(|f| f.fps),
+                    client_busy: fb.map(|f| f.decode_ms * f.fps / 1000.0),
+                    encoder_fps: encoder_fps.map(|_| avg(|w| w.1)),
+                };
                 if let Some((r, reason)) = abr.tick(&sample) {
                     let target = &ladder[r];
                     tracing::info!("video {base_key} → {}: {}x{} {} ({reason:?}; inviate {:.0}/{:.0} fps, rete ferma {:.0}%)", o.client, target.out.width, target.out.height, codec.label(), sample.sent_fps, sample.source_fps, sample.stalled * 100.0);
