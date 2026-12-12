@@ -177,6 +177,9 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
+  ; I messaggi di lanusb.exe nella finestra: nsExec li legge con la tabella
+  ; codici di Windows, non in UTF-8 («giÃ  a posto»): così arrivano giusti.
+  System::Call 'kernel32::SetEnvironmentVariable(t "LANUSB_LOG_ANSI", t "1")'
   StrCpy $Role "client"
   StrCpy $Server ""
   StrCpy $KeepAwake "1"
@@ -644,6 +647,9 @@ Section "LanUSB" SecMain
 SectionEnd
 
 Function un.onInit
+  ; I messaggi di lanusb.exe nella finestra: nsExec li legge con la tabella
+  ; codici di Windows, non in UTF-8 («giÃ  a posto»): così arrivano giusti.
+  System::Call 'kernel32::SetEnvironmentVariable(t "LANUSB_LOG_ANSI", t "1")'
   SetRegView 64
 FunctionEnd
 

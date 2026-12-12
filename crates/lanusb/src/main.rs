@@ -2328,7 +2328,7 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
             } else {
                 vec![lanusb_core::tr!("macOS: servizi installati dal pacchetto", "macOS: services installed by the package").into()]
             };
-            log.iter().for_each(|l| println!("{l}"));
+            log.iter().for_each(|l| lanusb::logfile::print_line(l));
         }
         SystemAction::ApplyUpdate { package, stay } => {
             let target = lanusb_core::update::PackageTarget::current().ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!("sistema non supportato", "unsupported system")))?;
@@ -2341,7 +2341,7 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
             let mut journal = Journal::load(&data);
             let failed = journal.revert_all(&RealSys);
             for (c, e) in &failed {
-                eprintln!("✗ {}: {e}", c.describe_it());
+                lanusb::logfile::print_line(&format!("✗ {}: {e}", c.describe_it()));
             }
             if purge {
                 purge_everything(&data);
@@ -2350,7 +2350,7 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
         }
         SystemAction::Changes => {
             for c in Journal::load(&data).changes {
-                println!("{}", c.describe_it());
+                lanusb::logfile::print_line(&c.describe_it());
             }
         }
         SystemAction::Autostart { mode } => {

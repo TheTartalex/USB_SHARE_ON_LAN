@@ -388,3 +388,54 @@ mod tests {
         assert_eq!(&t[10..11], " ");
     }
 }
+
+/// Riga per chi legge l'output come testo ANSI di Windows (l'installer:
+/// nsExec la mostra nella finestra con la tabella codici del sistema, che
+/// stravolge l'UTF-8 in «giÃ  a posto»). Con `LANUSB_LOG_ANSI` impostata
+/// si scrive in Windows-1252, il resto delle volte in UTF-8 come sempre.
+pub fn print_line(s: &str) {
+    use std::io::Write;
+    if std::env::var_os("LANUSB_LOG_ANSI").is_none() {
+        println!("{s}");
+        return;
+    }
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(&to_cp1252(s));
+    let _ = out.write_all(b"\r\n");
+    let _ = out.flush();
+}
+
+/// UTF-8 → Windows-1252; i segni che non ci sono diventano simili ASCII.
+pub fn to_cp1252(s: &str) -> Vec<u8> {
+    let mut v = Vec::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\0'..='\x7f' => v.push(c as u8),
+            '\u{a0}'..='\u{ff}' => v.push(c as u32 as u8),
+            '✓' | '✔' => v.push(b'+'),
+            '✗' | '✘' => v.push(b'x'),
+            '→' => v.extend_from_slice(b"->"),
+            '…' => v.push(0x85),
+            '‘' => v.push(0x91),
+            '’' => v.push(0x92),
+            '“' => v.push(0x93),
+            '”' => v.push(0x94),
+            '•' => v.push(0x95),
+            '–' => v.push(0x96),
+            '—' => v.push(0x97),
+            '€' => v.push(0x80),
+            '\u{2011}' => v.push(b'-'),
+            _ => v.push(b'?'),
+        }
+    }
+    v
+}
+
+#[cfg(test)]
+mod cp1252_tests {
+    #[test]
+    fn italiano() {
+        assert_eq!(super::to_cp1252("· già a posto ✓ «x»"), b"\xb7 gi\xe0 a posto + \xabx\xbb".to_vec());
+        assert_eq!(super::to_cp1252("Wi‑Fi → ok…"), b"Wi-Fi -> ok\x85".to_vec());
+    }
+}
