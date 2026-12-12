@@ -34,6 +34,15 @@ RequestExecutionLevel admin
 !ifndef ARCH
   !define ARCH "x64"
 !endif
+; Tipo di processore scritto nei programmi (intestazione PE) e nome usato
+; da Windows per i pacchetti MSIX.
+!if "${ARCH}" == "arm64"
+  !define PE_MACHINE 43620 ; 0xAA64
+  !define APPX_ARCH "Arm64"
+!else
+  !define PE_MACHINE 34404 ; 0x8664
+  !define APPX_ARCH "X64"
+!endif
 
 !define APP "LanUSB"
 !define PUBLISHER "LanUSB"
@@ -106,6 +115,8 @@ LangString NeedArm ${LANG_ENGLISH} "This PC runs Windows on ARM: use LanUSB-Setu
 LangString NeedArm ${LANG_ITALIAN} "Questo PC ha Windows su ARM: usa LanUSB-Setup-${VERSION}-arm64.exe (i driver di questo installer sono per PC x64)."
 LangString NeedX64 ${LANG_ENGLISH} "This installer is for Windows on ARM: on this PC use LanUSB-Setup-${VERSION}-x64.exe."
 LangString NeedX64 ${LANG_ITALIAN} "Questo installer è per Windows su ARM: su questo PC usa LanUSB-Setup-${VERSION}-x64.exe."
+LangString WrongArch ${LANG_ENGLISH} "Removed (program for another processor):"
+LangString WrongArch ${LANG_ITALIAN} "Tolto (programma per un altro processore):"
 LangString NeedWin10 ${LANG_ENGLISH} "LanUSB needs Windows 10 or Windows 11."
 LangString NeedWin10 ${LANG_ITALIAN} "LanUSB richiede Windows 10 o Windows 11."
 LangString RoleTitle ${LANG_ENGLISH} "Role of this PC"
@@ -269,6 +280,48 @@ FunctionEnd
   DeleteRegKey HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\LanUSB.Print"
 !macroend
 
+;; Tipo di processore di un programma (intestazione PE): 34404 x64,
+;; 43620 ARM64, 332 x86; "" se il file manca o non è un programma.
+Function PeMachine
+  Exch $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  Push $R4
+  StrCpy $R1 ""
+  ClearErrors
+  FileOpen $R2 "$R0" r
+  ${IfNot} ${Errors}
+    ; e_lfanew (offset 0x3C): dove comincia l'intestazione "PE\0\0".
+    FileSeek $R2 60 SET
+    FileReadByte $R2 $R3
+    FileReadByte $R2 $R4
+    IntOp $R4 $R4 << 8
+    IntOp $R3 $R3 + $R4
+    FileReadByte $R2 $R4
+    IntOp $R4 $R4 << 16
+    IntOp $R3 $R3 + $R4
+    FileSeek $R2 $R3 SET
+    FileReadByte $R2 $R3
+    FileReadByte $R2 $R4
+    ${If} $R3 == 80 ; P
+    ${AndIf} $R4 == 69 ; E
+      FileSeek $R2 2 CUR
+      FileReadByte $R2 $R3
+      FileReadByte $R2 $R4
+      IntOp $R4 $R4 << 8
+      IntOp $R1 $R3 + $R4
+    ${EndIf}
+    FileClose $R2
+  ${EndIf}
+  StrCpy $R0 $R1
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Exch $R0
+FunctionEnd
+
 ;; File che può essere in uso: si sposta da parte (.old) e si cancella
 ;; appena possibile, così al suo posto si può scrivere quello nuovo.
 !macro MoveAside FILE
@@ -276,6 +329,20 @@ FunctionEnd
   IfFileExists "${FILE}" 0 +3
     Rename "${FILE}" "${FILE}.old"
     Delete /REBOOTOK "${FILE}.old"
+!macroend
+
+;; Programma lasciato da un installer per un altro processore (ARM64 su un
+;; PC x64 o viceversa): si toglie, così non resta niente che Windows
+;; rifiuta con «Impossibile eseguire questa app nel tuo PC».
+!macro DropWrongArch FILE
+  Push "${FILE}"
+  Call PeMachine
+  Pop $0
+  ${If} $0 != ""
+  ${AndIf} $0 != ${PE_MACHINE}
+    DetailPrint "$(WrongArch) ${FILE}"
+    !insertmacro MoveAside "${FILE}"
+  ${EndIf}
 !macroend
 
 !macro RegisterWebcam
@@ -290,6 +357,23 @@ Section "LanUSB" SecMain
   SetShellVarContext all
   SetRegView 64
   !insertmacro StopLanUSB
+
+  ; Residui di un installer per l'altro processore: programmi, driver dello
+  ; schermo virtuale e menu di Windows 11 (pacchetto MSIX per architettura).
+  !insertmacro DropWrongArch "$INSTDIR\lanusb.exe"
+  !insertmacro DropWrongArch "$INSTDIR\lanusbw.exe"
+  !insertmacro DropWrongArch "$INSTDIR\lanusb_shell.dll"
+  !insertmacro DropWrongArch "$INSTDIR\ffmpeg.exe"
+  Push "$INSTDIR\vdd\nefconc.exe"
+  Call PeMachine
+  Pop $0
+  ${If} $0 != ""
+  ${AndIf} $0 != ${PE_MACHINE}
+    DetailPrint "$(WrongArch) $INSTDIR\vdd"
+    RMDir /r "$INSTDIR\vdd"
+  ${EndIf}
+  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "Get-AppxPackage -AllUsers -Name 'LanUSB.Menu' -ErrorAction SilentlyContinue | Where-Object { $$_.Architecture -ne '${APPX_ARCH}' } | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue"`
+  Pop $0
 
   SetOutPath "$INSTDIR"
   File "${BINDIR}\lanusb.exe"

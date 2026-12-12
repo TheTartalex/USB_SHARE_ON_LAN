@@ -40,3 +40,29 @@ do { Start-Sleep 3; $svc = Get-ScheduledTask -TaskPath '\LanUSB\' -TaskName 'Ser
 Write-Host "Servizio: $($svc.State) (ultimo esito $((Get-ScheduledTaskInfo -TaskPath '\LanUSB\' -TaskName 'Servizio').LastTaskResult))"
 if ($svc.State -ne 'Running') { throw 'il servizio non è ripartito dopo l''aggiornamento' }
 Write-Host 'OK: aggiornamento partito dal servizio completato'
+
+# Residui di un installer per l'altro processore (ARM64 su questo PC x64):
+# l'installer li toglie e lascia stare i programmi x64.
+function Machine($f) {
+  $b = [IO.File]::ReadAllBytes($f); $o = [BitConverter]::ToInt32($b, 0x3C)
+  '0x{0:X4}' -f [BitConverter]::ToUInt16($b, $o + 4)
+}
+$arm = New-Object byte[] 512
+$arm[0] = 0x4D; $arm[1] = 0x5A; $arm[0x3C] = 0x80
+$arm[0x80] = 0x50; $arm[0x81] = 0x45; $arm[0x84] = 0x64; $arm[0x85] = 0xAA
+[IO.File]::WriteAllBytes((Join-Path $inst 'ffmpeg.exe'), $arm)
+[IO.File]::WriteAllBytes((Join-Path $inst 'lanusb_shell.dll'), $arm)
+New-Item -ItemType Directory -Force (Join-Path $inst 'vdd') | Out-Null
+Copy-Item "$env:WINDIR\System32\where.exe" (Join-Path $inst 'vdd\nefconc.exe')
+$p = Start-Process (Join-Path $dist 'LanUSB-Setup-0.0.2-x64.exe') -ArgumentList '/S' -Wait -PassThru
+Write-Host "reinstallazione: uscita $($p.ExitCode)"
+foreach ($f in 'ffmpeg.exe', 'lanusb_shell.dll') {
+  if (Test-Path (Join-Path $inst $f)) { throw "$f per ARM64 non tolto" }
+}
+if (-not (Test-Path (Join-Path $inst 'vdd\nefconc.exe'))) { throw 'programma x64 tolto per sbaglio (vdd\nefconc.exe)' }
+foreach ($f in 'lanusb.exe', 'lanusbw.exe') {
+  $m = Machine (Join-Path $inst $f)
+  if ($m -ne '0x8664') { throw "$f non x64 dopo la reinstallazione ($m)" }
+}
+Remove-Item -Recurse -Force (Join-Path $inst 'vdd')
+Write-Host 'OK: programmi per ARM64 tolti, quelli x64 lasciati'
