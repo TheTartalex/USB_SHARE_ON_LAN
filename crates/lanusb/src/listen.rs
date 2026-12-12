@@ -236,7 +236,7 @@ fn linux_player(target: &Target, f: AudioFormat) -> anyhow::Result<Sink> {
         _ => None,
     };
     let (exe, args, what): (PathBuf, Vec<String>, &str) = if let Some(p) = which("pacat") {
-        let mut a = vec!["--playback".to_string(), "--raw".into(), format!("--format={}", f.ffmpeg_format()), format!("--rate={}", f.rate), format!("--channels={}", f.channels), "--latency-msec=60".into(), format!("--client-name=LanUSB")];
+        let mut a = vec!["--playback".to_string(), "--raw".into(), format!("--format={}", f.ffmpeg_format()), format!("--rate={}", f.rate), format!("--channels={}", f.channels), "--latency-msec=60".into(), "--client-name=LanUSB".into()];
         if let Some(d) = device {
             a.push(format!("--device={d}"));
         }
