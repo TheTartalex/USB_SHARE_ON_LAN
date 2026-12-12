@@ -241,6 +241,10 @@ enum Cmd {
         /// Mostra le scorciatoie scelte su questo client.
         #[arg(long)]
         show: bool,
+        /// Come --show, una scelta per riga (chiave=0/1) più il ruolo del
+        /// PC: lo legge l'installer per riproporre le scelte.
+        #[arg(long, hide = true)]
+        show_flags: bool,
     },
     /// AutoShare: scansione dallo scanner del server (in coda con le
     /// altri client). Il file arriva su questo PC.
@@ -1812,7 +1816,14 @@ async fn run() -> anyhow::Result<()> {
             }
         }
 
-        Cmd::Shortcuts { servers, name, watch, remove_all, hotkey, app_menu, app_desktop, print_menu, apps_menu, apps_desktop, show } => {
+        Cmd::Shortcuts { servers, name, watch, remove_all, hotkey, app_menu, app_desktop, print_menu, apps_menu, apps_desktop, show, show_flags } => {
+            if show_flags {
+                let p = lanusb::client_shortcuts::load();
+                let role = lanusb::config::InstallConfig::load().role.map(|r| format!("{r:?}").to_lowercase()).unwrap_or_default();
+                let b = |v: bool| u8::from(v);
+                println!("app_menu={}\napp_desktop={}\nprint_menu={}\napps_menu={}\napps_desktop={}\nrole={role}", b(p.app_menu), b(p.app_desktop), b(p.print_menu), b(p.remote_apps_menu), b(p.remote_apps_desktop));
+                return Ok(());
+            }
             use lanusb_core::shortcuts::{default_places, Platform};
             let mut prefs = lanusb::client_shortcuts::load();
             let before = prefs.clone();

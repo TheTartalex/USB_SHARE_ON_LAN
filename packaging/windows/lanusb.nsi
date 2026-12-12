@@ -74,6 +74,8 @@ VIAddVersionKey /LANG=1040 "LegalCopyright" "${PUBLISHER}"
 !include "FileFunc.nsh"
 !include "WinVer.nsh"
 !include "x64.nsh"
+!include "StrFunc.nsh"
+${StrStr}
 
 !define MUI_ICON "..\..\assets\icon\lanusb.ico"
 !define MUI_UNICON "..\..\assets\icon\lanusb.ico"
@@ -90,12 +92,19 @@ Var RadioClient
 Var RadioBoth
 Var ServerField
 Var AwakeBox
+Var ScFlags       ; scelte salvate (righe chiave=0/1 da «lanusb shortcuts --show-flags»)
+Var ScAppMenu
+Var ScAppDesk
+Var ScPrint
+Var ScAppsMenu
+Var ScAppsDesk
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "license.txt"
 Page custom RolePage RolePageLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+Page custom ShortcutsPage ShortcutsPageLeave
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -213,6 +222,23 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+LangString ScTitle ${LANG_ENGLISH} "Shortcuts"
+LangString ScTitle ${LANG_ITALIAN} "Scorciatoie"
+LangString ScSub ${LANG_ENGLISH} "Which shortcuts do you want on this PC? You can change them later in Settings."
+LangString ScSub ${LANG_ITALIAN} "Quali scorciatoie vuoi su questo PC? Puoi cambiarle dopo in Impostazioni."
+LangString ScAppMenuL ${LANG_ENGLISH} "LanUSB in the Start menu"
+LangString ScAppMenuL ${LANG_ITALIAN} "LanUSB nel menu Start"
+LangString ScAppDeskL ${LANG_ENGLISH} "LanUSB on the desktop"
+LangString ScAppDeskL ${LANG_ITALIAN} "LanUSB sul desktop"
+LangString ScPrintL ${LANG_ENGLISH} "«Print with LanUSB» in the right-click menu of images"
+LangString ScPrintL ${LANG_ITALIAN} "«Stampa con LanUSB» nel menu del tasto destro delle immagini"
+LangString ScAppsMenuL ${LANG_ENGLISH} "Remote programs of the server in the Start menu"
+LangString ScAppsMenuL ${LANG_ITALIAN} "Programmi remoti del server nel menu Start"
+LangString ScAppsDeskL ${LANG_ENGLISH} "Remote programs of the server on the desktop"
+LangString ScAppsDeskL ${LANG_ITALIAN} "Programmi remoti del server sul desktop"
+LangString ScSaved ${LANG_ENGLISH} "Your choices are saved and proposed again at the next update."
+LangString ScSaved ${LANG_ITALIAN} "Le scelte vengono salvate e riproposte al prossimo aggiornamento."
+
 Function RolePage
   ${If} $IsUpdate == "1"
     Abort ; aggiornamento: niente domande
@@ -265,6 +291,86 @@ Function RolePageLeave
     MessageBox MB_ICONEXCLAMATION "$(NeedServer)"
     Abort
   ${EndIf}
+FunctionEnd
+
+; Ultimo passo: scorciatoie di questo utente. Le scelte stanno nel file delle
+; preferenze dell'utente (lo stesso di Impostazioni → Scorciatoie): qui si
+; leggono per riproporle a ogni aggiornamento e si riscrivono all'uscita.
+!macro ScCheck BOX KEY
+  ${StrStr} $R9 $ScFlags "${KEY}=1"
+  ${If} $R9 != ""
+    ${NSD_Check} ${BOX}
+  ${EndIf}
+!macroend
+
+!macro ScArg BOX FLAG
+  ${NSD_GetState} ${BOX} $R9
+  ${If} $R9 == ${BST_CHECKED}
+    StrCpy $R8 "$R8 ${FLAG} true"
+  ${Else}
+    StrCpy $R8 "$R8 ${FLAG} false"
+  ${EndIf}
+!macroend
+
+Function ShortcutsPage
+  IfFileExists "$INSTDIR\lanusb.exe" +2
+    Abort
+  nsExec::ExecToStack '"$INSTDIR\lanusb.exe" shortcuts --show-flags'
+  Pop $0
+  Pop $ScFlags
+  ${If} $0 != "0"
+    StrCpy $ScFlags ""
+  ${EndIf}
+  ; Ruolo: quello scelto ora o, per un aggiornamento, quello salvato.
+  ${StrStr} $R9 $ScFlags "role=server"
+  ${If} $IsUpdate == "1"
+  ${AndIf} $R9 != ""
+    StrCpy $R7 "server"
+  ${ElseIf} $IsUpdate != "1"
+    StrCpy $R7 $Role
+  ${Else}
+    StrCpy $R7 ""
+  ${EndIf}
+  !insertmacro MUI_HEADER_TEXT "$(ScTitle)" "$(ScSub)"
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateCheckBox} 0 0 100% 12u "$(ScAppMenuL)"
+  Pop $ScAppMenu
+  ${NSD_CreateCheckBox} 0 16u 100% 12u "$(ScAppDeskL)"
+  Pop $ScAppDesk
+  ${NSD_CreateCheckBox} 0 32u 100% 12u "$(ScPrintL)"
+  Pop $ScPrint
+  ${NSD_CreateCheckBox} 0 48u 100% 12u "$(ScAppsMenuL)"
+  Pop $ScAppsMenu
+  ${NSD_CreateCheckBox} 0 64u 100% 12u "$(ScAppsDeskL)"
+  Pop $ScAppsDesk
+  ${NSD_CreateLabel} 0 88u 100% 20u "$(ScSaved)"
+  Pop $0
+  !insertmacro ScCheck $ScAppMenu "app_menu"
+  !insertmacro ScCheck $ScAppDesk "app_desktop"
+  !insertmacro ScCheck $ScPrint "print_menu"
+  !insertmacro ScCheck $ScAppsMenu "apps_menu"
+  !insertmacro ScCheck $ScAppsDesk "apps_desktop"
+  ; Solo server: niente stampa da questo PC né programmi remoti.
+  ${If} $R7 == "server"
+    EnableWindow $ScPrint 0
+    EnableWindow $ScAppsMenu 0
+    EnableWindow $ScAppsDesk 0
+  ${EndIf}
+  nsDialogs::Show
+FunctionEnd
+
+Function ShortcutsPageLeave
+  StrCpy $R8 ""
+  !insertmacro ScArg $ScAppMenu "--app-menu"
+  !insertmacro ScArg $ScAppDesk "--app-desktop"
+  !insertmacro ScArg $ScPrint "--print-menu"
+  !insertmacro ScArg $ScAppsMenu "--apps-menu"
+  !insertmacro ScArg $ScAppsDesk "--apps-desktop"
+  ; --show: salva e applica icona e menu, senza aspettare i server (le
+  ; icone dei programmi remoti le mette l'agente).
+  nsExec::Exec '"$INSTDIR\lanusb.exe" shortcuts$R8 --show'
+  Pop $0
 FunctionEnd
 
 ; Ferma LanUSB prima di sostituire i file.

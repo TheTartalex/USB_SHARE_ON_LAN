@@ -452,16 +452,18 @@ function deviceCard(d, own) {
     const as = [];
     if (sv.includes('scan')) as.push(`<button class="btn" type="button" data-act="scan" data-key="${k}">${L('Scansiona…', 'Scan…')}</button>`);
     if (sv.includes('print')) as.push(`<button class="btn" type="button" data-act="print" data-key="${k}">${L('Stampa foto…', 'Print photo…')}</button>`);
+    // Vicini: dal vivo (video e audio), virtuali, poi il webserver largo.
+    const live = [], virt = [], web = [];
     if (sv.includes('video')) {
       const vc = S.uses.find((u) => u.key === 'vcam:' + d.key && u.running);
       // La fotocamera ha già il mirino dal vivo nella sua finestra.
-      if (d.kind !== 'still_camera') as.push(`<button class="btn" type="button" data-act="watch" data-key="${k}">${L('Guarda live', 'Watch live')}</button>`);
-      as.push(vc ? `<button class="btn" type="button" data-act="vcam-stop" data-key="${k}">${L('Ferma webcam virtuale', 'Stop virtual webcam')}</button>`
+      if (d.kind !== 'still_camera') live.push(`<button class="btn" type="button" data-act="watch" data-key="${k}">${L('Guarda live', 'Watch live')}</button>`);
+      virt.push(vc ? `<button class="btn" type="button" data-act="vcam-stop" data-key="${k}">${L('Ferma webcam virtuale', 'Stop virtual webcam')}</button>`
         : `<button class="btn" type="button" data-act="vcam" data-key="${k}" title="${L('Appare ai programmi di questo PC come «LanUSB Webcam»', 'Shows up to the programs on this PC as «LanUSB Webcam»')}">${L('Webcam virtuale', 'Virtual webcam')}</button>`);
       if (vc) text += `<br><b>${L('Attiva come «LanUSB Webcam» su questo PC', 'Active as «LanUSB Webcam» on this PC')}</b>: ${L('sceglila in Zoom, Teams, OBS (Dispositivo di acquisizione video) o nel programma di acquisizione.', 'pick it in Zoom, Teams, OBS (Video Capture Device) or the capture program.')}` + (vc.log && vc.log.length ? `<div class="log">${esc(vc.log.slice(-1).join(''))}</div>` : '');
       // OBS e programmi di registrazione: pagina e indirizzo locali.
       const ob = S.uses.find((u) => u.key === 'obs:' + d.key && u.running);
-      as.push(ob ? `<button class="btn" type="button" data-act="obs-stop" data-key="${k}">${L('Ferma webserver', 'Stop web server')}</button>`
+      web.push(ob ? `<button class="btn" type="button" data-act="obs-stop" data-key="${k}">${L('Ferma webserver', 'Stop web server')}</button>`
         : `<button class="btn" type="button" data-act="obs" data-key="${k}" title="${L('Indirizzi da incollare in OBS (Sorgente browser o Sorgente multimediale), VLC o ffmpeg', 'Addresses to paste into OBS (Browser source or Media source), VLC or ffmpeg')}">${L('Webserver', 'Web server')}</button>`);
       if (ob) {
         const line = (ob.log || []).find((l) => l.includes('http://127.0.0.1')) || '';
@@ -471,19 +473,20 @@ function deviceCard(d, own) {
       }
     }
     if (sv.includes('audio')) {
-      as.push(`<button class="btn" type="button" data-act="listen" data-key="${k}">${L('Solo ascolta', 'Listen only')}</button>`);
+      live.push(`<button class="btn" type="button" data-act="listen" data-key="${k}">${L('Solo ascolta', 'Listen only')}</button>`);
       const mc = S.uses.find((u) => u.key === 'mic:' + d.key && u.running);
-      as.push(mc ? `<button class="btn" type="button" data-act="mic-stop" data-key="${k}">${L('Ferma microfono virtuale', 'Stop virtual microphone')}</button>`
+      virt.push(mc ? `<button class="btn" type="button" data-act="mic-stop" data-key="${k}">${L('Ferma microfono virtuale', 'Stop virtual microphone')}</button>`
         : `<button class="btn" type="button" data-act="mic" data-key="${k}" title="${L('Appare ai programmi di questo PC come microfono (Zoom, Teams, Discord, OBS, programmi di registrazione)', 'Shows up to the programs on this PC as a microphone (Zoom, Teams, Discord, OBS, recording programs)')}">${L('Microfono virtuale', 'Virtual microphone')}</button>`);
       if (mc) text += `<br><b>${L('Attivo come microfono su questo PC', 'Active as a microphone on this PC')}</b>` + (mc.log && mc.log.length ? `<div class="log">${esc(mc.log.slice(-2).join('\n'))}</div>` : '');
       // Senza video il server per OBS è solo audio.
       if (!sv.includes('video')) {
         const ao = S.uses.find((u) => u.key === 'aobs:' + d.key && u.running);
-        as.push(ao ? `<button class="btn" type="button" data-act="aobs-stop" data-key="${k}">${L('Ferma webserver', 'Stop web server')}</button>`
+        web.push(ao ? `<button class="btn" type="button" data-act="aobs-stop" data-key="${k}">${L('Ferma webserver', 'Stop web server')}</button>`
           : `<button class="btn" type="button" data-act="aobs" data-key="${k}" title="${L('Indirizzo da incollare in OBS (Sorgente multimediale), VLC o ffmpeg', 'Address to paste into OBS (Media source), VLC or ffmpeg')}">${L('Webserver', 'Web server')}</button>`);
         if (ao) text += `<br><b>Webserver</b>: ${audioUrlText(ao)}`;
       }
     }
+    as.push(...live, ...virt, ...web);
     if (sv.includes('camera')) {
       as.push(`<button class="btn" type="button" data-act="camera" data-key="${k}" title="${L('Foto sulla scheda, scatto e anteprima, dal server (serve gphoto2 sul server)', 'Photos on the card, shooting and preview, from the server (needs gphoto2 on the server)')}">${L('Foto e scatto…', 'Photos and shooting…')}</button>`);
     }
