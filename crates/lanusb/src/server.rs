@@ -129,6 +129,11 @@ impl DeviceEntry {
     fn can_scan(&self) -> bool {
         self.kind == DeviceKind::Scanner || self.functions().contains(&lanusb_core::model::Function::Scan)
     }
+    /// Ha un ingresso audio da offrire in rete: microfoni e schede audio,
+    /// webcam con microfono e schede di acquisizione (non i controller).
+    fn has_audio(&self) -> bool {
+        self.special.is_none() && (self.kind == DeviceKind::Audio || (matches!(self.kind, DeviceKind::Webcam | DeviceKind::Other) && lanusb_core::audio::has_usb_audio(&self.info)))
+    }
     fn usage(&self) -> Usage {
         effective_usage(self.settings.usage, self.special)
     }
@@ -176,6 +181,7 @@ pub struct Server {
     auth: Mutex<AuthState>,
     jobs: crate::jobs::JobsService,
     video: Arc<crate::video::VideoHubs>,
+    audio: Arc<crate::audio::AudioHubs>,
     remote: crate::remote::RemoteHubs,
     /// Programmi aperti per una sola volta («Stampa immagini» di una foto),
     /// per numero, con il client che li ha chiesti.
@@ -262,6 +268,7 @@ impl Server {
         Ok(Arc::new(Self {
             jobs,
             video: Arc::new(crate::video::VideoHubs::default()),
+            audio: Arc::new(crate::audio::AudioHubs::default()),
             remote: crate::remote::RemoteHubs::default(),
             adhoc_apps: Mutex::new(HashMap::new()),
             streams: Mutex::new(Default::default()),
@@ -337,6 +344,8 @@ impl Server {
             .route("/api/v1/devices/{key}/video", get(video_stream))
             .route("/api/v1/devices/{key}/video/feedback", post(video_feedback))
             .route("/api/v1/devices/{key}/video/modes", get(video_modes))
+            .route("/api/v1/devices/{key}/audio", get(audio_stream))
+            .route("/api/v1/devices/{key}/audio/info", get(audio_info))
             .route("/api/v1/devices/{key}/storage", get(storage_info))
             .route("/api/v1/devices/{key}/files", get(storage_list))
             .route("/api/v1/devices/{key}/file", get(storage_get).put(storage_put).delete(storage_delete).layer(axum::extract::DefaultBodyLimit::disable()))
@@ -808,6 +817,9 @@ fn services(e: &DeviceEntry) -> Vec<String> {
     }
     if e.kind != DeviceKind::Scanner && e.can_scan() {
         v.push("scan");
+    }
+    if e.settings.mode == Mode::AutoShare && e.has_audio() {
+        v.push("audio");
     }
     v.into_iter().map(String::from).collect()
 }
@@ -2498,6 +2510,38 @@ impl Server {
             .map_err(|e| fail(StatusCode::SERVICE_UNAVAILABLE, e))
     }
 
+    /// Si aggancia all'ingresso audio del dispositivo `key` (AutoShare,
+    /// postazione ammessa).
+    fn listen_audio(&self, key: &str, client: Option<&str>, format: lanusb_core::audio::AudioFormat) -> Result<crate::audio::Listener, (StatusCode, Json<ApiError>)> {
+        let fail = |c: StatusCode, m: String| (c, Json(ApiError { error: m }));
+        let (desc, busid, audio_id) = {
+            let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device").into()))?;
+            if !e.has_audio() {
+                return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non ha un ingresso audio", e.info.description), format!("{} has no audio input", e.info.description))));
+            }
+            if e.settings.mode != Mode::AutoShare {
+                return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è condiviso dal server (AutoShare)", "the device is not shared by the server (AutoShare)").into()));
+            }
+            if !e.online {
+                return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è collegato al server", "the device is not plugged into the server").into()));
+            }
+            if let Some(c) = client {
+                if !e.settings.is_allowed(c) {
+                    return Err(fail(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {c} non è ammesso per questo dispositivo"), format!("client {c} is not allowed for this device"))));
+                }
+            }
+            (e.info.description.clone(), e.info.busid.clone(), e.settings.audio_id.clone())
+        };
+        let mock = !self.cfg.gather_facts;
+        self.audio.listen(key, format, || crate::audio::audio_source(&desc, &busid, audio_id.as_deref(), mock, &format)).map_err(|e| fail(StatusCode::SERVICE_UNAVAILABLE, e))
+    }
+
+    /// Ingressi audio attivi e quante postazioni ascoltano.
+    pub fn audio_listeners(&self) -> Vec<(String, usize)> {
+        self.audio.listeners()
+    }
+
     /// Codec scelto nelle impostazioni della webcam.
     fn video_codec_setting(&self, key: &str) -> Option<lanusb_core::abr::VideoCodec> {
         let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2721,6 +2765,73 @@ async fn video_stream(State(s): State<Arc<Server>>, who: Option<axum::Extension<
         axum::body::Body::from_stream(stream),
     )
         .into_response()
+}
+
+#[derive(serde::Deserialize, Default)]
+struct AudioQuery {
+    #[serde(default)]
+    client: Option<String>,
+    #[serde(default)]
+    rate: Option<u32>,
+    #[serde(default)]
+    channels: Option<u16>,
+    #[serde(default)]
+    bits: Option<u16>,
+    /// «pcm»: solo i campioni, senza intestazione WAV.
+    #[serde(default)]
+    format: Option<String>,
+}
+
+/// L'ingresso audio come WAV senza fine (lo aprono OBS, VLC, ffmpeg e i
+/// browser); con `format=pcm` solo i campioni (microfono virtuale).
+async fn audio_stream(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<AudioQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    let format = lanusb_core::audio::AudioFormat::from_query(q.rate, q.channels, q.bits);
+    let listener = {
+        let (s, key) = (s.clone(), key.clone());
+        match tokio::task::spawn_blocking(move || s.listen_audio(&key, client.as_deref(), format)).await {
+            Ok(Ok(l)) => l,
+            Ok(Err(e)) => return e.into_response(),
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: format!("errore interno: {e}") })).into_response(),
+        }
+    };
+    let raw = q.format.as_deref() == Some("pcm");
+    let header = (!raw).then(|| bytes::Bytes::copy_from_slice(&format.wav_header()));
+    let stream = futures_util::stream::unfold((listener, header), |(mut l, header)| async move {
+        if let Some(h) = header {
+            return Some((Ok::<_, std::convert::Infallible>(h), (l, None)));
+        }
+        l.next().await.map(|b| (Ok(b), (l, None)))
+    });
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, if raw { format!("audio/L{};rate={};channels={}", format.bits, format.rate, format.channels) } else { "audio/wav".to_string() }),
+            (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
+            (axum::http::HeaderName::from_static("x-lanusb-audio"), format!("rate={};channels={};bits={}", format.rate, format.channels, format.bits)),
+        ],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response()
+}
+
+/// Ingresso scelto, ingressi del server e chi ascolta (per le impostazioni).
+async fn audio_info(State(s): State<Arc<Server>>, Path(key): Path<String>) -> Json<serde_json::Value> {
+    let listeners = s.audio.listeners().into_iter().find(|(k, _)| *k == key).map(|x| x.1).unwrap_or(0);
+    let error = s.audio.error(&key);
+    let (audio_id, pro) = {
+        let g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        g.devices.get(&DeviceKey(key.clone())).map(|e| (e.settings.audio_id.clone(), lanusb_core::audio::is_pro_interface(&e.info))).unwrap_or_default()
+    };
+    let inputs = tokio::task::spawn_blocking(crate::audio::system_inputs).await.unwrap_or_default();
+    Json(serde_json::json!({
+        "audio_id": audio_id,
+        "inputs": inputs,
+        "listeners": listeners,
+        "error": error,
+        "pro_interface": pro,
+        "format": lanusb_core::audio::AudioFormat::default(),
+        "ffmpeg": crate::video::find_ffmpeg().is_some(),
+    }))
 }
 
 /// Riscontro della postazione: quante immagini riesce a mostrare.

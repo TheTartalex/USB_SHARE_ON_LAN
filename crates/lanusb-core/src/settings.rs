@@ -46,6 +46,11 @@ pub struct DeviceSettings {
     /// vuoto = auto: il migliore che server e postazione fanno nel chip video).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_codec: Option<String>,
+    /// Audio in rete: ingresso da catturare (Windows: nome DirectShow;
+    /// Debian: «hw:2» o nome ALSA; macOS: nome AVFoundation), se il
+    /// riconoscimento automatico non basta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_id: Option<String>,
     /// Stampa AutoShare: preset del produttore offerti alle postazioni.
     pub print_presets: BTreeMap<String, PrintSettings>,
     /// Programmi del produttore offerti come App remota (quanti se ne vuole).
@@ -112,6 +117,7 @@ impl DeviceSettings {
             camera_id: None,
             video_mode: None,
             video_codec: None,
+            audio_id: None,
             print_presets: BTreeMap::new(),
             remote_apps: Vec::new(),
             read_only: false,

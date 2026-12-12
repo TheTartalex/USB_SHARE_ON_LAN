@@ -38,6 +38,8 @@ mdns-sd = "0.22.1"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+# Audio in rete: uscita WASAPI (altoparlanti, cavi audio virtuali). Apache-2.0.
+cpal = "0.15"
 windows-sys = { version = "0.59", features = [
     "Win32_Devices_Bluetooth",
     "Win32_Devices_DeviceAndDriverInstallation",

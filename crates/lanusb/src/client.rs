@@ -271,9 +271,30 @@ impl ApiClient {
     /// Il flusso video della webcam così come lo manda il server (parti
     /// multipart), con i parametri `q` (client, sid, accept, max_h...).
     pub async fn video_request(&self, key: &str, q: &[(&str, String)]) -> anyhow::Result<reqwest::Response> {
+        self.stream_request(&format!("/devices/{}/video", enc(key)), q, lanusb_core::tr!("video non disponibile", "video not available")).await
+    }
+
+    /// Audio in rete: il flusso dell'ingresso del dispositivo `key` (WAV,
+    /// o solo campioni con `pcm`). Il formato vero è nell'intestazione
+    /// `x-lanusb-audio` (e in quella WAV).
+    pub async fn audio_request(&self, key: &str, client: &str, f: &lanusb_core::audio::AudioFormat, pcm: bool) -> anyhow::Result<reqwest::Response> {
+        let mut q = vec![("client", client.to_string()), ("rate", f.rate.to_string()), ("channels", f.channels.to_string()), ("bits", f.bits.to_string())];
+        if pcm {
+            q.push(("format", "pcm".into()));
+        }
+        self.stream_request(&format!("/devices/{}/audio", enc(key)), &q, lanusb_core::tr!("audio non disponibile", "audio not available")).await
+    }
+
+    /// Ingressi audio del principale e stato dell'audio del dispositivo.
+    pub async fn audio_info(&self, key: &str) -> anyhow::Result<serde_json::Value> {
+        let r = self.send(self.http.get(self.url(&format!("/devices/{}/audio/info", enc(key)))).timeout(Duration::from_secs(25))).await?;
+        Self::decode(r).await
+    }
+
+    async fn stream_request(&self, path: &str, q: &[(&str, String)], unavailable: &str) -> anyhow::Result<reqwest::Response> {
         // Nessun limite di tempo sul flusso (solo sulla connessione).
         let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).build()?;
-        let mut rb = http.get(self.url(&format!("/devices/{}/video", enc(key)))).query(q);
+        let mut rb = http.get(self.url(path)).query(q);
         if let Some(sess) = &self.session {
             if let Some(t) = sess.token.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
                 rb = rb.bearer_auth(t);
@@ -281,7 +302,7 @@ impl ApiClient {
         }
         let r = rb.send().await?;
         if !r.status().is_success() {
-            let msg = r.json::<ApiError>().await.map(|e| e.error).unwrap_or_else(|_| lanusb_core::tr!("video non disponibile", "video not available").into());
+            let msg = r.json::<ApiError>().await.map(|e| e.error).unwrap_or_else(|_| unavailable.to_string());
             bail!("{msg}");
         }
         Ok(r)

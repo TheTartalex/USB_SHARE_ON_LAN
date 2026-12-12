@@ -364,7 +364,7 @@ pub struct Capture {
 
 /// ffmpeg con un tempo massimo: un driver bloccato non deve fermare tutto.
 /// Restituisce quello che scrive su stderr (gli elenchi stanno lì).
-fn ffmpeg_stderr(exe: &Path, args: &[&str]) -> String {
+pub(crate) fn ffmpeg_stderr(exe: &Path, args: &[&str]) -> String {
     match run_quiet(exe, args, None, Duration::from_secs(15)) {
         Some(o) => lanusb_core::text::decode(&o.stderr).into_owned(),
         None => {

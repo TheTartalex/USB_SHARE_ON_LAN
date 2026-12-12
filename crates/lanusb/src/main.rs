@@ -338,6 +338,32 @@ enum Cmd {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Audio in rete: il microfono, la scheda audio o la scheda di
+    /// acquisizione del server su questo PC.
+    Audio {
+        device: String,
+        #[arg(long)]
+        server: Option<String>,
+        /// Dove: «speakers» (altoparlanti, predefinito), «mic» (microfono
+        /// virtuale «LanUSB Microfono» per Zoom, Teams, OBS…), un file .wav
+        /// o il nome di un'uscita audio di questo PC.
+        #[arg(long, default_value = "speakers")]
+        to: String,
+        /// Per OBS e VLC: indirizzo locale http://127.0.0.1:PORTA/audio.wav.
+        #[arg(long, num_args = 0..=1, default_missing_value = "0", value_name = "PORTA")]
+        serve: Option<u16>,
+        /// Campioni al secondo (predefinito 48000).
+        #[arg(long)]
+        rate: Option<u32>,
+        /// Canali (predefinito 2).
+        #[arg(long)]
+        channels: Option<u16>,
+        #[arg(long)]
+        name: Option<String>,
+        /// Si ferma quando si chiude l'ingresso (lo usa l'interfaccia).
+        #[arg(long, hide = true)]
+        stop_on_stdin_close: bool,
+    },
     /// AutoShare: file di una chiavetta o di un disco collegato al
     /// server. Senza opzioni elenca la cartella indicata.
     Files {
@@ -1297,7 +1323,8 @@ async fn run() -> anyhow::Result<()> {
                 let stop = async {
                     let _ = tokio::signal::ctrl_c().await;
                 };
-                return lanusb::obs::serve(api, &d.key.0, &name, &d.name, port, stop).await;
+                let offer = lanusb::obs::Offer { video: true, audio: d.services.iter().any(|x| x == "audio") };
+                return lanusb::obs::serve(api, &d.key.0, &name, &d.name, offer, port, stop).await;
             }
             if record.is_none() && to.is_none() {
                 lanusb_core::tr!(bail!("indica --snapshot FILE, --record FILE, --to virtual oppure --serve (per OBS; per vedere la webcam usa l'interfaccia: lanusb gui)"), bail!("give --snapshot FILE, --record FILE, --to virtual or --serve (for OBS; to watch the webcam use the interface: lanusb gui)"));
@@ -1350,6 +1377,30 @@ async fn run() -> anyhow::Result<()> {
             }
             drop(sink);
             lanusb_core::tr!(println!("Fermato dopo {frames} immagini."), println!("Stopped after {frames} frames."));
+        }
+
+        Cmd::Audio { device, server, to, serve, rate, channels, name, stop_on_stdin_close } => {
+            let name = name.unwrap_or_else(client::default_client_name);
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devs = api.devices().await?;
+            let d = client::find_device(&devs, &device)?.clone();
+            if !d.services.iter().any(|x| x == "audio") {
+                lanusb_core::tr!(bail!("{} non offre audio in rete (è condiviso in AutoShare e ha un ingresso audio?)", d.name), bail!("{} offers no network audio (is it shared with AutoShare and does it have an audio input?)", d.name));
+            }
+            let stop = async move {
+                if stop_on_stdin_close {
+                    let mut sink = Vec::new();
+                    let _ = tokio::io::AsyncReadExt::read_to_end(&mut tokio::io::stdin(), &mut sink).await;
+                } else {
+                    let _ = tokio::signal::ctrl_c().await;
+                }
+            };
+            if let Some(port) = serve {
+                let offer = lanusb::obs::Offer { video: d.services.iter().any(|x| x == "video"), audio: true };
+                return lanusb::obs::serve(api, &d.key.0, &name, &d.name, offer, port, stop).await;
+            }
+            let wanted = lanusb_core::audio::AudioFormat::from_query(rate, channels, None);
+            lanusb::listen::run(&api, &d.key.0, &d.name, &name, lanusb::listen::Target::parse(&to), wanted, stop).await?;
         }
 
         Cmd::Drive { device, vol, letter, server, name, release_on_stdin_close } => {

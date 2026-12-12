@@ -176,6 +176,9 @@ pub enum ShareMethod {
     /// Il programma del produttore gira sul principale e la sua finestra
     /// si apre sulla postazione (vedi docs/APP-REMOTA.md).
     RemoteApp,
+    /// Audio in rete: ingresso catturato sul server e trasmesso alle
+    /// postazioni (ascolto, OBS, microfono virtuale; vedi docs/AUDIO.md).
+    AudioStream,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -400,8 +403,18 @@ pub fn profile(dev: &UsbDeviceInfo, facts: &HostFacts, installed: &[CatalogMatch
         DeviceKind::Input => (Mode::Physical, vec![ShareMethod::InputBroadcast], crate::tr!("mouse/tastiera: USB fisico o trasmissione a tutti i client", "mouse/keyboard: physical USB or broadcast to all clients").into()),
         DeviceKind::Bluetooth => (Mode::AutoShare, vec![ShareMethod::BluetoothFiles], crate::tr!("Bluetooth: il server invia e riceve file per tutti i client insieme", "Bluetooth: the server sends and receives files for all clients at once").into()),
         DeviceKind::Network => (Mode::AutoShare, vec![ShareMethod::InternetSharing], crate::tr!("Wi‑Fi: i client usano la connessione del server e ne scelgono la rete", "Wi‑Fi: clients use the server's connection and choose its network").into()),
-        DeviceKind::Audio | DeviceKind::Other => (Mode::Physical, vec![], crate::tr!("nessun servizio AutoShare per questo tipo: USB fisico", "no AutoShare service for this type: physical USB").into()),
+        DeviceKind::Audio if crate::audio::is_pro_interface(dev) => (
+            Mode::Physical,
+            vec![ShareMethod::AudioStream],
+            crate::tr!("scheda audio professionale: USB fisico per registrare con il suo pannello e l'ASIO; gli ingressi si possono anche ascoltare in rete", "professional audio interface: physical USB to record with its control panel and ASIO; its inputs can also be heard over the network").into(),
+        ),
+        DeviceKind::Audio => (Mode::AutoShare, vec![ShareMethod::AudioStream], crate::tr!("audio: il server cattura l'ingresso e lo invia a tutte le postazioni insieme (microfono virtuale, OBS, ascolto)", "audio: the server captures the input and sends it to all clients at once (virtual microphone, OBS, listening)").into()),
+        DeviceKind::Other => (Mode::Physical, vec![], crate::tr!("nessun servizio AutoShare per questo tipo: USB fisico", "no AutoShare service for this type: physical USB").into()),
     };
+    // Schede di acquisizione e webcam con microfono: anche l'audio in rete.
+    if protocols.contains(&Protocol::UsbAudio) && matches!(kind, DeviceKind::Webcam | DeviceKind::Other) {
+        autoshare.push(ShareMethod::AudioStream);
+    }
     if !installed_remote.is_empty() && !held {
         autoshare.push(ShareMethod::RemoteApp);
     }

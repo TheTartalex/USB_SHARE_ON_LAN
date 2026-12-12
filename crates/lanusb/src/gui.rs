@@ -909,6 +909,10 @@ const VCAM_PREFIX: &str = "vcam:";
 const OBS_PREFIX: &str = "obs:";
 /// Disco in AutoShare collegato come unità di rete (`lanusb drive`).
 const DRIVE_PREFIX: &str = "drive:";
+/// Audio in rete come microfono virtuale di questo PC (`lanusb audio --to mic`).
+const MIC_PREFIX: &str = "mic:";
+/// Audio per OBS e VLC, dispositivi senza video (`lanusb audio --serve`).
+const AOBS_PREFIX: &str = "aobs:";
 
 async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Option<Json<UseReq>>) -> Response {
     let r = body.map(|b| b.0).unwrap_or_default();
@@ -931,10 +935,15 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
         cmd.args(["webcam", dev, "--server", &server, "--serve"]);
     } else if let Some(dev) = key.strip_prefix(DRIVE_PREFIX) {
         cmd.args(["drive", dev, "--server", &server, "--release-on-stdin-close"]);
+    } else if let Some(dev) = key.strip_prefix(MIC_PREFIX) {
+        // Chiudendo l'ingresso si toglie anche il microfono virtuale.
+        cmd.args(["audio", dev, "--server", &server, "--to", "mic", "--stop-on-stdin-close"]);
+    } else if let Some(dev) = key.strip_prefix(AOBS_PREFIX) {
+        cmd.args(["audio", dev, "--server", &server, "--serve", "--stop-on-stdin-close"]);
     } else {
         cmd.args(["use", &key, "--server", &server, "--release-on-stdin-close"]);
     }
-    let plain = key.starts_with(DRIVE_PREFIX) || key.starts_with(OBS_PREFIX);
+    let plain = [DRIVE_PREFIX, OBS_PREFIX, MIC_PREFIX, AOBS_PREFIX].iter().any(|p| key.starts_with(p));
     if r.urgent && !plain {
         cmd.arg("--urgent");
     }

@@ -133,6 +133,7 @@ const ICONS = {
   webcam: '<circle cx="12" cy="10" r="6"/><circle cx="12" cy="10" r="2"/><path d="M8 21h8M12 16v5"/>',
   still_camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   storage: '<rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 7h4"/>',
+  audio: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/>',
   bluetooth: '<path d="M7 7l10 10-5 4V3l5 4L7 17"/>',
   network: '<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/>',
   other: '<path d="M12 3v12M9 6l3-3 3 3M7 12v3a5 5 0 0 0 10 0v-3"/>',
@@ -340,6 +341,10 @@ async function pageDevices(main, _arg, alive) {
 const SHARE_OPTS = () => [['auto_share', L('Condiviso', 'Shared')], ['disabled', L('Non condiviso', 'Not shared')]];
 const isShared = (d) => d.mode !== 'disabled';
 
+// Ha un ingresso audio da offrire in rete (microfoni, schede audio, schede
+// di acquisizione e webcam con microfono).
+const hasAudio = (d) => d.kind === 'audio' || servicesOf(d).includes('audio') || ((d.functions || []).includes('audio') && ['webcam', 'other'].includes(d.kind));
+
 // Modi d'uso offerti (server di prima: dedotti dalla modalità).
 function servicesOf(d) {
   if (Array.isArray(d.services)) return d.services;
@@ -452,6 +457,21 @@ function deviceCard(d, own) {
         const line = (ob.log || []).find((l) => l.includes('http://127.0.0.1')) || '';
         const urls = line.match(/http:\/\/127\.0\.0\.1:\d+\/\S*/g) || [];
         text += `<br><b>${L('Per OBS', 'For OBS')}</b>: ${urls.length ? `${L('Sorgente browser', 'Browser source')} <code>${esc(urls[0])}</code> ${L('(consigliata: decodifica nel chip video)', '(recommended: decoding in the video chip)')}${urls[1] ? ` · ${L('Sorgente multimediale', 'Media source')} <code>${esc(urls[1])}</code>` : ''}` : L('avvio…', 'starting…')}`;
+        if ((ob.log || []).some((l) => l.includes('/audio.wav'))) text += ` · ${L('Audio', 'Audio')}: ${audioUrlText(ob)}`;
+      }
+    }
+    if (sv.includes('audio')) {
+      as.push(`<button class="btn" type="button" data-act="listen" data-key="${k}">${L('Ascolta', 'Listen')}</button>`);
+      const mc = S.uses.find((u) => u.key === 'mic:' + d.key && u.running);
+      as.push(mc ? `<button class="btn" type="button" data-act="mic-stop" data-key="${k}">${L('Ferma microfono virtuale', 'Stop virtual microphone')}</button>`
+        : `<button class="btn" type="button" data-act="mic" data-key="${k}" title="${L('Appare ai programmi di questo PC come microfono (Zoom, Teams, Discord, OBS, programmi di registrazione)', 'Shows up to the programs on this PC as a microphone (Zoom, Teams, Discord, OBS, recording programs)')}">${L('Usa come microfono di questo PC', 'Use as microphone on this PC')}</button>`);
+      if (mc) text += `<br><b>${L('Attivo come microfono su questo PC', 'Active as a microphone on this PC')}</b>` + (mc.log && mc.log.length ? `<div class="log">${esc(mc.log.slice(-2).join('\n'))}</div>` : '');
+      // Senza video il server per OBS è solo audio.
+      if (!sv.includes('video')) {
+        const ao = S.uses.find((u) => u.key === 'aobs:' + d.key && u.running);
+        as.push(ao ? `<button class="btn" type="button" data-act="aobs-stop" data-key="${k}">${L('Ferma per OBS', 'Stop for OBS')}</button>`
+          : `<button class="btn" type="button" data-act="aobs" data-key="${k}" title="${L('Indirizzo da incollare in OBS (Sorgente multimediale), VLC o ffmpeg', 'Address to paste into OBS (Media source), VLC or ffmpeg')}">${L('Per OBS / registrazione', 'For OBS / recording')}</button>`);
+        if (ao) text += `<br><b>${L('Per OBS', 'For OBS')}</b>: ${audioUrlText(ao)}`;
       }
     }
     if (sv.includes('camera')) {
@@ -509,6 +529,11 @@ async function deviceAction(a, key) {
   } else if (a === 'scan') return scanDialog(d);
   else if (a === 'print') return printDialog(d);
   else if (a === 'watch') return webcamDialog(d);
+  else if (a === 'listen') return audioDialog(d);
+  else if (a === 'mic') await act(() => call(`/api/use/${enc('mic:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: microfono virtuale in avvio…`, `${d.name}: virtual microphone starting…`));
+  else if (a === 'mic-stop') await act(() => call(`/api/use/${enc('mic:' + key)}`, { method: 'DELETE' }), L('Microfono virtuale fermato', 'Virtual microphone stopped'));
+  else if (a === 'aobs') await act(() => call(`/api/use/${enc('aobs:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: pronto per OBS (indirizzo nella scheda del dispositivo)`, `${d.name}: ready for OBS (address on the device card)`));
+  else if (a === 'aobs-stop') await act(() => call(`/api/use/${enc('aobs:' + key)}`, { method: 'DELETE' }), L('Fermato per OBS', 'Stopped for OBS'));
   else if (a === 'camera') return cameraDialog(d);
   else if (a === 'settings') return settingsDialog(d);
   else if (a === 'files') { location.hash = '#/disco/' + enc(key); return; }
@@ -584,9 +609,9 @@ async function pagePrint(main, id) {
 // Impostazioni complete di un dispositivo (solo sul principale a cui è collegato).
 async function settingsDialog(d) {
   const path = `/devices/${enc(d.key)}/settings`;
-  let st, queues = [], clients = [], vmodes = null;
+  let st, queues = [], clients = [], vmodes = null, ainfo = null;
   try {
-    [st, queues, clients, vmodes] = await Promise.all([srv(path), srv('/print-queues').catch(() => []), S.local ? loc('/clients').catch(() => []) : [], d.kind === 'webcam' ? srv(`/devices/${enc(d.key)}/video/modes`).catch(() => null) : null]);
+    [st, queues, clients, vmodes, ainfo] = await Promise.all([srv(path), srv('/print-queues').catch(() => []), S.local ? loc('/clients').catch(() => []) : [], d.kind === 'webcam' ? srv(`/devices/${enc(d.key)}/video/modes`).catch(() => null) : null, hasAudio(d) ? srv(`/devices/${enc(d.key)}/audio/info`).catch(() => null) : null]);
   } catch (e) { return toast(e.message, true); }
   clients = clients.filter((c) => c.status === 'approved');
   const p = st.policy;
@@ -619,6 +644,7 @@ async function settingsDialog(d) {
       ${d.kind === 'scanner' || (d.functions || []).includes('scan') ? `<label class="field">${L('Scanner (se non riconosciuto)', 'Scanner (if not recognised)')} <input name="scanner_id" value="${esc(st.scanner_id || '')}"></label>` : ''}
       ${d.kind === 'webcam' ? `<label class="field">${L('Videocamera (se non riconosciuta)', 'Camera (if not recognised)')} <input name="camera_id" value="${esc(st.camera_id || '')}"></label>` : ''}
       ${d.kind === 'webcam' ? videoSettingsFields(st, vmodes) : ''}
+      ${hasAudio(d) ? `<label class="field" title="${L('Vuoto: scelto da solo in base al nome del dispositivo', 'Empty: picked automatically from the device name')}">${L('Ingresso audio (se non riconosciuto)', 'Audio input (if not recognised)')} <input name="audio_id" list="audio-inputs" value="${esc(st.audio_id || '')}"></label>${ainfo && ainfo.pro_interface ? `<p class="meta">${L('Scheda audio professionale: per registrare con il suo pannello e l’ASIO usala in USB fisico; in rete si ascoltano i suoi ingressi (anche da più postazioni).', 'Professional audio interface: to record with its control panel and ASIO use it as physical USB; over the network its inputs can be heard (even by several workstations).')}</p>` : ''}<datalist id="audio-inputs">${((ainfo && ainfo.inputs) || []).map((n) => `<option value="${esc(n.startsWith('plughw:') ? n.split(' ')[0] : n)}">${esc(n)}</option>`).join('')}</datalist>` : ''}
     </div>
     ${d.kind === 'webcam' ? `<p class="meta">${esc(videoEncodersText(vmodes))}</p>` : ''}
     ${d.kind === 'scanner' || (d.functions || []).includes('scan') ? `<label class="check"><input type="checkbox" name="escl" ${st.escl ? 'checked' : ''}> ${L('Anche come scanner di rete senza driver (eSCL, scansione di rete standard): Windows «Aggiungi scanner», Acquisizione immagine su Mac, Linux e telefoni lo trovano da soli nella rete locale', 'Also as a driverless network scanner (eSCL, standard network scanning): Windows "Add scanner", Image Capture on Mac, Linux and phones find it on the local network')}</label>` : ''}
@@ -664,6 +690,7 @@ async function settingsDialog(d) {
   if (f.elements.printer_queue) st.printer_queue = val('printer_queue') || null;
   if (f.elements.scanner_id) st.scanner_id = val('scanner_id') || null;
   if (f.elements.camera_id) st.camera_id = val('camera_id') || null;
+  if (f.elements.audio_id) st.audio_id = val('audio_id') || null;
   if (f.elements.video_mode) st.video_mode = val('video_mode') || null;
   if (f.elements.video_codec) st.video_codec = val('video_codec') || null;
   if (f.elements.read_only) st.read_only = f.elements.read_only.checked;
@@ -936,6 +963,117 @@ async function webcamDialog(d) {
   });
   // Chiudendo si smette di guardare (il principale ferma la cattura).
   if (stop) stop();
+}
+
+// Indirizzo dell'audio per OBS dalle righe del comando.
+function audioUrlText(u) {
+  const line = (u.log || []).find((l) => l.includes('/audio.wav')) || '';
+  const m = line.match(/http:\/\/127\.0\.0\.1:\d+\/audio\.wav/);
+  return m ? `${L('Sorgente multimediale', 'Media source')} <code>${esc(m[0])}</code>` : L('avvio…', 'starting…');
+}
+
+// Ascolto dell'audio in rete: campioni PCM dal server, suonati con Web
+// Audio con un margine di 80 ms (si riallinea se la rete ritarda).
+function audioPlayer(url, cb) {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+  const gain = ctx.createGain();
+  const an = ctx.createAnalyser();
+  an.fftSize = 1024;
+  gain.connect(ctx.destination);
+  gain.connect(an);
+  const ac = new AbortController();
+  let next = 0, raf = 0, skipped = 0;
+  const meter = new Float32Array(an.fftSize);
+  const tick = () => {
+    an.getFloatTimeDomainData(meter);
+    let sum = 0;
+    for (const v of meter) sum += v * v;
+    const db = 20 * Math.log10(Math.sqrt(sum / meter.length) + 1e-9);
+    cb.onLevel(Math.max(0, Math.min(1, (db + 60) / 60)), db);
+    raf = requestAnimationFrame(tick);
+  };
+  (async () => {
+    try {
+      const r = await fetch(`${url}&rate=${ctx.sampleRate}&channels=2`, { signal: ac.signal });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error(j.error || r.statusText);
+      }
+      // Formato vero dall'intestazione (audio/L16;rate=48000;channels=2).
+      const ct = r.headers.get('content-type') || '';
+      const rate = +((ct.match(/rate=(\d+)/) || [])[1] || ctx.sampleRate);
+      const ch = +((ct.match(/channels=(\d+)/) || [])[1] || 2);
+      const fb = 2 * ch;
+      const rd = r.body.getReader();
+      let carry = new Uint8Array(0);
+      cb.onLive(rate, ch);
+      raf = requestAnimationFrame(tick);
+      for (;;) {
+        const { value, done } = await rd.read();
+        if (done) break;
+        let buf = value;
+        if (carry.length) {
+          buf = new Uint8Array(carry.length + value.length);
+          buf.set(carry);
+          buf.set(value, carry.length);
+        }
+        const n = buf.length - (buf.length % fb);
+        carry = buf.slice(n);
+        if (!n) continue;
+        const frames = n / fb;
+        const dv = new DataView(buf.buffer, buf.byteOffset, n);
+        const ab = ctx.createBuffer(ch, frames, rate);
+        for (let c = 0; c < ch; c++) {
+          const o = ab.getChannelData(c);
+          for (let i = 0; i < frames; i++) o[i] = dv.getInt16((i * ch + c) * 2, true) / 32768;
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = ab;
+        src.connect(gain);
+        const now = ctx.currentTime;
+        if (next < now + 0.02 || next > now + 0.4) {
+          if (next) skipped++;
+          next = now + 0.08;
+        }
+        src.start(next);
+        next += ab.duration;
+        cb.onInfo(`${rate} Hz · ${ch} ${L('canali', 'channels')} · ${L('ritardo', 'delay')} ${Math.round((next - now + (ctx.outputLatency || ctx.baseLatency || 0)) * 1000)} ms${skipped ? ` · ${L('riallineato', 'realigned')} ${skipped}×` : ''}`);
+      }
+      cb.onError(L('Audio terminato dal server', 'Audio ended by the server'));
+    } catch (e) {
+      if (!ac.signal.aborted) cb.onError(e.message);
+    }
+  })();
+  return {
+    gain,
+    stop: () => {
+      ac.abort();
+      cancelAnimationFrame(raf);
+      ctx.close();
+    },
+  };
+}
+
+async function audioDialog(d) {
+  let p = null;
+  await dialog(`<h3>${esc(d.name)}</h3>
+    <div class="meter" aria-label="${L('Livello', 'Level')}"><div id="aud-lvl"></div></div>
+    <p class="meta" id="aud-msg">${L('Collegamento all’audio…', 'Connecting to the audio…')}</p>
+    <p class="meta" id="aud-stats"></p>
+    <label class="field">${L('Volume', 'Volume')} <input type="range" id="aud-vol" min="0" max="2" step="0.05" value="1"></label>
+    <div class="dlg-actions"><button class="btn p" value="">${L('Chiudi', 'Close')}</button></div>`, {
+    onOpen: () => {
+      p = audioPlayer(`/api/p/s/devices/${enc(d.key)}/audio?client=${enc(S.me.name)}&format=pcm`, {
+        onLive: () => { $('#aud-msg').textContent = L('Dal vivo dal server', 'Live from the server'); },
+        onLevel: (x) => { const l = $('#aud-lvl'); if (l) l.style.width = `${Math.round(x * 100)}%`; },
+        onInfo: (t) => { const e = $('#aud-stats'); if (e) e.textContent = t; },
+        onError: (m) => { const e = $('#aud-msg'); if (e) e.textContent = m; },
+      });
+      $('#aud-vol').addEventListener('input', (e) => { p.gain.gain.value = +e.target.value; });
+    },
+  });
+  // Chiudendo si smette di ascoltare (il server ferma la cattura).
+  if (p) p.stop();
 }
 
 // ------------------------------------------------------------ Bluetooth
