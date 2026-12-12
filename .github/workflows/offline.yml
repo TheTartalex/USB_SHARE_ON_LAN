@@ -4,7 +4,7 @@ name: Pacchetti senza Internet
 on:
   push:
     branches: ["**"]
-    paths: ["packaging/**", ".github/workflows/offline.yml", ".github/scripts/offline-*", "crates/lanusb-core/src/system_changes.rs", "crates/lanusb/src/remote/win.rs", "crates/lanusb/src/doctor.rs"]
+    paths: ["packaging/**", ".github/workflows/offline.yml", ".github/scripts/offline-*", "crates/lanusb-core/src/system_changes.rs", "crates/lanusb/src/remote/win.rs", "crates/lanusb/src/doctor.rs", "crates/lanusb/src/client_shortcuts.rs", "crates/lanusb-core/src/shortcuts.rs"]
   workflow_dispatch:
 jobs:
   debian:
