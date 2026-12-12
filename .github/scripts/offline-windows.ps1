@@ -98,6 +98,19 @@ if (Get-AppxPackage -Name 'LanUSB.Menu') { throw 'menu di Windows 11 non tolto p
 & $lanusb shortcuts --print-menu true --app-menu true | Out-Null
 $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'LanUSB\LanUSB.lnk'
 if (-not (Test-Path $lnk)) { throw "icona di LanUSB nel menu Start non creata ($lnk)" }
+# Icona sul desktop: apre la finestra (lanusbw.exe gui, finestra normale) e,
+# cancellata a mano, torna se la si sceglie di nuovo.
+& $lanusb shortcuts --app-desktop true | Out-Null
+$desk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'LanUSB.lnk'
+if (-not (Test-Path $desk)) { throw "icona di LanUSB sul desktop non creata ($desk)" }
+$l = (New-Object -ComObject WScript.Shell).CreateShortcut($desk)
+Write-Host "desktop: $($l.TargetPath) $($l.Arguments) · icona $($l.IconLocation) · finestra $($l.WindowStyle)"
+if ($l.TargetPath -ne (Join-Path $dir 'lanusbw.exe') -or $l.Arguments -ne 'gui' -or $l.WindowStyle -ne 1) { throw 'icona del desktop sbagliata' }
+Remove-Item $desk
+& $lanusb shortcuts --app-desktop true | Out-Null
+if (-not (Test-Path $desk)) { throw 'icona del desktop cancellata a mano non ricreata scegliendola di nuovo' }
+& $lanusb shortcuts --app-desktop false | Out-Null
+if (Test-Path $desk) { throw 'icona del desktop non tolta' }
 $ro = "$env:RUNNER_TEMP\revert.out"; $re = "$env:RUNNER_TEMP\revert.err"
 $p = Start-Process (Join-Path $dir 'lanusb.exe') -ArgumentList 'system', 'revert', '--purge' -RedirectStandardOutput $ro -RedirectStandardError $re -PassThru -NoNewWindow
 $fermo = -not $p.WaitForExit(15 * 60 * 1000)

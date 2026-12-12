@@ -115,6 +115,8 @@ LangString NeedArm ${LANG_ENGLISH} "This PC runs Windows on ARM: use LanUSB-Setu
 LangString NeedArm ${LANG_ITALIAN} "Questo PC ha Windows su ARM: usa LanUSB-Setup-${VERSION}-arm64.exe (i driver di questo installer sono per PC x64)."
 LangString NeedX64 ${LANG_ENGLISH} "This installer is for Windows on ARM: on this PC use LanUSB-Setup-${VERSION}-x64.exe."
 LangString NeedX64 ${LANG_ITALIAN} "Questo installer è per Windows su ARM: su questo PC usa LanUSB-Setup-${VERSION}-x64.exe."
+LangString AppDescription ${LANG_ENGLISH} "USB devices shared over the network"
+LangString AppDescription ${LANG_ITALIAN} "Dispositivi USB condivisi in rete"
 LangString WrongArch ${LANG_ENGLISH} "Removed (program for another processor):"
 LangString WrongArch ${LANG_ITALIAN} "Tolto (programma per un altro processore):"
 LangString NeedWin10 ${LANG_ENGLISH} "LanUSB needs Windows 10 or Windows 11."
@@ -435,6 +437,9 @@ Section "LanUSB" SecMain
   ; l'agente per l'utente). Si tolgono quelle messe dalle versioni prima.
   Delete "$SMPROGRAMS\LanUSB.lnk"
   Delete "$DESKTOP\LanUSB.lnk"
+  ; Collegamento nella cartella di LanUSB: apre la finestra (da copiare
+  ; dove si vuole; lanusbw.exe senza argomenti fa lo stesso).
+  CreateShortCut "$INSTDIR\LanUSB.lnk" "$INSTDIR\lanusbw.exe" "gui" "$INSTDIR\lanusb.ico" 0 SW_SHOWNORMAL "" "$(AppDescription)"
 
   ; Notifiche: nome e icona "LanUSB" nel Centro notifiche, e indirizzi
   ; lanusb:// per i pulsanti ("Cedi ora", "Mi servono 5 min").
@@ -550,6 +555,7 @@ Section "Uninstall"
 
   Delete "$SMPROGRAMS\LanUSB.lnk"
   Delete "$DESKTOP\LanUSB.lnk"
+  Delete "$INSTDIR\LanUSB.lnk"
   Delete "$INSTDIR\lanusb.exe"
   Delete "$INSTDIR\lanusbw.exe"
   ; Il pacchetto del menu è già tolto da «system revert».

@@ -162,18 +162,39 @@ pub fn normalize(mut p: ShortcutPrefs) -> Result<ShortcutPrefs, String> {
 // ------------------------------------------------------------ applicazione
 
 /// Icona di LanUSB nel menu e sul desktop (macOS: LanUSB è già nelle
-/// Applicazioni, non si crea niente).
-pub fn apply_app_icon(p: &ShortcutPrefs, places: &Places, platform: Platform, launcher: &Path) -> Vec<String> {
+/// Applicazioni, non si crea niente). `explicit`: scelta appena fatta
+/// (Impostazioni o `lanusb shortcuts`), che ricrea anche l'icona del desktop
+/// cancellata a mano; all'accesso (agente) un'icona del desktop cancellata
+/// a mano vale come «non la voglio» e la casella si toglie.
+pub fn apply_app_icon(p: &ShortcutPrefs, places: &Places, platform: Platform, launcher: &Path, explicit: bool) -> Vec<String> {
     let (menu, desktop) = if platform == Platform::MacOs { (false, false) } else { (p.app_menu, p.app_desktop) };
     let mut manifest = Manifest::load(&places.manifest);
+    if explicit {
+        if let Some(e) = manifest.entries.get_mut(shortcuts::APP_KEY) {
+            e.dismissed.clear();
+        }
+    }
     let icon = app_icon(launcher, places, platform);
     let specs: Vec<ShortcutSpec> = if menu || desktop { vec![ShortcutSpec::lanusb(menu, desktop, icon)] } else { Vec::new() };
     let exists = |p: &Path| p.exists();
     let (steps, m) = shortcuts::plan_for_key(shortcuts::APP_KEY, &specs, &manifest, platform, launcher, places, &exists);
     let mut errors = if steps.is_empty() { Vec::new() } else { shortcuts::apply(&steps) };
     // Le altre voci del manifesto (programmi remoti) restano com'erano.
+    let before = manifest.clone();
     manifest.entries = m.entries;
-    if !steps.is_empty() {
+    if let Some(e) = manifest.entries.get_mut(shortcuts::APP_KEY) {
+        // Solo i file scritti davvero: uno non riuscito si riprova la volta
+        // dopo invece di sembrare cancellato dall'utente.
+        e.files.retain(|f| f.exists());
+        if !explicit && desktop && !e.dismissed.is_empty() {
+            let mut q = p.clone();
+            q.app_desktop = false;
+            if let Err(err) = save(&q) {
+                errors.push(format!("{}: {err}", file().display()));
+            }
+        }
+    }
+    if manifest != before {
         if let Err(e) = manifest.save(&places.manifest) {
             errors.push(format!("{}: {e}", places.manifest.display()));
         }
@@ -273,11 +294,11 @@ pub fn print_desktop_entry(launcher: &Path) -> String {
 
 /// Applica icona di LanUSB e voce di stampa (le icone dei programmi remoti
 /// le applica [`crate::shortcuts_sync::sync`], che legge le stesse scelte).
-pub fn apply_local(p: &ShortcutPrefs, launcher: &Path) -> Vec<String> {
+pub fn apply_local(p: &ShortcutPrefs, launcher: &Path, explicit: bool) -> Vec<String> {
     let platform = Platform::current();
     let mut errors = Vec::new();
     if let Some(places) = shortcuts::default_places(platform) {
-        errors.extend(apply_app_icon(p, &places, platform, launcher));
+        errors.extend(apply_app_icon(p, &places, platform, launcher, explicit));
     }
     errors.extend(apply_print_menu(p.print_menu, launcher));
     errors
@@ -368,7 +389,7 @@ mod tests {
         m.save(&places.manifest).unwrap();
 
         let on = ShortcutPrefs { app_menu: true, app_desktop: true, ..Default::default() };
-        assert!(apply_app_icon(&on, &places, Platform::Linux, launcher).is_empty());
+        assert!(apply_app_icon(&on, &places, Platform::Linux, launcher, true).is_empty());
         let menu = places.menu_dir.join("lanusb-lanusb.desktop");
         let desk = t.path().join("Scrivania/lanusb-lanusb.desktop");
         let text = std::fs::read_to_string(&menu).unwrap();
@@ -378,10 +399,10 @@ mod tests {
 
         // Solo il menu.
         let menu_only = ShortcutPrefs { app_menu: true, ..Default::default() };
-        apply_app_icon(&menu_only, &places, Platform::Linux, launcher);
+        apply_app_icon(&menu_only, &places, Platform::Linux, launcher, true);
         assert!(menu.exists() && !desk.exists());
         // Niente: tolta anche dal menu; il programma remoto resta nel manifesto.
-        apply_app_icon(&ShortcutPrefs::default(), &places, Platform::Linux, launcher);
+        apply_app_icon(&ShortcutPrefs::default(), &places, Platform::Linux, launcher, true);
         assert!(!menu.exists());
         let m = Manifest::load(&places.manifest);
         assert!(m.entries.contains_key("pc-lab/x") && !m.entries.contains_key(shortcuts::APP_KEY));

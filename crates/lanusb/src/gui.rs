@@ -1035,7 +1035,7 @@ async fn set_shortcuts(Json(p): Json<crate::client_shortcuts::ShortcutPrefs>) ->
     }
     let errors = tokio::task::spawn_blocking({
         let p = p.clone();
-        move || crate::client_shortcuts::apply_local(&p, &crate::client_shortcuts::launcher())
+        move || crate::client_shortcuts::apply_local(&p, &crate::client_shortcuts::launcher(), true)
     })
     .await
     .unwrap_or_default();

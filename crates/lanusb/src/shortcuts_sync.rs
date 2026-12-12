@@ -105,6 +105,12 @@ pub async fn sync_with(prefs: &crate::client_shortcuts::ShortcutPrefs, servers: 
         }
     }
     report.errors = shortcuts::apply(&steps);
+    // L'icona di LanUSB stessa (chiavi "~…") la gestisce chi salva le
+    // Impostazioni, magari mentre qui si parlava con i principali: si tiene
+    // quella sul disco invece di riscrivere la copia letta all'inizio.
+    let disk = Manifest::load(&places.manifest);
+    manifest.entries.retain(|k, _| !k.starts_with('~'));
+    manifest.entries.extend(disk.entries.into_iter().filter(|(k, _)| k.starts_with('~')));
     if let Err(e) = manifest.save(&places.manifest) {
         report.errors.push(format!("{}: {e}", places.manifest.display()));
     }

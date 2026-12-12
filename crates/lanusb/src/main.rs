@@ -970,9 +970,53 @@ pub fn main() -> anyhow::Result<()> {
         .inspect_err(|e| lanusb::logfile::line("ERROR", &format!("uscita con errore: {e:#}")))
 }
 
+/// Che cosa fare senza argomenti (finestra solo su Windows).
+#[cfg_attr(not(windows), allow(dead_code))]
+enum NoArgs {
+    /// Come sempre (aiuto della riga di comando).
+    Help,
+    /// Aprire la finestra di LanUSB.
+    Gui,
+    /// Ha già aperto la finestra `lanusbw.exe`: uscire.
+    HandedOff,
+}
+
+/// Senza argomenti, aperto con un doppio clic (anche da un collegamento):
+/// la finestra di LanUSB. `lanusbw.exe` non ha terminale, quindi apre sempre
+/// la finestra; `lanusb.exe` solo se il terminale l'ha aperto Windows per lui
+/// (da un prompt dei comandi mostra l'aiuto come sempre).
+fn no_args() -> NoArgs {
+    #[cfg(windows)]
+    {
+        let exe = std::env::current_exe().unwrap_or_default();
+        if exe.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("lanusbw")) {
+            return NoArgs::Gui;
+        }
+        // Un solo processo collegato al terminale: l'ha creato Windows per noi.
+        let mut ids = [0u32; 2];
+        // SAFETY: buffer e lunghezza corrispondono.
+        if unsafe { windows_sys::Win32::System::Console::GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) } == 1 {
+            let w = exe.with_file_name("lanusbw.exe");
+            if w.exists() && std::process::Command::new(&w).arg("gui").spawn().is_ok() {
+                return NoArgs::HandedOff;
+            }
+            return NoArgs::Gui;
+        }
+    }
+    NoArgs::Help
+}
+
 async fn run() -> anyhow::Result<()> {
+    let mut argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if argv.len() == 1 {
+        match no_args() {
+            NoArgs::Help => {}
+            NoArgs::Gui => argv.push("gui".into()),
+            NoArgs::HandedOff => return Ok(()),
+        }
+    }
     // Log su file: tipo di processo dal primo argomento.
-    let first = std::env::args().skip(1).find(|a| !a.starts_with('-')).unwrap_or_default();
+    let first = argv.iter().skip(1).map(|a| a.to_string_lossy()).find(|a| !a.starts_with('-')).map(|a| a.into_owned()).unwrap_or_default();
     let kind = match first.as_str() {
         "service" | "server" => lanusb::logfile::Kind::Service,
         "agent" => lanusb::logfile::Kind::Agent,
@@ -987,11 +1031,11 @@ async fn run() -> anyhow::Result<()> {
     lanusb::logfile::init(kind, what);
 
     // Pulsante di una notifica di Windows: `lanusbw.exe "lanusb://…"`.
-    if let Some(u) = std::env::args().nth(1).filter(|a| a.to_ascii_lowercase().starts_with("lanusb:")) {
+    if let Some(u) = argv.get(1).map(|a| a.to_string_lossy().into_owned()).filter(|a| a.to_ascii_lowercase().starts_with("lanusb:")) {
         return lanusb::notify::handle_url(&u).await;
     }
 
-    match Cli::from_arg_matches(&localized_command().get_matches()).unwrap_or_else(|e| e.exit()).cmd {
+    match Cli::from_arg_matches(&localized_command().get_matches_from(argv)).unwrap_or_else(|e| e.exit()).cmd {
         Cmd::Server { bind, name, data_dir, backend } => {
             run_server(&bind, name, data_dir, backend, false, ctrl_c()).await?;
         }
@@ -1721,6 +1765,7 @@ async fn run() -> anyhow::Result<()> {
             use lanusb_core::shortcuts::{default_places, Platform};
             let mut prefs = lanusb::client_shortcuts::load();
             let before = prefs.clone();
+            let hotkey_given = hotkey.is_some();
             if let Some(h) = hotkey {
                 prefs.disconnect_all = h;
             }
@@ -1730,11 +1775,14 @@ async fn run() -> anyhow::Result<()> {
                 }
             }
             let prefs = lanusb::client_shortcuts::normalize(prefs).map_err(|e| anyhow::anyhow!(e))?;
-            if prefs != before {
+            // Una scelta data (anche uguale a prima) si applica di nuovo: ad
+            // esempio ricrea l'icona del desktop cancellata a mano.
+            let chosen = hotkey_given || [app_menu, app_desktop, print_menu, apps_menu, apps_desktop].iter().any(Option::is_some);
+            if chosen {
                 lanusb::client_shortcuts::save(&prefs)?;
                 for e in tokio::task::spawn_blocking({
                     let p = prefs.clone();
-                    move || lanusb::client_shortcuts::apply_local(&p, &lanusb::client_shortcuts::launcher())
+                    move || lanusb::client_shortcuts::apply_local(&p, &lanusb::client_shortcuts::launcher(), true)
                 })
                 .await?
                 {
@@ -1999,7 +2047,7 @@ async fn run_agent() -> anyhow::Result<()> {
     if serve || work {
         tokio::task::spawn_blocking(|| {
             let prefs = lanusb::client_shortcuts::load();
-            for e in lanusb::client_shortcuts::apply_local(&prefs, &lanusb::client_shortcuts::launcher()) {
+            for e in lanusb::client_shortcuts::apply_local(&prefs, &lanusb::client_shortcuts::launcher(), false) {
                 tracing::warn!("scorciatoie: {e}");
             }
         });
