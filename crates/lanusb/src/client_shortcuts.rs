@@ -170,8 +170,11 @@ pub fn apply_app_icon(p: &ShortcutPrefs, places: &Places, platform: Platform, la
     let (menu, desktop) = if platform == Platform::MacOs { (false, false) } else { (p.app_menu, p.app_desktop) };
     let mut manifest = Manifest::load(&places.manifest);
     if explicit {
+        // Scelta appena fatta: un'icona che manca va rifatta, non vale come
+        // «cancellata dall'utente».
         if let Some(e) = manifest.entries.get_mut(shortcuts::APP_KEY) {
             e.dismissed.clear();
+            e.files.retain(|f| f.exists());
         }
     }
     let icon = app_icon(launcher, places, platform);
@@ -396,6 +399,11 @@ mod tests {
         assert!(text.contains("Name=LanUSB") && text.contains("Exec=/usr/bin/lanusb gui") && text.contains("Categories=Utility;System;"), "{text}");
         assert!(desk.exists());
         assert!(Manifest::load(&places.manifest).entries.contains_key("pc-lab/x"));
+
+        // Icona del desktop cancellata a mano e poi scelta di nuovo: torna.
+        std::fs::remove_file(&desk).unwrap();
+        assert!(apply_app_icon(&on, &places, Platform::Linux, launcher, true).is_empty());
+        assert!(desk.exists(), "scelta di nuovo: l'icona del desktop deve tornare");
 
         // Solo il menu.
         let menu_only = ShortcutPrefs { app_menu: true, ..Default::default() };
