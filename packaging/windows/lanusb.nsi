@@ -377,12 +377,20 @@ FunctionEnd
 !macro StopLanUSB
   nsExec::Exec `powershell.exe -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskPath '\LanUSB\' -ErrorAction SilentlyContinue | Stop-ScheduledTask"`
   Pop $0
-  nsExec::Exec 'taskkill.exe /F /IM lanusbw.exe /T'
-  Pop $0
+  ; Prima il servizio (lanusb.exe), che altrimenti rilancia l'agente
+  ; (lanusbw.exe), poi di nuovo tutti e due.
   nsExec::Exec 'taskkill.exe /F /IM lanusb.exe /T'
   Pop $0
+  nsExec::Exec 'taskkill.exe /F /IM lanusbw.exe /T'
+  Pop $0
   Sleep 800
+  nsExec::Exec 'taskkill.exe /F /IM lanusb.exe /T'
+  Pop $0
+  nsExec::Exec 'taskkill.exe /F /IM lanusbw.exe /T'
+  Pop $0
+  Sleep 700
 !macroend
+
 
 !macro UnPrintVerb EXT
   DeleteRegKey HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\LanUSB.Print"
@@ -484,8 +492,15 @@ Section "LanUSB" SecMain
   Pop $0
 
   SetOutPath "$INSTDIR"
+  !insertmacro MoveAside "$INSTDIR\lanusb.exe"
+  !insertmacro MoveAside "$INSTDIR\lanusbw.exe"
   File "${BINDIR}\lanusb.exe"
   File "${BINDIR}\lanusbw.exe"
+  ; Copie vecchie ancora aperte: si chiudono, le nuove partono dopo.
+  nsExec::Exec 'taskkill.exe /F /IM lanusbw.exe /T'
+  Pop $0
+  nsExec::Exec 'taskkill.exe /F /IM lanusb.exe /T'
+  Pop $0
   File "/oname=lanusb.ico" "..\..\assets\icon\lanusb.ico"
   File "/oname=lanusb.png" "..\..\assets\icon\png\lanusb-256.png"
   File "license.txt"
@@ -528,6 +543,7 @@ Section "LanUSB" SecMain
     ; remote); sui client decodifica H.264/H.265/AV1 col chip video per la
     ; webcam virtuale (senza, la webcam arriva in MJPEG: molta più rete).
     SetOutPath "$INSTDIR"
+    !insertmacro MoveAside "$INSTDIR\ffmpeg.exe"
     File "deps\ffmpeg.exe"
   !endif
   !if /FileExists "deps\vdd\nefconc.exe"
@@ -672,6 +688,9 @@ Section "Uninstall"
   Delete "$INSTDIR\lanusb.png"
   Delete "$INSTDIR\license.txt"
   Delete "$INSTDIR\LICENZE-TERZE-PARTI.txt"
+  Delete /REBOOTOK "$INSTDIR\lanusb.exe.old"
+  Delete /REBOOTOK "$INSTDIR\lanusbw.exe.old"
+  Delete /REBOOTOK "$INSTDIR\ffmpeg.exe.old"
   Delete "$INSTDIR\${UNINSTALLER}"
   RMDir /REBOOTOK "$INSTDIR"
   ; Dati di sistema (nel caso il programma non sia riuscito a cancellarli).
