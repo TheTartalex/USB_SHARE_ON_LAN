@@ -25,9 +25,9 @@ button, select, input { font: inherit; color: inherit; }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
 .app { height: 100%; display: flex; flex-direction: column; }
-.top { height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg)); flex: none; }
+.top { height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg)); flex: none; }
 .brand { font-weight: 600; font-size: 13px; }
-.me { font-size: 12px; color: var(--muted); }
+.me, .ver { font-size: 12px; color: var(--muted); }
 .grow { flex: 1; }
 .body { flex: 1; display: flex; min-height: 0; }
 .nav { width: 220px; padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; flex: none; }
@@ -140,7 +140,7 @@ dialog h3 { margin: 0; font-size: 20px; font-weight: 600; }
 .check { display: flex; gap: 8px; align-items: center; font-size: 13px; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
-.toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 10; max-width: min(420px, 90vw); }
+.toasts { position: fixed; right: 16px; bottom: 56px; display: flex; flex-direction: column; gap: 8px; z-index: 10; max-width: min(420px, 90vw); }
 .toast { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 6px; padding: 10px 14px; font-size: 13px; box-shadow: 0 6px 18px rgba(0,0,0,.15); }
 .toast.bad { border-left-color: #C42B1C; }
 

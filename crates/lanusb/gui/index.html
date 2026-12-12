@@ -9,13 +9,6 @@
 </head>
 <body>
 <div class="app">
-  <header class="top">
-    <img src="/icon.svg" width="20" height="20" alt="">
-    <span class="brand">LanUSB</span>
-    <span class="me" id="me"></span>
-    <span class="grow"></span>
-    <button class="pill conn" id="conn" type="button" title="Cambia server" data-en-title="Change server" data-en="Connecting…">Collegamento…</button>
-  </header>
   <div class="body">
     <nav class="nav" aria-label="Sezioni" data-en-aria="Sections">
       <a href="#/dispositivi" data-r="dispositivi"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span data-en="Devices">Dispositivi</span></a>
@@ -30,6 +23,14 @@
     </nav>
     <main id="view" tabindex="-1"></main>
   </div>
+  <footer class="top">
+    <img src="/icon.svg" width="20" height="20" alt="">
+    <span class="brand">LanUSB</span>
+    <span class="me" id="me"></span>
+    <span class="ver" id="ver"></span>
+    <span class="grow"></span>
+    <button class="pill conn" id="conn" type="button" title="Cambia server" data-en-title="Change server" data-en="Connecting…">Collegamento…</button>
+  </footer>
 </div>
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 <dialog id="dlg"><form method="dialog" id="dlg-form"></form></dialog>

@@ -185,6 +185,7 @@ async function loadState() {
   S.me = st.me; S.local = st.local_server; S.current = st.current; S.known = st.known || []; S.version = st.version; S.os = st.os;
   document.body.classList.toggle('local', S.local);
   $('#me').textContent = `· ${S.me.name}${S.local ? L(' (server)', ' (server)') : ''}`;
+  $('#ver').textContent = S.version ? `· ${L('versione', 'version')} ${S.version}` : '';
   paintConn();
   return st;
 }
