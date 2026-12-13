@@ -146,3 +146,28 @@ occupata.
   [PaperStream IP](https://www.pfu.ricoh.com/global/scanners/fi/psip/index.html))
 * **Fujifilm ASK-300**: driver Windows fino a Windows 10 64 bit secondo
   Fujifilm. ([specifiche](https://fujifilm.com/us/en/business/photofinishing/photo-printer/ask300/specifications))
+
+## Immagine del dispositivo (dalla 0.3.12)
+
+Nella finestra ogni dispositivo può mostrare la sua **immagine vera**, come
+le stampanti e gli scanner nelle impostazioni di Windows. Il server la
+cerca una volta per dispositivo, in quest'ordine:
+
+1. la foto scelta in «Impostazioni…» → «Immagine del dispositivo» (PNG,
+   JPEG, WebP, GIF o ICO, al massimo 4 MB), salvata nella cartella dei dati
+   del server (`immagini/`) e vista da tutte le postazioni;
+2. **Windows**: l'icona fotografica del produttore che Windows scarica per
+   «Dispositivi e stampanti» (`%ProgramData%\Microsoft\Windows\DeviceMetadataCache`),
+   trovata per VID e PID; dalle icone ICO si prende l'immagine più grande;
+3. **Debian**: l'icona della stampante salvata da CUPS per le code
+   driverless (`/var/cache/cups/CODA.png`);
+4. **Debian**: l'icona data dalla stampante stessa in IPP (`printer-icons`)
+   se è collegata con IPP-over-USB (ipp-usb).
+
+Senza nessuna di queste si vede il disegno del tipo. API:
+`GET /api/v1/devices/{key}/image`; `PUT` (corpo: l'immagine) e `DELETE`
+solo dal PC del server. Nell'elenco dei dispositivi il campo `image` è un
+segno che cambia quando cambia l'immagine.
+
+Modelli 3D: i produttori non li pubblicano in un formato standard leggibile
+dai programmi, quindi LanUSB mostra le immagini.

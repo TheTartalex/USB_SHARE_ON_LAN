@@ -202,7 +202,14 @@ impl ShortcutSpec {
     }
 
     fn fingerprint(&self) -> String {
-        format!("{}|{}|{}|{:?}", self.title, self.server, self.tag, self.icon)
+        let base = format!("{}|{}|{}|{:?}", self.title, self.server, self.tag, self.icon);
+        // Icona di LanUSB stessa: "2" = finestra normale (dalla 0.3.12), così
+        // i collegamenti creati prima si riscrivono.
+        if self.launch.is_empty() {
+            base
+        } else {
+            format!("{base}|{}|2", self.launch.join(" "))
+        }
     }
 }
 
@@ -212,7 +219,7 @@ pub enum ShortcutFile {
     /// File di testo (`.desktop` di Debian), eseguibile.
     Desktop(String),
     /// Collegamento di Windows (`.lnk`), creato con WScript.Shell.
-    WindowsLnk { target: PathBuf, args: String, icon: Option<PathBuf>, description: String },
+    WindowsLnk { target: PathBuf, args: String, icon: Option<PathBuf>, description: String, minimized: bool },
     /// Piccola app macOS: `Info.plist` + script di avvio + icona.
     MacApp { info_plist: String, launcher: String, icon: Option<PathBuf> },
 }
@@ -313,6 +320,9 @@ pub fn render(spec: &ShortcutSpec, platform: Platform, launcher: &Path, places: 
                 args: spec.args().iter().map(|a| win_arg(a)).collect::<Vec<_>>().join(" "),
                 icon: spec.icon.clone(),
                 description,
+                // I programmi remoti aprono la loro finestra flottante;
+                // LanUSB stessa si apre normale.
+                minimized: spec.launch.is_empty(),
             },
         ),
         Platform::Linux => {
@@ -491,7 +501,7 @@ fn ps_quote(s: &str) -> String {
 pub fn windows_lnk_script(items: &[&Planned]) -> String {
     let mut s = String::from("$ErrorActionPreference = 'Stop'\n$sh = New-Object -ComObject WScript.Shell\n");
     for p in items {
-        let ShortcutFile::WindowsLnk { target, args, icon, description } = &p.file else { continue };
+        let ShortcutFile::WindowsLnk { target, args, icon, description, minimized } = &p.file else { continue };
         if let Some(dir) = p.path.parent() {
             s.push_str(&format!("New-Item -ItemType Directory -Force -Path {} | Out-Null\n", ps_quote(&dir.to_string_lossy())));
         }
@@ -504,7 +514,7 @@ pub fn windows_lnk_script(items: &[&Planned]) -> String {
         let icon = icon.as_ref().unwrap_or(target);
         s.push_str(&format!("$l.IconLocation = {}\n", ps_quote(&format!("{},0", icon.to_string_lossy()))));
         s.push_str(&format!("$l.Description = {}\n", ps_quote(description)));
-        s.push_str("$l.WindowStyle = 7\n$l.Save()\n");
+        s.push_str(if *minimized { "$l.WindowStyle = 7\n$l.Save()\n" } else { "$l.WindowStyle = 1\n$l.Save()\n" });
     }
     s
 }

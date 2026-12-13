@@ -20,6 +20,17 @@ pub const KEEP: usize = 3;
 /// Età massima dei file.
 pub const MAX_AGE: Duration = Duration::from_secs(10 * 24 * 3600);
 
+static MAX_AGE_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(MAX_AGE.as_secs());
+
+/// Età massima in uso (giorni scelti nelle impostazioni del server).
+fn max_age() -> Duration {
+    Duration::from_secs(MAX_AGE_SECS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub fn set_max_age_days(days: u32) {
+    MAX_AGE_SECS.store(u64::from(days.clamp(1, 365)) * 24 * 3600, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Tipo di processo: dà il nome al file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -172,7 +183,7 @@ fn prune(dir: &Path, stem: &str, now: SystemTime) {
         let name = e.file_name().to_string_lossy().into_owned();
         let Some(rest) = name.strip_prefix(&format!("{stem}.")) else { continue };
         let Some(n) = rest.strip_suffix(".log") else { continue };
-        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > MAX_AGE);
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > max_age());
         let beyond = n.parse::<usize>().is_ok_and(|i| i > KEEP);
         if (old && n.parse::<usize>().is_ok()) || beyond {
             let _ = std::fs::remove_file(e.path());
@@ -180,7 +191,7 @@ fn prune(dir: &Path, stem: &str, now: SystemTime) {
     }
     // Il file in uso fermo da troppo tempo.
     let cur = dir.join(format!("{stem}.log"));
-    if std::fs::metadata(&cur).and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > MAX_AGE) {
+    if std::fs::metadata(&cur).and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > max_age()) {
         let _ = std::fs::remove_file(cur);
     }
 }
@@ -249,6 +260,13 @@ pub fn init(kind: Kind, what: &str) {
     use tracing_subscriber::util::SubscriberInitExt;
     use tracing_subscriber::Layer;
     let tag = format!("{} {what}", std::process::id());
+    // Servizio: giorni e dettaglio scelti nella pagina «Server».
+    let mut default_filter = "warn,lanusb=info,lanusb_core=info";
+    if kind == Kind::Service {
+        let st = crate::server_admin::ServerSettings::system();
+        set_max_age_days(st.log_days);
+        default_filter = st.log_filter();
+    }
     let mut file = Rotating::open(&kind.dir(), kind.file_stem(), &tag);
     // Servizio avviato da utente (prove): cartella di sistema non scrivibile.
     if file.state.lock().map(|s| s.file.is_none()).unwrap_or(false) && kind == Kind::Service {
@@ -256,8 +274,11 @@ pub fn init(kind: Kind, what: &str) {
     }
     let _ = LOG.set(file);
     let console_filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "lanusb=info,lanusb_core=info".into());
-    let file_filter = tracing_subscriber::EnvFilter::try_from_env("LANUSB_LOG").unwrap_or_else(|_| "warn,lanusb=info,lanusb_core=info".into());
-    let console = tracing_subscriber::fmt::layer().with_target(false).with_filter(console_filter);
+    let file_filter = tracing_subscriber::EnvFilter::try_from_env("LANUSB_LOG").unwrap_or_else(|_| default_filter.into());
+    // Colori solo su un terminale vero: l'installer e chi legge da pipe
+    // vedrebbero i codici di escape come caratteri strani.
+    let colors = std::io::IsTerminal::is_terminal(&std::io::stdout()) && std::env::var_os("NO_COLOR").is_none();
+    let console = tracing_subscriber::fmt::layer().with_target(false).with_ansi(colors).with_filter(console_filter);
     let to_file = tracing_subscriber::fmt::layer().with_target(false).with_ansi(false).with_timer(Stamp).with_writer(MakeFile).with_filter(file_filter);
     let _ = tracing_subscriber::registry().with(console).with(to_file).try_init();
     install_panic_hook();
@@ -383,5 +404,56 @@ mod tests {
         let t = local_now();
         assert_eq!(t.len(), 23, "{t}");
         assert_eq!(&t[10..11], " ");
+    }
+}
+
+/// Riga per chi legge l'output come testo ANSI di Windows (l'installer:
+/// nsExec la mostra nella finestra con la tabella codici del sistema, che
+/// stravolge l'UTF-8 in «giÃ  a posto»). Con `LANUSB_LOG_ANSI` impostata
+/// si scrive in Windows-1252, il resto delle volte in UTF-8 come sempre.
+pub fn print_line(s: &str) {
+    use std::io::Write;
+    if std::env::var_os("LANUSB_LOG_ANSI").is_none() {
+        println!("{s}");
+        return;
+    }
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(&to_cp1252(s));
+    let _ = out.write_all(b"\r\n");
+    let _ = out.flush();
+}
+
+/// UTF-8 → Windows-1252; i segni che non ci sono diventano simili ASCII.
+pub fn to_cp1252(s: &str) -> Vec<u8> {
+    let mut v = Vec::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\0'..='\x7f' => v.push(c as u8),
+            '\u{a0}'..='\u{ff}' => v.push(c as u32 as u8),
+            '✓' | '✔' => v.push(b'+'),
+            '✗' | '✘' => v.push(b'x'),
+            '→' => v.extend_from_slice(b"->"),
+            '…' => v.push(0x85),
+            '‘' => v.push(0x91),
+            '’' => v.push(0x92),
+            '“' => v.push(0x93),
+            '”' => v.push(0x94),
+            '•' => v.push(0x95),
+            '–' => v.push(0x96),
+            '—' => v.push(0x97),
+            '€' => v.push(0x80),
+            '\u{2011}' => v.push(b'-'),
+            _ => v.push(b'?'),
+        }
+    }
+    v
+}
+
+#[cfg(test)]
+mod cp1252_tests {
+    #[test]
+    fn italiano() {
+        assert_eq!(super::to_cp1252("· già a posto ✓ «x»"), b"\xb7 gi\xe0 a posto + \xabx\xbb".to_vec());
+        assert_eq!(super::to_cp1252("Wi‑Fi → ok…"), b"Wi-Fi -> ok\x85".to_vec());
     }
 }

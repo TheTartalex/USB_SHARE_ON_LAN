@@ -241,6 +241,10 @@ enum Cmd {
         /// Mostra le scorciatoie scelte su questo client.
         #[arg(long)]
         show: bool,
+        /// Come --show, una scelta per riga (chiave=0/1) più il ruolo del
+        /// PC: lo legge l'installer per riproporre le scelte.
+        #[arg(long, hide = true)]
+        show_flags: bool,
     },
     /// AutoShare: scansione dallo scanner del server (in coda con le
     /// altri client). Il file arriva su questo PC.
@@ -337,6 +341,32 @@ enum Cmd {
         serve: Option<u16>,
         #[arg(long)]
         name: Option<String>,
+    },
+    /// Audio in rete: il microfono, la scheda audio o la scheda di
+    /// acquisizione del server su questo PC.
+    Audio {
+        device: String,
+        #[arg(long)]
+        server: Option<String>,
+        /// Dove: «speakers» (altoparlanti, predefinito), «mic» (microfono
+        /// virtuale «LanUSB Microfono» per Zoom, Teams, OBS…), un file .wav
+        /// o il nome di un'uscita audio di questo PC.
+        #[arg(long, default_value = "speakers")]
+        to: String,
+        /// Per OBS e VLC: indirizzo locale http://127.0.0.1:PORTA/audio.wav.
+        #[arg(long, num_args = 0..=1, default_missing_value = "0", value_name = "PORTA")]
+        serve: Option<u16>,
+        /// Campioni al secondo (predefinito 48000).
+        #[arg(long)]
+        rate: Option<u32>,
+        /// Canali (predefinito 2).
+        #[arg(long)]
+        channels: Option<u16>,
+        #[arg(long)]
+        name: Option<String>,
+        /// Si ferma quando si chiude l'ingresso (lo usa l'interfaccia).
+        #[arg(long, hide = true)]
+        stop_on_stdin_close: bool,
     },
     /// AutoShare: file di una chiavetta o di un disco collegato al
     /// server. Senza opzioni elenca la cartella indicata.
@@ -970,9 +1000,53 @@ pub fn main() -> anyhow::Result<()> {
         .inspect_err(|e| lanusb::logfile::line("ERROR", &format!("uscita con errore: {e:#}")))
 }
 
+/// Che cosa fare senza argomenti (finestra solo su Windows).
+#[cfg_attr(not(windows), allow(dead_code))]
+enum NoArgs {
+    /// Come sempre (aiuto della riga di comando).
+    Help,
+    /// Aprire la finestra di LanUSB.
+    Gui,
+    /// Ha già aperto la finestra `lanusbw.exe`: uscire.
+    HandedOff,
+}
+
+/// Senza argomenti, aperto con un doppio clic (anche da un collegamento):
+/// la finestra di LanUSB. `lanusbw.exe` non ha terminale, quindi apre sempre
+/// la finestra; `lanusb.exe` solo se il terminale l'ha aperto Windows per lui
+/// (da un prompt dei comandi mostra l'aiuto come sempre).
+fn no_args() -> NoArgs {
+    #[cfg(windows)]
+    {
+        let exe = std::env::current_exe().unwrap_or_default();
+        if exe.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("lanusbw")) {
+            return NoArgs::Gui;
+        }
+        // Un solo processo collegato al terminale: l'ha creato Windows per noi.
+        let mut ids = [0u32; 2];
+        // SAFETY: buffer e lunghezza corrispondono.
+        if unsafe { windows_sys::Win32::System::Console::GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) } == 1 {
+            let w = exe.with_file_name("lanusbw.exe");
+            if w.exists() && std::process::Command::new(&w).arg("gui").spawn().is_ok() {
+                return NoArgs::HandedOff;
+            }
+            return NoArgs::Gui;
+        }
+    }
+    NoArgs::Help
+}
+
 async fn run() -> anyhow::Result<()> {
+    let mut argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if argv.len() == 1 {
+        match no_args() {
+            NoArgs::Help => {}
+            NoArgs::Gui => argv.push("gui".into()),
+            NoArgs::HandedOff => return Ok(()),
+        }
+    }
     // Log su file: tipo di processo dal primo argomento.
-    let first = std::env::args().skip(1).find(|a| !a.starts_with('-')).unwrap_or_default();
+    let first = argv.iter().skip(1).map(|a| a.to_string_lossy()).find(|a| !a.starts_with('-')).map(|a| a.into_owned()).unwrap_or_default();
     let kind = match first.as_str() {
         "service" | "server" => lanusb::logfile::Kind::Service,
         "agent" => lanusb::logfile::Kind::Agent,
@@ -987,11 +1061,11 @@ async fn run() -> anyhow::Result<()> {
     lanusb::logfile::init(kind, what);
 
     // Pulsante di una notifica di Windows: `lanusbw.exe "lanusb://…"`.
-    if let Some(u) = std::env::args().nth(1).filter(|a| a.to_ascii_lowercase().starts_with("lanusb:")) {
+    if let Some(u) = argv.get(1).map(|a| a.to_string_lossy().into_owned()).filter(|a| a.to_ascii_lowercase().starts_with("lanusb:")) {
         return lanusb::notify::handle_url(&u).await;
     }
 
-    match Cli::from_arg_matches(&localized_command().get_matches()).unwrap_or_else(|e| e.exit()).cmd {
+    match Cli::from_arg_matches(&localized_command().get_matches_from(argv)).unwrap_or_else(|e| e.exit()).cmd {
         Cmd::Server { bind, name, data_dir, backend } => {
             run_server(&bind, name, data_dir, backend, false, ctrl_c()).await?;
         }
@@ -1001,7 +1075,7 @@ async fn run() -> anyhow::Result<()> {
             let health = || {
                 let c = lanusb::config::InstallConfig::load();
                 let server = c.role.clone().unwrap_or(Role::Server).server() && (c.role.is_none() || c.starts_server());
-                server.then(|| "http://127.0.0.1:7340/api/v1/hello?nonce=supervisore".to_string())
+                server.then(|| format!("http://127.0.0.1:{}/api/v1/hello?nonce=supervisore", lanusb::server_admin::local_control_port()))
             };
             // Firewall rimesso a posto a ogni avvio (come SYSTEM): regole
             // tolte o bloccate dopo l'installazione non fermano più i client.
@@ -1011,7 +1085,8 @@ async fn run() -> anyhow::Result<()> {
                 let c = lanusb::config::InstallConfig::load();
                 let (Some(role), Some(dir)) = (c.role.clone(), std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))) else { return };
                 let mut journal = sc::Journal::load(&lanusb::net::Connector::system().data_dir);
-                let inst = sc::WinInstall { dir, role, keep_awake: c.keep_awake, vpn_networks: c.vpn_networks.clone() };
+                let net = lanusb::server_admin::ServerSettings::system().net_ports();
+                let inst = sc::WinInstall { dir, role, keep_awake: c.keep_awake, vpn_networks: c.vpn_networks.clone(), net };
                 for l in sc::windows_firewall(&sc::RealSys, &inst, &mut journal) {
                     if l.starts_with('✗') { tracing::warn!("firewall: {l}") } else if l.starts_with('✓') { tracing::info!("firewall: {l}") }
                 }
@@ -1045,7 +1120,9 @@ async fn run() -> anyhow::Result<()> {
                         _ = ctrl_c() => return Ok(()),
                     }
                 }
-                run_server("0.0.0.0:7340", None, None, BackendChoice::Auto, cfg!(windows), ctrl_c()).await?;
+                let st = lanusb::server_admin::ServerSettings::system();
+                st.apply_upstream_env();
+                run_server(&st.bind(), None, None, BackendChoice::Auto, cfg!(windows), ctrl_c()).await?;
                 if let Some(k) = keep {
                     k.abort();
                 }
@@ -1253,7 +1330,8 @@ async fn run() -> anyhow::Result<()> {
                 let stop = async {
                     let _ = tokio::signal::ctrl_c().await;
                 };
-                return lanusb::obs::serve(api, &d.key.0, &name, &d.name, port, stop).await;
+                let offer = lanusb::obs::Offer { video: true, audio: d.services.iter().any(|x| x == "audio") };
+                return lanusb::obs::serve(api, &d.key.0, &name, &d.name, offer, port, stop).await;
             }
             if record.is_none() && to.is_none() {
                 lanusb_core::tr!(bail!("indica --snapshot FILE, --record FILE, --to virtual oppure --serve (per OBS; per vedere la webcam usa l'interfaccia: lanusb gui)"), bail!("give --snapshot FILE, --record FILE, --to virtual or --serve (for OBS; to watch the webcam use the interface: lanusb gui)"));
@@ -1306,6 +1384,30 @@ async fn run() -> anyhow::Result<()> {
             }
             drop(sink);
             lanusb_core::tr!(println!("Fermato dopo {frames} immagini."), println!("Stopped after {frames} frames."));
+        }
+
+        Cmd::Audio { device, server, to, serve, rate, channels, name, stop_on_stdin_close } => {
+            let name = name.unwrap_or_else(client::default_client_name);
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devs = api.devices().await?;
+            let d = client::find_device(&devs, &device)?.clone();
+            if !d.services.iter().any(|x| x == "audio") {
+                lanusb_core::tr!(bail!("{} non offre audio in rete (è condiviso in AutoShare e ha un ingresso audio?)", d.name), bail!("{} offers no network audio (is it shared with AutoShare and does it have an audio input?)", d.name));
+            }
+            let stop = async move {
+                if stop_on_stdin_close {
+                    let mut sink = Vec::new();
+                    let _ = tokio::io::AsyncReadExt::read_to_end(&mut tokio::io::stdin(), &mut sink).await;
+                } else {
+                    let _ = tokio::signal::ctrl_c().await;
+                }
+            };
+            if let Some(port) = serve {
+                let offer = lanusb::obs::Offer { video: d.services.iter().any(|x| x == "video"), audio: true };
+                return lanusb::obs::serve(api, &d.key.0, &name, &d.name, offer, port, stop).await;
+            }
+            let wanted = lanusb_core::audio::AudioFormat::from_query(rate, channels, None);
+            lanusb::listen::run(&api, &d.key.0, &d.name, &name, lanusb::listen::Target::parse(&to), wanted, stop).await?;
         }
 
         Cmd::Drive { device, vol, letter, server, name, release_on_stdin_close } => {
@@ -1717,10 +1819,18 @@ async fn run() -> anyhow::Result<()> {
             }
         }
 
-        Cmd::Shortcuts { servers, name, watch, remove_all, hotkey, app_menu, app_desktop, print_menu, apps_menu, apps_desktop, show } => {
+        Cmd::Shortcuts { servers, name, watch, remove_all, hotkey, app_menu, app_desktop, print_menu, apps_menu, apps_desktop, show, show_flags } => {
+            if show_flags {
+                let p = lanusb::client_shortcuts::load();
+                let role = lanusb::config::InstallConfig::load().role.map(|r| format!("{r:?}").to_lowercase()).unwrap_or_default();
+                let b = |v: bool| u8::from(v);
+                println!("app_menu={}\napp_desktop={}\nprint_menu={}\napps_menu={}\napps_desktop={}\nrole={role}", b(p.app_menu), b(p.app_desktop), b(p.print_menu), b(p.remote_apps_menu), b(p.remote_apps_desktop));
+                return Ok(());
+            }
             use lanusb_core::shortcuts::{default_places, Platform};
             let mut prefs = lanusb::client_shortcuts::load();
             let before = prefs.clone();
+            let hotkey_given = hotkey.is_some();
             if let Some(h) = hotkey {
                 prefs.disconnect_all = h;
             }
@@ -1730,11 +1840,14 @@ async fn run() -> anyhow::Result<()> {
                 }
             }
             let prefs = lanusb::client_shortcuts::normalize(prefs).map_err(|e| anyhow::anyhow!(e))?;
-            if prefs != before {
+            // Una scelta data (anche uguale a prima) si applica di nuovo: ad
+            // esempio ricrea l'icona del desktop cancellata a mano.
+            let chosen = hotkey_given || [app_menu, app_desktop, print_menu, apps_menu, apps_desktop].iter().any(Option::is_some);
+            if chosen {
                 lanusb::client_shortcuts::save(&prefs)?;
                 for e in tokio::task::spawn_blocking({
                     let p = prefs.clone();
-                    move || lanusb::client_shortcuts::apply_local(&p, &lanusb::client_shortcuts::launcher())
+                    move || lanusb::client_shortcuts::apply_local(&p, &lanusb::client_shortcuts::launcher(), true)
                 })
                 .await?
                 {
@@ -1915,7 +2028,9 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
     let (backend, keeps_local) = host_backend(backend)?;
     let backend_is_real = backend.name() != "mock";
     let data_dir = data_dir.unwrap_or_else(default_data_dir);
-    let name = name.unwrap_or_else(client::default_client_name);
+    // Pagina «Server» della GUI: nome, porte e servizi scelti.
+    let settings = lanusb::server_admin::ServerSettings::load(&data_dir);
+    let name = name.or_else(|| Some(settings.name.clone()).filter(|n| !n.is_empty())).unwrap_or_else(client::default_client_name);
     tracing::info!("LanUSB server «{name}» · backend {} · dati in {}", backend.name(), data_dir.display());
     let srv = Server::new(ServerConfig {
         name,
@@ -1929,7 +2044,7 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
         updates: backend_is_real,
         launch_via_agent: via_agent && backend_is_real,
         trust_loopback: true,
-        discovery_port: Some(lanusb::discovery::DISCOVERY_PORT),
+        discovery_port: settings.services.discovery.then_some(settings.ports.discovery),
         scanner: if backend_is_real { Arc::from(lanusb_core::autoshare::scan::system_scanner()) } else { Arc::new(lanusb_core::autoshare::scan::MockScanner::default()) },
         print_sink: if backend_is_real { Arc::from(lanusb_core::autoshare::print::system_print_sink()) } else { Arc::new(lanusb_core::autoshare::print::MockSink::default()) },
     })?;
@@ -1938,14 +2053,19 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
     // Tunnel USB/IP cifrato per le postazioni abbinate, sulla stessa
     // interfaccia del servizio.
     let tunnel_bind = match listener.local_addr() {
-        Ok(a) => std::net::SocketAddr::new(a.ip(), lanusb_core::TUNNEL_PORT),
-        Err(_) => std::net::SocketAddr::from(([0, 0, 0, 0], lanusb_core::TUNNEL_PORT)),
+        Ok(a) => std::net::SocketAddr::new(a.ip(), settings.ports.tunnel),
+        Err(_) => std::net::SocketAddr::from(([0, 0, 0, 0], settings.ports.tunnel)),
     };
-    let tunnel = match tokio::net::TcpListener::bind(tunnel_bind).await {
-        Ok(l) => Some(tokio::spawn(server::serve_tunnel(srv.clone(), l))),
-        Err(e) => {
-            tracing::warn!("tunnel USB/IP cifrato non attivo (porta {tunnel_bind}): {e}");
-            None
+    let tunnel = if !settings.services.tunnel {
+        tracing::info!("tunnel USB/IP cifrato spento nelle impostazioni del server: USB/IP diretto");
+        None
+    } else {
+        match tokio::net::TcpListener::bind(tunnel_bind).await {
+            Ok(l) => Some(tokio::spawn(server::serve_tunnel(srv.clone(), l))),
+            Err(e) => {
+                tracing::warn!("tunnel USB/IP cifrato non attivo (porta {tunnel_bind}): {e}");
+                None
+            }
         }
     };
     let r = server::serve(srv, listener, stop).await;
@@ -1999,7 +2119,7 @@ async fn run_agent() -> anyhow::Result<()> {
     if serve || work {
         tokio::task::spawn_blocking(|| {
             let prefs = lanusb::client_shortcuts::load();
-            for e in lanusb::client_shortcuts::apply_local(&prefs, &lanusb::client_shortcuts::launcher()) {
+            for e in lanusb::client_shortcuts::apply_local(&prefs, &lanusb::client_shortcuts::launcher(), false) {
                 tracing::warn!("scorciatoie: {e}");
             }
         });
@@ -2212,13 +2332,13 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
             let mut journal = Journal::load(&data);
             let log = if cfg!(windows) {
                 let dir = install_dir.or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))).context(lanusb_core::tr!("cartella dell'installazione", "installation folder"))?;
-                sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake, vpn_networks }, &mut journal)
+                sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake, vpn_networks, net: lanusb::server_admin::ServerSettings::system().net_ports() }, &mut journal)
             } else if cfg!(target_os = "linux") {
-                sc::linux_setup(&RealSys, &role, &mut journal)
+                sc::linux_setup(&RealSys, &role, &lanusb::server_admin::ServerSettings::system().net_ports(), &mut journal)
             } else {
                 vec![lanusb_core::tr!("macOS: servizi installati dal pacchetto", "macOS: services installed by the package").into()]
             };
-            log.iter().for_each(|l| println!("{l}"));
+            log.iter().for_each(|l| lanusb::logfile::print_line(l));
         }
         SystemAction::ApplyUpdate { package, stay } => {
             let target = lanusb_core::update::PackageTarget::current().ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!("sistema non supportato", "unsupported system")))?;
@@ -2231,7 +2351,7 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
             let mut journal = Journal::load(&data);
             let failed = journal.revert_all(&RealSys);
             for (c, e) in &failed {
-                eprintln!("✗ {}: {e}", c.describe_it());
+                lanusb::logfile::print_line(&format!("✗ {}: {e}", c.describe_it()));
             }
             if purge {
                 purge_everything(&data);
@@ -2240,7 +2360,7 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
         }
         SystemAction::Changes => {
             for c in Journal::load(&data).changes {
-                println!("{}", c.describe_it());
+                lanusb::logfile::print_line(&c.describe_it());
             }
         }
         SystemAction::Autostart { mode } => {

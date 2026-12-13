@@ -29,6 +29,8 @@ jpeg-decoder = { version = "0.3", default-features = false }
 jpeg-encoder = "0.6"
 tower-http = { version = "0.6", default-features = false, features = ["compression-gzip", "compression-zstd", "decompression-gzip", "decompression-zstd"] }
 zstd = { version = "0.14", default-features = false }
+# Backup cifrati delle impostazioni del server (PBKDF2 + ChaCha20-Poly1305).
+ring = "0.17"
 async-compression = { version = "0.4", default-features = false, features = ["tokio", "zstd"] }
 flate2 = "1"
 crc32fast = "1"
@@ -38,9 +40,12 @@ mdns-sd = "0.22.1"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+# Audio in rete: uscita WASAPI (altoparlanti, cavi audio virtuali). Apache-2.0.
+cpal = "0.15"
 windows-sys = { version = "0.59", features = [
     "Win32_Devices_Bluetooth",
     "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Display",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_NetworkManagement_IpHelper",
@@ -51,6 +56,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_Storage_FileSystem",
     "Win32_Storage_Xps",
     "Win32_System_Com",
+    "Win32_System_Console",
     "Win32_System_Ole",
     "Win32_System_SystemInformation",
     "Win32_UI_HiDpi",

@@ -98,7 +98,7 @@ async fn webcam_is_shared_with_all_clients() {
     let port = lanusb::obs::default_port(&cam);
     let (api2, cam2) = (api.clone(), cam.clone());
     tokio::spawn(async move {
-        lanusb::obs::serve(api2, &cam2, "LAB-1", "Futudent", 0, async move {
+        lanusb::obs::serve(api2, &cam2, "LAB-1", "Futudent", lanusb::obs::Offer { video: true, audio: true }, 0, async move {
             let _ = stop_rx.await;
         })
         .await

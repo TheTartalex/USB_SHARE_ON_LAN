@@ -72,7 +72,8 @@ fn ps_args(program: &str, args: &[&str]) -> Vec<String> {
 }
 
 fn clean_env(c: &mut Command, program: &str) {
-    if program.to_ascii_lowercase().ends_with("powershell.exe") {
+    let p = program.to_ascii_lowercase();
+    if p.ends_with("powershell.exe") || p.ends_with("powershell") {
         c.env_remove("PSModulePath");
     }
 }

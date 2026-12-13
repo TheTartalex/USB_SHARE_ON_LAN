@@ -19,6 +19,7 @@
 pub mod api;
 pub mod apphost;
 pub mod arbiter;
+pub mod audio;
 pub mod autoshare;
 pub mod backend;
 pub mod catalog;

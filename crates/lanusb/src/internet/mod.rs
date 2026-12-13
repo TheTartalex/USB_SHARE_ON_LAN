@@ -22,6 +22,17 @@ use std::time::{Duration, Instant};
 
 pub const PORT: u16 = lanusb_core::INTERNET_PORT;
 
+static CUR_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(PORT);
+
+/// Porta del proxy (scelta nelle impostazioni del server).
+pub fn port() -> u16 {
+    CUR_PORT.load(Ordering::Relaxed)
+}
+
+pub fn set_port(p: u16) {
+    CUR_PORT.store(p, Ordering::Relaxed);
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Settings {
     /// Condividi la connessione anche senza una scheda Wi‑Fi USB in
@@ -87,14 +98,15 @@ impl Sharing {
         if self.running() {
             return;
         }
-        match tokio::net::TcpListener::bind(("0.0.0.0", PORT)).await {
+        let port = port();
+        match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
             Ok(l) => {
                 *lock(&self.error) = None;
-                tracing::info!("internet condiviso: proxy sulla porta {PORT}");
+                tracing::info!("internet condiviso: proxy sulla porta {port}");
                 *lock(&self.task) = Some(tokio::spawn(proxy::serve(l, allowed, self.stats.clone())));
             }
             Err(e) => {
-                let msg = lanusb_core::tr!(format!("porta {PORT} non disponibile: {e}"), format!("port {PORT} not available: {e}"));
+                let msg = lanusb_core::tr!(format!("porta {port} non disponibile: {e}"), format!("port {port} not available: {e}"));
                 if lock(&self.error).as_deref() != Some(msg.as_str()) {
                     tracing::warn!("internet condiviso: {msg}");
                 }

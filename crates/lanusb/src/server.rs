@@ -129,6 +129,11 @@ impl DeviceEntry {
     fn can_scan(&self) -> bool {
         self.kind == DeviceKind::Scanner || self.functions().contains(&lanusb_core::model::Function::Scan)
     }
+    /// Ha un ingresso audio da offrire in rete: microfoni e schede audio,
+    /// webcam con microfono e schede di acquisizione (non i controller).
+    fn has_audio(&self) -> bool {
+        self.special.is_none() && (self.kind == DeviceKind::Audio || (matches!(self.kind, DeviceKind::Webcam | DeviceKind::Other) && lanusb_core::audio::has_usb_audio(&self.info)))
+    }
     fn usage(&self) -> Usage {
         effective_usage(self.settings.usage, self.special)
     }
@@ -176,6 +181,8 @@ pub struct Server {
     auth: Mutex<AuthState>,
     jobs: crate::jobs::JobsService,
     video: Arc<crate::video::VideoHubs>,
+    audio: Arc<crate::audio::AudioHubs>,
+    images: Arc<crate::device_image::DeviceImages>,
     remote: crate::remote::RemoteHubs,
     /// Programmi aperti per una sola volta («Stampa immagini» di una foto),
     /// per numero, con il client che li ha chiesti.
@@ -194,6 +201,9 @@ pub struct Server {
     /// Client che girano su questo stesso PC (chiedono da 127.0.0.1): per
     /// loro «Usa su questo PC» ridà il dispositivo a Windows, senza USB/IP.
     local_clients: Mutex<std::collections::HashSet<String>>,
+    /// Impostazioni della pagina «Server» lette all'avvio.
+    settings: crate::server_admin::ServerSettings,
+    started: std::time::Instant,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -262,6 +272,8 @@ impl Server {
         Ok(Arc::new(Self {
             jobs,
             video: Arc::new(crate::video::VideoHubs::default()),
+            audio: Arc::new(crate::audio::AudioHubs::default()),
+            images: Arc::new(crate::device_image::DeviceImages::new(&cfg.data_dir)),
             remote: crate::remote::RemoteHubs::default(),
             adhoc_apps: Mutex::new(HashMap::new()),
             streams: Mutex::new(Default::default()),
@@ -291,16 +303,23 @@ impl Server {
             queue_probe: Mutex::new(HashMap::new()),
             local_clients: Mutex::new(Default::default()),
             launch_ready: tokio::sync::Notify::new(),
+            settings: {
+                let st = crate::server_admin::ServerSettings::load(&cfg.data_dir);
+                crate::internet::set_port(st.ports.internet);
+                st
+            },
+            started: std::time::Instant::now(),
             cfg,
         }))
     }
 
     pub fn router(self: &Arc<Self>) -> Router {
-        Router::new()
+        let r = Router::new()
             .route("/api/v1/info", get(info))
             .route("/api/v1/events", get(list_events))
             .route("/api/v1/devices", get(devices))
             .route("/api/v1/devices/{key}/settings", get(get_settings).put(put_settings))
+            .route("/api/v1/devices/{key}/image", get(device_image).put(put_device_image).delete(delete_device_image).layer(axum::extract::DefaultBodyLimit::max(crate::device_image::MAX_UPLOAD + 1024)))
             .route("/api/v1/devices/{key}/use", post(use_device))
             .route("/api/v1/devices/{key}/profile", get(device_profile))
             .route("/api/v1/programs", get(programs_status))
@@ -337,6 +356,8 @@ impl Server {
             .route("/api/v1/devices/{key}/video", get(video_stream))
             .route("/api/v1/devices/{key}/video/feedback", post(video_feedback))
             .route("/api/v1/devices/{key}/video/modes", get(video_modes))
+            .route("/api/v1/devices/{key}/audio", get(audio_stream))
+            .route("/api/v1/devices/{key}/audio/info", get(audio_info))
             .route("/api/v1/devices/{key}/storage", get(storage_info))
             .route("/api/v1/devices/{key}/files", get(storage_list))
             .route("/api/v1/devices/{key}/file", get(storage_get).put(storage_put).delete(storage_delete).layer(axum::extract::DefaultBodyLimit::disable()))
@@ -375,14 +396,19 @@ impl Server {
             .route("/api/v1/clients/{id}/approve", post(approve_client))
             .route("/api/v1/clients/{id}/reject", post(reject_client))
             .route("/api/v1/clients/{id}/rename", post(rename_client))
+            // Impostazioni del server: solo da questo PC.
+            .route("/api/v1/admin", get(admin_get).put(admin_put))
+            .route("/api/v1/admin/backup", post(admin_backup))
+            .route("/api/v1/admin/restore", post(admin_restore).layer(axum::extract::DefaultBodyLimit::max(crate::server_admin::MAX_BACKUP)))
+            .route("/api/v1/admin/restart", post(admin_restart))
             .layer(axum::middleware::from_fn_with_state(self.clone(), require_auth))
             // Scanner di rete senza driver (eSCL): senza abbinamento, solo
             // dalla rete locale e solo per gli scanner con l'opzione attiva.
-            .merge(crate::escl::routes())
-            // Testi compressi in uscita; caricamenti compressi (zstd o gzip)
-            // accettati in entrata (dalla 0.3.9).
-            .layer(crate::transfer::compression_layer())
-            .layer(tower_http::decompression::RequestDecompressionLayer::new())
+            .merge(crate::escl::routes());
+        // Testi compressi in uscita (spegnibile dalle impostazioni);
+        // caricamenti compressi (zstd o gzip) accettati in entrata (dalla 0.3.9).
+        let r = if self.settings.services.compression { r.layer(crate::transfer::compression_layer()) } else { r };
+        r.layer(tower_http::decompression::RequestDecompressionLayer::new())
             .layer(axum::middleware::from_fn(crate::guard::layer))
             .with_state(self.clone())
     }
@@ -760,6 +786,27 @@ impl Server {
         Some(p)
     }
 
+    /// Segno dell'immagine del dispositivo; la prima volta la cerca in
+    /// sottofondo (comparirà al prossimo aggiornamento della finestra).
+    fn device_image_token(&self, key: &DeviceKey, e: &DeviceEntry) -> Option<String> {
+        if self.images.start_lookup(&key.0) {
+            let lookup = crate::device_image::Lookup { vid: e.info.vid, pid: e.info.pid, queue: e.settings.printer_queue.clone(), system: self.cfg.gather_facts };
+            let (images, k) = (self.images.clone(), key.0.clone());
+            match tokio::runtime::Handle::try_current() {
+                Ok(h) => {
+                    h.spawn(async move {
+                        images.resolve(&k, lookup).await;
+                    });
+                }
+                Err(_) => {
+                    // Fuori dal runtime (non succede): si riproverà.
+                    self.images.cancel_lookup(&k);
+                }
+            }
+        }
+        self.images.token(&key.0)
+    }
+
     fn device_view(&self, key: &DeviceKey, e: &DeviceEntry, now: Millis) -> DeviceView {
         DeviceView {
             key: key.clone(),
@@ -780,6 +827,7 @@ impl Server {
             functions: e.functions(),
             special: e.special,
             usage: e.usage(),
+            image: self.device_image_token(key, e),
         }
     }
 }
@@ -808,6 +856,9 @@ fn services(e: &DeviceEntry) -> Vec<String> {
     }
     if e.kind != DeviceKind::Scanner && e.can_scan() {
         v.push("scan");
+    }
+    if e.settings.mode == Mode::AutoShare && e.has_audio() {
+        v.push("audio");
     }
     v.into_iter().map(String::from).collect()
 }
@@ -992,6 +1043,49 @@ async fn get_settings(State(s): State<Arc<Server>>, Path(key): Path<String>) -> 
 }
 
 /// Le impostazioni si cambiano solo dal PC a cui il dispositivo è collegato.
+/// Immagine vera del dispositivo (vedi [`crate::device_image`]).
+async fn device_image(State(s): State<Arc<Server>>, Path(key): Path<String>) -> axum::response::Response {
+    let img = match s.images.get(&key) {
+        Some(i) => Some(i),
+        None => {
+            let lookup = {
+                let g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                g.devices.get(&DeviceKey(key.clone())).map(|e| crate::device_image::Lookup { vid: e.info.vid, pid: e.info.pid, queue: e.settings.printer_queue.clone(), system: s.cfg.gather_facts })
+            };
+            match lookup {
+                Some(l) => s.images.resolve(&key, l).await,
+                None => None,
+            }
+        }
+    };
+    match img {
+        Some(i) => ([(axum::http::header::CONTENT_TYPE, i.content_type.to_string()), (axum::http::header::CACHE_CONTROL, "max-age=86400".to_string())], i.bytes.clone()).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!("nessuna immagine per questo dispositivo", "no image for this device").into() })).into_response(),
+    }
+}
+
+/// Foto scelta per il dispositivo (solo dal PC a cui è collegato).
+async fn put_device_image(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(key): Path<String>, body: axum::body::Bytes) -> ApiResult<serde_json::Value> {
+    if !addr.ip().is_loopback() {
+        return err(StatusCode::FORBIDDEN, lanusb_core::tr!("l'immagine si cambia solo dal PC a cui il dispositivo è collegato", "the image can only be changed from the PC the device is plugged into"));
+    }
+    if !s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).devices.contains_key(&DeviceKey(key.clone())) {
+        return err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device"));
+    }
+    match s.images.set_custom(&key, &body) {
+        Ok(i) => Ok(Json(serde_json::json!({ "image": i.token() }))),
+        Err(e) => err(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+async fn delete_device_image(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(key): Path<String>) -> StatusCode {
+    if !addr.ip().is_loopback() {
+        return StatusCode::FORBIDDEN;
+    }
+    s.images.remove_custom(&key);
+    StatusCode::NO_CONTENT
+}
+
 async fn put_settings(
     State(s): State<Arc<Server>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -2365,6 +2459,9 @@ async fn storage_dav(
     Query(q): Query<HashMap<String, String>>,
     mut req: axum::extract::Request,
 ) -> axum::response::Response {
+    if !s.settings.services.webdav {
+        return api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("unità di rete spente nelle impostazioni del server", "network drives are off in the server settings")).into_response();
+    }
     let key = params.get("key").cloned().unwrap_or_default();
     let vol: usize = match params.get("vol").and_then(|v| v.parse().ok()) {
         Some(v) => v,
@@ -2496,6 +2593,38 @@ impl Server {
                 })
             })
             .map_err(|e| fail(StatusCode::SERVICE_UNAVAILABLE, e))
+    }
+
+    /// Si aggancia all'ingresso audio del dispositivo `key` (AutoShare,
+    /// postazione ammessa).
+    fn listen_audio(&self, key: &str, client: Option<&str>, format: lanusb_core::audio::AudioFormat) -> Result<crate::audio::Listener, (StatusCode, Json<ApiError>)> {
+        let fail = |c: StatusCode, m: String| (c, Json(ApiError { error: m }));
+        let (desc, busid, audio_id) = {
+            let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device").into()))?;
+            if !e.has_audio() {
+                return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non ha un ingresso audio", e.info.description), format!("{} has no audio input", e.info.description))));
+            }
+            if e.settings.mode != Mode::AutoShare {
+                return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è condiviso dal server (AutoShare)", "the device is not shared by the server (AutoShare)").into()));
+            }
+            if !e.online {
+                return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è collegato al server", "the device is not plugged into the server").into()));
+            }
+            if let Some(c) = client {
+                if !e.settings.is_allowed(c) {
+                    return Err(fail(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {c} non è ammesso per questo dispositivo"), format!("client {c} is not allowed for this device"))));
+                }
+            }
+            (e.info.description.clone(), e.info.busid.clone(), e.settings.audio_id.clone())
+        };
+        let mock = !self.cfg.gather_facts;
+        self.audio.listen(key, format, || crate::audio::audio_source(&desc, &busid, audio_id.as_deref(), mock, &format)).map_err(|e| fail(StatusCode::SERVICE_UNAVAILABLE, e))
+    }
+
+    /// Ingressi audio attivi e quante postazioni ascoltano.
+    pub fn audio_listeners(&self) -> Vec<(String, usize)> {
+        self.audio.listeners()
     }
 
     /// Codec scelto nelle impostazioni della webcam.
@@ -2688,8 +2817,11 @@ async fn watch_blocking(s: &Arc<Server>, key: &str, client: Option<String>) -> R
         .unwrap_or_else(|e| Err((StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: format!("errore interno: {e}") }))))
 }
 
-async fn video_stream(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>) -> axum::response::Response {
+async fn video_stream(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>) -> axum::response::Response {
     let client = requester(&who, q.client.as_deref());
+    // Dallo stesso PC (127.0.0.1 col nome del server): niente rete da
+    // risparmiare, si manda l'originale senza ricodificare.
+    let same_pc = addr.ip().is_loopback() && client.as_deref().is_none_or(|c| c.eq_ignore_ascii_case(&s.cfg.name));
     let viewer = match watch_blocking(&s, &key, client.clone()).await {
         Ok(v) => v,
         Err(e) => return e.into_response(),
@@ -2697,7 +2829,7 @@ async fn video_stream(State(s): State<Arc<Server>>, who: Option<axum::Extension<
     let adaptive = !matches!(q.adaptive.as_deref(), Some("0" | "false" | "no"));
     // La fotocamera (mirino dal vivo) resta com'è.
     let still = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).devices.get(&DeviceKey(key.clone())).is_some_and(|e| e.kind == DeviceKind::StillCamera);
-    if still || !adaptive {
+    if still || !adaptive || same_pc {
         return mjpeg_response(viewer, q.fps);
     }
     let (accept, accept_sw) = q.accept.as_deref().map(lanusb_core::abr::VideoCodec::parse_accept).unwrap_or_default();
@@ -2721,6 +2853,73 @@ async fn video_stream(State(s): State<Arc<Server>>, who: Option<axum::Extension<
         axum::body::Body::from_stream(stream),
     )
         .into_response()
+}
+
+#[derive(serde::Deserialize, Default)]
+struct AudioQuery {
+    #[serde(default)]
+    client: Option<String>,
+    #[serde(default)]
+    rate: Option<u32>,
+    #[serde(default)]
+    channels: Option<u16>,
+    #[serde(default)]
+    bits: Option<u16>,
+    /// «pcm»: solo i campioni, senza intestazione WAV.
+    #[serde(default)]
+    format: Option<String>,
+}
+
+/// L'ingresso audio come WAV senza fine (lo aprono OBS, VLC, ffmpeg e i
+/// browser); con `format=pcm` solo i campioni (microfono virtuale).
+async fn audio_stream(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<AudioQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    let format = lanusb_core::audio::AudioFormat::from_query(q.rate, q.channels, q.bits);
+    let listener = {
+        let (s, key) = (s.clone(), key.clone());
+        match tokio::task::spawn_blocking(move || s.listen_audio(&key, client.as_deref(), format)).await {
+            Ok(Ok(l)) => l,
+            Ok(Err(e)) => return e.into_response(),
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: format!("errore interno: {e}") })).into_response(),
+        }
+    };
+    let raw = q.format.as_deref() == Some("pcm");
+    let header = (!raw).then(|| bytes::Bytes::copy_from_slice(&format.wav_header()));
+    let stream = futures_util::stream::unfold((listener, header), |(mut l, header)| async move {
+        if let Some(h) = header {
+            return Some((Ok::<_, std::convert::Infallible>(h), (l, None)));
+        }
+        l.next().await.map(|b| (Ok(b), (l, None)))
+    });
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, if raw { format!("audio/L{};rate={};channels={}", format.bits, format.rate, format.channels) } else { "audio/wav".to_string() }),
+            (axum::http::header::CACHE_CONTROL, "no-store".to_string()),
+            (axum::http::HeaderName::from_static("x-lanusb-audio"), format!("rate={};channels={};bits={}", format.rate, format.channels, format.bits)),
+        ],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response()
+}
+
+/// Ingresso scelto, ingressi del server e chi ascolta (per le impostazioni).
+async fn audio_info(State(s): State<Arc<Server>>, Path(key): Path<String>) -> Json<serde_json::Value> {
+    let listeners = s.audio.listeners().into_iter().find(|(k, _)| *k == key).map(|x| x.1).unwrap_or(0);
+    let error = s.audio.error(&key);
+    let (audio_id, pro) = {
+        let g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        g.devices.get(&DeviceKey(key.clone())).map(|e| (e.settings.audio_id.clone(), lanusb_core::audio::is_pro_interface(&e.info))).unwrap_or_default()
+    };
+    let inputs = tokio::task::spawn_blocking(crate::audio::system_inputs).await.unwrap_or_default();
+    Json(serde_json::json!({
+        "audio_id": audio_id,
+        "inputs": inputs,
+        "listeners": listeners,
+        "error": error,
+        "pro_interface": pro,
+        "format": lanusb_core::audio::AudioFormat::default(),
+        "ffmpeg": crate::video::find_ffmpeg().is_some(),
+    }))
 }
 
 /// Riscontro della postazione: quante immagini riesce a mostrare.
@@ -2836,6 +3035,7 @@ impl Server {
         let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.devices
             .iter()
+            .filter(|_| self.settings.services.escl)
             .filter(|(_, e)| e.online && e.settings.escl && e.settings.mode == Mode::AutoShare && e.can_scan())
             .map(|(k, e)| {
                 let name = e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone());
@@ -3196,6 +3396,9 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
         None => None,
     };
     let escl_task = tokio::spawn(crate::escl::announce(server.clone(), listener.local_addr()?.port(), stop.clone()));
+    if server.cfg.gather_facts {
+        server.spawn_auto_backup(stop.clone());
+    }
     let app = server.router().into_make_service_with_connect_info::<SocketAddr>();
     let res = axum::serve(listener, app).with_graceful_shutdown(shutdown).await;
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -3430,7 +3633,7 @@ async fn net_status(State(s): State<Arc<Server>>, who: Option<axum::Extension<Au
         "usb_adapter": usb,
         "allowed": access.is_ok() || (local && !usb) || allowed,
         "access_error": access.err().map(|e| e.1.0.error),
-        "port": crate::internet::PORT,
+        "port": crate::internet::port(),
         "proxy_error": s.internet.error(),
         "online": online,
         "connections": s.internet.stats.open.load(std::sync::atomic::Ordering::Relaxed),
@@ -3495,4 +3698,202 @@ async fn net_settings(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectIn
         tracing::info!("internet condiviso: connessione del server condivisa {}", if on { "sì" } else { "no" });
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ------------------------------------------------------------ impostazioni del server
+
+/// Solo dal server stesso (GUI di questo PC), mai da un client abbinato.
+fn admin_only(addr: &SocketAddr, who: &Option<axum::Extension<AuthClient>>) -> Result<(), ApiErr> {
+    if who.is_some() || !addr.ip().is_loopback() {
+        return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("si cambia solo dal server", "can only be changed on the server")));
+    }
+    Ok(())
+}
+
+fn human_uptime(d: Duration) -> String {
+    let m = d.as_secs() / 60;
+    let (days, h, m) = (m / 1440, (m / 60) % 24, m % 60);
+    if days > 0 {
+        lanusb_core::tr!(format!("{days} g {h} h"), format!("{days} d {h} h"))
+    } else if h > 0 {
+        format!("{h} h {m} min")
+    } else {
+        format!("{m} min")
+    }
+}
+
+impl Server {
+    fn backup_manifest(&self, parts: &[String]) -> crate::server_admin::Manifest {
+        crate::server_admin::Manifest {
+            format: 1,
+            server: self.cfg.name.clone(),
+            id: self.identity.id(),
+            version: lanusb_core::update::Version::current().to_string(),
+            created: crate::logfile::local_now()[..16].to_string(),
+            parts: parts.to_vec(),
+        }
+    }
+
+    /// Backup automatico (ogni giorno o settimana, se scelto).
+    fn spawn_auto_backup(self: &Arc<Self>, stop: Arc<std::sync::atomic::AtomicBool>) {
+        let s = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(120)).await;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let s2 = s.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let all: Vec<String> = crate::server_admin::PARTS.iter().map(|(p, _)| p.to_string()).collect();
+                    crate::server_admin::auto_backup_due(&s2.cfg.data_dir, || s2.backup_manifest(&all))
+                })
+                .await;
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+            }
+        });
+    }
+}
+
+async fn admin_get(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin_only(&addr, &who)?;
+    let st = crate::server_admin::ServerSettings::load(&s.cfg.data_dir);
+    let cfg = crate::config::InstallConfig::load();
+    let clients = {
+        let a = s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = std::time::Instant::now();
+        a.tokens.values().filter(|t| t.expires > now).map(|t| t.client_id.as_str()).collect::<std::collections::HashSet<_>>().len()
+    };
+    let ts = tokio::task::spawn_blocking(crate::server_admin::tailscale_ip).await.ok().flatten();
+    let program = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.display().to_string())).unwrap_or_default();
+    Ok(Json(serde_json::json!({
+        "name": st.name,
+        "running_name": s.cfg.name,
+        "host": crate::client::default_client_name(),
+        "id": s.identity.id(),
+        "version": lanusb_core::update::Version::current().to_string(),
+        "uptime": human_uptime(s.started.elapsed()),
+        "clients": clients,
+        "also_client": cfg.role.as_ref().is_some_and(|r| r.client()),
+        "supervised": crate::supervise::is_worker(),
+        "restart_pending": st.needs_restart(&s.settings),
+        "ports": { "control": st.ports.control, "tunnel": st.ports.tunnel, "internet": st.ports.internet, "discovery": st.ports.discovery, "usbip": lanusb_core::USBIP_PORT },
+        "listen": st.listen,
+        "services": st.services,
+        "vpn": { "tailscale": { "active": ts.is_some(), "ip": ts }, "networks": cfg.vpn_networks },
+        "proxy": { "share": s.internet.share_internal(), "upstream": st.upstream, "upstream_addr": st.upstream_addr },
+        "dirs": { "program": program, "data": s.cfg.data_dir.display().to_string(), "logs": crate::logfile::Kind::Service.dir().display().to_string() },
+        "logs": { "days": st.log_days, "max_mb": crate::logfile::MAX_FILE >> 20, "level": st.log_level },
+        "backup": { "auto": st.auto_backup, "keep": crate::server_admin::KEEP_BACKUPS, "last": st.last_backup },
+    })))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminPut {
+    #[serde(flatten)]
+    settings: crate::server_admin::ServerSettings,
+    vpn_networks: Option<Vec<String>>,
+    share_internet: Option<bool>,
+}
+
+async fn admin_put(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Json(r): Json<AdminPut>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin_only(&addr, &who)?;
+    let bad = |e: String| api_err(StatusCode::BAD_REQUEST, e);
+    let old = crate::server_admin::ServerSettings::load(&s.cfg.data_dir);
+    let mut new = r.settings;
+    new.name = new.name.trim().to_string();
+    new.last_backup = old.last_backup.clone();
+    new.validate().map_err(bad)?;
+    let mut cfg = crate::config::InstallConfig::load();
+    let mut vpn_changed = false;
+    if let Some(v) = r.vpn_networks {
+        let v: Vec<String> = v.into_iter().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
+        if let Some(n) = v.iter().find(|n| !lanusb_core::system_changes::valid_network(n)) {
+            return Err(bad(lanusb_core::tr!(format!("rete VPN non valida: {n}"), format!("invalid VPN network: {n}"))));
+        }
+        if v != cfg.vpn_networks {
+            cfg.vpn_networks = v;
+            vpn_changed = true;
+        }
+    }
+    let ise = |e: std::io::Error| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    new.save(&s.cfg.data_dir).map_err(ise)?;
+    if vpn_changed && cfg.role.is_some() {
+        cfg.save().map_err(ise)?;
+    }
+    if let Some(on) = r.share_internet {
+        if on != s.internet.share_internal() {
+            s.internet.set_share_internal(on).map_err(ise)?;
+        }
+    }
+    crate::logfile::set_max_age_days(new.log_days);
+    // Firewall subito (il servizio gira come amministratore).
+    if vpn_changed || new.net_ports() != old.net_ports() {
+        tokio::task::spawn_blocking(|| {
+            for l in crate::server_admin::apply_firewall() {
+                tracing::info!("firewall: {l}");
+            }
+        });
+    }
+    tracing::info!("impostazioni del server salvate");
+    Ok(Json(serde_json::json!({ "restart": new.needs_restart(&s.settings), "supervised": crate::supervise::is_worker() })))
+}
+
+#[derive(serde::Deserialize)]
+struct BackupReq {
+    include: Vec<String>,
+    password: Option<String>,
+}
+
+async fn admin_backup(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Json(r): Json<BackupReq>) -> Result<axum::response::Response, ApiErr> {
+    admin_only(&addr, &who)?;
+    let parts: Vec<String> = r.include.into_iter().filter(|p| crate::server_admin::PARTS.iter().any(|(k, _)| k == p)).collect();
+    if parts.is_empty() {
+        return Err(api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!("scegli cosa salvare", "choose what to save")));
+    }
+    let manifest = s.backup_manifest(&parts);
+    let dir = s.cfg.data_dir.clone();
+    let data = tokio::task::spawn_blocking(move || crate::server_admin::make_backup(&dir, &parts, r.password.as_deref(), manifest))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
+    tracing::info!("backup delle impostazioni del server creato ({} KB)", data.len() / 1024);
+    Ok(([(axum::http::header::CONTENT_TYPE, "application/octet-stream"), (axum::http::header::CONTENT_DISPOSITION, "attachment; filename=\"lanusb.lanusb-backup\"")], data).into_response())
+}
+
+async fn admin_restore(
+    State(s): State<Arc<Server>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    who: Option<axum::Extension<AuthClient>>,
+    Query(q): Query<HashMap<String, String>>,
+    body: axum::body::Bytes,
+) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin_only(&addr, &who)?;
+    let dir = s.cfg.data_dir.clone();
+    let pw = q.get("password").cloned();
+    let parts = tokio::task::spawn_blocking(move || crate::server_admin::restore(&dir, &body, pw.as_deref()))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    let restarting = schedule_restart();
+    Ok(Json(serde_json::json!({ "parts": parts, "restart": restarting })))
+}
+
+/// Riavvio del servizio: il processo esce e il supervisore lo rilancia
+/// con le impostazioni nuove. Falso se non c'è un supervisore (prove).
+fn schedule_restart() -> bool {
+    if !crate::supervise::is_worker() {
+        return false;
+    }
+    tracing::info!("riavvio del servizio chiesto dalle impostazioni del server");
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        std::process::exit(0);
+    });
+    true
+}
+
+async fn admin_restart(ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin_only(&addr, &who)?;
+    if !schedule_restart() {
+        return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("questo server non è il servizio di sistema: chiudilo e riavvialo a mano", "this server is not the system service: close and restart it by hand")));
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
 }

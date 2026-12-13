@@ -80,6 +80,9 @@ pub enum Change {
     FirewallRule { name: String },
     /// Windows Defender: eccezione aggiunta (non c'era prima).
     DefenderExclusion { process: String },
+    /// Windows Defender: programma ammesso nelle cartelle controllate
+    /// (protezione ransomware), aggiunto da LanUSB.
+    ControlledFolderApp { app: String },
     /// Windows: attività pianificata creata (`\LanUSB\...`).
     ScheduledTask { path: String, name: String },
     /// Windows: valore del registro scritto; `previous` = None se non c'era.
@@ -126,6 +129,7 @@ impl Change {
         match self {
             Change::FirewallRule { name } => crate::tr!(format!("regola del firewall «{name}»"), format!("firewall rule «{name}»")),
             Change::DefenderExclusion { process } => crate::tr!(format!("eccezione di Microsoft Defender per {process}"), format!("Microsoft Defender exclusion for {process}")),
+            Change::ControlledFolderApp { app } => crate::tr!(format!("{app} ammesso nelle cartelle protette dal ransomware"), format!("{app} allowed in ransomware-protected folders")),
             Change::ScheduledTask { path, name } => crate::tr!(format!("attività pianificata {path}{name}"), format!("scheduled task {path}{name}")),
             Change::RegistryValue { key, name, previous } => match previous {
                 Some(p) => crate::tr!(format!("registro {key}\\{name} (prima: {})", p.data), format!("registry {key}\\{name} (before: {})", p.data)),
@@ -153,6 +157,7 @@ impl Change {
         match self {
             Change::FirewallRule { name } => sys.run("netsh", &["advfirewall", "firewall", "delete", "rule", &format!("name={name}")]).map(drop),
             Change::DefenderExclusion { process } => sys.powershell(&format!("Remove-MpPreference -ExclusionProcess {}", ps_quote(process))).map(drop),
+            Change::ControlledFolderApp { app } => sys.powershell(&format!("Remove-MpPreference -ControlledFolderAccessAllowedApplications {}", ps_quote(app))).map(drop),
             Change::ScheduledTask { path, name } => sys
                 .powershell(&format!(
                     "Unregister-ScheduledTask -TaskPath {} -TaskName {} -Confirm:$false -ErrorAction SilentlyContinue; $s = New-Object -ComObject Schedule.Service; $s.Connect(); try {{ $s.GetFolder('\\').DeleteFolder({}, 0) }} catch {{}}; \
@@ -304,6 +309,27 @@ pub struct WinInstall {
     /// Reti VPN in più da cui accettare i collegamenti (WireGuard o altre),
     /// es. "10.8.0.0/24". Tailscale è già compresa.
     pub vpn_networks: Vec<String>,
+    /// Porte e reti scelte nelle impostazioni del server.
+    pub net: NetPorts,
+}
+
+/// Porte del server e da dove accettarle (pagina «Server» della GUI).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NetPorts {
+    pub control: u16,
+    pub tunnel: u16,
+    pub internet: u16,
+    pub discovery: u16,
+    /// Da qualsiasi rete, non solo da rete locale, Tailscale e VPN.
+    pub any_network: bool,
+    /// USB/IP diretto (3240) aperto alla rete, senza tunnel cifrato.
+    pub direct_usbip: bool,
+}
+
+impl Default for NetPorts {
+    fn default() -> Self {
+        Self { control: crate::CONTROL_PORT, tunnel: crate::TUNNEL_PORT, internet: crate::INTERNET_PORT, discovery: crate::DISCOVERY_PORT, any_network: false, direct_usbip: false }
+    }
 }
 
 /// Indirizzi Tailscale (IPv4 CGNAT e IPv6): raggiungibili solo dai PC della
@@ -494,7 +520,8 @@ pub fn install_prereq(sys: &dyn Sys, deps_dir: &Path, p: &Prereq) -> Result<Opti
         let r = if path.to_ascii_lowercase().ends_with(".msi") {
             sys.run("msiexec", &["/i", &path, "/qn", "/norestart", "/l*", &log.to_string_lossy()])
         } else {
-            sys.run(&path, &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", &format!("/LOG={}", log.display())])
+            // Inno Setup (usbip-win2): senza l'icona «USBip» sul desktop.
+            sys.run(&path, &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/MERGETASKS=!desktopicon", &format!("/LOG={}", log.display())])
         };
         match r {
             // 3010: installato, serve un riavvio.
@@ -634,7 +661,8 @@ pub fn task_users_can_start(path: &str, name: &str) -> String {
 /// indicate (--vpn-network).
 pub fn windows_firewall(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) -> Vec<String> {
     let mut log = Vec::new();
-    let remote = firewall_remote(&inst.vpn_networks);
+    let net = inst.net;
+    let remote = if net.any_network { "remoteip=any".to_string() } else { firewall_remote(&inst.vpn_networks) };
     let exists = |rule: &str| sys.run("netsh", &["advfirewall", "firewall", "show", "rule", &format!("name={rule}")]).is_ok();
     for (rule, program) in [(FIREWALL_RULE, inst.exe()), (FIREWALL_RULE_SERVICE, inst.exe_windowless())] {
         let r = if exists(rule) {
@@ -647,13 +675,17 @@ pub fn windows_firewall(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal)
         };
         step(journal, &mut log, rule, r);
     }
-    let mut tcp = vec![crate::CONTROL_PORT.to_string()];
+    let mut tcp = vec![net.control.to_string()];
     let mut udp = vec![crate::DISCOVERY_REPLY_PORT.to_string()];
     if inst.role.server() {
-        tcp.push(crate::TUNNEL_PORT.to_string());
-        tcp.push(crate::INTERNET_PORT.to_string());
-        udp.insert(0, crate::DISCOVERY_PORT.to_string());
+        tcp.push(net.tunnel.to_string());
+        tcp.push(net.internet.to_string());
+        udp.insert(0, net.discovery.to_string());
+        if net.direct_usbip {
+            tcp.push(crate::USBIP_PORT.to_string());
+        }
     }
+    tcp.dedup();
     for (rule, proto, ports) in [(FIREWALL_RULE_TCP, "TCP", tcp.join(",")), (FIREWALL_RULE_UDP, "UDP", udp.join(","))] {
         let r = if exists(rule) {
             let _ = sys.run("netsh", &["advfirewall", "firewall", "set", "rule", &format!("name={rule}"), "new", &format!("localport={ports}"), "enable=yes", "action=allow", "profile=any", &remote]);
@@ -677,7 +709,12 @@ pub fn windows_firewall(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal)
     }
     // Principale: USB/IP diretto chiuso dalla rete (una regola di blocco
     // vale più delle regole che lo permettono, come quella di usbipd-win).
-    if inst.role.server() {
+    if inst.role.server() && net.direct_usbip {
+        // Scelto nelle impostazioni del server: USB/IP diretto aperto.
+        if exists(FIREWALL_RULE_BLOCK_USBIP) && sys.run("netsh", &["advfirewall", "firewall", "delete", "rule", &format!("name={FIREWALL_RULE_BLOCK_USBIP}")]).is_ok() {
+            log.push(crate::tr!("✓ USB/IP diretto aperto alla rete (impostazioni del server)", "✓ direct USB/IP open to the network (server settings)").to_string());
+        }
+    } else if inst.role.server() {
         let rule = FIREWALL_RULE_BLOCK_USBIP;
         let r = if exists(rule) {
             Ok(None)
@@ -750,6 +787,15 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
         let r = if present { Ok(None) } else { install_prereq(sys, &inst.dir.join("deps"), &p) };
         step(journal, &mut log, p.winget_id, r);
     }
+    // Icona «USBip» messa sul desktop di tutti dall'installer di usbip-win2
+    // nelle versioni prima della 0.3.12: solo se l'abbiamo installato noi.
+    if cfg!(windows) && journal.changes.iter().any(|c| matches!(c, Change::Program { name } if name == USBIP_WIN2.installed_name)) {
+        let public = std::env::var_os("PUBLIC").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Users\Public"));
+        let lnk = public.join("Desktop").join("USBip.lnk");
+        if lnk.is_file() && std::fs::remove_file(&lnk).is_ok() {
+            log.push(crate::tr!("✓ tolta l'icona «USBip» dal desktop", "✓ removed the «USBip» desktop icon").to_string());
+        }
+    }
 
     log.extend(windows_firewall(sys, inst, journal));
 
@@ -764,6 +810,26 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
             Some(_) => sys.powershell(&format!("Add-MpPreference -ExclusionProcess {}", ps_quote(&exe))).map(|_| Some(Change::DefenderExclusion { process: exe.clone() })),
         };
         step(journal, &mut log, crate::tr!("eccezione antivirus", "antivirus exclusion"), r);
+    }
+    // Protezione ransomware (accesso alle cartelle controllato): senza,
+    // Windows blocca LanUSB quando scrive in Documenti, Immagini, Desktop
+    // (scansioni ricevute, icone dei programmi remoti, registrazioni).
+    // Solo i nostri eseguibili, nella cartella di installazione.
+    if current.is_some() {
+        let allowed = sys.powershell("(Get-MpPreference).ControlledFolderAccessAllowedApplications -join \"`n\"").unwrap_or_default();
+        let ffmpeg = PathBuf::from(inst.file("ffmpeg.exe"));
+        let mut apps = vec![inst.exe(), inst.exe_windowless()];
+        if ffmpeg.is_file() || cfg!(test) {
+            apps.push(ffmpeg.to_string_lossy().into_owned());
+        }
+        for app in apps {
+            let r = if allowed.lines().any(|l| l.trim().eq_ignore_ascii_case(&app)) {
+                Ok(None)
+            } else {
+                sys.powershell(&format!("Add-MpPreference -ControlledFolderAccessAllowedApplications {}", ps_quote(&app))).map(|_| Some(Change::ControlledFolderApp { app: app.clone() }))
+            };
+            step(journal, &mut log, crate::tr!("protezione ransomware: programma ammesso", "ransomware protection: app allowed"), r);
+        }
     }
 
     // Attività pianificate: il servizio parte all'avvio del PC (principale:
@@ -1043,19 +1109,24 @@ pub fn virtual_display_files(dir: &Path) -> Option<(PathBuf, PathBuf)> {
 
 // ------------------------------------------------------------ Debian
 
-/// Configura Debian dopo l'installazione del pacchetto (`postinst`).
-pub fn linux_setup(sys: &dyn Sys, role: &Role, journal: &mut Journal) -> Vec<String> {
+/// Porte di LanUSB nel firewall di Linux (solo se ufw o firewalld sono
+/// attivi: Debian di base non ne ha).
+pub fn linux_firewall(sys: &dyn Sys, role: &Role, net: &NetPorts, journal: &mut Journal) -> Vec<String> {
     let mut log = Vec::new();
     // Firewall: solo se ufw o firewalld sono attivi (Debian di base non ne ha).
     let ufw_active = sys.run("ufw", &["status"]).map(|o| o.to_lowercase().contains("active") && !o.to_lowercase().contains("inactive")).unwrap_or(false);
     let firewalld_active = sys.run("firewall-cmd", &["--state"]).map(|o| o.trim() == "running").unwrap_or(false);
-    let mut ports = vec![format!("{}/tcp", crate::CONTROL_PORT)];
+    let mut ports = vec![format!("{}/tcp", net.control)];
     if role.server() {
-        // USB/IP solo dal tunnel cifrato: la 3240 resta chiusa.
-        ports.push(format!("{}/tcp", crate::TUNNEL_PORT));
+        // USB/IP solo dal tunnel cifrato: la 3240 resta chiusa (salvo
+        // scelta diversa nelle impostazioni del server).
+        ports.push(format!("{}/tcp", net.tunnel));
         // Internet del server per le postazioni (AutoShare Wi‑Fi).
-        ports.push(format!("{}/tcp", crate::INTERNET_PORT));
-        ports.push(format!("{}/udp", crate::DISCOVERY_PORT));
+        ports.push(format!("{}/tcp", net.internet));
+        ports.push(format!("{}/udp", net.discovery));
+        if net.direct_usbip {
+            ports.push(format!("{}/tcp", crate::USBIP_PORT));
+        }
     }
     if role.client() {
         // Risposte alla ricerca dei principali.
@@ -1074,6 +1145,12 @@ pub fn linux_setup(sys: &dyn Sys, role: &Role, journal: &mut Journal) -> Vec<Str
             step(journal, &mut log, &port, r);
         }
     }
+    log
+}
+
+/// Configura Debian dopo l'installazione del pacchetto (`postinst`).
+pub fn linux_setup(sys: &dyn Sys, role: &Role, net: &NetPorts, journal: &mut Journal) -> Vec<String> {
+    let mut log = linux_firewall(sys, role, net, journal);
     // Servizio LanUSB (principale: dispositivi e aggiornamenti; postazione:
     // allineamento della versione) e demone USB/IP del kernel (principale).
     let mut units = vec!["lanusb.service"];
@@ -1193,6 +1270,7 @@ mod tests {
                 ("show rule", Err("nessuna regola")),
                 // Un'eccezione per lanusb.exe c'era già prima.
                 ("ExclusionProcess -join", Ok("C:\\Program Files\\LanUSB\\lanusb.exe")),
+                ("ControlledFolderAccessAllowedApplications -join", Ok("C:\\Program Files\\LanUSB\\lanusb.exe")),
                 ("/query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE", Ok(POWERCFG_IT)),
                 ("/query SCHEME_CURRENT SUB_SLEEP HIBERNATEIDLE", Ok("CA: 0x00000000\nCC: 0x00000000")),
                 ("/query SCHEME_CURRENT 2a737441", Ok("CA: 0x00000001\nCC: 0x00000001")),
@@ -1200,7 +1278,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let inst = WinInstall { dir: PathBuf::from("C:\\Program Files\\LanUSB"), role: Role::Both, keep_awake: true, vpn_networks: vec![] };
+        let inst = WinInstall { dir: PathBuf::from("C:\\Program Files\\LanUSB"), role: Role::Both, keep_awake: true, vpn_networks: vec![], net: NetPorts::default() };
         let mut j = Journal::in_memory();
         let log = windows_setup(&sys, &inst, &mut j);
         assert!(!sys.calls.borrow().iter().any(|c| c.starts_with("winget install")), "prerequisiti già presenti");
@@ -1214,6 +1292,8 @@ mod tests {
                 Change::FirewallRule { name: FIREWALL_RULE_UDP.into() },
                 Change::FirewallRule { name: FIREWALL_RULE_BLOCK_USBIP.into() },
                 Change::DefenderExclusion { process: "C:\\Program Files\\LanUSB\\lanusbw.exe".into() },
+                Change::ControlledFolderApp { app: "C:\\Program Files\\LanUSB\\lanusbw.exe".into() },
+                Change::ControlledFolderApp { app: "C:\\Program Files\\LanUSB\\ffmpeg.exe".into() },
                 Change::ScheduledTask { path: TASK_PATH.into(), name: "Servizio".into() },
                 Change::ScheduledTask { path: TASK_PATH.into(), name: "Agente".into() },
                 Change::DevicePowerSaving { instance: "USB\\ROOT_HUB30\\4&1&0_0".into() },
@@ -1238,6 +1318,7 @@ mod tests {
         assert!(calls.iter().any(|c| c.contains("Unregister-ScheduledTask -TaskPath '\\LanUSB\\' -TaskName 'Agente'")));
         assert!(calls.iter().any(|c| c.contains("Remove-MpPreference -ExclusionProcess 'C:\\Program Files\\LanUSB\\lanusbw.exe'")));
         assert!(!calls.iter().any(|c| c.contains("Remove-MpPreference -ExclusionProcess 'C:\\Program Files\\LanUSB\\lanusb.exe'")), "quella di prima resta");
+        assert!(calls.iter().any(|c| c.contains("Remove-MpPreference -ControlledFolderAccessAllowedApplications 'C:\\Program Files\\LanUSB\\ffmpeg.exe'")));
         assert!(calls.iter().any(|c| c == "netsh advfirewall firewall delete rule name=LanUSB"));
         // Prima modifica, ultima a essere annullata: il limite delle unità di rete.
         assert_eq!(calls.last().unwrap(), "reg delete HKLM\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters /v FileSizeLimitInBytes /f");
@@ -1247,7 +1328,7 @@ mod tests {
     #[test]
     fn prerequisites_and_registry() {
         let sys = Fake { answers: vec![("Uninstall\\*", Ok("Google Chrome")), ("reg query", Ok("    Modalita    REG_DWORD    0x0\r\n"))], ..Default::default() };
-        let inst = WinInstall { dir: PathBuf::from("C:\\LanUSB"), role: Role::Client, keep_awake: true, vpn_networks: vec![] };
+        let inst = WinInstall { dir: PathBuf::from("C:\\LanUSB"), role: Role::Client, keep_awake: true, vpn_networks: vec![], net: NetPorts::default() };
         let mut j = Journal::in_memory();
         windows_setup(&sys, &inst, &mut j);
         assert!(j.changes.contains(&Change::WingetPackage { id: "vadimgrn.usbip-win2".into() }));
@@ -1271,7 +1352,7 @@ mod tests {
         std::fs::write(dir.path().join("deps").join("usbip-win2.exe"), b"exe").unwrap();
         std::fs::write(dir.path().join("ffmpeg.exe"), b"exe").unwrap();
         let sys = Fake { answers: vec![("Uninstall\\*", Ok("Google Chrome"))], ..Default::default() };
-        let inst = WinInstall { dir: dir.path().into(), role: Role::Both, keep_awake: false, vpn_networks: vec![] };
+        let inst = WinInstall { dir: dir.path().into(), role: Role::Both, keep_awake: false, vpn_networks: vec![], net: NetPorts::default() };
         let mut j = Journal::in_memory();
         windows_setup(&sys, &inst, &mut j);
         let calls = sys.calls.borrow().clone();
@@ -1321,7 +1402,7 @@ mod tests {
     fn linux_setup_with_ufw() {
         let sys = Fake { answers: vec![("ufw status", Ok("Status: active")), ("firewall-cmd", Err("no"))], ..Default::default() };
         let mut j = Journal::in_memory();
-        linux_setup(&sys, &Role::Server, &mut j);
+        linux_setup(&sys, &Role::Server, &NetPorts::default(), &mut j);
         assert_eq!(
             j.changes,
             vec![

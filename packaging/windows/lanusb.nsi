@@ -34,6 +34,15 @@ RequestExecutionLevel admin
 !ifndef ARCH
   !define ARCH "x64"
 !endif
+; Tipo di processore scritto nei programmi (intestazione PE) e nome usato
+; da Windows per i pacchetti MSIX.
+!if "${ARCH}" == "arm64"
+  !define PE_MACHINE 43620 ; 0xAA64
+  !define APPX_ARCH "Arm64"
+!else
+  !define PE_MACHINE 34404 ; 0x8664
+  !define APPX_ARCH "X64"
+!endif
 
 !define APP "LanUSB"
 !define PUBLISHER "LanUSB"
@@ -65,6 +74,8 @@ VIAddVersionKey /LANG=1040 "LegalCopyright" "${PUBLISHER}"
 !include "FileFunc.nsh"
 !include "WinVer.nsh"
 !include "x64.nsh"
+!include "StrFunc.nsh"
+${StrStr}
 
 !define MUI_ICON "..\..\assets\icon\lanusb.ico"
 !define MUI_UNICON "..\..\assets\icon\lanusb.ico"
@@ -81,12 +92,19 @@ Var RadioClient
 Var RadioBoth
 Var ServerField
 Var AwakeBox
+Var ScFlags       ; scelte salvate (righe chiave=0/1 da «lanusb shortcuts --show-flags»)
+Var ScAppMenu
+Var ScAppDesk
+Var ScPrint
+Var ScAppsMenu
+Var ScAppsDesk
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "license.txt"
 Page custom RolePage RolePageLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+Page custom ShortcutsPage ShortcutsPageLeave
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -106,6 +124,10 @@ LangString NeedArm ${LANG_ENGLISH} "This PC runs Windows on ARM: use LanUSB-Setu
 LangString NeedArm ${LANG_ITALIAN} "Questo PC ha Windows su ARM: usa LanUSB-Setup-${VERSION}-arm64.exe (i driver di questo installer sono per PC x64)."
 LangString NeedX64 ${LANG_ENGLISH} "This installer is for Windows on ARM: on this PC use LanUSB-Setup-${VERSION}-x64.exe."
 LangString NeedX64 ${LANG_ITALIAN} "Questo installer è per Windows su ARM: su questo PC usa LanUSB-Setup-${VERSION}-x64.exe."
+LangString AppDescription ${LANG_ENGLISH} "USB devices shared over the network"
+LangString AppDescription ${LANG_ITALIAN} "Dispositivi USB condivisi in rete"
+LangString WrongArch ${LANG_ENGLISH} "Removed (program for another processor):"
+LangString WrongArch ${LANG_ITALIAN} "Tolto (programma per un altro processore):"
 LangString NeedWin10 ${LANG_ENGLISH} "LanUSB needs Windows 10 or Windows 11."
 LangString NeedWin10 ${LANG_ITALIAN} "LanUSB richiede Windows 10 o Windows 11."
 LangString RoleTitle ${LANG_ENGLISH} "Role of this PC"
@@ -155,6 +177,9 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
+  ; I messaggi di lanusb.exe nella finestra: nsExec li legge con la tabella
+  ; codici di Windows, non in UTF-8 («giÃ  a posto»): così arrivano giusti.
+  System::Call 'kernel32::SetEnvironmentVariable(t "LANUSB_LOG_ANSI", t "1")'
   StrCpy $Role "client"
   StrCpy $Server ""
   StrCpy $KeepAwake "1"
@@ -199,6 +224,23 @@ Function .onInit
     StrCpy $IsUpdate "1"
   ${EndIf}
 FunctionEnd
+
+LangString ScTitle ${LANG_ENGLISH} "Shortcuts"
+LangString ScTitle ${LANG_ITALIAN} "Scorciatoie"
+LangString ScSub ${LANG_ENGLISH} "Which shortcuts do you want on this PC? You can change them later in Settings."
+LangString ScSub ${LANG_ITALIAN} "Quali scorciatoie vuoi su questo PC? Puoi cambiarle dopo in Impostazioni."
+LangString ScAppMenuL ${LANG_ENGLISH} "LanUSB in the Start menu"
+LangString ScAppMenuL ${LANG_ITALIAN} "LanUSB nel menu Start"
+LangString ScAppDeskL ${LANG_ENGLISH} "LanUSB on the desktop"
+LangString ScAppDeskL ${LANG_ITALIAN} "LanUSB sul desktop"
+LangString ScPrintL ${LANG_ENGLISH} "«Print with LanUSB» in the right-click menu of images"
+LangString ScPrintL ${LANG_ITALIAN} "«Stampa con LanUSB» nel menu del tasto destro delle immagini"
+LangString ScAppsMenuL ${LANG_ENGLISH} "Remote programs of the server in the Start menu"
+LangString ScAppsMenuL ${LANG_ITALIAN} "Programmi remoti del server nel menu Start"
+LangString ScAppsDeskL ${LANG_ENGLISH} "Remote programs of the server on the desktop"
+LangString ScAppsDeskL ${LANG_ITALIAN} "Programmi remoti del server sul desktop"
+LangString ScSaved ${LANG_ENGLISH} "Your choices are saved and proposed again at the next update."
+LangString ScSaved ${LANG_ITALIAN} "Le scelte vengono salvate e riproposte al prossimo aggiornamento."
 
 Function RolePage
   ${If} $IsUpdate == "1"
@@ -254,20 +296,150 @@ Function RolePageLeave
   ${EndIf}
 FunctionEnd
 
+; Ultimo passo: scorciatoie di questo utente. Le scelte stanno nel file delle
+; preferenze dell'utente (lo stesso di Impostazioni → Scorciatoie): qui si
+; leggono per riproporle a ogni aggiornamento e si riscrivono all'uscita.
+!macro ScCheck BOX KEY
+  ${StrStr} $R9 $ScFlags "${KEY}=1"
+  ${If} $R9 != ""
+    ${NSD_Check} ${BOX}
+  ${EndIf}
+!macroend
+
+!macro ScArg BOX FLAG
+  ${NSD_GetState} ${BOX} $R9
+  ${If} $R9 == ${BST_CHECKED}
+    StrCpy $R8 "$R8 ${FLAG} true"
+  ${Else}
+    StrCpy $R8 "$R8 ${FLAG} false"
+  ${EndIf}
+!macroend
+
+Function ShortcutsPage
+  IfFileExists "$INSTDIR\lanusb.exe" +2
+    Abort
+  nsExec::ExecToStack '"$INSTDIR\lanusb.exe" shortcuts --show-flags'
+  Pop $0
+  Pop $ScFlags
+  ${If} $0 != "0"
+    StrCpy $ScFlags ""
+  ${EndIf}
+  ; Ruolo: quello scelto ora o, per un aggiornamento, quello salvato.
+  ${StrStr} $R9 $ScFlags "role=server"
+  ${If} $IsUpdate == "1"
+  ${AndIf} $R9 != ""
+    StrCpy $R7 "server"
+  ${ElseIf} $IsUpdate != "1"
+    StrCpy $R7 $Role
+  ${Else}
+    StrCpy $R7 ""
+  ${EndIf}
+  !insertmacro MUI_HEADER_TEXT "$(ScTitle)" "$(ScSub)"
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateCheckBox} 0 0 100% 12u "$(ScAppMenuL)"
+  Pop $ScAppMenu
+  ${NSD_CreateCheckBox} 0 16u 100% 12u "$(ScAppDeskL)"
+  Pop $ScAppDesk
+  ${NSD_CreateCheckBox} 0 32u 100% 12u "$(ScPrintL)"
+  Pop $ScPrint
+  ${NSD_CreateCheckBox} 0 48u 100% 12u "$(ScAppsMenuL)"
+  Pop $ScAppsMenu
+  ${NSD_CreateCheckBox} 0 64u 100% 12u "$(ScAppsDeskL)"
+  Pop $ScAppsDesk
+  ${NSD_CreateLabel} 0 88u 100% 20u "$(ScSaved)"
+  Pop $0
+  !insertmacro ScCheck $ScAppMenu "app_menu"
+  !insertmacro ScCheck $ScAppDesk "app_desktop"
+  !insertmacro ScCheck $ScPrint "print_menu"
+  !insertmacro ScCheck $ScAppsMenu "apps_menu"
+  !insertmacro ScCheck $ScAppsDesk "apps_desktop"
+  ; Solo server: niente stampa da questo PC né programmi remoti.
+  ${If} $R7 == "server"
+    EnableWindow $ScPrint 0
+    EnableWindow $ScAppsMenu 0
+    EnableWindow $ScAppsDesk 0
+  ${EndIf}
+  nsDialogs::Show
+FunctionEnd
+
+Function ShortcutsPageLeave
+  StrCpy $R8 ""
+  !insertmacro ScArg $ScAppMenu "--app-menu"
+  !insertmacro ScArg $ScAppDesk "--app-desktop"
+  !insertmacro ScArg $ScPrint "--print-menu"
+  !insertmacro ScArg $ScAppsMenu "--apps-menu"
+  !insertmacro ScArg $ScAppsDesk "--apps-desktop"
+  ; --show: salva e applica icona e menu, senza aspettare i server (le
+  ; icone dei programmi remoti le mette l'agente).
+  nsExec::Exec '"$INSTDIR\lanusb.exe" shortcuts$R8 --show'
+  Pop $0
+FunctionEnd
+
 ; Ferma LanUSB prima di sostituire i file.
 !macro StopLanUSB
   nsExec::Exec `powershell.exe -NoProfile -NonInteractive -Command "Get-ScheduledTask -TaskPath '\LanUSB\' -ErrorAction SilentlyContinue | Stop-ScheduledTask"`
   Pop $0
-  nsExec::Exec 'taskkill.exe /F /IM lanusbw.exe /T'
-  Pop $0
+  ; Prima il servizio (lanusb.exe), che altrimenti rilancia l'agente
+  ; (lanusbw.exe), poi di nuovo tutti e due.
   nsExec::Exec 'taskkill.exe /F /IM lanusb.exe /T'
   Pop $0
+  nsExec::Exec 'taskkill.exe /F /IM lanusbw.exe /T'
+  Pop $0
   Sleep 800
+  nsExec::Exec 'taskkill.exe /F /IM lanusb.exe /T'
+  Pop $0
+  nsExec::Exec 'taskkill.exe /F /IM lanusbw.exe /T'
+  Pop $0
+  Sleep 700
 !macroend
+
 
 !macro UnPrintVerb EXT
   DeleteRegKey HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\LanUSB.Print"
 !macroend
+
+;; Tipo di processore di un programma (intestazione PE): 34404 x64,
+;; 43620 ARM64, 332 x86; "" se il file manca o non è un programma.
+Function PeMachine
+  Exch $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  Push $R4
+  StrCpy $R1 ""
+  ClearErrors
+  FileOpen $R2 "$R0" r
+  ${IfNot} ${Errors}
+    ; e_lfanew (offset 0x3C): dove comincia l'intestazione "PE\0\0".
+    FileSeek $R2 60 SET
+    FileReadByte $R2 $R3
+    FileReadByte $R2 $R4
+    IntOp $R4 $R4 << 8
+    IntOp $R3 $R3 + $R4
+    FileReadByte $R2 $R4
+    IntOp $R4 $R4 << 16
+    IntOp $R3 $R3 + $R4
+    FileSeek $R2 $R3 SET
+    FileReadByte $R2 $R3
+    FileReadByte $R2 $R4
+    ${If} $R3 == 80 ; P
+    ${AndIf} $R4 == 69 ; E
+      FileSeek $R2 2 CUR
+      FileReadByte $R2 $R3
+      FileReadByte $R2 $R4
+      IntOp $R4 $R4 << 8
+      IntOp $R1 $R3 + $R4
+    ${EndIf}
+    FileClose $R2
+  ${EndIf}
+  StrCpy $R0 $R1
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Exch $R0
+FunctionEnd
 
 ;; File che può essere in uso: si sposta da parte (.old) e si cancella
 ;; appena possibile, così al suo posto si può scrivere quello nuovo.
@@ -276,6 +448,20 @@ FunctionEnd
   IfFileExists "${FILE}" 0 +3
     Rename "${FILE}" "${FILE}.old"
     Delete /REBOOTOK "${FILE}.old"
+!macroend
+
+;; Programma lasciato da un installer per un altro processore (ARM64 su un
+;; PC x64 o viceversa): si toglie, così non resta niente che Windows
+;; rifiuta con «Impossibile eseguire questa app nel tuo PC».
+!macro DropWrongArch FILE
+  Push "${FILE}"
+  Call PeMachine
+  Pop $0
+  ${If} $0 != ""
+  ${AndIf} $0 != ${PE_MACHINE}
+    DetailPrint "$(WrongArch) ${FILE}"
+    !insertmacro MoveAside "${FILE}"
+  ${EndIf}
 !macroend
 
 !macro RegisterWebcam
@@ -291,9 +477,33 @@ Section "LanUSB" SecMain
   SetRegView 64
   !insertmacro StopLanUSB
 
+  ; Residui di un installer per l'altro processore: programmi, driver dello
+  ; schermo virtuale e menu di Windows 11 (pacchetto MSIX per architettura).
+  !insertmacro DropWrongArch "$INSTDIR\lanusb.exe"
+  !insertmacro DropWrongArch "$INSTDIR\lanusbw.exe"
+  !insertmacro DropWrongArch "$INSTDIR\lanusb_shell.dll"
+  !insertmacro DropWrongArch "$INSTDIR\ffmpeg.exe"
+  Push "$INSTDIR\vdd\nefconc.exe"
+  Call PeMachine
+  Pop $0
+  ${If} $0 != ""
+  ${AndIf} $0 != ${PE_MACHINE}
+    DetailPrint "$(WrongArch) $INSTDIR\vdd"
+    RMDir /r "$INSTDIR\vdd"
+  ${EndIf}
+  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "Get-AppxPackage -AllUsers -Name 'LanUSB.Menu' -ErrorAction SilentlyContinue | Where-Object { $$_.Architecture -ne '${APPX_ARCH}' } | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue"`
+  Pop $0
+
   SetOutPath "$INSTDIR"
+  !insertmacro MoveAside "$INSTDIR\lanusb.exe"
+  !insertmacro MoveAside "$INSTDIR\lanusbw.exe"
   File "${BINDIR}\lanusb.exe"
   File "${BINDIR}\lanusbw.exe"
+  ; Copie vecchie ancora aperte: si chiudono, le nuove partono dopo.
+  nsExec::Exec 'taskkill.exe /F /IM lanusbw.exe /T'
+  Pop $0
+  nsExec::Exec 'taskkill.exe /F /IM lanusb.exe /T'
+  Pop $0
   File "/oname=lanusb.ico" "..\..\assets\icon\lanusb.ico"
   File "/oname=lanusb.png" "..\..\assets\icon\png\lanusb-256.png"
   File "license.txt"
@@ -336,6 +546,7 @@ Section "LanUSB" SecMain
     ; remote); sui client decodifica H.264/H.265/AV1 col chip video per la
     ; webcam virtuale (senza, la webcam arriva in MJPEG: molta più rete).
     SetOutPath "$INSTDIR"
+    !insertmacro MoveAside "$INSTDIR\ffmpeg.exe"
     File "deps\ffmpeg.exe"
   !endif
   !if /FileExists "deps\vdd\nefconc.exe"
@@ -351,6 +562,9 @@ Section "LanUSB" SecMain
   ; l'agente per l'utente). Si tolgono quelle messe dalle versioni prima.
   Delete "$SMPROGRAMS\LanUSB.lnk"
   Delete "$DESKTOP\LanUSB.lnk"
+  ; Collegamento nella cartella di LanUSB: apre la finestra (da copiare
+  ; dove si vuole; lanusbw.exe senza argomenti fa lo stesso).
+  CreateShortCut "$INSTDIR\LanUSB.lnk" "$INSTDIR\lanusbw.exe" "gui" "$INSTDIR\lanusb.ico" 0 SW_SHOWNORMAL "" "$(AppDescription)"
 
   ; Notifiche: nome e icona "LanUSB" nel Centro notifiche, e indirizzi
   ; lanusb:// per i pulsanti ("Cedi ora", "Mi servono 5 min").
@@ -433,6 +647,9 @@ Section "LanUSB" SecMain
 SectionEnd
 
 Function un.onInit
+  ; I messaggi di lanusb.exe nella finestra: nsExec li legge con la tabella
+  ; codici di Windows, non in UTF-8 («giÃ  a posto»): così arrivano giusti.
+  System::Call 'kernel32::SetEnvironmentVariable(t "LANUSB_LOG_ANSI", t "1")'
   SetRegView 64
 FunctionEnd
 
@@ -466,6 +683,7 @@ Section "Uninstall"
 
   Delete "$SMPROGRAMS\LanUSB.lnk"
   Delete "$DESKTOP\LanUSB.lnk"
+  Delete "$INSTDIR\LanUSB.lnk"
   Delete "$INSTDIR\lanusb.exe"
   Delete "$INSTDIR\lanusbw.exe"
   ; Il pacchetto del menu è già tolto da «system revert».
@@ -476,6 +694,9 @@ Section "Uninstall"
   Delete "$INSTDIR\lanusb.png"
   Delete "$INSTDIR\license.txt"
   Delete "$INSTDIR\LICENZE-TERZE-PARTI.txt"
+  Delete /REBOOTOK "$INSTDIR\lanusb.exe.old"
+  Delete /REBOOTOK "$INSTDIR\lanusbw.exe.old"
+  Delete /REBOOTOK "$INSTDIR\ffmpeg.exe.old"
   Delete "$INSTDIR\${UNINSTALLER}"
   RMDir /REBOOTOK "$INSTDIR"
   ; Dati di sistema (nel caso il programma non sia riuscito a cancellarli).

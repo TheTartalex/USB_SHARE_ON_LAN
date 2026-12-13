@@ -1,8 +1,10 @@
 //! LanUSB: servizio server/client e riga di comando.
 
+pub mod audio;
 pub mod automation;
 pub mod client;
 pub mod config;
+pub mod device_image;
 pub mod discovery;
 pub mod doctor;
 pub mod drive;
@@ -25,10 +27,12 @@ pub mod supplies;
 pub mod camera;
 pub mod mem;
 pub mod jobs;
+pub mod listen;
 pub mod logfile;
 pub mod remote;
 pub mod serial;
 pub mod server;
+pub mod server_admin;
 pub mod single;
 pub mod client_shortcuts;
 pub mod shortcuts_sync;
