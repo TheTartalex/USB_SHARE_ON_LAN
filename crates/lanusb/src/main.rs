@@ -1075,7 +1075,7 @@ async fn run() -> anyhow::Result<()> {
             let health = || {
                 let c = lanusb::config::InstallConfig::load();
                 let server = c.role.clone().unwrap_or(Role::Server).server() && (c.role.is_none() || c.starts_server());
-                server.then(|| "http://127.0.0.1:7340/api/v1/hello?nonce=supervisore".to_string())
+                server.then(|| format!("http://127.0.0.1:{}/api/v1/hello?nonce=supervisore", lanusb::server_admin::local_control_port()))
             };
             // Firewall rimesso a posto a ogni avvio (come SYSTEM): regole
             // tolte o bloccate dopo l'installazione non fermano più i client.
@@ -1085,7 +1085,8 @@ async fn run() -> anyhow::Result<()> {
                 let c = lanusb::config::InstallConfig::load();
                 let (Some(role), Some(dir)) = (c.role.clone(), std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))) else { return };
                 let mut journal = sc::Journal::load(&lanusb::net::Connector::system().data_dir);
-                let inst = sc::WinInstall { dir, role, keep_awake: c.keep_awake, vpn_networks: c.vpn_networks.clone() };
+                let net = lanusb::server_admin::ServerSettings::system().net_ports();
+                let inst = sc::WinInstall { dir, role, keep_awake: c.keep_awake, vpn_networks: c.vpn_networks.clone(), net };
                 for l in sc::windows_firewall(&sc::RealSys, &inst, &mut journal) {
                     if l.starts_with('✗') { tracing::warn!("firewall: {l}") } else if l.starts_with('✓') { tracing::info!("firewall: {l}") }
                 }
@@ -1119,7 +1120,9 @@ async fn run() -> anyhow::Result<()> {
                         _ = ctrl_c() => return Ok(()),
                     }
                 }
-                run_server("0.0.0.0:7340", None, None, BackendChoice::Auto, cfg!(windows), ctrl_c()).await?;
+                let st = lanusb::server_admin::ServerSettings::system();
+                st.apply_upstream_env();
+                run_server(&st.bind(), None, None, BackendChoice::Auto, cfg!(windows), ctrl_c()).await?;
                 if let Some(k) = keep {
                     k.abort();
                 }
@@ -2025,7 +2028,9 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
     let (backend, keeps_local) = host_backend(backend)?;
     let backend_is_real = backend.name() != "mock";
     let data_dir = data_dir.unwrap_or_else(default_data_dir);
-    let name = name.unwrap_or_else(client::default_client_name);
+    // Pagina «Server» della GUI: nome, porte e servizi scelti.
+    let settings = lanusb::server_admin::ServerSettings::load(&data_dir);
+    let name = name.or_else(|| Some(settings.name.clone()).filter(|n| !n.is_empty())).unwrap_or_else(client::default_client_name);
     tracing::info!("LanUSB server «{name}» · backend {} · dati in {}", backend.name(), data_dir.display());
     let srv = Server::new(ServerConfig {
         name,
@@ -2039,7 +2044,7 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
         updates: backend_is_real,
         launch_via_agent: via_agent && backend_is_real,
         trust_loopback: true,
-        discovery_port: Some(lanusb::discovery::DISCOVERY_PORT),
+        discovery_port: settings.services.discovery.then_some(settings.ports.discovery),
         scanner: if backend_is_real { Arc::from(lanusb_core::autoshare::scan::system_scanner()) } else { Arc::new(lanusb_core::autoshare::scan::MockScanner::default()) },
         print_sink: if backend_is_real { Arc::from(lanusb_core::autoshare::print::system_print_sink()) } else { Arc::new(lanusb_core::autoshare::print::MockSink::default()) },
     })?;
@@ -2048,14 +2053,19 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
     // Tunnel USB/IP cifrato per le postazioni abbinate, sulla stessa
     // interfaccia del servizio.
     let tunnel_bind = match listener.local_addr() {
-        Ok(a) => std::net::SocketAddr::new(a.ip(), lanusb_core::TUNNEL_PORT),
-        Err(_) => std::net::SocketAddr::from(([0, 0, 0, 0], lanusb_core::TUNNEL_PORT)),
+        Ok(a) => std::net::SocketAddr::new(a.ip(), settings.ports.tunnel),
+        Err(_) => std::net::SocketAddr::from(([0, 0, 0, 0], settings.ports.tunnel)),
     };
-    let tunnel = match tokio::net::TcpListener::bind(tunnel_bind).await {
-        Ok(l) => Some(tokio::spawn(server::serve_tunnel(srv.clone(), l))),
-        Err(e) => {
-            tracing::warn!("tunnel USB/IP cifrato non attivo (porta {tunnel_bind}): {e}");
-            None
+    let tunnel = if !settings.services.tunnel {
+        tracing::info!("tunnel USB/IP cifrato spento nelle impostazioni del server: USB/IP diretto");
+        None
+    } else {
+        match tokio::net::TcpListener::bind(tunnel_bind).await {
+            Ok(l) => Some(tokio::spawn(server::serve_tunnel(srv.clone(), l))),
+            Err(e) => {
+                tracing::warn!("tunnel USB/IP cifrato non attivo (porta {tunnel_bind}): {e}");
+                None
+            }
         }
     };
     let r = server::serve(srv, listener, stop).await;
@@ -2322,9 +2332,9 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
             let mut journal = Journal::load(&data);
             let log = if cfg!(windows) {
                 let dir = install_dir.or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))).context(lanusb_core::tr!("cartella dell'installazione", "installation folder"))?;
-                sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake, vpn_networks }, &mut journal)
+                sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake, vpn_networks, net: lanusb::server_admin::ServerSettings::system().net_ports() }, &mut journal)
             } else if cfg!(target_os = "linux") {
-                sc::linux_setup(&RealSys, &role, &mut journal)
+                sc::linux_setup(&RealSys, &role, &lanusb::server_admin::ServerSettings::system().net_ports(), &mut journal)
             } else {
                 vec![lanusb_core::tr!("macOS: servizi installati dal pacchetto", "macOS: services installed by the package").into()]
             };

@@ -20,6 +20,17 @@ pub const KEEP: usize = 3;
 /// Età massima dei file.
 pub const MAX_AGE: Duration = Duration::from_secs(10 * 24 * 3600);
 
+static MAX_AGE_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(MAX_AGE.as_secs());
+
+/// Età massima in uso (giorni scelti nelle impostazioni del server).
+fn max_age() -> Duration {
+    Duration::from_secs(MAX_AGE_SECS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub fn set_max_age_days(days: u32) {
+    MAX_AGE_SECS.store(u64::from(days.clamp(1, 365)) * 24 * 3600, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Tipo di processo: dà il nome al file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -172,7 +183,7 @@ fn prune(dir: &Path, stem: &str, now: SystemTime) {
         let name = e.file_name().to_string_lossy().into_owned();
         let Some(rest) = name.strip_prefix(&format!("{stem}.")) else { continue };
         let Some(n) = rest.strip_suffix(".log") else { continue };
-        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > MAX_AGE);
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > max_age());
         let beyond = n.parse::<usize>().is_ok_and(|i| i > KEEP);
         if (old && n.parse::<usize>().is_ok()) || beyond {
             let _ = std::fs::remove_file(e.path());
@@ -180,7 +191,7 @@ fn prune(dir: &Path, stem: &str, now: SystemTime) {
     }
     // Il file in uso fermo da troppo tempo.
     let cur = dir.join(format!("{stem}.log"));
-    if std::fs::metadata(&cur).and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > MAX_AGE) {
+    if std::fs::metadata(&cur).and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > max_age()) {
         let _ = std::fs::remove_file(cur);
     }
 }
@@ -249,6 +260,13 @@ pub fn init(kind: Kind, what: &str) {
     use tracing_subscriber::util::SubscriberInitExt;
     use tracing_subscriber::Layer;
     let tag = format!("{} {what}", std::process::id());
+    // Servizio: giorni e dettaglio scelti nella pagina «Server».
+    let mut default_filter = "warn,lanusb=info,lanusb_core=info";
+    if kind == Kind::Service {
+        let st = crate::server_admin::ServerSettings::system();
+        set_max_age_days(st.log_days);
+        default_filter = st.log_filter();
+    }
     let mut file = Rotating::open(&kind.dir(), kind.file_stem(), &tag);
     // Servizio avviato da utente (prove): cartella di sistema non scrivibile.
     if file.state.lock().map(|s| s.file.is_none()).unwrap_or(false) && kind == Kind::Service {
@@ -256,7 +274,7 @@ pub fn init(kind: Kind, what: &str) {
     }
     let _ = LOG.set(file);
     let console_filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "lanusb=info,lanusb_core=info".into());
-    let file_filter = tracing_subscriber::EnvFilter::try_from_env("LANUSB_LOG").unwrap_or_else(|_| "warn,lanusb=info,lanusb_core=info".into());
+    let file_filter = tracing_subscriber::EnvFilter::try_from_env("LANUSB_LOG").unwrap_or_else(|_| default_filter.into());
     // Colori solo su un terminale vero: l'installer e chi legge da pipe
     // vedrebbero i codici di escape come caratteri strani.
     let colors = std::io::IsTerminal::is_terminal(&std::io::stdout()) && std::env::var_os("NO_COLOR").is_none();

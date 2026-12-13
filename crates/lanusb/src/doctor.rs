@@ -197,9 +197,9 @@ pub fn apply_fix(id: &str) -> Result<String, String> {
             let mut journal = Journal::load(&data);
             let log = if cfg!(windows) {
                 let dir = std::env::current_exe().map_err(|e| e.to_string())?.parent().map(PathBuf::from).unwrap_or_default();
-                sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake: cfg.keep_awake, vpn_networks: cfg.vpn_networks.clone() }, &mut journal)
+                sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake: cfg.keep_awake, vpn_networks: cfg.vpn_networks.clone(), net: crate::server_admin::ServerSettings::system().net_ports() }, &mut journal)
             } else if cfg!(target_os = "linux") {
-                sc::linux_setup(&RealSys, &role, &mut journal)
+                sc::linux_setup(&RealSys, &role, &crate::server_admin::ServerSettings::system().net_ports(), &mut journal)
             } else {
                 // macOS: i servizi li installa il pacchetto; si ricaricano.
                 let _ = run("launchctl", &["bootstrap", "system", "/Library/LaunchDaemons/local.lanusb.service.plist"]);
@@ -391,7 +391,7 @@ pub async fn run_all() -> Vec<Check> {
     let (is_server, is_client) = match &cfg.role {
         Some(r) => (r.server(), r.client()),
         // Riga di comando: principale se il servizio risponde qui.
-        None => (tcp_open(lanusb_core::CONTROL_PORT), true),
+        None => (tcp_open(crate::server_admin::local_control_port()), true),
     };
     out.push(match &cfg.role {
         Some(_) => {
@@ -474,12 +474,12 @@ pub async fn run_all() -> Vec<Check> {
         }
         .await;
         out.push(match info {
-            Some(i) => check(srv, tr!("Servizio", "Service"), Status::Ok, format!("«{}» · LanUSB {} · {} · {}", i.name, i.version, i.backend, tr!("porta 7340", "port 7340")), None),
+            Some(i) => check(srv, tr!("Servizio", "Service"), Status::Ok, format!("«{}» · LanUSB {} · {} · {} {}", i.name, i.version, i.backend, tr!("porta", "port"), crate::server_admin::local_control_port()), None),
             None => check(
                 srv,
                 tr!("Servizio", "Service"),
                 Status::Fail,
-                tr!("non risponde sulla porta 7340", "does not answer on port 7340"),
+                tr!(format!("non risponde sulla porta {}", crate::server_admin::local_control_port()), format!("does not answer on port {}", crate::server_admin::local_control_port())),
                 Some(if cfg!(windows) {
                     tr!("Utilità di pianificazione → LanUSB → Servizio → Esegui (o riavvia il PC)", "Task Scheduler → LanUSB → Servizio → Run (or restart the PC)").into()
                 } else if cfg!(target_os = "macos") {

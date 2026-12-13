@@ -32,6 +32,7 @@ pub mod logfile;
 pub mod remote;
 pub mod serial;
 pub mod server;
+pub mod server_admin;
 pub mod single;
 pub mod client_shortcuts;
 pub mod shortcuts_sync;

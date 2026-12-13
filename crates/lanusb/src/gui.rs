@@ -68,7 +68,9 @@ pub struct Gui {
     me_id: String,
     exe: PathBuf,
     current: tokio::sync::Mutex<Option<(ApiClient, Current)>>,
-    local: Option<ApiClient>,
+    /// Servizio server di questo PC, con la porta di controllo in uso
+    /// (cambia dalla pagina «Server»).
+    local: Option<Mutex<(u16, ApiClient)>>,
     windows: Mutex<Windows>,
     uses: tokio::sync::Mutex<HashMap<String, UseProc>>,
     /// Principale chiesto all'apertura (`--server`).
@@ -192,7 +194,7 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
     let token = lanusb_core::identity::random_nonce();
     let connector = Connector::system();
     let me_id = lanusb_core::identity::Identity::load(&connector.data_dir).map(|i| i.id()).unwrap_or_default();
-    let local = connector.local_server.then(|| ApiClient::new("127.0.0.1").ok()).flatten();
+    let local = connector.local_server.then(|| ApiClient::new("127.0.0.1").ok()).flatten().map(|a| Mutex::new((crate::server_admin::local_control_port(), a)));
     let gui = Arc::new(Gui {
         token: token.clone(),
         port,
@@ -276,6 +278,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/notify-test", post(notify_test))
         .route("/api/internet", get(internet_state).post(internet_set))
         .route("/api/server/restart", post(restart_local_server))
+        .route("/api/open-dir", post(open_dir))
         .route("/api/settings/autostart", post(set_autostart))
         .route("/api/use/{key}", post(start_use).delete(stop_use))
         .route("/api/uses/stop-all", post(stop_all_uses))
@@ -473,7 +476,12 @@ async fn internet_set(State(g): State<Arc<Gui>>, Json(r): Json<InternetSet>) -> 
             Err(resp) => return resp,
         };
         let host = api.host();
-        tokio::task::spawn_blocking(move || crate::internet::sysproxy::enable(&host, crate::internet::PORT)).await.unwrap_or_else(|e| Err(e.to_string()))
+        // Porta del proxy scelta sul server (dalla 0.3.12; prima fissa).
+        let port = match api.forward(Method::GET, "/network", &HeaderMap::new(), axum::body::Bytes::new()).await {
+            Ok((r, _)) => r.json::<serde_json::Value>().await.ok().and_then(|v| v["port"].as_u64()).and_then(|p| u16::try_from(p).ok()).unwrap_or(crate::internet::PORT),
+            Err(_) => crate::internet::PORT,
+        };
+        tokio::task::spawn_blocking(move || crate::internet::sysproxy::enable(&host, port)).await.unwrap_or_else(|e| Err(e.to_string()))
     } else {
         tokio::task::spawn_blocking(crate::internet::sysproxy::disable).await.unwrap_or_else(|e| Err(e.to_string()))
     };
@@ -503,11 +511,10 @@ async fn logs() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text)
 }
 
-const LOCAL_HELLO: &str = "http://127.0.0.1:7340/api/v1/hello?nonce=interfaccia";
-
 async fn local_server_alive() -> bool {
+    let url = format!("http://127.0.0.1:{}/api/v1/hello?nonce=interfaccia", crate::server_admin::local_control_port());
     match reqwest::Client::builder().timeout(Duration::from_secs(4)).no_proxy().build() {
-        Ok(c) => c.get(LOCAL_HELLO).send().await.is_ok_and(|r| r.status().is_success()),
+        Ok(c) => c.get(url).send().await.is_ok_and(|r| r.status().is_success()),
         Err(_) => false,
     }
 }
@@ -590,6 +597,34 @@ async fn restart_local_server() -> Json<serde_json::Value> {
         }
     }
     Json(serde_json::json!({ "ok": alive, "error": r.err() }))
+}
+
+#[derive(Deserialize)]
+struct OpenDir {
+    dir: String,
+}
+
+/// Apre una cartella del server (pagina «Server») nella sessione
+/// dell'utente: il servizio gira fuori dalla sessione e non può farlo.
+async fn open_dir(Json(r): Json<OpenDir>) -> Response {
+    let dir = match r.dir.as_str() {
+        "program" => std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)),
+        "data" => Some(crate::config::data_dir()),
+        "logs" => Some(crate::logfile::Kind::Service.dir()),
+        _ => None,
+    };
+    let Some(dir) = dir.filter(|d| d.is_dir()) else { return fail(StatusCode::NOT_FOUND, lanusb_core::tr!("cartella non trovata", "folder not found")) };
+    let r = if cfg!(windows) {
+        std::process::Command::new("explorer").arg(&dir).spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(&dir).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(&dir).spawn()
+    };
+    match r {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
 }
 
 async fn settings() -> Json<serde_json::Value> {
@@ -731,7 +766,15 @@ impl Gui {
 
     async fn api(&self, target: &str) -> Result<ApiClient, Response> {
         if target == "local" {
-            return self.local.clone().ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("questo PC non è un server", "this PC is not a server")));
+            let Some(l) = &self.local else { return Err(fail(StatusCode::NOT_FOUND, lanusb_core::tr!("questo PC non è un server", "this PC is not a server"))) };
+            let port = crate::server_admin::local_control_port();
+            let mut g = l.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if g.0 != port {
+                if let Ok(a) = ApiClient::new("127.0.0.1") {
+                    *g = (port, a);
+                }
+            }
+            return Ok(g.1.clone());
         }
         if let Some((api, _)) = self.current.lock().await.as_ref() {
             return Ok(api.clone());
@@ -751,9 +794,13 @@ async fn connect(State(g): State<Arc<Gui>>, Json(r): Json<ConnectReq>) -> Respon
     }
 }
 
-async fn discover(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
+async fn discover(State(g): State<Arc<Gui>>, axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>) -> Json<serde_json::Value> {
     let known = g.connector.known();
-    let found = g.connector.search().await;
+    // Porta di ricerca diversa da quella di fabbrica (cambiata sul server).
+    let found = match q.get("port").and_then(|p| p.parse::<u16>().ok()).filter(|p| *p >= 1024) {
+        Some(p) => crate::discovery::search_on(p, Duration::from_millis(1500)).await,
+        None => g.connector.search().await,
+    };
     let v: Vec<_> = found
         .iter()
         .filter(|f| f.reply.id != g.me_id)

@@ -2090,34 +2090,59 @@ async function pageServers(main, _arg, alive) {
   // server abbinati resta (chiuso in fondo) solo se il PC è anche client.
   // Finché il server non offre /admin (versioni precedenti) resta l'elenco.
   if (S.local && (await pageServerAdmin(main, alive)) !== false) return;
+  main.innerHTML = `<div class="head"><div><h1>${L('Server', 'Servers')}</h1><p class="sub">${L('I PC che condividono i dispositivi. Questo client è', 'The PCs that share the devices. This client is')} <b>${esc(S.me.name)}</b> · ${L('identificativo', 'ID')} ${esc(S.me.id || '—')}</p></div></div><div id="srv-list"></div>`;
+  serverList($('#srv-list'), alive);
+}
+
+// Server abbinati e ricerca in rete. Se la ricerca non trova nulla si può
+// cercare su un'altra porta (cambiata sul server) e poi indicare nome o
+// indirizzo a mano.
+function serverList(box, alive) {
   const known = S.known;
-  main.innerHTML = `<div class="head"><div><h1>${L('Server', 'Servers')}</h1><p class="sub">${L('I PC che condividono i dispositivi. Questo client è', 'The PCs that share the devices. This client is')} <b>${esc(S.me.name)}</b> · ${L('identificativo', 'ID')} ${esc(S.me.id || '—')}</p></div>
-      <button class="btn p" type="button" id="search">${L('Cerca in rete', 'Search the network')}</button></div>
+  box.innerHTML = `<div class="actions"><button class="btn p" type="button" id="search">${L('Cerca in rete', 'Search the network')}</button></div>
     <h2>${L('Abbinati', 'Paired')}</h2>
     ${known.length ? `<table><thead><tr><th>${L('Nome', 'Name')}</th><th>${L('Identificativo', 'ID')}</th><th>${L('Ultimo indirizzo', 'Last address')}</th><th></th></tr></thead><tbody>${known
       .map((k) => `<tr><td><b>${esc(k.name)}</b>${S.current && S.current.id === k.id ? ` <span class="pill ok">${L('in uso', 'in use')}</span>` : ''}</td><td class="meta">${esc(k.id)}</td><td>${esc(k.last_addr)}</td>
         <td><div class="actions"><button class="btn" type="button" data-use="${esc(k.id)}">${L('Usa questo', 'Use this one')}</button><button class="btn danger" type="button" data-forget="${esc(k.id)}">${L('Dimentica', 'Forget')}</button></div></td></tr>`)
       .join('')}</tbody></table>` : `<div class="empty">${L('Nessun server abbinato. Cerca in rete e abbinane uno: il server deve accettare questo client.', 'No server paired. Search the network and pair one: the server has to accept this client.')}</div>`}
     <h2>${L('In rete', 'On the network')}</h2><div id="found"><p class="meta">${L('Premi «Cerca in rete».', 'Press “Search the network”.')}</p></div>`;
-  main.querySelectorAll('[data-use]').forEach((b) => (b.onclick = async () => { if (await ensureConnected(b.dataset.use)) { toast(L(`Collegato a ${S.current.name}`, `Connected to ${S.current.name}`)); location.hash = '#/dispositivi'; } else toast(S.lastError, true); }));
-  main.querySelectorAll('[data-forget]').forEach((b) => (b.onclick = async () => {
+  box.querySelectorAll('[data-use]').forEach((b) => (b.onclick = async () => { if (await ensureConnected(b.dataset.use)) { toast(L(`Collegato a ${S.current.name}`, `Connected to ${S.current.name}`)); location.hash = '#/dispositivi'; } else toast(S.lastError, true); }));
+  box.querySelectorAll('[data-forget]').forEach((b) => (b.onclick = async () => {
     if (!confirm(L('Dimenticare questo server? Per riusarlo servirà un nuovo abbinamento.', 'Forget this server? Using it again will need a new pairing.'))) return;
     await act(() => call('/api/forget', { method: 'POST', json: { server: b.dataset.forget } }), L('Server dimenticato', 'Server forgotten'));
     S.current = null; route();
   }));
-  $('#search').onclick = async () => {
-    $('#found').innerHTML = `<p class="meta">${L('Ricerca nella rete locale…', 'Searching the local network…')}</p>`;
-    const found = await act(() => call('/api/discover'));
+  let tries = 0;
+  async function search(port) {
+    const f = $('#found');
+    f.innerHTML = `<p class="meta">${port ? L(`Ricerca sulla porta ${port}…`, `Searching on port ${port}…`) : L('Ricerca nella rete locale…', 'Searching the local network…')}</p>`;
+    const found = await act(() => call('/api/discover' + (port ? `?port=${port}` : ''), { fresh: true }));
     if (!alive() || !found) return;
-    $('#found').innerHTML = found.length ? `<table><thead><tr><th>${L('Nome', 'Name')}</th><th>${L('Indirizzo', 'Address')}</th><th>${L('Versione', 'Version')}</th><th></th></tr></thead><tbody>${found
-      .map((f) => `<tr><td><b>${esc(f.name)}</b><div class="meta">${esc(f.id)}</div></td><td>${esc(f.addr)}</td><td>${esc(f.version)}</td>
-        <td><div class="actions">${f.known ? `<button class="btn" type="button" data-use="${esc(f.id)}">${L('Usa questo', 'Use this one')}</button>` : `<button class="btn p" type="button" data-pair="${esc(f.addr)}">${L('Abbina', 'Pair')}</button>`}</div></td></tr>`)
-      .join('')}</tbody></table>` : `<div class="empty">${L("Nessun server risponde. Sono accesi e con LanUSB aperto? Se la rete blocca la ricerca, abbinalo con il nome o l'indirizzo:", 'No server answers. Are they on with LanUSB running? If the network blocks the search, pair it by name or address:')} <button class="btn" type="button" id="manual">${L('Indica a mano…', 'Enter by hand…')}</button></div>`;
-    $('#found').querySelectorAll('[data-pair]').forEach((b) => (b.onclick = () => pairFlow(b.dataset.pair)));
-    $('#found').querySelectorAll('[data-use]').forEach((b) => (b.onclick = async () => { if (await ensureConnected(b.dataset.use)) location.hash = '#/dispositivi'; }));
-    const m = $('#manual');
-    if (m) m.onclick = () => { const a = prompt(L('Nome o indirizzo del server (es. 192.168.1.20):', 'Name or address of the server (e.g. 192.168.1.20):')); if (a) pairFlow(a.trim()); };
-  };
+    tries++;
+    if (found.length) {
+      f.innerHTML = `<table><thead><tr><th>${L('Nome', 'Name')}</th><th>${L('Indirizzo', 'Address')}</th><th>${L('Versione', 'Version')}</th><th></th></tr></thead><tbody>${found
+        .map((x) => `<tr><td><b>${esc(x.name)}</b><div class="meta">${esc(x.id)}</div></td><td>${esc(x.addr)}</td><td>${esc(x.version)}</td>
+          <td><div class="actions">${x.known ? `<button class="btn" type="button" data-use="${esc(x.id)}">${L('Usa questo', 'Use this one')}</button>` : `<button class="btn p" type="button" data-pair="${esc(x.addr)}">${L('Abbina', 'Pair')}</button>`}</div></td></tr>`)
+        .join('')}</tbody></table>`;
+      f.querySelectorAll('[data-pair]').forEach((b) => (b.onclick = () => pairFlow(b.dataset.pair)));
+      f.querySelectorAll('[data-use]').forEach((b) => (b.onclick = async () => { if (await ensureConnected(b.dataset.use)) location.hash = '#/dispositivi'; }));
+      return;
+    }
+    // Primo giro a vuoto: la porta della ricerca può essere stata cambiata
+    // sul server. Dal secondo: anche nome o indirizzo a mano.
+    const manual = tries >= 2 ? `<div class="set-row"><div class="set-lbl">${L('Nome o indirizzo del server', 'Server name or address')}<small>${L('es. 192.168.1.20 oppure PC-UFFICIO:7340', 'e.g. 192.168.1.20 or OFFICE-PC:7340')}</small></div><div class="set-ctl row"><input id="man-addr" placeholder="192.168.1.20"><button class="btn p" type="button" id="man-go">${L('Abbina', 'Pair')}</button></div></div>` : '';
+    f.innerHTML = `<div class="empty">${L('Nessun server risponde. È acceso con LanUSB in funzione? Se sul server è stata cambiata la porta della ricerca, scrivila qui e riprova.', 'No server answers. Is it on with LanUSB running? If the search port was changed on the server, enter it here and try again.')}
+      <div class="set-row"><div class="set-lbl">${L('Porta della ricerca (UDP)', 'Search port (UDP)')}<small>${L('di fabbrica 7341', 'default 7341')}</small></div><div class="set-ctl row"><input type="number" id="disc-port" min="1024" max="65535" value="${port || 7341}"><button class="btn" type="button" id="disc-again">${L('Cerca di nuovo', 'Search again')}</button></div></div>
+      ${manual}</div>`;
+    $('#disc-again').onclick = () => { const v = +$('#disc-port').value; search(v >= 1024 && v <= 65535 && v !== 7341 ? v : 0); };
+    const go = $('#man-go');
+    if (go) {
+      const pair = () => { const v = $('#man-addr').value.trim(); if (v) pairFlow(v); };
+      go.onclick = pair;
+      $('#man-addr').onkeydown = (e) => { if (e.key === 'Enter') pair(); };
+    }
+  }
+  $('#search').onclick = () => search(0);
 }
 
 // ------------------------------------------------------------ impostazioni del server
@@ -2127,7 +2152,7 @@ async function pageServers(main, _arg, alive) {
 // dispositivi.
 async function pageServerAdmin(main, alive) {
   let a;
-  try { a = await srv('/admin', { fresh: true }); } catch { return false; }
+  try { a = await loc('/admin', { fresh: true }); } catch { return false; }
   if (!alive()) return;
   const chk = (name, on, label = L('Attivo', 'On')) => `<label class="check"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}> ${label}</label>`;
   const port = (name, v, proto, fixed) => `<div class="port"><input type="number" name="${name}" min="1024" max="65535" value="${v}" ${fixed ? 'disabled' : ''}><span class="pill">${proto}</span></div>`;
@@ -2135,9 +2160,10 @@ async function pageServerAdmin(main, alive) {
   const P = a.ports, V = a.services, ts = a.vpn.tailscale || {};
   const bk = [['devices', L('Impostazioni dei dispositivi', 'Device settings')], ['clients', L('Client abbinati e chiavi di accoppiamento', 'Paired clients and pairing keys')],
     ['identity', L('Identità del server (chiave privata)', 'Server identity (private key)')], ['programs', L('Programmi trovati e programmi remoti', 'Found programs and remote programs')],
-    ['state', L('Stato: code, preferiti, scorciatoie', 'State: queues, favorites, shortcuts')], ['server', L('Queste impostazioni del server', 'These server settings')]];
-  main.innerHTML = `<div class="head"><div><h1>${L('Server', 'Server')} · ${esc(a.name)}</h1><p class="sub">${L('Impostazioni di questo server', 'Settings of this server')} · LanUSB ${esc(a.version)} · ${L('identificativo', 'ID')} ${esc(a.id)}</p></div>
+    ['state', L('Stato: code dei lavori e internet condiviso', 'State: job queues and shared internet')], ['server', L('Queste impostazioni del server', 'These server settings')]];
+  main.innerHTML = `<div class="head"><div><h1>${L('Server', 'Server')} · ${esc(a.running_name)}</h1><p class="sub">${L('Impostazioni di questo server', 'Settings of this server')} · LanUSB ${esc(a.version)} · ${L('identificativo', 'ID')} ${esc(a.id)}</p></div>
       <div class="actions"><button class="btn" type="button" id="sa-restart">${L('Riavvia il servizio', 'Restart the service')}</button></div></div>
+    ${a.restart_pending ? `<div class="notice">${L('Alcune impostazioni salvate valgono dal prossimo riavvio del servizio.', 'Some saved settings apply from the next service restart.')} <button class="btn p" type="button" id="sa-restart2">${L('Riavvia ora', 'Restart now')}</button></div>` : ''}
     <form class="setpage" id="sa">
       <section class="set"><h4>${L('Generale', 'General')}</h4>
         ${setRow(L('Nome mostrato ai client', 'Name shown to clients'), `<input name="name" value="${esc(a.name)}" placeholder="${esc(a.host)}">`, L('vuoto = nome del PC', 'empty = PC name'))}
@@ -2147,20 +2173,18 @@ async function pageServerAdmin(main, alive) {
         ${setRow(L('Controllo e interfaccia', 'Control and interface'), port('control', P.control, 'TCP'), L('i client e la GUI parlano con il server qui', 'clients and the GUI talk to the server here'))}
         ${setRow(L('Tunnel USB cifrato', 'Encrypted USB tunnel'), port('tunnel', P.tunnel, 'TCP'), L('USB fisico verso i client abbinati', 'physical USB to paired clients'))}
         ${setRow(L('Internet condiviso (proxy)', 'Shared internet (proxy)'), port('internet', P.internet, 'TCP'), L('HTTP, HTTPS e SOCKS5 per i client', 'HTTP, HTTPS and SOCKS5 for clients'))}
-        ${setRow(L('Ricerca in rete', 'Network search'), port('discovery', P.discovery, 'UDP'), L(`risposte sulla porta successiva (${P.discovery + 1})`, `replies on the next port (${P.discovery + 1})`))}
-        ${setRow(L('API locale e automazioni', 'Local API and automations'), port('automation', P.automation, 'TCP'), L('Home Assistant, script, MCP', 'Home Assistant, scripts, MCP'))}
+        ${setRow(L('Ricerca in rete', 'Network search'), port('discovery', P.discovery, 'UDP'), L('i client cercano il server su questa porta (di fabbrica 7341)', 'clients look for the server on this port (default 7341)'))}
         ${setRow('USB/IP', port('usbip', P.usbip, 'TCP', true), L('fissa: la decide il driver USB/IP', 'fixed: set by the USB/IP driver'))}
         ${setRow(L('In ascolto su', 'Listen on'), selectHtml('listen', [['all', L('Tutte le reti', 'All networks')], ['lan', L('Solo rete locale e VPN', 'Local network and VPN only')], ['local', L('Solo questo PC (prove)', 'This PC only (testing)')]], a.listen))}
-        <p class="meta">${L('Cambiando una porta il firewall si aggiorna da solo e i client abbinati ricevono le nuove porte al prossimo collegamento. Serve il riavvio del servizio.', 'Changing a port updates the firewall automatically and paired clients get the new ports at the next connection. The service restarts.')}</p>
+        <p class="meta">${L('Cambiando una porta il firewall si aggiorna da solo; i client abbinati ricevono la porta del tunnel al prossimo collegamento. Se cambi la porta di controllo, sui client scrivi nome:porta (es. PC-UFFICIO:7350). Le porte nuove valgono dopo il riavvio del servizio.', 'Changing a port updates the firewall automatically; paired clients get the tunnel port at the next connection. If you change the control port, enter name:port on the clients (e.g. OFFICE-PC:7350). New ports apply after the service restarts.')}</p>
       </section>
       <section class="set"><h4>${L('Protocolli e servizi', 'Protocols and services')}</h4>
         ${setRow(L('Ricerca automatica in rete', 'Automatic network search'), chk('discovery_on', V.discovery), L('i client trovano il server da soli; spento: si abbinano con nome o indirizzo', 'clients find the server by themselves; off: they pair by name or address'))}
-        ${setRow(L('USB fisico cifrato', 'Encrypted physical USB'), chk('tunnel_on', V.tunnel), L('USB/IP dentro una connessione cifrata, solo client abbinati', 'USB/IP inside an encrypted connection, paired clients only'))}
-        ${setRow(L('USB fisico diretto in rete locale', 'Direct physical USB on the local network'), chk('direct_usbip', V.direct_usbip), L('più veloce ma non cifrato: solo su reti fidate', 'faster but not encrypted: trusted networks only'))}
-        ${setRow(L('Scanner in rete (eSCL / AirScan)', 'Network scanner (eSCL / AirScan)'), chk('escl', V.escl), L('scansione dai programmi senza installare driver', 'scan from programs without installing drivers'))}
+        ${setRow(L('USB fisico cifrato', 'Encrypted physical USB'), chk('tunnel_on', V.tunnel), L('USB/IP dentro una connessione cifrata, solo client abbinati; spento: USB/IP diretto', 'USB/IP inside an encrypted connection, paired clients only; off: direct USB/IP'))}
+        ${setRow(L('USB fisico diretto in rete locale', 'Direct physical USB on the local network'), chk('direct_usbip', V.direct_usbip), L('apre la porta 3240: non cifrato, solo su reti fidate', 'opens port 3240: not encrypted, trusted networks only'))}
+        ${setRow(L('Scanner in rete senza driver (eSCL)', 'Driverless network scanner (eSCL)'), chk('escl', V.escl), L('scansione dai programmi senza installare driver', 'scan from programs without installing drivers'))}
         ${setRow(L('Dischi come unità di rete (WebDAV)', 'Disks as network drives (WebDAV)'), chk('webdav', V.webdav))}
         ${setRow(L('Compressione dei dati', 'Data compression'), chk('compression', V.compression), L('meno traffico, un po\' più di CPU', 'less traffic, a little more CPU'))}
-        ${setRow(L('Server MCP per assistenti AI', 'MCP server for AI assistants'), chk('mcp', V.mcp), L('solo da questo PC', 'from this PC only'))}
       </section>
       <section class="set"><h4>VPN</h4>
         ${setRow('Tailscale', ts.active ? `<span><span class="pill ok">${L('Attivo', 'Active')}</span> <code>${esc(ts.ip || '')}</code></span>` : `<span class="pill">${L('Non trovato', 'Not found')}</span>`, L('accettato da solo quando è attivo', 'accepted automatically when active'))}
@@ -2168,7 +2192,7 @@ async function pageServerAdmin(main, alive) {
       </section>
       <section class="set"><h4>${L('Proxy', 'Proxy')}</h4>
         ${setRow(L('Condividi internet con i client', 'Share internet with clients'), `<span class="row">${chk('share_internet', a.proxy.share)} <a href="#/rete">${L('Internet e Wi‑Fi →', 'Internet and Wi‑Fi →')}</a></span>`)}
-        ${setRow(L('Proxy per uscire su internet', 'Proxy to reach the internet'), selectHtml('upstream', [['system', L('Quello di sistema', 'The system one')], ['none', L('Nessuno', 'None')], ['manual', L('Indicato qui', 'Set here')]], a.proxy.upstream), L('usato dal server per aggiornamenti e internet condiviso (reti aziendali)', 'used by the server for updates and shared internet (corporate networks)'))}
+        ${setRow(L('Proxy per uscire su internet', 'Proxy to reach the internet'), selectHtml('upstream', [['system', L('Quello di sistema', 'The system one')], ['none', L('Nessuno', 'None')], ['manual', L('Indicato qui', 'Set here')]], a.proxy.upstream), L('usato dal server per scaricare gli aggiornamenti (reti aziendali)', 'used by the server to download updates (corporate networks)'))}
         <div class="set-row" id="up-addr" ${a.proxy.upstream === 'manual' ? '' : 'hidden'}><div class="set-lbl">${L('Indirizzo del proxy', 'Proxy address')}<small>host:porta</small></div><div class="set-ctl"><input name="upstream_addr" value="${esc(a.proxy.upstream_addr || '')}" placeholder="proxy.azienda.it:8080"></div></div>
       </section>
       <section class="set"><h4>${L('Cartelle e log', 'Folders and logs')}</h4>
@@ -2190,12 +2214,26 @@ async function pageServerAdmin(main, alive) {
     </form>`;
   const f = $('#sa');
   f.upstream.onchange = () => { $('#up-addr').hidden = f.upstream.value !== 'manual'; };
-  main.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => act(() => srv('/admin/open', { method: 'POST', json: { dir: b.dataset.open } }))));
-  $('#sa-restart').onclick = async () => { if (confirm(L('Riavviare il servizio? I client collegati aspettano qualche secondo.', 'Restart the service? Connected clients wait a few seconds.'))) await act(() => srv('/admin/restart', { method: 'POST' }), L('Servizio in riavvio', 'Service restarting')); };
+  main.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => act(() => call('/api/open-dir', { method: 'POST', json: { dir: b.dataset.open } }))));
+  const restart = async (ask = true) => {
+    if (ask && !confirm(L('Riavviare il servizio? I client collegati aspettano qualche secondo.', 'Restart the service? Connected clients wait a few seconds.'))) return;
+    if (!(await act(() => loc('/admin/restart', { method: 'POST' }), L('Servizio in riavvio…', 'Service restarting…')))) return;
+    // Si aspetta che torni (la GUI ritrova la porta nuova da sola).
+    for (let i = 0; i < 30 && alive(); i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      if (i < 2) continue;
+      try { await loc('/admin', { fresh: true }); toast(L('Servizio riavviato', 'Service restarted')); route(); return; } catch (_) {}
+    }
+  };
+  $('#sa-restart').onclick = () => restart();
+  if ($('#sa-restart2')) $('#sa-restart2').onclick = () => restart(false);
+  if (a.also_client) serverList($('#sa-client'), alive);
   $('#bk-make').onclick = async () => {
     const include = bk.map(([k]) => k).filter((k) => f['bk_' + k].checked);
-    const r = await act(() => srv('/admin/backup', { method: 'POST', json: { include, password: f.bk_pass.value || null }, raw: true }));
-    if (r) { const u = URL.createObjectURL(await r.blob()); const l = document.createElement('a'); l.href = u; l.download = `${a.name}-${new Date().toISOString().slice(0, 10)}.lanusb-backup`; l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
+    if (!include.length) return toast(L('Scegli cosa salvare', 'Choose what to save'), true);
+    if (include.includes('identity') && !f.bk_pass.value && !confirm(L('Il backup conterrà la chiave privata del server senza password. Continuare?', 'The backup will hold the server private key without a password. Continue?'))) return;
+    const r = await act(() => loc('/admin/backup', { method: 'POST', json: { include, password: f.bk_pass.value || null } }));
+    if (r) { const u = URL.createObjectURL(await r.blob()); const l = document.createElement('a'); l.href = u; l.download = `${a.running_name}-${new Date().toISOString().slice(0, 10)}.lanusb-backup`; l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); toast(L('Backup creato: è nella cartella Download', 'Backup created: it is in the Downloads folder')); }
   };
   $('#bk-restore').onclick = () => $('#bk-file').click();
   $('#bk-file').onchange = async (e) => {
@@ -2203,18 +2241,24 @@ async function pageServerAdmin(main, alive) {
     if (!file || !confirm(L(`Ripristinare «${file.name}»? Le impostazioni scelte vengono sostituite e il servizio si riavvia.`, `Restore «${file.name}»? The chosen settings are replaced and the service restarts.`))) return;
     const pass = prompt(L('Password del backup (vuota se non ne ha):', 'Backup password (empty if none):'));
     if (pass === null) return;
-    await act(() => srv(`/admin/restore?password=${enc(pass)}`, { method: 'POST', body: file }), L('Ripristino fatto: il servizio si riavvia', 'Restored: the service restarts'));
+    e.target.value = '';
+    const r = await act(() => loc(`/admin/restore?password=${enc(pass)}`, { method: 'POST', body: file }));
+    if (!r) return;
+    if (r.restart) { toast(L('Ripristino fatto: il servizio si riavvia', 'Restored: the service restarts')); setTimeout(() => restart(false), 1500); }
+    else toast(L('Ripristino fatto: riavvia il server per usarlo', 'Restored: restart the server to use it'));
   };
   f.onsubmit = async (e) => {
     e.preventDefault();
     const n = (k) => +f[k].value;
     const body = { name: f.name.value.trim(), listen: f.listen.value,
-      ports: { control: n('control'), tunnel: n('tunnel'), internet: n('internet'), discovery: n('discovery'), automation: n('automation') },
-      services: Object.fromEntries(['discovery_on', 'tunnel_on', 'direct_usbip', 'escl', 'webdav', 'compression', 'mcp'].map((k) => [k.replace(/_on$/, ''), f[k].checked])),
+      ports: { control: n('control'), tunnel: n('tunnel'), internet: n('internet'), discovery: n('discovery') },
+      services: Object.fromEntries(['discovery_on', 'tunnel_on', 'direct_usbip', 'escl', 'webdav', 'compression'].map((k) => [k.replace(/_on$/, ''), f[k].checked])),
       vpn_networks: f.vpn_networks.value.split(/[\s,;]+/).filter(Boolean), share_internet: f.share_internet.checked,
       upstream: f.upstream.value, upstream_addr: f.upstream_addr.value.trim(), log_days: n('log_days'), log_level: f.log_level.value, auto_backup: f.auto_backup.value };
-    const r = await act(() => srv('/admin', { method: 'PUT', json: body }), L('Impostazioni del server salvate', 'Server settings saved'));
-    if (r && r.restart) $('#sa-msg').textContent = L('Le porte nuove valgono dopo il riavvio del servizio.', 'The new ports apply after the service restarts.');
+    const r = await act(() => loc('/admin', { method: 'PUT', json: body }), L('Impostazioni del server salvate', 'Server settings saved'));
+    if (!r || !r.restart) return;
+    if (r.supervised && confirm(L('Alcune modifiche valgono dopo il riavvio del servizio. Riavviarlo adesso?', 'Some changes apply after the service restarts. Restart it now?'))) return restart(false);
+    $('#sa-msg').textContent = L('Le modifiche valgono dal prossimo riavvio del servizio.', 'The changes apply from the next service restart.');
   };
 }
 

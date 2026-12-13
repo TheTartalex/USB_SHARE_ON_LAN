@@ -201,6 +201,9 @@ pub struct Server {
     /// Client che girano su questo stesso PC (chiedono da 127.0.0.1): per
     /// loro «Usa su questo PC» ridà il dispositivo a Windows, senza USB/IP.
     local_clients: Mutex<std::collections::HashSet<String>>,
+    /// Impostazioni della pagina «Server» lette all'avvio.
+    settings: crate::server_admin::ServerSettings,
+    started: std::time::Instant,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -300,12 +303,18 @@ impl Server {
             queue_probe: Mutex::new(HashMap::new()),
             local_clients: Mutex::new(Default::default()),
             launch_ready: tokio::sync::Notify::new(),
+            settings: {
+                let st = crate::server_admin::ServerSettings::load(&cfg.data_dir);
+                crate::internet::set_port(st.ports.internet);
+                st
+            },
+            started: std::time::Instant::now(),
             cfg,
         }))
     }
 
     pub fn router(self: &Arc<Self>) -> Router {
-        Router::new()
+        let r = Router::new()
             .route("/api/v1/info", get(info))
             .route("/api/v1/events", get(list_events))
             .route("/api/v1/devices", get(devices))
@@ -387,14 +396,19 @@ impl Server {
             .route("/api/v1/clients/{id}/approve", post(approve_client))
             .route("/api/v1/clients/{id}/reject", post(reject_client))
             .route("/api/v1/clients/{id}/rename", post(rename_client))
+            // Impostazioni del server: solo da questo PC.
+            .route("/api/v1/admin", get(admin_get).put(admin_put))
+            .route("/api/v1/admin/backup", post(admin_backup))
+            .route("/api/v1/admin/restore", post(admin_restore).layer(axum::extract::DefaultBodyLimit::max(crate::server_admin::MAX_BACKUP)))
+            .route("/api/v1/admin/restart", post(admin_restart))
             .layer(axum::middleware::from_fn_with_state(self.clone(), require_auth))
             // Scanner di rete senza driver (eSCL): senza abbinamento, solo
             // dalla rete locale e solo per gli scanner con l'opzione attiva.
-            .merge(crate::escl::routes())
-            // Testi compressi in uscita; caricamenti compressi (zstd o gzip)
-            // accettati in entrata (dalla 0.3.9).
-            .layer(crate::transfer::compression_layer())
-            .layer(tower_http::decompression::RequestDecompressionLayer::new())
+            .merge(crate::escl::routes());
+        // Testi compressi in uscita (spegnibile dalle impostazioni);
+        // caricamenti compressi (zstd o gzip) accettati in entrata (dalla 0.3.9).
+        let r = if self.settings.services.compression { r.layer(crate::transfer::compression_layer()) } else { r };
+        r.layer(tower_http::decompression::RequestDecompressionLayer::new())
             .layer(axum::middleware::from_fn(crate::guard::layer))
             .with_state(self.clone())
     }
@@ -2445,6 +2459,9 @@ async fn storage_dav(
     Query(q): Query<HashMap<String, String>>,
     mut req: axum::extract::Request,
 ) -> axum::response::Response {
+    if !s.settings.services.webdav {
+        return api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("unità di rete spente nelle impostazioni del server", "network drives are off in the server settings")).into_response();
+    }
     let key = params.get("key").cloned().unwrap_or_default();
     let vol: usize = match params.get("vol").and_then(|v| v.parse().ok()) {
         Some(v) => v,
@@ -3018,6 +3035,7 @@ impl Server {
         let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.devices
             .iter()
+            .filter(|_| self.settings.services.escl)
             .filter(|(_, e)| e.online && e.settings.escl && e.settings.mode == Mode::AutoShare && e.can_scan())
             .map(|(k, e)| {
                 let name = e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone());
@@ -3378,6 +3396,9 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
         None => None,
     };
     let escl_task = tokio::spawn(crate::escl::announce(server.clone(), listener.local_addr()?.port(), stop.clone()));
+    if server.cfg.gather_facts {
+        server.spawn_auto_backup(stop.clone());
+    }
     let app = server.router().into_make_service_with_connect_info::<SocketAddr>();
     let res = axum::serve(listener, app).with_graceful_shutdown(shutdown).await;
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -3612,7 +3633,7 @@ async fn net_status(State(s): State<Arc<Server>>, who: Option<axum::Extension<Au
         "usb_adapter": usb,
         "allowed": access.is_ok() || (local && !usb) || allowed,
         "access_error": access.err().map(|e| e.1.0.error),
-        "port": crate::internet::PORT,
+        "port": crate::internet::port(),
         "proxy_error": s.internet.error(),
         "online": online,
         "connections": s.internet.stats.open.load(std::sync::atomic::Ordering::Relaxed),
@@ -3677,4 +3698,202 @@ async fn net_settings(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectIn
         tracing::info!("internet condiviso: connessione del server condivisa {}", if on { "sì" } else { "no" });
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ------------------------------------------------------------ impostazioni del server
+
+/// Solo dal server stesso (GUI di questo PC), mai da un client abbinato.
+fn admin_only(addr: &SocketAddr, who: &Option<axum::Extension<AuthClient>>) -> Result<(), ApiErr> {
+    if who.is_some() || !addr.ip().is_loopback() {
+        return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("si cambia solo dal server", "can only be changed on the server")));
+    }
+    Ok(())
+}
+
+fn human_uptime(d: Duration) -> String {
+    let m = d.as_secs() / 60;
+    let (days, h, m) = (m / 1440, (m / 60) % 24, m % 60);
+    if days > 0 {
+        lanusb_core::tr!(format!("{days} g {h} h"), format!("{days} d {h} h"))
+    } else if h > 0 {
+        format!("{h} h {m} min")
+    } else {
+        format!("{m} min")
+    }
+}
+
+impl Server {
+    fn backup_manifest(&self, parts: &[String]) -> crate::server_admin::Manifest {
+        crate::server_admin::Manifest {
+            format: 1,
+            server: self.cfg.name.clone(),
+            id: self.identity.id(),
+            version: lanusb_core::update::Version::current().to_string(),
+            created: crate::logfile::local_now()[..16].to_string(),
+            parts: parts.to_vec(),
+        }
+    }
+
+    /// Backup automatico (ogni giorno o settimana, se scelto).
+    fn spawn_auto_backup(self: &Arc<Self>, stop: Arc<std::sync::atomic::AtomicBool>) {
+        let s = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(120)).await;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let s2 = s.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let all: Vec<String> = crate::server_admin::PARTS.iter().map(|(p, _)| p.to_string()).collect();
+                    crate::server_admin::auto_backup_due(&s2.cfg.data_dir, || s2.backup_manifest(&all))
+                })
+                .await;
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+            }
+        });
+    }
+}
+
+async fn admin_get(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin_only(&addr, &who)?;
+    let st = crate::server_admin::ServerSettings::load(&s.cfg.data_dir);
+    let cfg = crate::config::InstallConfig::load();
+    let clients = {
+        let a = s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = std::time::Instant::now();
+        a.tokens.values().filter(|t| t.expires > now).map(|t| t.client_id.as_str()).collect::<std::collections::HashSet<_>>().len()
+    };
+    let ts = tokio::task::spawn_blocking(crate::server_admin::tailscale_ip).await.ok().flatten();
+    let program = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.display().to_string())).unwrap_or_default();
+    Ok(Json(serde_json::json!({
+        "name": st.name,
+        "running_name": s.cfg.name,
+        "host": crate::client::default_client_name(),
+        "id": s.identity.id(),
+        "version": lanusb_core::update::Version::current().to_string(),
+        "uptime": human_uptime(s.started.elapsed()),
+        "clients": clients,
+        "also_client": cfg.role.as_ref().is_some_and(|r| r.client()),
+        "supervised": crate::supervise::is_worker(),
+        "restart_pending": st.needs_restart(&s.settings),
+        "ports": { "control": st.ports.control, "tunnel": st.ports.tunnel, "internet": st.ports.internet, "discovery": st.ports.discovery, "usbip": lanusb_core::USBIP_PORT },
+        "listen": st.listen,
+        "services": st.services,
+        "vpn": { "tailscale": { "active": ts.is_some(), "ip": ts }, "networks": cfg.vpn_networks },
+        "proxy": { "share": s.internet.share_internal(), "upstream": st.upstream, "upstream_addr": st.upstream_addr },
+        "dirs": { "program": program, "data": s.cfg.data_dir.display().to_string(), "logs": crate::logfile::Kind::Service.dir().display().to_string() },
+        "logs": { "days": st.log_days, "max_mb": crate::logfile::MAX_FILE >> 20, "level": st.log_level },
+        "backup": { "auto": st.auto_backup, "keep": crate::server_admin::KEEP_BACKUPS, "last": st.last_backup },
+    })))
+}
+
+#[derive(serde::Deserialize)]
+struct AdminPut {
+    #[serde(flatten)]
+    settings: crate::server_admin::ServerSettings,
+    vpn_networks: Option<Vec<String>>,
+    share_internet: Option<bool>,
+}
+
+async fn admin_put(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Json(r): Json<AdminPut>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin_only(&addr, &who)?;
+    let bad = |e: String| api_err(StatusCode::BAD_REQUEST, e);
+    let old = crate::server_admin::ServerSettings::load(&s.cfg.data_dir);
+    let mut new = r.settings;
+    new.name = new.name.trim().to_string();
+    new.last_backup = old.last_backup.clone();
+    new.validate().map_err(bad)?;
+    let mut cfg = crate::config::InstallConfig::load();
+    let mut vpn_changed = false;
+    if let Some(v) = r.vpn_networks {
+        let v: Vec<String> = v.into_iter().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
+        if let Some(n) = v.iter().find(|n| !lanusb_core::system_changes::valid_network(n)) {
+            return Err(bad(lanusb_core::tr!(format!("rete VPN non valida: {n}"), format!("invalid VPN network: {n}"))));
+        }
+        if v != cfg.vpn_networks {
+            cfg.vpn_networks = v;
+            vpn_changed = true;
+        }
+    }
+    let ise = |e: std::io::Error| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    new.save(&s.cfg.data_dir).map_err(ise)?;
+    if vpn_changed && cfg.role.is_some() {
+        cfg.save().map_err(ise)?;
+    }
+    if let Some(on) = r.share_internet {
+        if on != s.internet.share_internal() {
+            s.internet.set_share_internal(on).map_err(ise)?;
+        }
+    }
+    crate::logfile::set_max_age_days(new.log_days);
+    // Firewall subito (il servizio gira come amministratore).
+    if vpn_changed || new.net_ports() != old.net_ports() {
+        tokio::task::spawn_blocking(|| {
+            for l in crate::server_admin::apply_firewall() {
+                tracing::info!("firewall: {l}");
+            }
+        });
+    }
+    tracing::info!("impostazioni del server salvate");
+    Ok(Json(serde_json::json!({ "restart": new.needs_restart(&s.settings), "supervised": crate::supervise::is_worker() })))
+}
+
+#[derive(serde::Deserialize)]
+struct BackupReq {
+    include: Vec<String>,
+    password: Option<String>,
+}
+
+async fn admin_backup(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Json(r): Json<BackupReq>) -> Result<axum::response::Response, ApiErr> {
+    admin_only(&addr, &who)?;
+    let parts: Vec<String> = r.include.into_iter().filter(|p| crate::server_admin::PARTS.iter().any(|(k, _)| k == p)).collect();
+    if parts.is_empty() {
+        return Err(api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!("scegli cosa salvare", "choose what to save")));
+    }
+    let manifest = s.backup_manifest(&parts);
+    let dir = s.cfg.data_dir.clone();
+    let data = tokio::task::spawn_blocking(move || crate::server_admin::make_backup(&dir, &parts, r.password.as_deref(), manifest))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")))?;
+    tracing::info!("backup delle impostazioni del server creato ({} KB)", data.len() / 1024);
+    Ok(([(axum::http::header::CONTENT_TYPE, "application/octet-stream"), (axum::http::header::CONTENT_DISPOSITION, "attachment; filename=\"lanusb.lanusb-backup\"")], data).into_response())
+}
+
+async fn admin_restore(
+    State(s): State<Arc<Server>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    who: Option<axum::Extension<AuthClient>>,
+    Query(q): Query<HashMap<String, String>>,
+    body: axum::body::Bytes,
+) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin_only(&addr, &who)?;
+    let dir = s.cfg.data_dir.clone();
+    let pw = q.get("password").cloned();
+    let parts = tokio::task::spawn_blocking(move || crate::server_admin::restore(&dir, &body, pw.as_deref()))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+    let restarting = schedule_restart();
+    Ok(Json(serde_json::json!({ "parts": parts, "restart": restarting })))
+}
+
+/// Riavvio del servizio: il processo esce e il supervisore lo rilancia
+/// con le impostazioni nuove. Falso se non c'è un supervisore (prove).
+fn schedule_restart() -> bool {
+    if !crate::supervise::is_worker() {
+        return false;
+    }
+    tracing::info!("riavvio del servizio chiesto dalle impostazioni del server");
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        std::process::exit(0);
+    });
+    true
+}
+
+async fn admin_restart(ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin_only(&addr, &who)?;
+    if !schedule_restart() {
+        return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("questo server non è il servizio di sistema: chiudilo e riavvialo a mano", "this server is not the system service: close and restart it by hand")));
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
 }

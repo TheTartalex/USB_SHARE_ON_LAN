@@ -1563,6 +1563,7 @@ dependencies = [
  "libc",
  "mdns-sd",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "snow",

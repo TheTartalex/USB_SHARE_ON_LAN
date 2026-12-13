@@ -309,6 +309,27 @@ pub struct WinInstall {
     /// Reti VPN in più da cui accettare i collegamenti (WireGuard o altre),
     /// es. "10.8.0.0/24". Tailscale è già compresa.
     pub vpn_networks: Vec<String>,
+    /// Porte e reti scelte nelle impostazioni del server.
+    pub net: NetPorts,
+}
+
+/// Porte del server e da dove accettarle (pagina «Server» della GUI).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NetPorts {
+    pub control: u16,
+    pub tunnel: u16,
+    pub internet: u16,
+    pub discovery: u16,
+    /// Da qualsiasi rete, non solo da rete locale, Tailscale e VPN.
+    pub any_network: bool,
+    /// USB/IP diretto (3240) aperto alla rete, senza tunnel cifrato.
+    pub direct_usbip: bool,
+}
+
+impl Default for NetPorts {
+    fn default() -> Self {
+        Self { control: crate::CONTROL_PORT, tunnel: crate::TUNNEL_PORT, internet: crate::INTERNET_PORT, discovery: crate::DISCOVERY_PORT, any_network: false, direct_usbip: false }
+    }
 }
 
 /// Indirizzi Tailscale (IPv4 CGNAT e IPv6): raggiungibili solo dai PC della
@@ -640,7 +661,8 @@ pub fn task_users_can_start(path: &str, name: &str) -> String {
 /// indicate (--vpn-network).
 pub fn windows_firewall(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) -> Vec<String> {
     let mut log = Vec::new();
-    let remote = firewall_remote(&inst.vpn_networks);
+    let net = inst.net;
+    let remote = if net.any_network { "remoteip=any".to_string() } else { firewall_remote(&inst.vpn_networks) };
     let exists = |rule: &str| sys.run("netsh", &["advfirewall", "firewall", "show", "rule", &format!("name={rule}")]).is_ok();
     for (rule, program) in [(FIREWALL_RULE, inst.exe()), (FIREWALL_RULE_SERVICE, inst.exe_windowless())] {
         let r = if exists(rule) {
@@ -653,13 +675,17 @@ pub fn windows_firewall(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal)
         };
         step(journal, &mut log, rule, r);
     }
-    let mut tcp = vec![crate::CONTROL_PORT.to_string()];
+    let mut tcp = vec![net.control.to_string()];
     let mut udp = vec![crate::DISCOVERY_REPLY_PORT.to_string()];
     if inst.role.server() {
-        tcp.push(crate::TUNNEL_PORT.to_string());
-        tcp.push(crate::INTERNET_PORT.to_string());
-        udp.insert(0, crate::DISCOVERY_PORT.to_string());
+        tcp.push(net.tunnel.to_string());
+        tcp.push(net.internet.to_string());
+        udp.insert(0, net.discovery.to_string());
+        if net.direct_usbip {
+            tcp.push(crate::USBIP_PORT.to_string());
+        }
     }
+    tcp.dedup();
     for (rule, proto, ports) in [(FIREWALL_RULE_TCP, "TCP", tcp.join(",")), (FIREWALL_RULE_UDP, "UDP", udp.join(","))] {
         let r = if exists(rule) {
             let _ = sys.run("netsh", &["advfirewall", "firewall", "set", "rule", &format!("name={rule}"), "new", &format!("localport={ports}"), "enable=yes", "action=allow", "profile=any", &remote]);
@@ -683,7 +709,12 @@ pub fn windows_firewall(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal)
     }
     // Principale: USB/IP diretto chiuso dalla rete (una regola di blocco
     // vale più delle regole che lo permettono, come quella di usbipd-win).
-    if inst.role.server() {
+    if inst.role.server() && net.direct_usbip {
+        // Scelto nelle impostazioni del server: USB/IP diretto aperto.
+        if exists(FIREWALL_RULE_BLOCK_USBIP) && sys.run("netsh", &["advfirewall", "firewall", "delete", "rule", &format!("name={FIREWALL_RULE_BLOCK_USBIP}")]).is_ok() {
+            log.push(crate::tr!("✓ USB/IP diretto aperto alla rete (impostazioni del server)", "✓ direct USB/IP open to the network (server settings)").to_string());
+        }
+    } else if inst.role.server() {
         let rule = FIREWALL_RULE_BLOCK_USBIP;
         let r = if exists(rule) {
             Ok(None)
@@ -1078,19 +1109,24 @@ pub fn virtual_display_files(dir: &Path) -> Option<(PathBuf, PathBuf)> {
 
 // ------------------------------------------------------------ Debian
 
-/// Configura Debian dopo l'installazione del pacchetto (`postinst`).
-pub fn linux_setup(sys: &dyn Sys, role: &Role, journal: &mut Journal) -> Vec<String> {
+/// Porte di LanUSB nel firewall di Linux (solo se ufw o firewalld sono
+/// attivi: Debian di base non ne ha).
+pub fn linux_firewall(sys: &dyn Sys, role: &Role, net: &NetPorts, journal: &mut Journal) -> Vec<String> {
     let mut log = Vec::new();
     // Firewall: solo se ufw o firewalld sono attivi (Debian di base non ne ha).
     let ufw_active = sys.run("ufw", &["status"]).map(|o| o.to_lowercase().contains("active") && !o.to_lowercase().contains("inactive")).unwrap_or(false);
     let firewalld_active = sys.run("firewall-cmd", &["--state"]).map(|o| o.trim() == "running").unwrap_or(false);
-    let mut ports = vec![format!("{}/tcp", crate::CONTROL_PORT)];
+    let mut ports = vec![format!("{}/tcp", net.control)];
     if role.server() {
-        // USB/IP solo dal tunnel cifrato: la 3240 resta chiusa.
-        ports.push(format!("{}/tcp", crate::TUNNEL_PORT));
+        // USB/IP solo dal tunnel cifrato: la 3240 resta chiusa (salvo
+        // scelta diversa nelle impostazioni del server).
+        ports.push(format!("{}/tcp", net.tunnel));
         // Internet del server per le postazioni (AutoShare Wi‑Fi).
-        ports.push(format!("{}/tcp", crate::INTERNET_PORT));
-        ports.push(format!("{}/udp", crate::DISCOVERY_PORT));
+        ports.push(format!("{}/tcp", net.internet));
+        ports.push(format!("{}/udp", net.discovery));
+        if net.direct_usbip {
+            ports.push(format!("{}/tcp", crate::USBIP_PORT));
+        }
     }
     if role.client() {
         // Risposte alla ricerca dei principali.
@@ -1109,6 +1145,12 @@ pub fn linux_setup(sys: &dyn Sys, role: &Role, journal: &mut Journal) -> Vec<Str
             step(journal, &mut log, &port, r);
         }
     }
+    log
+}
+
+/// Configura Debian dopo l'installazione del pacchetto (`postinst`).
+pub fn linux_setup(sys: &dyn Sys, role: &Role, net: &NetPorts, journal: &mut Journal) -> Vec<String> {
+    let mut log = linux_firewall(sys, role, net, journal);
     // Servizio LanUSB (principale: dispositivi e aggiornamenti; postazione:
     // allineamento della versione) e demone USB/IP del kernel (principale).
     let mut units = vec!["lanusb.service"];
@@ -1236,7 +1278,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let inst = WinInstall { dir: PathBuf::from("C:\\Program Files\\LanUSB"), role: Role::Both, keep_awake: true, vpn_networks: vec![] };
+        let inst = WinInstall { dir: PathBuf::from("C:\\Program Files\\LanUSB"), role: Role::Both, keep_awake: true, vpn_networks: vec![], net: NetPorts::default() };
         let mut j = Journal::in_memory();
         let log = windows_setup(&sys, &inst, &mut j);
         assert!(!sys.calls.borrow().iter().any(|c| c.starts_with("winget install")), "prerequisiti già presenti");
@@ -1286,7 +1328,7 @@ mod tests {
     #[test]
     fn prerequisites_and_registry() {
         let sys = Fake { answers: vec![("Uninstall\\*", Ok("Google Chrome")), ("reg query", Ok("    Modalita    REG_DWORD    0x0\r\n"))], ..Default::default() };
-        let inst = WinInstall { dir: PathBuf::from("C:\\LanUSB"), role: Role::Client, keep_awake: true, vpn_networks: vec![] };
+        let inst = WinInstall { dir: PathBuf::from("C:\\LanUSB"), role: Role::Client, keep_awake: true, vpn_networks: vec![], net: NetPorts::default() };
         let mut j = Journal::in_memory();
         windows_setup(&sys, &inst, &mut j);
         assert!(j.changes.contains(&Change::WingetPackage { id: "vadimgrn.usbip-win2".into() }));
@@ -1310,7 +1352,7 @@ mod tests {
         std::fs::write(dir.path().join("deps").join("usbip-win2.exe"), b"exe").unwrap();
         std::fs::write(dir.path().join("ffmpeg.exe"), b"exe").unwrap();
         let sys = Fake { answers: vec![("Uninstall\\*", Ok("Google Chrome"))], ..Default::default() };
-        let inst = WinInstall { dir: dir.path().into(), role: Role::Both, keep_awake: false, vpn_networks: vec![] };
+        let inst = WinInstall { dir: dir.path().into(), role: Role::Both, keep_awake: false, vpn_networks: vec![], net: NetPorts::default() };
         let mut j = Journal::in_memory();
         windows_setup(&sys, &inst, &mut j);
         let calls = sys.calls.borrow().clone();
@@ -1360,7 +1402,7 @@ mod tests {
     fn linux_setup_with_ufw() {
         let sys = Fake { answers: vec![("ufw status", Ok("Status: active")), ("firewall-cmd", Err("no"))], ..Default::default() };
         let mut j = Journal::in_memory();
-        linux_setup(&sys, &Role::Server, &mut j);
+        linux_setup(&sys, &Role::Server, &NetPorts::default(), &mut j);
         assert_eq!(
             j.changes,
             vec![

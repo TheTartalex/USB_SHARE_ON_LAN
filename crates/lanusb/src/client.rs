@@ -108,6 +108,9 @@ impl ApiClient {
             server.trim_end_matches('/').to_string()
         } else if server.contains(':') && !server.starts_with('[') && server.matches(':').count() == 1 {
             format!("http://{server}")
+        } else if matches!(server, "127.0.0.1" | "localhost" | "::1" | "[::1]") {
+            // Servizio di questo PC: la porta scelta nella pagina «Server».
+            format!("http://{server}:{}", crate::server_admin::local_control_port())
         } else {
             format!("http://{server}:{}", lanusb_core::CONTROL_PORT)
         };

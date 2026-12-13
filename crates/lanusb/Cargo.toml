@@ -29,6 +29,8 @@ jpeg-decoder = { version = "0.3", default-features = false }
 jpeg-encoder = "0.6"
 tower-http = { version = "0.6", default-features = false, features = ["compression-gzip", "compression-zstd", "decompression-gzip", "decompression-zstd"] }
 zstd = { version = "0.14", default-features = false }
+# Backup cifrati delle impostazioni del server (PBKDF2 + ChaCha20-Poly1305).
+ring = "0.17"
 async-compression = { version = "0.4", default-features = false, features = ["tokio", "zstd"] }
 flate2 = "1"
 crc32fast = "1"
