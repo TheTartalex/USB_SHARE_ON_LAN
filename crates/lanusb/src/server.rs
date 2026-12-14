@@ -204,6 +204,8 @@ pub struct Server {
     /// Impostazioni della pagina «Server» lette all'avvio.
     settings: crate::server_admin::ServerSettings,
     started: std::time::Instant,
+    /// Pagina per telefoni e tablet (dalla 0.4).
+    portal: Arc<crate::portal::Portal>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -309,6 +311,7 @@ impl Server {
                 st
             },
             started: std::time::Instant::now(),
+            portal: crate::portal::Portal::new(&cfg.data_dir),
             cfg,
         }))
     }
@@ -401,7 +404,10 @@ impl Server {
             .route("/api/v1/admin/backup", post(admin_backup))
             .route("/api/v1/admin/restore", post(admin_restore).layer(axum::extract::DefaultBodyLimit::max(crate::server_admin::MAX_BACKUP)))
             .route("/api/v1/admin/restart", post(admin_restart))
+            .merge(crate::portal::api_routes())
             .layer(axum::middleware::from_fn_with_state(self.clone(), require_auth))
+            // Pagina per telefoni e tablet: aperta, chiede poi l'accesso.
+            .merge(crate::portal::static_routes(self.settings.services.portal))
             // Scanner di rete senza driver (eSCL): senza abbinamento, solo
             // dalla rete locale e solo per gli scanner con l'opzione attiva.
             .merge(crate::escl::routes());
@@ -1014,8 +1020,13 @@ pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "vi
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
-    let g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    Json(g.devices.iter().map(|(k, e)| s.device_view(k, e, now)).collect())
+    let mut v: Vec<DeviceView> = {
+        let g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        g.devices.iter().map(|(k, e)| s.device_view(k, e, now)).collect()
+    };
+    // Fotocamere e microfoni dei telefoni collegati alla pagina web.
+    v.extend(s.portal.device_views());
+    Json(v)
 }
 
 async fn device_profile(State(s): State<Arc<Server>>, Path(key): Path<String>) -> ApiResult<DeviceProfile> {
@@ -2557,6 +2568,11 @@ impl Server {
     /// Si aggancia al flusso della webcam `key` (AutoShare, postazione ammessa).
     fn watch_camera(&self, key: &str, client: Option<&str>) -> Result<crate::video::Viewer, (StatusCode, Json<ApiError>)> {
         let fail = |c: StatusCode, m: String| (c, Json(ApiError { error: m }));
+        // Fotocamera di un telefono (pagina web).
+        if crate::portal::Portal::is_live_key(key) {
+            let feed = self.portal.video_feed(key).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("il telefono non sta mandando la fotocamera", "the phone is not sending its camera").into()))?;
+            return self.video.watch(&format!("cam:{key}"), || Ok(crate::video::Source::External(feed))).map_err(|e| fail(StatusCode::SERVICE_UNAVAILABLE, e));
+        }
         // Fotocamera: il mirino dal vivo (gphoto2) fa da webcam, nello stesso
         // flusso della finestra «Foto e scatto».
         let still = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).devices.get(&DeviceKey(key.to_string())).is_some_and(|e| e.kind == DeviceKind::StillCamera);
@@ -2599,6 +2615,11 @@ impl Server {
     /// postazione ammessa).
     fn listen_audio(&self, key: &str, client: Option<&str>, format: lanusb_core::audio::AudioFormat) -> Result<crate::audio::Listener, (StatusCode, Json<ApiError>)> {
         let fail = |c: StatusCode, m: String| (c, Json(ApiError { error: m }));
+        // Microfono di un telefono (pagina web).
+        if crate::portal::Portal::is_live_key(key) {
+            let (feed, rate) = self.portal.audio_feed(key).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("il telefono non sta mandando il microfono", "the phone is not sending its microphone").into()))?;
+            return self.audio.listen(key, format, || Ok(crate::audio::Source::External { feed, rate })).map_err(|e| fail(StatusCode::SERVICE_UNAVAILABLE, e));
+        }
         let (desc, busid, audio_id) = {
             let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device").into()))?;
@@ -2983,7 +3004,7 @@ async fn video_snapshot(State(s): State<Arc<Server>>, who: Option<axum::Extensio
 // ------------------------------------------- identità e approvazione
 
 /// Percorsi aperti a tutti: servono per presentarsi.
-const PUBLIC_PATHS: [&str; 3] = ["/api/v1/hello", "/api/v1/pair", "/api/v1/auth"];
+const PUBLIC_PATHS: [&str; 5] = ["/api/v1/hello", "/api/v1/pair", "/api/v1/auth", "/api/v1/m/pair", "/api/v1/m/me"];
 
 /// Richiesta fatta da un browser. Da 127.0.0.1 si fidano solo i programmi di
 /// LanUSB (finestra, agente, comandi), che non mandano queste intestazioni:
@@ -3001,6 +3022,23 @@ async fn require_auth(
 ) -> axum::response::Response {
     let path = req.uri().path();
     if PUBLIC_PATHS.contains(&path) || (s.cfg.trust_loopback && addr.ip().is_loopback() && !from_browser(req.headers())) {
+        return next.run(req).await;
+    }
+    // Telefono o tablet della pagina web: solo i suoi percorsi.
+    if s.settings.services.portal && crate::portal::cookie(req.headers()).is_some() && !req.headers().contains_key(axum::http::header::AUTHORIZATION) {
+        let Some(who) = s.portal.check(req.headers(), addr.ip()) else {
+            return (StatusCode::UNAUTHORIZED, Json(ApiError { error: lanusb_core::tr!("questo telefono non è (più) autorizzato dal server", "this phone is not (or no longer) authorised by the server").into() })).into_response();
+        };
+        if !crate::portal::phone_path(path) {
+            return (StatusCode::FORBIDDEN, Json(ApiError { error: lanusb_core::tr!("non disponibile dalla pagina per telefoni", "not available from the phone page").into() })).into_response();
+        }
+        // Contro le pagine di altri siti: le modifiche portano un'intestazione
+        // che un altro sito non può aggiungere senza permesso.
+        let ws = req.headers().contains_key(axum::http::header::UPGRADE);
+        if req.method() != axum::http::Method::GET && req.method() != axum::http::Method::HEAD && !ws && !req.headers().contains_key("x-lanusb") {
+            return (StatusCode::FORBIDDEN, Json(ApiError { error: "x-lanusb".into() })).into_response();
+        }
+        req.extensions_mut().insert(who);
         return next.run(req).await;
     }
     let token = req
@@ -3029,6 +3067,54 @@ pub(crate) struct EsclDevice {
 impl Server {
     pub fn name(&self) -> String {
         self.cfg.name.clone()
+    }
+
+    pub fn portal(&self) -> &Arc<crate::portal::Portal> {
+        &self.portal
+    }
+
+    pub fn portal_enabled(&self) -> bool {
+        self.settings.services.portal
+    }
+
+    pub fn portal_http_port(&self) -> u16 {
+        self.settings.ports.control
+    }
+
+    pub fn portal_https_port(&self) -> u16 {
+        self.settings.ports.portal
+    }
+
+    /// Webcam e microfoni che un telefono può guardare e ascoltare: quelli
+    /// condivisi dal server (ammessi per `client`) e quelli degli altri telefoni.
+    pub fn portal_sources(&self, client: Option<&str>) -> serde_json::Value {
+        let mut video = Vec::new();
+        let mut audio = Vec::new();
+        {
+            let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (k, e) in g.devices.iter() {
+                if !e.online || e.settings.mode != Mode::AutoShare || client.is_some_and(|c| !e.settings.is_allowed(c)) {
+                    continue;
+                }
+                let name = e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone());
+                let sv = services(e);
+                if sv.iter().any(|x| x == "video") {
+                    video.push(serde_json::json!({ "key": k.0, "name": name }));
+                }
+                if sv.iter().any(|x| x == "audio") {
+                    audio.push(serde_json::json!({ "key": k.0, "name": name }));
+                }
+            }
+        }
+        for d in self.portal.device_views() {
+            let item = serde_json::json!({ "key": d.key.0, "name": d.name, "phone": true });
+            if d.kind == DeviceKind::Webcam {
+                video.push(item);
+            } else {
+                audio.push(item);
+            }
+        }
+        serde_json::json!({ "video": video, "audio": audio, "server": self.cfg.name })
     }
 
     fn escl_entries(&self) -> Vec<EsclDevice> {
@@ -3399,10 +3485,20 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     if server.cfg.gather_facts {
         server.spawn_auto_backup(stop.clone());
     }
+    // Pagina per telefoni e tablet in HTTPS (fotocamera e microfono del
+    // browser). Con i dispositivi finti solo se chiesta (prove).
+    let portal_task = if server.settings.services.portal && (server.cfg.gather_facts || std::env::var_os("LANUSB_PORTAL_HTTPS").is_some()) {
+        server.clone().serve_portal_https(listener.local_addr()?.ip()).await
+    } else {
+        None
+    };
     let app = server.router().into_make_service_with_connect_info::<SocketAddr>();
     let res = axum::serve(listener, app).with_graceful_shutdown(shutdown).await;
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     escl_task.abort();
+    if let Some(t) = portal_task {
+        t.abort();
+    }
     if let Some(t) = update_task {
         t.abort();
     }
@@ -3414,6 +3510,38 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     printer_watch.abort();
     let _ = tokio::task::spawn_blocking(move || worker.join()).await;
     res.map_err(Into::into)
+}
+
+impl Server {
+    /// HTTPS della pagina per telefoni sulla porta delle impostazioni.
+    async fn serve_portal_https(self: Arc<Self>, ip: IpAddr) -> Option<tokio::task::JoinHandle<()>> {
+        use axum::serve::ListenerExt;
+        let (dir, name) = (self.cfg.data_dir.clone(), self.cfg.name.clone());
+        let tls = match tokio::task::spawn_blocking(move || crate::portal::tls::Tls::load_or_create(&dir, &name)).await {
+            Ok(Ok(t)) => t,
+            Ok(Err(e)) => {
+                tracing::warn!("pagina telefoni: HTTPS non attivo: {e}");
+                return None;
+            }
+            Err(_) => return None,
+        };
+        self.portal.set_tls(tls.clone());
+        let addr = SocketAddr::new(ip, self.settings.ports.portal);
+        let l = match crate::portal::tls::TlsListener::bind(addr, tls).await {
+            Ok(l) => l,
+            Err(e) => {
+                tracing::warn!("pagina telefoni: HTTPS non attivo (porta {addr}): {e}");
+                return None;
+            }
+        };
+        tracing::info!("pagina telefoni e tablet: https://{addr}/m/");
+        let app = self.router().into_make_service_with_connect_info::<SocketAddr>();
+        Some(tokio::spawn(async move {
+            if let Err(e) = axum::serve(l.tap_io(|_| {}), app).await {
+                tracing::warn!("pagina telefoni: HTTPS fermo: {e}");
+            }
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -3774,7 +3902,7 @@ async fn admin_get(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<
         "also_client": cfg.role.as_ref().is_some_and(|r| r.client()),
         "supervised": crate::supervise::is_worker(),
         "restart_pending": st.needs_restart(&s.settings),
-        "ports": { "control": st.ports.control, "tunnel": st.ports.tunnel, "internet": st.ports.internet, "discovery": st.ports.discovery, "usbip": lanusb_core::USBIP_PORT },
+        "ports": { "control": st.ports.control, "tunnel": st.ports.tunnel, "internet": st.ports.internet, "discovery": st.ports.discovery, "portal": st.ports.portal, "usbip": lanusb_core::USBIP_PORT },
         "listen": st.listen,
         "services": st.services,
         "vpn": { "tailscale": { "active": ts.is_some(), "ip": ts }, "networks": cfg.vpn_networks },

@@ -146,17 +146,19 @@ const deviceIcon = (d) => d.image
   : `<div class="ico ${esc(d.kind)}">${icon(d.kind)}</div>`;
 // Gaming e maker (dalla 0.3.7): categoria riconosciuta e uso.
 const SPECIAL = IT
-  ? { controller: '🎮 Controller', sim_rig: '🏎 Volante/simulatore', vr: '🥽 VR', printer3d: '🧱 Stampante 3D', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Porta seriale' }
-  : { controller: '🎮 Controller', sim_rig: '🏎 Wheel/sim gear', vr: '🥽 VR', printer3d: '🧱 3D printer', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Serial port' };
+  ? { controller: '🎮 Controller', sim_rig: '🏎 Volante/simulatore', vr: '🥽 VR', printer3d: '🧱 Stampante 3D', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Porta seriale', license_key: '🔑 Chiave di licenza' }
+  : { controller: '🎮 Controller', sim_rig: '🏎 Wheel/sim gear', vr: '🥽 VR', printer3d: '🧱 3D printer', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Serial port', license_key: '🔑 License key' };
 const USAGE_OPTS = () => [
   ['', L('Automatico', 'Automatic')],
   ['standard', L('Normale', 'Standard')],
   ['gaming', L('Gaming: sempre pronto, mai rilasciato per inattività', 'Gaming: always ready, never released for inactivity')],
   ['long_jobs', L('Lavori lunghi: stampa 3D, laser, CNC non si interrompono', 'Long jobs: 3D printing, laser, CNC are not interrupted')],
+  ['license', L('Chiave di licenza: mai rilasciata da sola, passa solo con preavviso', 'License key: never released on its own, handed over only with notice')],
 ];
 const USAGE_HINT = {
   gaming: () => L('Gaming: non viene rilasciato per inattività; sul server Linux niente sospensione USB.', 'Gaming: not released for inactivity; no USB suspend on a Linux server.'),
   long_jobs: () => L('Lavori lunghi: finché passano dati il lavoro non viene interrotto (fino a 48 ore).', 'Long jobs: while data flows the job is not interrupted (up to 48 hours).'),
+  license: () => L('Chiave di licenza: un PC alla volta in USB fisico; non viene mai rilasciata per inattività e a chi la chiede passa solo dopo almeno 5 minuti di preavviso.', 'License key: one PC at a time over physical USB; never released for inactivity and handed over only after at least 5 minutes of notice.'),
 };
 const dur = (ms) => { const s = Math.round((ms || 0) / 1000); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`; };
 
@@ -683,6 +685,7 @@ async function settingsDialog(d) {
       ${setRow(L('Rilascio se fermo e nessuno aspetta', 'Release when idle and nobody is waiting'), durationHtml('idle_release_alone', p.idle_release_alone), L('torna al server; 0 = mai', 'goes back to the server; 0 = never'))}
       ${setRow(L('Attesa massima per un lavoro in corso', 'Maximum wait for a job in progress'), durationHtml('busy_max_wait', p.busy_max_wait), L('una stampa o una scansione in corso non viene interrotta prima', 'a print or scan in progress is not cut short before this'))}
     </section>
+    ${d.special === 'license_key' ? `<section class="set"><h4>${L('Chiave di licenza', 'License key')}</h4><p class="meta">${L('Passa ai client solo in USB fisico, un PC alla volta: il programma protetto la vede come se fosse collegata lì. Chi la usa riceve un avviso quando un altro la chiede e ha almeno 5 minuti per salvare e chiudere il programma. Le chiavi di rete (es. Sentinel HL Net) non serve spostarle: i programmi le trovano in rete tramite il gestore licenze installato su questo PC.', 'It goes to clients only over physical USB, one PC at a time: the protected program sees it as if plugged in there. Whoever uses it gets a notice when someone else asks and has at least 5 minutes to save and close the program. Network keys (e.g. Sentinel HL Net) do not need moving: programs find them on the network through the license manager installed on this PC.')}</p></section>` : ''}
     ${special.join('')}
     ${clients.length ? `<section class="set"><h4>${L('Client', 'Clients')}</h4><p class="meta">${L('Nessuno spuntato = tutti i client abbinati possono usarlo.', 'None ticked = every paired client can use it.')}</p>
       ${clients.map((c) => setRow(`<label class="check"><input type="checkbox" name="allow" value="${esc(c.name)}" ${(st.allowed_clients || []).includes(c.name) ? 'checked' : ''}> ${esc(c.name)}</label>`, sel('prio:' + c.name, PRIO.map(([v2, l]) => [v2, L('Priorità ', 'Priority ') + l.toLowerCase()]), (st.client_priorities || {})[c.name] || 'normal'))).join('')}</section>` : ''}

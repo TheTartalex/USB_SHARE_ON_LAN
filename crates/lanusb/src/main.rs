@@ -67,6 +67,7 @@ enum UsageArg {
     Standard,
     Gaming,
     LongJobs,
+    License,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -1780,6 +1781,7 @@ async fn run() -> anyhow::Result<()> {
                     UsageArg::Standard => Some(Usage::Standard),
                     UsageArg::Gaming => Some(Usage::Gaming),
                     UsageArg::LongJobs => Some(Usage::LongJobs),
+                    UsageArg::License => Some(Usage::License),
                 };
             }
             let auto = |v: String| Some(v.trim().to_lowercase()).filter(|v| !v.is_empty() && v != "auto");

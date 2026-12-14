@@ -16,6 +16,7 @@ pub mod net;
 pub mod printwiz;
 pub mod notify;
 pub mod obs;
+pub mod portal;
 pub mod format;
 pub mod gui;
 pub mod bluetooth;

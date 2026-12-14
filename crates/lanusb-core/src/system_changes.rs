@@ -320,6 +320,8 @@ pub struct NetPorts {
     pub tunnel: u16,
     pub internet: u16,
     pub discovery: u16,
+    /// Pagina per telefoni e tablet in HTTPS (0 = spenta).
+    pub portal: u16,
     /// Da qualsiasi rete, non solo da rete locale, Tailscale e VPN.
     pub any_network: bool,
     /// USB/IP diretto (3240) aperto alla rete, senza tunnel cifrato.
@@ -328,7 +330,7 @@ pub struct NetPorts {
 
 impl Default for NetPorts {
     fn default() -> Self {
-        Self { control: crate::CONTROL_PORT, tunnel: crate::TUNNEL_PORT, internet: crate::INTERNET_PORT, discovery: crate::DISCOVERY_PORT, any_network: false, direct_usbip: false }
+        Self { control: crate::CONTROL_PORT, tunnel: crate::TUNNEL_PORT, internet: crate::INTERNET_PORT, discovery: crate::DISCOVERY_PORT, portal: crate::PORTAL_PORT, any_network: false, direct_usbip: false }
     }
 }
 
@@ -680,6 +682,9 @@ pub fn windows_firewall(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal)
     if inst.role.server() {
         tcp.push(net.tunnel.to_string());
         tcp.push(net.internet.to_string());
+        if net.portal != 0 {
+            tcp.push(net.portal.to_string());
+        }
         udp.insert(0, net.discovery.to_string());
         if net.direct_usbip {
             tcp.push(crate::USBIP_PORT.to_string());
@@ -1123,6 +1128,9 @@ pub fn linux_firewall(sys: &dyn Sys, role: &Role, net: &NetPorts, journal: &mut 
         ports.push(format!("{}/tcp", net.tunnel));
         // Internet del server per le postazioni (AutoShare Wi‑Fi).
         ports.push(format!("{}/tcp", net.internet));
+        if net.portal != 0 {
+            ports.push(format!("{}/tcp", net.portal));
+        }
         ports.push(format!("{}/udp", net.discovery));
         if net.direct_usbip {
             ports.push(format!("{}/tcp", crate::USBIP_PORT));
@@ -1306,7 +1314,7 @@ mod tests {
         assert!(sys.calls.borrow().iter().any(|c| c.contains("profile=any") && c.contains("remoteip=localsubnet,10.0.0.0/8,") && c.contains("100.64.0.0/10") && c.contains("program=C:\\Program Files\\LanUSB\\lanusb.exe")));
         assert!(sys.calls.borrow().iter().any(|c| c.contains("name=LanUSB servizio") && c.contains("program=C:\\Program Files\\LanUSB\\lanusbw.exe")));
         assert!(sys.calls.borrow().iter().any(|c| c.contains("action=block") && c.contains("localport=3240")));
-        assert!(sys.calls.borrow().iter().any(|c| c.contains("name=LanUSB porte TCP") && c.contains("localport=7340,7343,7345")));
+        assert!(sys.calls.borrow().iter().any(|c| c.contains("name=LanUSB porte TCP") && c.contains("localport=7340,7343,7345,7346")));
 
         // Disinstallazione: tutto annullato, in ordine inverso, con i valori di prima.
         sys.calls.borrow_mut().clear();
@@ -1409,6 +1417,7 @@ mod tests {
                 Change::UfwRule { rule: "allow 7340/tcp".into() },
                 Change::UfwRule { rule: "allow 7343/tcp".into() },
                 Change::UfwRule { rule: "allow 7345/tcp".into() },
+                Change::UfwRule { rule: "allow 7346/tcp".into() },
                 Change::UfwRule { rule: "allow 7341/udp".into() },
                 Change::SystemdUnit { name: "lanusb-usbipd.service".into() },
                 Change::SystemdUnit { name: "lanusb.service".into() }
