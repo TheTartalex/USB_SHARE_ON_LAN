@@ -403,7 +403,7 @@ pub mod win {
         /// Campioni s16le in arrivo: in coda, saltando avanti se il ritardo cresce.
         pub fn push(&self, pcm: &[u8]) {
             let mut g = self.buf.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            g.extend(pcm.chunks_exact(2).map(|c| f32::from(i16::from_le_bytes([c[0], c[1]])) / 32768.0));
+            g.extend(pcm.as_chunks::<2>().0.iter().map(|c| f32::from(i16::from_le_bytes(*c)) / 32768.0));
             if g.len() > self.max {
                 let extra = g.len() - self.max / 2;
                 let extra = extra - extra % self.format.channels as usize;

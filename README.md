@@ -39,6 +39,32 @@ cattura delle finestre, su X11 vero; le parti solo Windows sono compilate e
 controllate ma vanno provate su un PC Windows. Cosa manca: vedi
 `docs/PIANO.md`.
 
+## Novità della 0.4
+
+- **Telefoni e tablet** ([TELEFONI.md](docs/TELEFONI.md)): una pagina web del
+  server, solo in rete locale, aperta dal browser del telefono. Il telefono
+  chiede l'accesso e il server lo accetta (anche come ospite a tempo).
+  Poi può scambiare file grandi con il server e i PC, guardare webcam e
+  ascoltare microfoni del server, e mandare fotocamera e microfono, che
+  diventano una webcam e un microfono virtuali per tutti i PC.
+- **Chiavi di licenza hardware** (Sentinel e simili,
+  [AUTOSHARE.md](docs/AUTOSHARE.md)): riconosciute da sole, solo in USB
+  fisico, con prestito a un client alla volta.
+- **Pagina «Condivisi»** nella finestra: la stessa cartella di file dei
+  telefoni.
+- **Installer più semplice**: scegliendo Client non si scrive più il nome del
+  server; si sceglie dopo, dalla ricerca nella finestra.
+
+![Pagina per telefoni: file condivisi, webcam del server, fotocamera del telefono](docs/img/telefoni.png)
+
+## Schermate
+
+| Dispositivi (con fotocamera e microfono di un telefono) | Telefoni e tablet nella pagina «Client» |
+|---|---|
+| ![Dispositivi](docs/img/pc-dispositivi.png) | ![Telefoni e tablet](docs/img/pc-telefoni.png) |
+| **File condivisi** | **Impostazioni del server** |
+| ![Condivisi](docs/img/pc-condivisi.png) | ![Server](docs/img/pc-server.png) |
+
 Lingua: italiano se il sistema è in italiano, inglese per tutte le altre
 lingue (programma, interfaccia, aiuto della riga di comando, installer).
 `LANUSB_LANG=it` o `LANUSB_LANG=en` la forzano.

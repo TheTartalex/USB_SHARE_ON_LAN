@@ -337,6 +337,23 @@ si sceglie, si rifinisce.
   ([RICONOSCIMENTO.md](RICONOSCIMENTO.md)) propongono le App remote.
 - 🧪 T-90…T-100 (in APP-REMOTA.md).
 
+### Fase 7c — Telefoni e tablet, chiavi di licenza ✅ (0.4)
+
+- Pagina web del server per telefoni e tablet, solo in rete locale
+  ([TELEFONI.md](TELEFONI.md)): accesso chiesto dal telefono e approvato sul
+  server (anche ospite a tempo), HTTPS con autorità di certificazione locale,
+  file condivisi a blocchi riprendibili, webcam e microfoni del server dal
+  vivo, fotocamera e microfono del telefono come webcam e microfono virtuali
+  dei PC.
+- Chiavi di licenza hardware (Sentinel e simili): riconoscimento, solo USB
+  fisico, prestito con tolleranza di 5 minuti
+  ([AUTOSHARE.md](AUTOSHARE.md)).
+- Provato: abbinamento, file (ripresa dopo interruzione), visione, invio di
+  fotocamera e microfono con un telefono simulato nel browser; certificato
+  verificato con openssl.
+- Da provare sul campo: installazione del certificato su telefoni veri,
+  chiavi Sentinel vere con i loro programmi di licenza.
+
 ### Fase 8 — macOS (M3/M4) completo
 
 | Funzione | Su Mac |

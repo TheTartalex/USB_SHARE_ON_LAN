@@ -577,7 +577,16 @@ fn short_agent(ua: &str) -> String {
     if let Some(i) = ua.find('(') {
         if let Some(j) = ua[i..].find(')') {
             let inner = &ua[i + 1..i + j];
-            let parts: Vec<&str> = inner.split(';').map(str::trim).filter(|p| !p.is_empty() && *p != "Linux" && *p != "U" && *p != "K" && !p.starts_with("wv")).collect();
+            let parts: Vec<String> = inner
+                .split(';')
+                .map(str::trim)
+                .filter(|p| !p.is_empty() && *p != "Linux" && *p != "U" && *p != "K" && !p.starts_with("wv"))
+                .map(|p| match p.find("OS ") {
+                    // «CPU iPhone OS 17_0 like Mac OS X» → «OS 17.0»
+                    Some(k) if p.starts_with("CPU ") => p[k..].trim_end_matches(" like Mac OS X").replace('_', "."),
+                    _ => p.to_string(),
+                })
+                .collect();
             return parts.into_iter().take(2).collect::<Vec<_>>().join(" · ");
         }
     }
@@ -932,6 +941,8 @@ mod tests {
     #[test]
     fn names_and_paths() {
         assert_eq!(safe_name("foto 1.jpg").as_deref(), Some("foto 1.jpg"));
+        assert_eq!(short_agent("Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36"), "Android 14 · Pixel 7");
+        assert_eq!(short_agent("Mozilla/5.0 (iPad; CPU OS 12_2 like Mac OS X) AppleWebKit/605.1.15"), "iPad · OS 12.2");
         for bad in ["", ".nascosto", "../x", "a/b", "a\\b", "CON.txt", "x.lanusb-part", "a:b"] {
             assert!(safe_name(bad).is_none(), "{bad}");
         }

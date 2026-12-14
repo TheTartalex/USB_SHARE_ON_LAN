@@ -3,6 +3,8 @@
 Una pagina web del server, aperta dal browser del telefono o del tablet, solo
 in rete locale (o VPN privata/Tailscale). Non serve installare nessuna app.
 
+![File condivisi, webcam del server e fotocamera del telefono](img/telefoni.png)
+
 ## Come si collega un telefono
 
 1. Sul PC server: LanUSB → **Client** → sezione «Telefoni e tablet». C'è un
@@ -12,6 +14,10 @@ in rete locale (o VPN privata/Tailscale). Non serve installare nessuna app.
 3. Sul server compare la richiesta (finestra di domanda e numero rosso su
    «Client»): se il codice è lo stesso, **Accetta** (per sempre) oppure
    **Ospite…** (accesso a tempo, per esempio 4 ore).
+
+![Richiesta di accesso dal telefono e codice da confrontare](img/abbinamento.png)
+
+![Sul server: QR code, impronta del certificato e telefoni (in attesa, ospite, accettato)](img/pc-telefoni.png)
 
 Il telefono riceve un cookie valido solo per la pagina: può usare i file
 condivisi e i flussi dal vivo, nient'altro dell'API (niente impostazioni,
@@ -31,6 +37,10 @@ l'accesso subito.
   microfono del server: ogni PC li trova in «Dispositivi» come
   «Fotocamera – nome del telefono» e li usa come webcam e microfono virtuali
   (Teams, Zoom, OBS), con gli stessi comandi delle webcam USB.
+
+![Fotocamera e microfono del telefono tra i dispositivi del server](img/pc-dispositivi.png)
+
+![Pagina «Condivisi» sul PC](img/pc-condivisi.png)
 
 ## HTTPS e certificato
 

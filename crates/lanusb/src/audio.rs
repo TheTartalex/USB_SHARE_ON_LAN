@@ -425,7 +425,7 @@ impl Resampler {
     }
 
     pub fn convert(&mut self, pcm: &[u8], f: &AudioFormat) -> Vec<u8> {
-        let input: Vec<f32> = pcm.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+        let input: Vec<f32> = pcm.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f32 / 32768.0).collect();
         let step = self.rate as f64 / f.rate.max(1) as f64;
         let mut out = Vec::with_capacity((input.len() as f64 / step) as usize * f.frame_bytes() + 8);
         // Campione «-1» = l'ultimo del blocco prima.
