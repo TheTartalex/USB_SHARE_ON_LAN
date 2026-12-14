@@ -1,0 +1,968 @@
+//! Pagina per telefoni e tablet (dalla 0.4), solo in rete locale.
+//!
+//! Un telefono apre `http://<server>:7340/m/` (o il QR code mostrato nella
+//! finestra del server), sceglie un nome e chiede l'accesso: compare un codice
+//! di 4 cifre sul telefono e sul server, dove lo si approva (sempre o come
+//! ospite per qualche ora). Da lì il telefono ha un cookie che vale solo per
+//! la pagina, i file condivisi e i flussi dal vivo, nient'altro dell'API.
+//!
+//! Dalla pagina si può:
+//! - scambiare file ad alta velocità con il server e le postazioni (cartella
+//!   «Condivisi» del server, caricamenti a blocchi riprendibili);
+//! - guardare le webcam e ascoltare i microfoni condivisi dal server;
+//! - mandare fotocamera e microfono del telefono: diventano una webcam e un
+//!   microfono del server, che le postazioni usano come quelli USB (anche
+//!   come webcam e microfono virtuali di Windows). Serve l'HTTPS della porta
+//!   7346 (vedi [`tls`]).
+
+pub mod tls;
+
+use crate::server::{AuthClient, Server};
+use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use bytes::Bytes;
+use lanusb_core::api::{ApiError, DeviceView};
+use lanusb_core::arbiter::Snapshot;
+use lanusb_core::model::{DeviceKey, DeviceKind, Mode};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Arc, Mutex};
+use tokio::io::AsyncWriteExt;
+use tokio::sync::broadcast;
+
+/// Cookie del telefono: `id.token`.
+pub const COOKIE: &str = "lanusb_m";
+/// Richieste in attesa al massimo (le più vecchie di un'ora si scordano).
+const MAX_PENDING: usize = 20;
+const PENDING_TTL: u64 = 3600;
+/// Blocco di caricamento più grande accettato.
+pub const MAX_CHUNK: usize = 64 * 1024 * 1024;
+/// Cartella dei file condivisi, nella cartella dei dati del server.
+pub const SHARED_DIR: &str = "condivisi";
+/// Estensione dei caricamenti non finiti.
+const PART: &str = ".lanusb-part";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Pending,
+    Approved,
+    Rejected,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Record {
+    id: String,
+    name: String,
+    status: Status,
+    code: String,
+    token_hash: String,
+    created: u64,
+    #[serde(default)]
+    last_seen: u64,
+    #[serde(default)]
+    last_ip: Option<String>,
+    /// Ospite: accesso fino a questo momento (secondi Unix).
+    #[serde(default)]
+    expires: Option<u64>,
+    #[serde(default)]
+    agent: String,
+}
+
+/// Telefono o tablet come lo vede la finestra del server.
+#[derive(Debug, Clone, Serialize)]
+pub struct PhoneView {
+    pub id: String,
+    pub name: String,
+    pub status: Status,
+    pub code: String,
+    pub created: u64,
+    pub last_seen: u64,
+    pub last_ip: Option<String>,
+    pub expires: Option<u64>,
+    pub agent: String,
+    /// Fotocamera o microfono che sta mandando adesso.
+    pub live: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveKind {
+    Video,
+    Audio,
+}
+
+struct Live {
+    owner: String,
+    owner_name: String,
+    kind: LiveKind,
+    tx: Arc<broadcast::Sender<Bytes>>,
+    rate: u32,
+}
+
+pub struct Portal {
+    path: PathBuf,
+    files: PathBuf,
+    phones: Mutex<Vec<Record>>,
+    live: Mutex<BTreeMap<String, Live>>,
+    tls: std::sync::OnceLock<Arc<tls::Tls>>,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn random_bytes(b: &mut [u8]) {
+    use ring::rand::SecureRandom;
+    ring::rand::SystemRandom::new().fill(b).expect("generatore casuale del sistema");
+}
+
+fn free_space(p: &FsPath) -> Option<u64> {
+    crate::storage::space(p).map(|x| x.1)
+}
+
+fn random_hex(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    random_bytes(&mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn hash(token: &str) -> String {
+    ring::digest::digest(&ring::digest::SHA256, token.as_bytes()).as_ref().iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Confronto a tempo costante.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Valore del cookie del telefono nelle intestazioni.
+pub fn cookie(h: &HeaderMap) -> Option<(String, String)> {
+    for v in h.get_all(axum::http::header::COOKIE) {
+        let Ok(v) = v.to_str() else { continue };
+        for part in v.split(';') {
+            if let Some((k, val)) = part.trim().split_once('=') {
+                if k == COOKIE {
+                    if let Some((id, tok)) = val.split_once('.') {
+                        return Some((id.to_string(), tok.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Percorsi dell'API che un telefono può usare.
+pub fn phone_path(path: &str) -> bool {
+    if path.starts_with("/api/v1/m/") {
+        return true;
+    }
+    if let Some(rest) = path.strip_prefix("/api/v1/devices/") {
+        if let Some((_, tail)) = rest.split_once('/') {
+            return matches!(tail, "video" | "video/feedback" | "audio" | "snapshot");
+        }
+    }
+    false
+}
+
+/// Nome di un file condiviso accettabile (niente cartelle né nomi nascosti).
+pub fn safe_name(name: &str) -> Option<String> {
+    let n = name.trim();
+    if n.is_empty() || n.len() > 200 || n.starts_with('.') || n.ends_with(PART) || n.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
+        return None;
+    }
+    let up = n.to_ascii_uppercase();
+    let stem = up.split('.').next().unwrap_or("");
+    if ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3"].contains(&stem) {
+        return None;
+    }
+    Some(n.to_string())
+}
+
+impl Portal {
+    pub fn new(data_dir: &FsPath) -> Arc<Self> {
+        let path = data_dir.join("portal-devices.json");
+        let phones = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Arc::new(Self { path, files: data_dir.join(SHARED_DIR), phones: Mutex::new(phones), live: Mutex::default(), tls: Default::default() })
+    }
+
+    pub fn files_dir(&self) -> &FsPath {
+        &self.files
+    }
+
+    pub fn set_tls(&self, t: Arc<tls::Tls>) {
+        let _ = self.tls.set(t);
+    }
+
+    pub fn tls(&self) -> Option<&Arc<tls::Tls>> {
+        self.tls.get()
+    }
+
+    fn save(&self, list: &[Record]) {
+        match serde_json::to_vec_pretty(list) {
+            Ok(b) => {
+                if let Err(e) = lanusb_core::fsutil::write_atomic(&self.path, &b) {
+                    tracing::warn!("telefoni autorizzati non salvati: {e}");
+                }
+            }
+            Err(e) => tracing::warn!("telefoni autorizzati non salvati: {e}"),
+        }
+    }
+
+    /// Nuova richiesta di accesso: dà il valore del cookie.
+    pub fn pair(&self, name: &str, agent: &str, ip: IpAddr) -> Result<(PhoneView, String), String> {
+        let name: String = name.trim().chars().filter(|c| !c.is_control()).take(40).collect();
+        if name.is_empty() {
+            return Err(lanusb_core::tr!("scegli un nome per questo telefono", "choose a name for this phone").into());
+        }
+        let t = now();
+        let mut g = lock(&self.phones);
+        g.retain(|r| r.status != Status::Pending || t.saturating_sub(r.created) < PENDING_TTL);
+        if g.iter().filter(|r| r.status == Status::Pending).count() >= MAX_PENDING {
+            return Err(lanusb_core::tr!("troppe richieste in attesa: riprova più tardi", "too many pending requests: try again later").into());
+        }
+        let token = random_hex(32);
+        let mut n = [0u8; 2];
+        random_bytes(&mut n);
+        let rec = Record {
+            id: random_hex(6),
+            name,
+            status: Status::Pending,
+            code: format!("{:04}", u16::from_le_bytes(n) % 10000),
+            token_hash: hash(&token),
+            created: t,
+            last_seen: t,
+            last_ip: Some(ip.to_string()),
+            expires: None,
+            agent: agent.chars().take(160).collect(),
+        };
+        let cookie = format!("{}.{}", rec.id, token);
+        let view = self.view(&rec);
+        g.push(rec);
+        self.save(&g);
+        tracing::info!("pagina telefoni: richiesta di accesso da «{}» ({ip}), codice {}", view.name, view.code);
+        Ok((view, cookie))
+    }
+
+    fn find(&self, h: &HeaderMap) -> Option<Record> {
+        let (id, tok) = cookie(h)?;
+        let g = lock(&self.phones);
+        g.iter().find(|r| r.id == id && same(&r.token_hash, &hash(&tok))).cloned()
+    }
+
+    /// Il telefono di queste intestazioni, qualunque sia il suo stato.
+    pub fn me(&self, h: &HeaderMap) -> Option<PhoneView> {
+        self.find(h).map(|r| self.view(&r))
+    }
+
+    /// Telefono approvato (e non scaduto) di queste intestazioni.
+    pub fn check(&self, h: &HeaderMap, ip: IpAddr) -> Option<AuthClient> {
+        let (id, tok) = cookie(h)?;
+        let t = now();
+        let mut g = lock(&self.phones);
+        let r = g.iter_mut().find(|r| r.id == id && same(&r.token_hash, &hash(&tok)))?;
+        if r.status != Status::Approved || r.expires.is_some_and(|e| e <= t) {
+            return None;
+        }
+        let ip = ip.to_string();
+        // Ultimo contatto: su disco al più ogni 10 minuti.
+        let dirty = t.saturating_sub(r.last_seen) >= 600 || r.last_ip.as_deref() != Some(ip.as_str());
+        r.last_seen = t;
+        r.last_ip = Some(ip);
+        let who = AuthClient { id: format!("m:{}", r.id), name: r.name.clone() };
+        if dirty {
+            self.save(&g);
+        }
+        Some(who)
+    }
+
+    fn view(&self, r: &Record) -> PhoneView {
+        let live = lock(&self.live).iter().filter(|(_, l)| l.owner == r.id).map(|(k, _)| k.clone()).collect();
+        PhoneView {
+            id: r.id.clone(),
+            name: r.name.clone(),
+            status: r.status,
+            code: r.code.clone(),
+            created: r.created,
+            last_seen: r.last_seen,
+            last_ip: r.last_ip.clone(),
+            expires: r.expires,
+            agent: r.agent.clone(),
+            live,
+        }
+    }
+
+    pub fn list(&self) -> Vec<PhoneView> {
+        let t = now();
+        let mut g = lock(&self.phones);
+        let before = g.len();
+        g.retain(|r| (r.status != Status::Pending || t.saturating_sub(r.created) < PENDING_TTL) && r.expires.is_none_or(|e| e + 86_400 > t));
+        if g.len() != before {
+            self.save(&g);
+        }
+        let list: Vec<Record> = g.clone();
+        drop(g);
+        list.iter().map(|r| self.view(r)).collect()
+    }
+
+    pub fn pending(&self) -> usize {
+        let t = now();
+        lock(&self.phones).iter().filter(|r| r.status == Status::Pending && t.saturating_sub(r.created) < PENDING_TTL).count()
+    }
+
+    fn update(&self, id: &str, f: impl FnOnce(&mut Record)) -> bool {
+        let mut g = lock(&self.phones);
+        let Some(r) = g.iter_mut().find(|r| r.id == id) else { return false };
+        f(r);
+        self.save(&g);
+        true
+    }
+
+    /// Approva: per sempre o come ospite per `hours` ore.
+    pub fn approve(&self, id: &str, hours: Option<u32>) -> bool {
+        let exp = hours.filter(|h| *h > 0).map(|h| now() + h as u64 * 3600);
+        self.update(id, |r| {
+            r.status = Status::Approved;
+            r.expires = exp;
+        })
+    }
+
+    pub fn reject(&self, id: &str) -> bool {
+        let ok = self.update(id, |r| r.status = Status::Rejected);
+        self.stop_live(id);
+        ok
+    }
+
+    pub fn rename(&self, id: &str, name: &str) -> bool {
+        let name: String = name.trim().chars().filter(|c| !c.is_control()).take(40).collect();
+        !name.is_empty() && self.update(id, |r| r.name = name)
+    }
+
+    pub fn remove(&self, id: &str) -> bool {
+        let mut g = lock(&self.phones);
+        let before = g.len();
+        g.retain(|r| r.id != id);
+        let ok = g.len() != before;
+        if ok {
+            self.save(&g);
+        }
+        drop(g);
+        self.stop_live(id);
+        ok
+    }
+
+    fn stop_live(&self, id: &str) {
+        lock(&self.live).retain(|_, l| l.owner != id);
+    }
+
+    // ------------------------------------------------- flussi dal vivo
+
+    /// Nuovo flusso dal telefono `owner`: rimpiazza quello di prima.
+    fn start_live(&self, owner: &AuthClient, kind: LiveKind, rate: u32) -> (String, Arc<broadcast::Sender<Bytes>>) {
+        let id = owner.id.trim_start_matches("m:");
+        let key = format!("tel-{id}-{}", if kind == LiveKind::Video { "cam" } else { "mic" });
+        let (tx, _) = broadcast::channel(if kind == LiveKind::Video { 8 } else { 64 });
+        let tx = Arc::new(tx);
+        lock(&self.live).insert(key.clone(), Live { owner: id.to_string(), owner_name: owner.name.clone(), kind, tx: tx.clone(), rate });
+        (key, tx)
+    }
+
+    fn end_live(&self, key: &str, tx: &Arc<broadcast::Sender<Bytes>>) {
+        let mut g = lock(&self.live);
+        if g.get(key).is_some_and(|l| Arc::ptr_eq(&l.tx, tx)) {
+            g.remove(key);
+        }
+    }
+
+    fn still_live(&self, key: &str, tx: &Arc<broadcast::Sender<Bytes>>) -> bool {
+        lock(&self.live).get(key).is_some_and(|l| Arc::ptr_eq(&l.tx, tx))
+    }
+
+    /// Fotocamera di un telefono, per il flusso video del server.
+    pub fn video_feed(&self, key: &str) -> Option<crate::video::Feed> {
+        lock(&self.live).get(key).filter(|l| l.kind == LiveKind::Video).map(|l| crate::video::Feed(Arc::downgrade(&l.tx)))
+    }
+
+    /// Microfono di un telefono: canale e frequenza dei campioni.
+    pub fn audio_feed(&self, key: &str) -> Option<(crate::video::Feed, u32)> {
+        lock(&self.live).get(key).filter(|l| l.kind == LiveKind::Audio).map(|l| (crate::video::Feed(Arc::downgrade(&l.tx)), l.rate))
+    }
+
+    pub fn is_live_key(key: &str) -> bool {
+        key.starts_with("tel-")
+    }
+
+    /// Fotocamere e microfoni dei telefoni come dispositivi del server.
+    pub fn device_views(&self) -> Vec<DeviceView> {
+        lock(&self.live)
+            .iter()
+            .map(|(k, l)| {
+                let (kind, what, service) = match l.kind {
+                    LiveKind::Video => (DeviceKind::Webcam, lanusb_core::tr!("Fotocamera", "Camera"), "video"),
+                    LiveKind::Audio => (DeviceKind::Audio, lanusb_core::tr!("Microfono", "Microphone"), "audio"),
+                };
+                let name = format!("{what} – {}", l.owner_name);
+                DeviceView {
+                    key: DeviceKey(k.clone()),
+                    busid: String::new(),
+                    name: name.clone(),
+                    description: name,
+                    kind,
+                    kind_reason: lanusb_core::tr!("telefono o tablet (pagina web)", "phone or tablet (web page)").into(),
+                    mode: Mode::AutoShare,
+                    online: true,
+                    attached_client: None,
+                    printer_queue: None,
+                    state: Snapshot { mode: Mode::AutoShare, holder: None, queue: Vec::new(), shared_busy: false, shared_paused: false },
+                    vid: None,
+                    pid: None,
+                    serial: None,
+                    services: vec![service.into()],
+                    functions: Vec::new(),
+                    special: None,
+                    usage: Default::default(),
+                    image: None,
+                }
+            })
+            .collect()
+    }
+
+    pub fn live_list(&self) -> Vec<serde_json::Value> {
+        lock(&self.live)
+            .iter()
+            .map(|(k, l)| serde_json::json!({ "key": k, "kind": l.kind, "owner": l.owner, "name": l.owner_name, "rate": l.rate }))
+            .collect()
+    }
+}
+
+// ------------------------------------------------------------- pagina
+
+const INDEX: &str = include_str!("../../portal/index.html");
+const APP_JS: &str = include_str!("../../portal/portal.js");
+const APP_CSS: &str = include_str!("../../portal/portal.css");
+const MANIFEST: &str = include_str!("../../portal/manifest.webmanifest");
+const ICON: &str = include_str!("../../portal/icon.svg");
+
+/// Pagine aperte a tutti (la pagina stessa chiede poi l'accesso).
+pub fn static_routes(enabled: bool) -> axum::Router<Arc<Server>> {
+    use axum::routing::get;
+    if !enabled {
+        return axum::Router::new();
+    }
+    fn page(ct: &'static str, body: &'static str) -> Response {
+        (
+            [
+                (axum::http::header::CONTENT_TYPE, ct),
+                (axum::http::header::CACHE_CONTROL, "no-cache"),
+                (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                (axum::http::header::REFERRER_POLICY, "no-referrer"),
+            ],
+            body,
+        )
+            .into_response()
+    }
+    axum::Router::new()
+        .route("/m", get(|| async { axum::response::Redirect::permanent("/m/") }))
+        .route(
+            "/m/",
+            get(|| async {
+                let mut r = page("text/html; charset=utf-8", INDEX);
+                r.headers_mut().insert(axum::http::header::X_FRAME_OPTIONS, axum::http::HeaderValue::from_static("DENY"));
+                r.headers_mut().insert(
+                    axum::http::header::CONTENT_SECURITY_POLICY,
+                    axum::http::HeaderValue::from_static("default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' ws: wss:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"),
+                );
+                r
+            }),
+        )
+        .route("/m/portal.js", get(|| async { page("text/javascript; charset=utf-8", APP_JS) }))
+        .route("/m/portal.css", get(|| async { page("text/css; charset=utf-8", APP_CSS) }))
+        .route("/m/manifest.webmanifest", get(|| async { page("application/manifest+json", MANIFEST) }))
+        .route("/m/icon.svg", get(|| async { page("image/svg+xml", ICON) }))
+        .route("/m/ca.crt", get(ca_cert))
+}
+
+async fn ca_cert(State(s): State<Arc<Server>>) -> Response {
+    match s.portal().tls() {
+        Some(t) => (
+            [
+                (axum::http::header::CONTENT_TYPE, "application/x-x509-ca-cert".to_string()),
+                (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"LanUSB-{}.crt\"", sanitize_file(&s.name()))),
+            ],
+            t.ca_pem().to_string(),
+        )
+            .into_response(),
+        None => (StatusCode::NOT_FOUND, "HTTPS spento").into_response(),
+    }
+}
+
+fn sanitize_file(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
+}
+
+/// Percorsi dell'API del portale (dietro al controllo dell'accesso).
+pub fn api_routes() -> axum::Router<Arc<Server>> {
+    use axum::routing::{delete, get, post};
+    axum::Router::new()
+        .route("/api/v1/m/pair", post(pair))
+        .route("/api/v1/m/me", get(me))
+        .route("/api/v1/m/logout", post(logout))
+        .route("/api/v1/m/sources", get(sources))
+        .route("/api/v1/m/files", get(files_list))
+        .route("/api/v1/m/files/{name}", get(file_get).put(file_put).delete(file_delete).layer(axum::extract::DefaultBodyLimit::max(MAX_CHUNK + 4096)))
+        .route("/api/v1/m/live/video", get(live_video))
+        .route("/api/v1/m/live/audio", get(live_audio))
+        // Solo dalla finestra del server.
+        .route("/api/v1/m/info", get(admin_info))
+        .route("/api/v1/m/qr", get(admin_qr))
+        .route("/api/v1/m/devices", get(admin_list))
+        .route("/api/v1/m/devices/{id}", delete(admin_remove))
+        .route("/api/v1/m/devices/{id}/approve", post(admin_approve))
+        .route("/api/v1/m/devices/{id}/reject", post(admin_reject))
+        .route("/api/v1/m/devices/{id}/rename", post(admin_rename))
+}
+
+type ApiErr = (StatusCode, Json<ApiError>);
+
+fn fail(code: StatusCode, msg: impl Into<String>) -> ApiErr {
+    (code, Json(ApiError { error: msg.into() }))
+}
+
+fn disabled() -> ApiErr {
+    fail(StatusCode::NOT_FOUND, lanusb_core::tr!("la pagina per telefoni e tablet è spenta nelle impostazioni del server", "the phone and tablet page is off in the server settings"))
+}
+
+#[derive(Deserialize)]
+struct PairBody {
+    name: String,
+}
+
+async fn pair(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers: HeaderMap, Json(b): Json<PairBody>) -> Response {
+    if !s.portal_enabled() {
+        return disabled().into_response();
+    }
+    // Solo dalla rete locale (o VPN privata): niente pagine da fuori.
+    if !local_ip(addr.ip()) {
+        return fail(StatusCode::FORBIDDEN, lanusb_core::tr!("solo dalla rete locale", "local network only")).into_response();
+    }
+    let agent = headers.get(axum::http::header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
+    match s.portal().pair(&b.name, &short_agent(agent), addr.ip()) {
+        Ok((view, cookie)) => {
+            let set = format!("{COOKIE}={cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000");
+            ([(axum::http::header::SET_COOKIE, set)], Json(view)).into_response()
+        }
+        Err(e) => fail(StatusCode::TOO_MANY_REQUESTS, e).into_response(),
+    }
+}
+
+/// Rete locale, Tailscale o VPN privata.
+pub fn local_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local() || (a.octets()[0] == 100 && (64..128).contains(&a.octets()[1])),
+        IpAddr::V6(a) => a.is_loopback() || (a.segments()[0] & 0xfe00) == 0xfc00 || (a.segments()[0] & 0xffc0) == 0xfe80 || a.to_ipv4_mapped().is_some_and(|v| local_ip(IpAddr::V4(v))),
+    }
+}
+
+/// Modello del telefono dall'intestazione del browser («iPhone», «Android 14; Pixel 8»).
+fn short_agent(ua: &str) -> String {
+    if let Some(i) = ua.find('(') {
+        if let Some(j) = ua[i..].find(')') {
+            let inner = &ua[i + 1..i + j];
+            let parts: Vec<&str> = inner.split(';').map(str::trim).filter(|p| !p.is_empty() && *p != "Linux" && *p != "U" && *p != "K" && !p.starts_with("wv")).collect();
+            return parts.into_iter().take(2).collect::<Vec<_>>().join(" · ");
+        }
+    }
+    ua.chars().take(40).collect()
+}
+
+async fn me(State(s): State<Arc<Server>>, headers: HeaderMap) -> Response {
+    if !s.portal_enabled() {
+        return disabled().into_response();
+    }
+    let https = s.portal().tls().map(|_| s.portal_https_port());
+    let fp = s.portal().tls().map(|t| t.ca_fingerprint());
+    match s.portal().me(&headers) {
+        Some(v) => Json(serde_json::json!({ "phone": v, "server": s.name(), "https_port": https, "ca_fingerprint": fp, "max_chunk": MAX_CHUNK })).into_response(),
+        None => Json(serde_json::json!({ "phone": null, "server": s.name(), "https_port": https, "ca_fingerprint": fp, "max_chunk": MAX_CHUNK })).into_response(),
+    }
+}
+
+async fn logout(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>) -> Response {
+    if let Some(w) = phone(&who) {
+        s.portal().remove(&w);
+    }
+    ([(axum::http::header::SET_COOKIE, format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"))], StatusCode::NO_CONTENT).into_response()
+}
+
+/// Id del telefono della richiesta, se è un telefono.
+fn phone(who: &Option<axum::Extension<AuthClient>>) -> Option<String> {
+    who.as_ref().and_then(|w| w.0.id.strip_prefix("m:").map(str::to_string))
+}
+
+async fn sources(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>) -> Json<serde_json::Value> {
+    let me = who.as_ref().map(|w| w.0.name.clone());
+    Json(s.portal_sources(me.as_deref()))
+}
+
+// ------------------------------------------------------------- file
+
+#[derive(Serialize)]
+struct FileEntry {
+    name: String,
+    size: u64,
+    modified: u64,
+}
+
+async fn files_list(State(s): State<Arc<Server>>) -> Result<Json<serde_json::Value>, ApiErr> {
+    let dir = s.portal().files_dir().to_path_buf();
+    let list = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<FileEntry>> {
+        std::fs::create_dir_all(&dir)?;
+        let mut v = Vec::new();
+        for e in std::fs::read_dir(&dir)?.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if safe_name(&name).is_none() {
+                continue;
+            }
+            let Ok(m) = e.metadata() else { continue };
+            if !m.is_file() {
+                continue;
+            }
+            let modified = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+            v.push(FileEntry { name, size: m.len(), modified });
+        }
+        v.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.name.cmp(&b.name)));
+        Ok(v)
+    })
+    .await
+    .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let free = free_space(s.portal().files_dir());
+    Ok(Json(serde_json::json!({ "files": list, "free": free, "max_chunk": MAX_CHUNK })))
+}
+
+#[derive(Deserialize, Default)]
+struct FileQuery {
+    #[serde(default)]
+    offset: Option<u64>,
+    #[serde(default)]
+    total: Option<u64>,
+    #[serde(default)]
+    partial: Option<u8>,
+    #[serde(default)]
+    inline: Option<u8>,
+}
+
+fn part_path(dir: &FsPath, name: &str) -> PathBuf {
+    dir.join(format!(".{name}{PART}"))
+}
+
+async fn file_get(State(s): State<Arc<Server>>, Path(name): Path<String>, Query(q): Query<FileQuery>, headers: HeaderMap) -> Response {
+    let Some(name) = safe_name(&name) else { return fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("nome non valido", "invalid name")).into_response() };
+    let dir = s.portal().files_dir();
+    if q.partial == Some(1) {
+        let size = tokio::fs::metadata(part_path(dir, &name)).await.map(|m| m.len()).unwrap_or(0);
+        return Json(serde_json::json!({ "size": size })).into_response();
+    }
+    crate::transfer::serve_file(&dir.join(&name), &name, None, &headers, q.inline == Some(1)).await
+}
+
+/// Caricamento a blocchi: `offset` è dove va il blocco, `total` la misura
+/// del file intero. Finito l'ultimo blocco il file compare nella lista.
+async fn file_put(State(s): State<Arc<Server>>, Path(name): Path<String>, Query(q): Query<FileQuery>, body: Bytes) -> Response {
+    let Some(name) = safe_name(&name) else { return fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("nome non valido", "invalid name")).into_response() };
+    let dir = s.portal().files_dir().to_path_buf();
+    let offset = q.offset.unwrap_or(0);
+    let total = q.total.unwrap_or(offset + body.len() as u64);
+    if offset + body.len() as u64 > total {
+        return fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("il blocco va oltre la fine del file", "chunk goes past the end of the file")).into_response();
+    }
+    if let Err(e) = tokio::fs::create_dir_all(&dir).await {
+        return fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+    if let Some(free) = free_space(&dir) {
+        if free < total.saturating_sub(offset) + 64 * 1024 * 1024 {
+            return fail(StatusCode::INSUFFICIENT_STORAGE, lanusb_core::tr!("spazio finito sul server", "server disk is full")).into_response();
+        }
+    }
+    let part = part_path(&dir, &name);
+    let have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
+    if offset != have && offset != 0 {
+        return (StatusCode::CONFLICT, Json(serde_json::json!({ "error": "offset", "size": have }))).into_response();
+    }
+    let r = async {
+        let mut f = if offset == 0 { tokio::fs::File::create(&part).await? } else { tokio::fs::OpenOptions::new().append(true).open(&part).await? };
+        f.write_all(&body).await?;
+        f.flush().await?;
+        let size = f.metadata().await?.len();
+        drop(f);
+        if size < total {
+            return Ok::<_, std::io::Error>((size, None));
+        }
+        // Finito: nome libero («foto (2).jpg» se c'è già).
+        let mut dest = dir.join(&name);
+        let mut n = 2;
+        while tokio::fs::try_exists(&dest).await.unwrap_or(false) {
+            let p = FsPath::new(&name);
+            let stem = p.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+            let ext = p.extension().map(|x| format!(".{}", x.to_string_lossy())).unwrap_or_default();
+            dest = dir.join(format!("{stem} ({n}){ext}"));
+            n += 1;
+        }
+        tokio::fs::rename(&part, &dest).await?;
+        Ok((size, Some(dest.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default())))
+    }
+    .await;
+    match r {
+        Ok((size, done)) => Json(serde_json::json!({ "size": size, "done": done.is_some(), "name": done })).into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn file_delete(State(s): State<Arc<Server>>, Path(name): Path<String>) -> Response {
+    let Some(name) = safe_name(&name) else { return fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("nome non valido", "invalid name")).into_response() };
+    let dir = s.portal().files_dir();
+    let _ = tokio::fs::remove_file(part_path(dir, &name)).await;
+    match tokio::fs::remove_file(dir.join(&name)).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+// ------------------------------------------------------- dal vivo
+
+#[derive(Deserialize, Default)]
+struct LiveQuery {
+    #[serde(default)]
+    rate: Option<u32>,
+}
+
+async fn live_video(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, ws: axum::extract::ws::WebSocketUpgrade) -> Response {
+    live(s, who, ws, LiveKind::Video, 0)
+}
+
+async fn live_audio(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Query(q): Query<LiveQuery>, ws: axum::extract::ws::WebSocketUpgrade) -> Response {
+    let rate = q.rate.unwrap_or(48_000).clamp(8_000, 96_000);
+    live(s, who, ws, LiveKind::Audio, rate)
+}
+
+fn live(s: Arc<Server>, who: Option<axum::Extension<AuthClient>>, ws: axum::extract::ws::WebSocketUpgrade, kind: LiveKind, rate: u32) -> Response {
+    let Some(w) = who.filter(|w| w.0.id.starts_with("m:")) else {
+        return fail(StatusCode::FORBIDDEN, lanusb_core::tr!("solo da un telefono o tablet abbinato", "only from a paired phone or tablet")).into_response();
+    };
+    ws.max_message_size(8 * 1024 * 1024).on_upgrade(move |mut sock| async move {
+        use axum::extract::ws::Message;
+        let portal = s.portal().clone();
+        let (key, tx) = portal.start_live(&w.0, kind, rate);
+        tracing::info!("pagina telefoni: {} manda {} ({key})", w.0.name, if kind == LiveKind::Video { "la fotocamera" } else { "il microfono" });
+        loop {
+            let msg = tokio::time::timeout(std::time::Duration::from_secs(20), sock.recv()).await;
+            if !portal.still_live(&key, &tx) {
+                break;
+            }
+            match msg {
+                Ok(Some(Ok(Message::Binary(b)))) => {
+                    let _ = tx.send(b);
+                }
+                Ok(Some(Ok(Message::Text(_) | Message::Ping(_) | Message::Pong(_)))) => {}
+                Err(_) => {
+                    // Niente da 20 s: si controlla che il telefono ci sia.
+                    if sock.send(Message::Ping(Bytes::new())).await.is_err() {
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+        portal.end_live(&key, &tx);
+        tracing::info!("pagina telefoni: {} ha smesso di mandare ({key})", w.0.name);
+    })
+}
+
+// --------------------------------------------------- amministrazione
+
+/// Solo la finestra del server (da questo PC, non da un browser).
+fn admin(who: &Option<axum::Extension<AuthClient>>, addr: SocketAddr) -> Result<(), ApiErr> {
+    if who.is_some() || !addr.ip().is_loopback() {
+        return Err(fail(StatusCode::FORBIDDEN, lanusb_core::tr!("si gestisce solo dalla finestra del server", "managed only from the server window")));
+    }
+    Ok(())
+}
+
+async fn admin_info(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin(&who, addr)?;
+    let enabled = s.portal_enabled();
+    let port = s.portal_http_port();
+    let https = s.portal().tls().map(|_| s.portal_https_port());
+    let all = tls::lan_ips();
+    let mut ips: Vec<String> = all.iter().filter(|ip| local_ip(**ip)).map(|ip| ip.to_string()).collect();
+    if ips.is_empty() {
+        ips = all.iter().map(|ip| ip.to_string()).collect();
+    }
+    let urls: Vec<String> = ips.iter().map(|ip| format!("http://{ip}:{port}/m/")).collect();
+    let secure: Vec<String> = https.map(|p| ips.iter().map(|ip| format!("https://{ip}:{p}/m/")).collect()).unwrap_or_default();
+    Ok(Json(serde_json::json!({
+        "enabled": enabled,
+        "urls": urls,
+        "secure_urls": secure,
+        "https_port": https,
+        "ca_fingerprint": s.portal().tls().map(|t| t.ca_fingerprint()),
+        "pending": s.portal().pending(),
+        "files_dir": s.portal().files_dir(),
+        "live": s.portal().live_list(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct QrQuery {
+    text: String,
+}
+
+async fn admin_qr(who: Option<axum::Extension<AuthClient>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Query(q): Query<QrQuery>) -> Response {
+    if let Err(e) = admin(&who, addr) {
+        return e.into_response();
+    }
+    match qr_svg(&q.text) {
+        Some(svg) => ([(axum::http::header::CONTENT_TYPE, "image/svg+xml"), (axum::http::header::CACHE_CONTROL, "no-store")], svg).into_response(),
+        None => fail(StatusCode::BAD_REQUEST, "QR").into_response(),
+    }
+}
+
+pub fn qr_svg(text: &str) -> Option<String> {
+    if text.len() > 512 {
+        return None;
+    }
+    let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
+    Some(code.render::<qrcode::render::svg::Color<'_>>().min_dimensions(220, 220).quiet_zone(true).dark_color(qrcode::render::svg::Color("#111")).light_color(qrcode::render::svg::Color("#fff")).build())
+}
+
+async fn admin_list(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Result<Json<Vec<PhoneView>>, ApiErr> {
+    admin(&who, addr)?;
+    Ok(Json(s.portal().list()))
+}
+
+#[derive(Deserialize, Default)]
+struct ApproveBody {
+    /// Ospite: ore di accesso (vuoto o 0 = sempre).
+    #[serde(default)]
+    hours: Option<u32>,
+}
+
+async fn admin_approve(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(id): Path<String>, body: Option<Json<ApproveBody>>) -> Result<StatusCode, ApiErr> {
+    admin(&who, addr)?;
+    let hours = body.and_then(|b| b.0.hours);
+    if s.portal().approve(&id, hours) {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(fail(StatusCode::NOT_FOUND, lanusb_core::tr!("telefono sconosciuto", "unknown phone")))
+    }
+}
+
+async fn admin_reject(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(id): Path<String>) -> Result<StatusCode, ApiErr> {
+    admin(&who, addr)?;
+    if s.portal().reject(&id) {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(fail(StatusCode::NOT_FOUND, lanusb_core::tr!("telefono sconosciuto", "unknown phone")))
+    }
+}
+
+#[derive(Deserialize)]
+struct RenameBody {
+    name: String,
+}
+
+async fn admin_rename(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(id): Path<String>, Json(b): Json<RenameBody>) -> Result<StatusCode, ApiErr> {
+    admin(&who, addr)?;
+    if s.portal().rename(&id, &b.name) {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(fail(StatusCode::NOT_FOUND, lanusb_core::tr!("telefono sconosciuto", "unknown phone")))
+    }
+}
+
+async fn admin_remove(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(id): Path<String>) -> Result<StatusCode, ApiErr> {
+    admin(&who, addr)?;
+    s.portal().remove(&id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pairing_flow() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Portal::new(dir.path());
+        let ip: IpAddr = "192.168.1.20".parse().unwrap();
+        let (v, cookie) = p.pair("Telefono", "Android", ip).unwrap();
+        assert_eq!(v.status, Status::Pending);
+        let mut h = HeaderMap::new();
+        h.insert(axum::http::header::COOKIE, format!("x=1; {COOKIE}={cookie}").parse().unwrap());
+        assert!(p.check(&h, ip).is_none(), "in attesa: niente accesso");
+        assert_eq!(p.me(&h).unwrap().code, v.code);
+        assert!(p.approve(&v.id, None));
+        let who = p.check(&h, ip).unwrap();
+        assert_eq!(who.name, "Telefono");
+        assert!(who.id.starts_with("m:"));
+        // Cookie sbagliato.
+        let mut bad = HeaderMap::new();
+        bad.insert(axum::http::header::COOKIE, format!("{COOKIE}={}.00", v.id).parse().unwrap());
+        assert!(p.check(&bad, ip).is_none());
+        // Si rilegge da disco.
+        let p2 = Portal::new(dir.path());
+        assert!(p2.check(&h, ip).is_some());
+        // Ospite scaduto.
+        p2.update(&v.id, |r| r.expires = Some(1));
+        assert!(p2.check(&h, ip).is_none());
+        assert!(p2.remove(&v.id));
+        assert!(p2.me(&h).is_none());
+    }
+
+    #[test]
+    fn names_and_paths() {
+        assert_eq!(safe_name("foto 1.jpg").as_deref(), Some("foto 1.jpg"));
+        for bad in ["", ".nascosto", "../x", "a/b", "a\\b", "CON.txt", "x.lanusb-part", "a:b"] {
+            assert!(safe_name(bad).is_none(), "{bad}");
+        }
+        assert!(phone_path("/api/v1/m/files"));
+        assert!(phone_path("/api/v1/devices/1-2/video"));
+        assert!(phone_path("/api/v1/devices/1-2/audio"));
+        assert!(!phone_path("/api/v1/devices/1-2/use"));
+        assert!(!phone_path("/api/v1/devices"));
+        assert!(!phone_path("/api/v1/admin"));
+        assert!(local_ip("192.168.0.4".parse().unwrap()));
+        assert!(local_ip("100.101.1.2".parse().unwrap()));
+        assert!(!local_ip("8.8.8.8".parse().unwrap()));
+        assert_eq!(short_agent("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit"), "Android 14 · Pixel 8");
+    }
+
+    #[test]
+    fn live_sources_become_devices() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Portal::new(dir.path());
+        let who = AuthClient { id: "m:abc".into(), name: "Tablet".into() };
+        let (key, tx) = p.start_live(&who, LiveKind::Video, 0);
+        assert_eq!(key, "tel-abc-cam");
+        let v = p.device_views();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].kind, DeviceKind::Webcam);
+        assert_eq!(v[0].services, vec!["video".to_string()]);
+        let feed = p.video_feed(&key).unwrap();
+        assert!(feed.subscribe().is_some());
+        p.end_live(&key, &tx);
+        drop(tx);
+        assert!(feed.subscribe().is_none(), "telefono andato: il flusso finisce");
+        assert!(p.device_views().is_empty());
+    }
+}

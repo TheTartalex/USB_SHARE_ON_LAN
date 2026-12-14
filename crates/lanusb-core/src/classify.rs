@@ -30,6 +30,11 @@ const VENDOR_HINTS: &[(u16, DeviceKind)] = &[
 /// Classifica un dispositivo. Restituisce il tipo e il motivo (mostrato
 /// nell'interfaccia, così l'utente capisce perché è stato riconosciuto così).
 pub fn classify(dev: &UsbDeviceInfo) -> (DeviceKind, &'static str) {
+    // Chiavi di licenza: anche quando si presentano come HID o disco restano
+    // un dispositivo generico, solo in USB fisico.
+    if dev.vid.is_some_and(|v| crate::special::LICENSE_KEY_VIDS.iter().any(|(x, _)| *x == v)) {
+        return (DeviceKind::Other, "chiave hardware di licenza");
+    }
     if let Some(k) = dev.os_class.as_deref().and_then(from_os_class) {
         return (k, "classe di periferica di sistema");
     }

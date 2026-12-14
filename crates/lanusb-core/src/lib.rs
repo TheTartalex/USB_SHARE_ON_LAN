@@ -65,3 +65,6 @@ pub const AUTOMATION_PORT: u16 = 7344;
 /// Server: proxy per condividere la sua connessione internet con le
 /// postazioni (AutoShare Wi‑Fi). Solo postazioni abbinate.
 pub const INTERNET_PORT: u16 = 7345;
+
+/// Pagina per telefoni e tablet in HTTPS (dalla 0.4; in HTTP resta sulla 7340).
+pub const PORTAL_PORT: u16 = 7346;

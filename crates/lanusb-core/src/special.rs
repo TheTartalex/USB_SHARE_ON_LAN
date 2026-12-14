@@ -13,6 +13,11 @@
 //!   la stampante o il laser) il lavoro è «in corso» e nessuna richiesta lo
 //!   interrompe, per un massimo di 48 ore.
 //!
+//! * **Licenza**: chiavi hardware di licenza (Sentinel/HASP, CodeMeter,
+//!   ROCKEY...). Solo USB fisico, un PC alla volta: non vengono mai
+//!   rilasciate per inattività e, a chi le chiede, si passano solo dopo
+//!   un avviso lungo (chi la usa salva e chiude il programma protetto).
+//!
 //! L'utente può sempre scegliere un altro uso dalle impostazioni.
 
 use crate::model::{DeviceKind, UsbDeviceInfo};
@@ -39,6 +44,8 @@ pub enum Special {
     /// Porta seriale USB (CH340, CP210x, FTDI, Arduino, STM32...): di solito
     /// la scheda di una stampante 3D, di un laser o di una CNC.
     Serial,
+    /// Chiave hardware di licenza (dongle): Sentinel/HASP, CodeMeter, ROCKEY.
+    LicenseKey,
     /// Categoria di una versione più nuova.
     #[serde(other)]
     Unknown,
@@ -50,6 +57,8 @@ pub enum Special {
 pub enum Usage {
     Gaming,
     LongJobs,
+    /// Chiave di licenza: tenuta finché serve, passata solo con preavviso.
+    License,
     /// Anche i valori di versioni più nuove.
     #[default]
     #[serde(other)]
@@ -61,6 +70,7 @@ impl Special {
         match self {
             Special::Controller | Special::SimRig | Special::Vr => Usage::Gaming,
             Special::Printer3d | Special::Laser | Special::Cnc | Special::Serial => Usage::LongJobs,
+            Special::LicenseKey => Usage::License,
             Special::Unknown => Usage::Standard,
         }
     }
@@ -74,6 +84,7 @@ impl Special {
             Special::Laser => crate::tr!("Laser", "Laser"),
             Special::Cnc => "CNC",
             Special::Serial => crate::tr!("Porta seriale (stampante 3D, laser, CNC)", "Serial port (3D printer, laser, CNC)"),
+            Special::LicenseKey => crate::tr!("Chiave di licenza", "License key"),
             Special::Unknown => crate::tr!("Altro", "Other"),
         }
     }
@@ -85,6 +96,7 @@ impl Usage {
             Usage::Standard => crate::tr!("Normale", "Standard"),
             Usage::Gaming => crate::tr!("Gaming (sempre pronto)", "Gaming (always ready)"),
             Usage::LongJobs => crate::tr!("Lavori lunghi (stampa 3D, laser, CNC)", "Long jobs (3D printing, laser, CNC)"),
+            Usage::License => crate::tr!("Chiave di licenza (passa solo con preavviso)", "License key (handed over only with notice)"),
         }
     }
 
@@ -115,7 +127,37 @@ pub fn effective_policy(base: &HandoffPolicy, usage: Usage) -> HandoffPolicy {
             busy_max_wait: if base.busy_max_wait > LONG_JOB { base.busy_max_wait } else { LONG_JOB },
             ..base.clone()
         },
+        // Il programma protetto controlla la chiave di continuo: toglierla di
+        // colpo fa perdere il lavoro. Chi la usa ha tempo per salvare.
+        Usage::License => HandoffPolicy {
+            idle_release_alone: None,
+            idle_handoff_with_queue: base.idle_handoff_with_queue.max(LICENSE_GRACE),
+            request_grace: base.request_grace.max(LICENSE_GRACE),
+            max_hold_after_request: base.max_hold_after_request.max(Dur::mins(60)),
+            extension: base.extension.max(Dur::mins(15)),
+            ..base.clone()
+        },
     }
+}
+
+/// Preavviso prima di passare una chiave di licenza a chi la chiede.
+pub const LICENSE_GRACE: Dur = Dur::mins(5);
+
+/// Produttori di chiavi hardware di licenza (tutti i prodotti).
+pub const LICENSE_KEY_VIDS: &[(u16, &str)] = &[
+    (0x0529, "Thales Sentinel / SafeNet / Aladdin HASP"),
+    (0x064f, "Wibu-Systems CodeMeter"),
+    (0x096e, "Feitian ROCKEY"),
+];
+const LICENSE_WORDS: &[&str] = &["sentinel hl", "sentinel hasp", "hasp hl", "codemeter", "wibu-box", "rockey", "dongle key", "license key", "licence key", "chiave di licenza"];
+
+/// Chiave hardware di licenza (dal produttore o dal nome).
+pub fn is_license_key(dev: &UsbDeviceInfo) -> bool {
+    if dev.vid.is_some_and(|v| LICENSE_KEY_VIDS.iter().any(|(x, _)| *x == v)) {
+        return true;
+    }
+    let text = format!("{} {}", dev.description, dev.product.as_deref().unwrap_or("")).to_lowercase();
+    LICENSE_WORDS.iter().any(|w| text.contains(w))
 }
 
 /// Un lavoro lungo (stampa 3D di una notte) non viene interrotto prima.
@@ -225,6 +267,9 @@ const CLASS_CDC_DATA: u8 = 0x0A;
 /// Riconosce le categorie con esigenze particolari. `kind` è il tipo già
 /// riconosciuto: una stampante o una webcam restano quello che sono.
 pub fn detect(dev: &UsbDeviceInfo, kind: DeviceKind) -> Option<Special> {
+    if is_license_key(dev) && matches!(kind, DeviceKind::Input | DeviceKind::Other | DeviceKind::Storage) {
+        return Some(Special::LicenseKey);
+    }
     if !matches!(kind, DeviceKind::Input | DeviceKind::Other | DeviceKind::Audio) {
         return None;
     }
@@ -310,6 +355,20 @@ mod tests {
     }
 
     #[test]
+    fn license_keys() {
+        assert_eq!(detect(&dev(0x0529, 0x0001, "Aladdin Knowledge HASP HL 3.21", &[0xff]), DeviceKind::Other), Some(Special::LicenseKey));
+        assert_eq!(detect(&dev(0x0529, 0x0620, "SafeNet Token JC", &[3]), DeviceKind::Input), Some(Special::LicenseKey));
+        assert_eq!(detect(&dev(0x064f, 0x2af9, "WIBU-Systems CodeMeter-Stick", &[3]), DeviceKind::Input), Some(Special::LicenseKey));
+        assert_eq!(effective_usage(None, Some(Special::LicenseKey)), Usage::License);
+        let base = HandoffPolicy::default();
+        let p = effective_policy(&base, Usage::License);
+        assert_eq!(p.idle_release_alone, None);
+        assert!(p.request_grace >= LICENSE_GRACE && p.idle_handoff_with_queue >= LICENSE_GRACE);
+        // Una chiave che non è una chiave di licenza resta quello che è.
+        assert_eq!(detect(&dev(0x0781, 0x5567, "SanDisk Cruzer Blade", &[8]), DeviceKind::Storage), None);
+    }
+
+    #[test]
     fn usage_and_policy() {
         assert_eq!(effective_usage(None, Some(Special::Controller)), Usage::Gaming);
         assert_eq!(effective_usage(Some(Usage::Standard), Some(Special::Printer3d)), Usage::Standard);
@@ -327,5 +386,6 @@ mod tests {
         assert_eq!(serde_json::from_str::<Special>("\"plotter\"").unwrap(), Special::Unknown);
         assert_eq!(serde_json::from_str::<Usage>("\"turbo\"").unwrap(), Usage::Standard);
         assert_eq!(serde_json::to_string(&Usage::LongJobs).unwrap(), "\"long_jobs\"");
+        assert_eq!(serde_json::to_string(&Special::LicenseKey).unwrap(), "\"license_key\"");
     }
 }

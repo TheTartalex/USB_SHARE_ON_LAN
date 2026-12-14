@@ -49,11 +49,13 @@ pub struct Ports {
     pub tunnel: u16,
     pub internet: u16,
     pub discovery: u16,
+    /// Pagina per telefoni e tablet in HTTPS (dalla 0.4).
+    pub portal: u16,
 }
 
 impl Default for Ports {
     fn default() -> Self {
-        Self { control: lanusb_core::CONTROL_PORT, tunnel: lanusb_core::TUNNEL_PORT, internet: lanusb_core::INTERNET_PORT, discovery: lanusb_core::DISCOVERY_PORT }
+        Self { control: lanusb_core::CONTROL_PORT, tunnel: lanusb_core::TUNNEL_PORT, internet: lanusb_core::INTERNET_PORT, discovery: lanusb_core::DISCOVERY_PORT, portal: lanusb_core::PORTAL_PORT }
     }
 }
 
@@ -72,11 +74,13 @@ pub struct Services {
     pub webdav: bool,
     /// Risposte compresse.
     pub compression: bool,
+    /// Pagina per telefoni e tablet (dalla 0.4).
+    pub portal: bool,
 }
 
 impl Default for Services {
     fn default() -> Self {
-        Self { discovery: true, tunnel: true, direct_usbip: false, escl: true, webdav: true, compression: true }
+        Self { discovery: true, tunnel: true, direct_usbip: false, escl: true, webdav: true, compression: true, portal: true }
     }
 }
 
@@ -149,6 +153,7 @@ impl ServerSettings {
             tunnel: self.ports.tunnel,
             internet: self.ports.internet,
             discovery: self.ports.discovery,
+            portal: if self.services.portal { self.ports.portal } else { 0 },
             any_network: self.listen == Listen::All,
             direct_usbip: self.services.direct_usbip || !self.services.tunnel,
         }
@@ -182,12 +187,13 @@ impl ServerSettings {
 
     /// Controlla i valori arrivati dalla GUI.
     pub fn validate(&self) -> Result<(), String> {
-        let p = [self.ports.control, self.ports.tunnel, self.ports.internet, self.ports.discovery];
+        let p = [self.ports.control, self.ports.tunnel, self.ports.internet, self.ports.discovery, self.ports.portal];
         if p.iter().any(|&x| x < 1024) {
             return Err(lanusb_core::tr!("le porte vanno da 1024 a 65535", "ports go from 1024 to 65535").into());
         }
-        let tcp = [self.ports.control, self.ports.tunnel, self.ports.internet];
-        if tcp[0] == tcp[1] || tcp[0] == tcp[2] || tcp[1] == tcp[2] || tcp.contains(&lanusb_core::USBIP_PORT) {
+        let tcp = [self.ports.control, self.ports.tunnel, self.ports.internet, self.ports.portal];
+        let dup = (0..tcp.len()).any(|i| tcp[i + 1..].contains(&tcp[i]));
+        if dup || tcp.contains(&lanusb_core::USBIP_PORT) {
             return Err(lanusb_core::tr!("ogni porta TCP deve essere diversa dalle altre (e dalla 3240)", "each TCP port must differ from the others (and from 3240)").into());
         }
         if self.ports.discovery == lanusb_core::DISCOVERY_REPLY_PORT {
@@ -265,7 +271,7 @@ pub fn tailscale_ip() -> Option<String> {
 /// della cartella dei dati che le compongono.
 pub const PARTS: &[(&str, &[&str])] = &[
     ("devices", &["devices.json", "immagini/"]),
-    ("clients", &["clients.json", "servers.json"]),
+    ("clients", &["clients.json", "servers.json", "portal-devices.json", "portal/"]),
     ("identity", &["identity.json"]),
     ("programs", &["programmi.json", "icons/"]),
     ("state", &["rete.json", "jobs/"]),

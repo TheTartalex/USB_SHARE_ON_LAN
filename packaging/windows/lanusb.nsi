@@ -90,7 +90,6 @@ Var IsUpdate
 Var RadioServer
 Var RadioClient
 Var RadioBoth
-Var ServerField
 Var AwakeBox
 Var ScFlags       ; scelte salvate (righe chiave=0/1 da «lanusb shortcuts --show-flags»)
 Var ScAppMenu
@@ -140,12 +139,8 @@ LangString RoleServer ${LANG_ENGLISH} "Server: the devices are plugged into this
 LangString RoleServer ${LANG_ITALIAN} "Server: i dispositivi sono collegati a questo PC"
 LangString RoleBoth ${LANG_ENGLISH} "Both"
 LangString RoleBoth ${LANG_ITALIAN} "Entrambi"
-LangString ServerLabel ${LANG_ENGLISH} "Server (empty = searched automatically on the network; e.g. PC-LAB):"
-LangString ServerLabel ${LANG_ITALIAN} "Server (vuoto = cercato in automatico nella rete; es. PC-LAB):"
 LangString AwakeLabel ${LANG_ENGLISH} "Server: do not go to sleep while on mains power"
 LangString AwakeLabel ${LANG_ITALIAN} "Server: non andare in sospensione quando è collegato alla corrente"
-LangString NeedServer ${LANG_ENGLISH} "Type the name of the server (you find it in Settings > System > About on the server)."
-LangString NeedServer ${LANG_ITALIAN} "Scrivi il nome del server (lo trovi in Impostazioni > Sistema > Informazioni sul server)."
 LangString UpdateKeeps ${LANG_ENGLISH} "Update: role and settings stay as they were."
 LangString UpdateKeeps ${LANG_ITALIAN} "Aggiornamento: ruolo e impostazioni restano quelli di prima."
 LangString Configuring ${LANG_ENGLISH} "Configuring the system (every change is recorded)…"
@@ -255,11 +250,9 @@ Function RolePage
   Pop $RadioServer
   ${NSD_CreateRadioButton} 0 32u 100% 12u "$(RoleBoth)"
   Pop $RadioBoth
-  ${NSD_CreateLabel} 0 56u 100% 10u "$(ServerLabel)"
-  Pop $0
-  ${NSD_CreateText} 0 68u 60% 12u $Server
-  Pop $ServerField
-  ${NSD_CreateCheckBox} 0 92u 100% 12u "$(AwakeLabel)"
+  ; Il server si sceglie dopo, nella pagina di ricerca della finestra di
+  ; LanUSB (o con /SERVER= nelle installazioni senza finestre).
+  ${NSD_CreateCheckBox} 0 56u 100% 12u "$(AwakeLabel)"
   Pop $AwakeBox
   ${NSD_Check} $AwakeBox
   ${If} $Role == "server"
@@ -282,17 +275,11 @@ Function RolePageLeave
   ${Else}
     StrCpy $Role "client"
   ${EndIf}
-  ${NSD_GetText} $ServerField $Server
   ${NSD_GetState} $AwakeBox $2
   ${If} $2 == ${BST_CHECKED}
     StrCpy $KeepAwake "1"
   ${Else}
     StrCpy $KeepAwake "0"
-  ${EndIf}
-  ${If} $Role == "client"
-  ${AndIf} $Server == ""
-    MessageBox MB_ICONEXCLAMATION "$(NeedServer)"
-    Abort
   ${EndIf}
 FunctionEnd
 

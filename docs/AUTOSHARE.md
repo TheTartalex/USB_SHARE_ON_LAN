@@ -415,3 +415,23 @@ disattivato, con la spiegazione del perché.
   propone come "non supportato" all'inizio.
 * Costo complessivo stimato: circa +15–20 % sul progetto, soprattutto
   per prove e pacchetti, non per l'architettura, che resta la stessa.
+
+## Chiavi di licenza (dalla 0.4)
+
+Chiavi hardware Sentinel/SafeNet (HASP, HL, SRM, SL), Wibu CodeMeter e
+Feitian ROCKEY: riconosciute da sole (produttore USB o nome) e marcate
+«🔑 Chiave di licenza». Si usano solo in **USB fisico**, un PC alla volta,
+perché il programma protetto deve vedere la chiave come se fosse collegata.
+
+- Passaggio solo con preavviso: chi chiede la chiave aspetta che chi la usa
+  la lasci, o al massimo 5 minuti di preavviso (il programma protetto va
+  chiuso prima, altrimenti può perdere il lavoro). Nessun rilascio per
+  inattività: la chiave non manda traffico anche quando il programma la usa.
+- Chi la tiene ha fino a 60 minuti dopo una richiesta e può chiedere una
+  proroga di 15 minuti.
+- Le chiavi «di rete» (licenze multiple) vanno invece lasciate sul server con
+  il loro gestore di licenze (Sentinel License Manager, CodeMeter Runtime):
+  i PC le trovano in rete senza LanUSB.
+
+Si può scegliere a mano l'uso «Chiave di licenza» nelle impostazioni del
+dispositivo (`lanusb settings DEV --usage license`).

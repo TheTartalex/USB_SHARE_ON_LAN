@@ -1,0 +1,684 @@
+// LanUSB: pagina per telefoni e tablet (dalla 0.4). Solo rete locale.
+'use strict';
+
+const IT = (navigator.language || 'it').toLowerCase().startsWith('it');
+const T = (it, en) => (IT ? it : en);
+const $ = (s, el = document) => el.querySelector(s);
+const main = $('#main');
+const state = { me: null, tab: 'files', timers: [], viewing: null, sending: { cam: null, mic: null } };
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function size(n) {
+  if (n == null) return '';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + ' ' + u[i];
+}
+function when(sec) {
+  if (!sec) return '';
+  const d = new Date(sec * 1000);
+  const today = new Date().toDateString() === d.toDateString();
+  return today ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 3500);
+}
+async function api(path, opts = {}) {
+  const o = { credentials: 'same-origin', ...opts, headers: { ...(opts.headers || {}) } };
+  if (o.method && o.method !== 'GET') o.headers['x-lanusb'] = '1';
+  if (o.json !== undefined) {
+    o.body = JSON.stringify(o.json);
+    o.headers['content-type'] = 'application/json';
+    delete o.json;
+  }
+  const r = await fetch(path, o);
+  const ct = r.headers.get('content-type') || '';
+  const body = ct.includes('json') ? await r.json().catch(() => ({})) : null;
+  if (!r.ok) {
+    const e = new Error((body && body.error) || r.status + ' ' + r.statusText);
+    e.status = r.status;
+    e.body = body;
+    throw e;
+  }
+  return body;
+}
+function clearTimers() {
+  state.timers.forEach(clearInterval);
+  state.timers = [];
+}
+function every(ms, f) {
+  state.timers.push(setInterval(f, ms));
+}
+
+// ------------------------------------------------------------ accesso
+
+function guessName() {
+  const ua = navigator.userAgent;
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPad';
+  if (/iPhone/.test(ua)) return 'iPhone';
+  const m = ua.match(/Android[^;]*;\s*([^;)]+)/);
+  if (m && !/^wv$/.test(m[1])) return m[1].replace(/Build.*/, '').trim();
+  if (/Android/.test(ua)) return T('Telefono Android', 'Android phone');
+  return T('Telefono', 'Phone');
+}
+
+async function boot() {
+  clearTimers();
+  try {
+    state.me = await api('/api/v1/m/me');
+  } catch (e) {
+    main.innerHTML = `<div class="card"><p class="note bad">${esc(e.message)}</p><button class="btn block" id="retry">${T('Riprova', 'Retry')}</button></div>`;
+    $('#retry').onclick = boot;
+    return;
+  }
+  const me = state.me;
+  $('#server').textContent = me.server || '';
+  const sec = $('#secure');
+  sec.hidden = false;
+  sec.textContent = isSecureContext ? '🔒 HTTPS' : 'HTTP';
+  sec.className = 'chip' + (isSecureContext ? '' : ' warn');
+  const p = me.phone;
+  if (!p) return pairScreen();
+  if (p.status === 'pending') return waitScreen();
+  if (p.status === 'rejected') return rejectedScreen();
+  if (p.expires && p.expires * 1000 < Date.now()) return expiredScreen();
+  $('#tabs').hidden = false;
+  showTab(state.tab);
+}
+
+function pairScreen() {
+  $('#tabs').hidden = true;
+  main.innerHTML = `
+    <h2>${T('Benvenuto', 'Welcome')}</h2>
+    <div class="card stack">
+      <p>${T('Questo telefono non è ancora autorizzato su', 'This phone is not yet authorised on')} <b>${esc(state.me.server)}</b>.</p>
+      <p class="muted small">${T('Scegli un nome e chiedi l\'accesso: sul server comparirà la richiesta con un codice da confrontare.', 'Choose a name and ask for access: the server will show the request with a code to compare.')}</p>
+      <input type="text" id="name" maxlength="40" autocomplete="off" value="${esc(guessName())}">
+      <button class="btn primary block" id="ask">${T('Chiedi l\'accesso', 'Ask for access')}</button>
+    </div>`;
+  $('#ask').onclick = async () => {
+    const name = $('#name').value.trim();
+    if (!name) return toast(T('Scrivi un nome', 'Type a name'));
+    $('#ask').disabled = true;
+    try {
+      await api('/api/v1/m/pair', { method: 'POST', json: { name } });
+      boot();
+    } catch (e) {
+      toast(e.message);
+      $('#ask').disabled = false;
+    }
+  };
+}
+
+function waitScreen() {
+  $('#tabs').hidden = true;
+  const p = state.me.phone;
+  main.innerHTML = `
+    <h2>${T('In attesa di approvazione', 'Waiting for approval')}</h2>
+    <div class="card">
+      <p>${T('Sul PC', 'On the PC')} <b>${esc(state.me.server)}</b> ${T('apri LanUSB → <b>Client</b> e approva', 'open LanUSB → <b>Clients</b> and approve')} «${esc(p.name)}». ${T('Il codice deve essere lo stesso:', 'The code must match:')}</p>
+      <div class="code">${esc(p.code)}</div>
+      <p class="muted small center">${T('Questa pagina si aggiorna da sola.', 'This page updates by itself.')}</p>
+    </div>`;
+  every(2000, async () => {
+    try {
+      const me = await api('/api/v1/m/me');
+      if (!me.phone || me.phone.status !== 'pending') boot();
+    } catch (_) { /* rete assente: si riprova */ }
+  });
+}
+
+function rejectedScreen() {
+  $('#tabs').hidden = true;
+  main.innerHTML = `<div class="card stack"><p class="note bad">${T('La richiesta è stata rifiutata dal server.', 'The request was refused by the server.')}</p><button class="btn block" id="again">${T('Chiedi di nuovo', 'Ask again')}</button></div>`;
+  $('#again').onclick = pairScreen;
+}
+
+function expiredScreen() {
+  $('#tabs').hidden = true;
+  main.innerHTML = `<div class="card stack"><p class="note warn">${T('L\'accesso come ospite è scaduto.', 'Guest access has expired.')}</p><button class="btn block" id="again">${T('Chiedi di nuovo', 'Ask again')}</button></div>`;
+  $('#again').onclick = pairScreen;
+}
+
+// ---------------------------------------------------------------- schede
+
+document.querySelectorAll('#tabs button').forEach((b) => {
+  b.onclick = () => showTab(b.dataset.tab);
+  const s = b.querySelector('[data-t]');
+  if (!IT) s.textContent = { Condivisi: 'Shared', Guarda: 'Watch', Manda: 'Send', Telefono: 'Phone' }[s.dataset.t] || s.textContent;
+});
+
+function showTab(tab) {
+  clearTimers();
+  stopViewing();
+  state.tab = tab;
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('sel', b.dataset.tab === tab));
+  ({ files: tabFiles, watch: tabWatch, send: tabSend, me: tabMe })[tab]();
+}
+
+// ---------------------------------------------------------------- file
+
+const ICONS = [
+  [/\.(jpe?g|png|gif|webp|heic|heif|bmp|svg)$/i, '🖼️'],
+  [/\.(mp4|mov|m4v|webm|mkv|avi)$/i, '🎞️'],
+  [/\.(mp3|m4a|wav|aac|flac|ogg|opus)$/i, '🎵'],
+  [/\.pdf$/i, '📕'],
+  [/\.(zip|7z|rar|tar|gz)$/i, '🗜️'],
+  [/\.(docx?|odt|rtf|txt|md)$/i, '📄'],
+  [/\.(xlsx?|ods|csv)$/i, '📊'],
+  [/\.(pptx?|odp|key)$/i, '📽️'],
+];
+const iconFor = (n) => (ICONS.find(([r]) => r.test(n)) || [0, '📦'])[1];
+const viewable = (n) => /\.(jpe?g|png|gif|webp|svg|pdf|mp4|webm|mov|m4v|mp3|m4a|wav|txt)$/i.test(n);
+const fileUrl = (n) => '/api/v1/m/files/' + encodeURIComponent(n);
+
+function tabFiles() {
+  main.innerHTML = `
+    <h2>${T('File condivisi', 'Shared files')}</h2>
+    <div class="card stack">
+      <div class="drop" id="drop">
+        <p>${T('Manda file al server: li vedono tutte le postazioni e i telefoni autorizzati.', 'Send files to the server: every authorised PC and phone sees them.')}</p>
+        <div class="row">
+          <label class="btn primary grow">⬆️ ${T('Scegli file', 'Choose files')}<input type="file" id="pick" multiple hidden></label>
+          <label class="btn">📸<input type="file" id="shot" accept="image/*,video/*" capture="environment" hidden></label>
+        </div>
+      </div>
+      <div id="uploads"></div>
+    </div>
+    <div class="card"><ul class="list" id="files"><li class="muted">…</li></ul><p class="muted small" id="free"></p></div>`;
+  const onPick = (e) => {
+    upload([...e.target.files]);
+    e.target.value = '';
+  };
+  $('#pick').onchange = onPick;
+  $('#shot').onchange = onPick;
+  const drop = $('#drop');
+  drop.ondragover = (e) => e.preventDefault();
+  drop.ondrop = (e) => {
+    e.preventDefault();
+    upload([...e.dataTransfer.files]);
+  };
+  loadFiles();
+  every(5000, loadFiles);
+}
+
+async function loadFiles() {
+  const ul = $('#files');
+  if (!ul) return;
+  let r;
+  try {
+    r = await api('/api/v1/m/files');
+  } catch (e) {
+    ul.innerHTML = `<li class="note bad">${esc(e.message)}</li>`;
+    return;
+  }
+  state.maxChunk = r.max_chunk;
+  $('#free').textContent = r.free != null ? T('Spazio libero sul server: ', 'Free space on the server: ') + size(r.free) : '';
+  if (!r.files.length) {
+    ul.innerHTML = `<li class="muted">${T('Ancora nessun file.', 'No files yet.')}</li>`;
+    return;
+  }
+  ul.innerHTML = r.files
+    .map(
+      (f) => `<li>
+        <span class="ic">${iconFor(f.name)}</span>
+        <div class="grow"><div class="name">${esc(f.name)}</div><div class="meta">${size(f.size)} · ${when(f.modified)}</div></div>
+        <div class="acts">
+          ${viewable(f.name) ? `<a class="btn small" href="${fileUrl(f.name)}?inline=1" target="_blank" rel="noopener" title="${T('Apri', 'Open')}">👁️</a>` : ''}
+          <a class="btn small" href="${fileUrl(f.name)}" download="${esc(f.name)}" title="${T('Scarica', 'Download')}">⬇️</a>
+          <button class="btn small danger" data-del="${esc(f.name)}" title="${T('Elimina', 'Delete')}">🗑️</button>
+        </div></li>`,
+    )
+    .join('');
+  ul.querySelectorAll('[data-del]').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm(T('Eliminare «', 'Delete “') + b.dataset.del + T('» per tutti?', '” for everyone?'))) return;
+      try {
+        await api(fileUrl(b.dataset.del), { method: 'DELETE' });
+        loadFiles();
+      } catch (e) {
+        toast(e.message);
+      }
+    };
+  });
+}
+
+// Caricamento a blocchi: se si interrompe riparte da dove era arrivato.
+async function upload(files) {
+  for (const f of files) {
+    const box = document.createElement('div');
+    box.className = 'card';
+    box.innerHTML = `<div class="row"><span class="grow name">${esc(f.name)}</span><span class="small muted" data-st>${size(f.size)}</span></div><div class="bar"><i></i></div>`;
+    const host = $('#uploads');
+    if (host) host.prepend(box);
+    const bar = box.querySelector('.bar > i');
+    const st = box.querySelector('[data-st]');
+    try {
+      await sendFile(f, (done, speed) => {
+        bar.style.width = ((done / Math.max(1, f.size)) * 100).toFixed(1) + '%';
+        st.textContent = `${size(done)} / ${size(f.size)}` + (speed ? ` · ${size(speed)}/s` : '');
+      });
+      st.textContent = '✓ ' + size(f.size);
+      setTimeout(() => box.remove(), 4000);
+      loadFiles();
+    } catch (e) {
+      st.textContent = '⚠️ ' + e.message;
+    }
+  }
+}
+
+async function sendFile(f, progress) {
+  const url = fileUrl(f.name);
+  const mark = `lanusb-up:${f.name}:${f.size}:${f.lastModified}`;
+  const chunk = Math.min(state.maxChunk || 16 << 20, 16 << 20);
+  let offset = 0;
+  // Ripresa solo se il pezzo sul server è di questo stesso file.
+  if (localStorage.getItem(mark)) {
+    try {
+      const p = await api(url + '?partial=1');
+      if (p.size > 0 && p.size < f.size) offset = p.size;
+    } catch (_) { /* si riparte da capo */ }
+  }
+  localStorage.setItem(mark, '1');
+  const t0 = performance.now();
+  const start = offset;
+  let tries = 0;
+  if (f.size === 0) {
+    await api(url + '?offset=0&total=0', { method: 'PUT', body: new Blob([]) });
+  }
+  while (offset < f.size) {
+    const part = f.slice(offset, Math.min(f.size, offset + chunk));
+    try {
+      const r = await api(`${url}?offset=${offset}&total=${f.size}`, { method: 'PUT', body: part, headers: { 'content-type': 'application/octet-stream' } });
+      offset = r.size;
+      tries = 0;
+      const secs = (performance.now() - t0) / 1000;
+      progress(offset, secs > 0.3 ? (offset - start) / secs : 0);
+    } catch (e) {
+      if (e.status === 409 && e.body && typeof e.body.size === 'number') {
+        offset = e.body.size;
+        continue;
+      }
+      if (e.status && e.status < 500) throw e;
+      // Rete persa: si riprova (fino a ~1 minuto).
+      if (++tries > 20) throw e;
+      await new Promise((ok) => setTimeout(ok, 3000));
+      try {
+        const p = await api(url + '?partial=1');
+        offset = p.size;
+      } catch (_) { /* ancora giù */ }
+    }
+  }
+  localStorage.removeItem(mark);
+}
+
+// ---------------------------------------------------------- guarda
+
+function stopViewing() {
+  const v = state.viewing;
+  if (!v) return;
+  state.viewing = null;
+  if (v.img) v.img.src = '';
+  if (v.abort) v.abort.abort();
+  if (v.ctx) v.ctx.close().catch(() => {});
+}
+
+async function tabWatch() {
+  main.innerHTML = `<h2>${T('Webcam e microfoni', 'Webcams and microphones')}</h2><div id="srcs"><p class="muted">…</p></div><div id="player"></div>`;
+  let s;
+  try {
+    s = await api('/api/v1/m/sources');
+  } catch (e) {
+    $('#srcs').innerHTML = `<p class="note bad">${esc(e.message)}</p>`;
+    return;
+  }
+  const item = (x, kind) => `<li><span class="ic">${x.phone ? '📱' : kind === 'video' ? '🎥' : '🎙️'}</span><div class="grow name">${esc(x.name)}</div><button class="btn small primary" data-${kind}="${esc(x.key)}" data-name="${esc(x.name)}">${kind === 'video' ? T('Guarda', 'Watch') : T('Ascolta', 'Listen')}</button></li>`;
+  const none = `<li class="muted">${T('Nessuno condiviso adesso.', 'None shared right now.')}</li>`;
+  $('#srcs').innerHTML = `
+    <div class="card"><h3>${T('Video', 'Video')}</h3><ul class="list">${s.video.map((x) => item(x, 'video')).join('') || none}</ul></div>
+    <div class="card"><h3>${T('Audio', 'Audio')}</h3><ul class="list">${s.audio.map((x) => item(x, 'audio')).join('') || none}</ul></div>`;
+  main.querySelectorAll('[data-video]').forEach((b) => (b.onclick = () => watchVideo(b.dataset.video, b.dataset.name)));
+  main.querySelectorAll('[data-audio]').forEach((b) => (b.onclick = () => listenAudio(b.dataset.audio, b.dataset.name)));
+}
+
+function watchVideo(key, name) {
+  stopViewing();
+  const pl = $('#player');
+  const base = '/api/v1/devices/' + encodeURIComponent(key);
+  pl.innerHTML = `<div class="card stack">
+    <div class="viewer"><img alt=""><span class="over">${esc(name)}</span></div>
+    <div class="row"><button class="btn grow" id="snap">📸 ${T('Foto', 'Photo')}</button><button class="btn grow" id="full">⛶ ${T('Schermo intero', 'Full screen')}</button><button class="btn danger" id="stop">■</button></div></div>`;
+  const img = pl.querySelector('img');
+  img.onerror = () => toast(T('Video non disponibile', 'Video unavailable'));
+  img.src = `${base}/video?adaptive=0&fps=20&t=${Date.now()}`;
+  state.viewing = { img };
+  $('#stop').onclick = () => {
+    stopViewing();
+    pl.innerHTML = '';
+  };
+  $('#snap').onclick = () => window.open(`${base}/snapshot?t=${Date.now()}`, '_blank', 'noopener');
+  $('#full').onclick = () => {
+    const v = pl.querySelector('.viewer');
+    (v.requestFullscreen || v.webkitRequestFullscreen || (() => {})).call(v);
+  };
+  pl.scrollIntoView({ behavior: 'smooth' });
+}
+
+// Audio del server: campioni PCM a 16 bit letti a pezzi e messi in fila.
+async function listenAudio(key, name) {
+  stopViewing();
+  const pl = $('#player');
+  pl.innerHTML = `<div class="card stack"><div class="row"><span class="ic">🎧</span><b class="grow">${esc(name)}</b><button class="btn danger" id="stop">■</button></div><div class="meter"><i></i></div><p class="muted small" id="ast">${T('Collegamento…', 'Connecting…')}</p></div>`;
+  $('#stop').onclick = () => {
+    stopViewing();
+    pl.innerHTML = '';
+  };
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx();
+  await ctx.resume().catch(() => {});
+  const rate = Math.round(ctx.sampleRate) || 48000;
+  const abort = new AbortController();
+  state.viewing = { ctx, abort };
+  const meter = pl.querySelector('.meter > i');
+  let next = 0;
+  let rest = new Uint8Array(0);
+  try {
+    const r = await fetch(`/api/v1/devices/${encodeURIComponent(key)}/audio?format=pcm&rate=${rate}&channels=1&bits=16`, { credentials: 'same-origin', signal: abort.signal });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+    $('#ast').textContent = T('In ascolto', 'Listening') + ` · ${rate} Hz`;
+    const rd = r.body.getReader();
+    for (;;) {
+      const { value, done } = await rd.read();
+      if (done) break;
+      const buf = new Uint8Array(rest.length + value.length);
+      buf.set(rest);
+      buf.set(value, rest.length);
+      const n = buf.length >> 1;
+      rest = buf.slice(n * 2);
+      if (!n) continue;
+      const dv = new DataView(buf.buffer, 0, n * 2);
+      const ab = ctx.createBuffer(1, n, rate);
+      const ch = ab.getChannelData(0);
+      let peak = 0;
+      for (let i = 0; i < n; i++) {
+        const x = dv.getInt16(i * 2, true) / 32768;
+        ch[i] = x;
+        peak = Math.max(peak, Math.abs(x));
+      }
+      meter.style.width = Math.min(100, peak * 140).toFixed(0) + '%';
+      const now = ctx.currentTime;
+      // Ritardo di 150 ms per assorbire i salti della rete; se si accumula, si recupera.
+      if (next < now || next > now + 0.6) next = now + 0.15;
+      const src = ctx.createBufferSource();
+      src.buffer = ab;
+      src.connect(ctx.destination);
+      src.start(next);
+      next += ab.duration;
+    }
+  } catch (e) {
+    if (state.viewing && state.viewing.abort === abort) $('#ast').textContent = '⚠️ ' + e.message;
+  }
+}
+
+// ---------------------------------------------------------- manda
+
+function httpsUrl() {
+  const p = state.me.https_port;
+  return p ? `https://${location.hostname}:${p}/m/` : null;
+}
+
+function certGuide() {
+  const ios = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const url = httpsUrl();
+  return `<div class="card stack">
+    <p class="note warn">${T('Fotocamera e microfono nel browser funzionano solo in HTTPS. Serve una volta sola:', 'Camera and microphone in the browser work only over HTTPS. Needed only once:')}</p>
+    <ol class="steps">
+      <li><a class="btn small" href="/m/ca.crt">⬇️ ${T('Scarica il certificato del server', 'Download the server certificate')}</a></li>
+      ${
+        ios
+          ? `<li>${T('Impostazioni → <b>Profilo scaricato</b> → Installa.', 'Settings → <b>Profile Downloaded</b> → Install.')}</li>
+             <li>${T('Impostazioni → Generali → Info → <b>Impostazioni certificati attendibili</b> → attiva «LanUSB … CA».', 'Settings → General → About → <b>Certificate Trust Settings</b> → turn on “LanUSB … CA”.')}</li>`
+          : `<li>${T('Android: Impostazioni → Sicurezza → Altre impostazioni → <b>Installa da memoria</b> (o «Crittografia e credenziali») → Certificato CA → scegli il file scaricato.', 'Android: Settings → Security → More settings → <b>Install from storage</b> (or “Encryption & credentials”) → CA certificate → pick the downloaded file.')}</li>`
+      }
+      <li>${url ? `${T('Apri', 'Open')} <a href="${esc(url)}">${esc(url)}</a>` : T('L\'HTTPS è spento sul server.', 'HTTPS is off on the server.')}</li>
+    </ol>
+    ${state.me.ca_fingerprint ? `<p class="muted small">${T('Impronta del certificato (deve coincidere con quella mostrata sul server):', 'Certificate fingerprint (must match the one shown on the server):')}<br><span class="mono">${esc(state.me.ca_fingerprint)}</span></p>` : ''}
+  </div>`;
+}
+
+function wsUrl(path) {
+  return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + path;
+}
+
+function tabSend() {
+  if (!isSecureContext || !navigator.mediaDevices) {
+    main.innerHTML = `<h2>${T('Manda fotocamera e microfono', 'Send camera and microphone')}</h2>${certGuide()}`;
+    return;
+  }
+  const cam = state.sending.cam;
+  const mic = state.sending.mic;
+  main.innerHTML = `
+    <h2>${T('Manda fotocamera e microfono', 'Send camera and microphone')}</h2>
+    <p class="muted small">${T('Diventano una webcam e un microfono del server: ogni PC li trova in <b>Dispositivi</b> e li usa come webcam e microfono virtuali (Teams, Zoom, OBS…).', 'They become a webcam and a microphone of the server: every PC finds them in <b>Devices</b> and uses them as virtual webcam and microphone (Teams, Zoom, OBS…).')}</p>
+    <div class="card stack">
+      <div class="row"><b class="grow">📷 ${T('Fotocamera', 'Camera')}</b><span class="chip" id="camst" ${cam ? '' : 'hidden'}>${T('In onda', 'Live')}</span></div>
+      <div class="seg" id="facing"><button data-v="environment">${T('Posteriore', 'Back')}</button><button data-v="user">${T('Anteriore', 'Front')}</button></div>
+      <div class="seg" id="qual"><button data-v="480">480p</button><button data-v="720">720p</button><button data-v="1080">1080p</button></div>
+      <div class="viewer"><video id="pv" playsinline muted autoplay></video><span class="over" id="camfps"></span></div>
+      <button class="btn block ${cam ? 'danger' : 'primary'}" id="camgo">${cam ? T('Ferma la fotocamera', 'Stop camera') : T('Manda la fotocamera', 'Send camera')}</button>
+    </div>
+    <div class="card stack">
+      <div class="row"><b class="grow">🎙️ ${T('Microfono', 'Microphone')}</b><span class="chip" id="micst" ${mic ? '' : 'hidden'}>${T('In onda', 'Live')}</span></div>
+      <div class="meter"><i id="micm"></i></div>
+      <button class="btn block ${mic ? 'danger' : 'primary'}" id="micgo">${mic ? T('Ferma il microfono', 'Stop microphone') : T('Manda il microfono', 'Send microphone')}</button>
+    </div>`;
+  const opt = (state.camOpt = state.camOpt || { facing: 'environment', q: 720 });
+  const seg = (id, key, conv) => {
+    const el = $(id);
+    const paint = () => el.querySelectorAll('button').forEach((b) => b.classList.toggle('sel', String(opt[key]) === b.dataset.v));
+    el.querySelectorAll('button').forEach((b) => {
+      b.onclick = () => {
+        opt[key] = conv(b.dataset.v);
+        paint();
+        if (state.sending.cam) restartCam();
+      };
+    });
+    paint();
+  };
+  seg('#facing', 'facing', String);
+  seg('#qual', 'q', Number);
+  if (cam) $('#pv').srcObject = cam.stream;
+  $('#camgo').onclick = () => (state.sending.cam ? stopCam() : startCam()).then(tabSend);
+  $('#micgo').onclick = () => (state.sending.mic ? stopMic() : startMic()).then(tabSend);
+}
+
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && !wakeLock && navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen');
+    if (!on && wakeLock && !state.sending.cam && !state.sending.mic) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  } catch (_) { /* non supportato */ }
+}
+
+async function restartCam() {
+  await stopCam();
+  await startCam();
+  if (state.tab === 'send') tabSend();
+}
+
+async function startCam() {
+  const o = state.camOpt;
+  const h = o.q;
+  const w = Math.round((h * 16) / 9);
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: o.facing, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: 30, max: 30 } }, audio: false });
+  } catch (e) {
+    toast(T('Fotocamera non disponibile: ', 'Camera unavailable: ') + e.message);
+    return;
+  }
+  const video = document.createElement('video');
+  video.playsInline = true;
+  video.muted = true;
+  video.srcObject = stream;
+  await video.play().catch(() => {});
+  const canvas = document.createElement('canvas');
+  const c2d = canvas.getContext('2d');
+  const s = { stream, video, ws: null, timer: null, frames: 0, last: performance.now(), stopped: false };
+  state.sending.cam = s;
+  const connect = () => {
+    if (s.stopped) return;
+    const ws = new WebSocket(wsUrl('/api/v1/m/live/video'));
+    ws.binaryType = 'arraybuffer';
+    ws.onclose = () => {
+      if (!s.stopped) setTimeout(connect, 2000);
+    };
+    s.ws = ws;
+  };
+  connect();
+  let busy = false;
+  // Fino a 25 immagini al secondo; se la rete non tiene il passo, si saltano.
+  s.timer = setInterval(() => {
+    if (busy || !s.ws || s.ws.readyState !== 1 || s.ws.bufferedAmount > 1.5e6 || !video.videoWidth) return;
+    busy = true;
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    const scale = Math.min(1, h / Math.min(vw, vh));
+    canvas.width = Math.round(vw * scale) & ~1;
+    canvas.height = Math.round(vh * scale) & ~1;
+    c2d.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(
+      (b) => {
+        busy = false;
+        if (b && s.ws && s.ws.readyState === 1) {
+          s.ws.send(b);
+          s.frames++;
+        }
+        const now = performance.now();
+        if (now - s.last > 1000) {
+          const el = document.getElementById('camfps');
+          if (el) el.textContent = `${canvas.width}×${canvas.height} · ${Math.round((s.frames * 1000) / (now - s.last))} fps`;
+          s.frames = 0;
+          s.last = now;
+        }
+      },
+      'image/jpeg',
+      0.72,
+    );
+  }, 40);
+  keepAwake(true);
+}
+
+async function stopCam() {
+  const s = state.sending.cam;
+  if (!s) return;
+  s.stopped = true;
+  state.sending.cam = null;
+  clearInterval(s.timer);
+  if (s.ws) s.ws.close();
+  s.stream.getTracks().forEach((t) => t.stop());
+  keepAwake(false);
+}
+
+async function startMic() {
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }, video: false });
+  } catch (e) {
+    toast(T('Microfono non disponibile: ', 'Microphone unavailable: ') + e.message);
+    return;
+  }
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx();
+  await ctx.resume().catch(() => {});
+  const rate = Math.round(ctx.sampleRate);
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(2048, 1, 1);
+  const mute = ctx.createGain();
+  mute.gain.value = 0;
+  src.connect(proc);
+  proc.connect(mute);
+  mute.connect(ctx.destination);
+  const s = { stream, ctx, proc, ws: null, stopped: false };
+  state.sending.mic = s;
+  const connect = () => {
+    if (s.stopped) return;
+    const ws = new WebSocket(wsUrl('/api/v1/m/live/audio?rate=' + rate));
+    ws.binaryType = 'arraybuffer';
+    ws.onclose = () => {
+      if (!s.stopped) setTimeout(connect, 2000);
+    };
+    s.ws = ws;
+  };
+  connect();
+  proc.onaudioprocess = (e) => {
+    const x = e.inputBuffer.getChannelData(0);
+    const out = new Int16Array(x.length);
+    let peak = 0;
+    for (let i = 0; i < x.length; i++) {
+      const v = Math.max(-1, Math.min(1, x[i]));
+      out[i] = v < 0 ? v * 32768 : v * 32767;
+      peak = Math.max(peak, Math.abs(v));
+    }
+    const m = document.getElementById('micm');
+    if (m) m.style.width = Math.min(100, peak * 140).toFixed(0) + '%';
+    if (s.ws && s.ws.readyState === 1 && s.ws.bufferedAmount < 256e3) s.ws.send(out.buffer);
+  };
+  keepAwake(true);
+}
+
+async function stopMic() {
+  const s = state.sending.mic;
+  if (!s) return;
+  s.stopped = true;
+  state.sending.mic = null;
+  if (s.ws) s.ws.close();
+  s.proc.onaudioprocess = null;
+  s.stream.getTracks().forEach((t) => t.stop());
+  await s.ctx.close().catch(() => {});
+  keepAwake(false);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && wakeLock === null && (state.sending.cam || state.sending.mic)) keepAwake(true);
+});
+
+// ---------------------------------------------------------- telefono
+
+function tabMe() {
+  const p = state.me.phone;
+  main.innerHTML = `
+    <h2>${T('Questo telefono', 'This phone')}</h2>
+    <div class="card">
+      <p><b>${esc(p.name)}</b></p>
+      <p class="muted small">${T('Autorizzato su', 'Authorised on')} ${esc(state.me.server)}${p.expires ? ' · ' + T('ospite fino a ', 'guest until ') + when(p.expires) : ''}</p>
+      <p class="muted small">${isSecureContext ? '🔒 ' + T('Collegamento sicuro (HTTPS)', 'Secure connection (HTTPS)') : T('Collegamento in chiaro (HTTP): per fotocamera e microfono serve l\'HTTPS.', 'Plain connection (HTTP): camera and microphone need HTTPS.')}</p>
+    </div>
+    ${isSecureContext ? '' : certGuide()}
+    <div class="card stack">
+      <p class="muted small">${T('Aggiungi questa pagina alla schermata Home dal menu del browser per aprirla come un\'app.', 'Add this page to the Home screen from the browser menu to open it like an app.')}</p>
+      <button class="btn danger block" id="out">${T('Togli l\'accesso a questo telefono', 'Remove this phone\'s access')}</button>
+    </div>`;
+  $('#out').onclick = async () => {
+    if (!confirm(T('Il telefono dovrà chiedere di nuovo l\'accesso. Continuare?', 'The phone will have to ask for access again. Continue?'))) return;
+    await stopCam();
+    await stopMic();
+    try {
+      await api('/api/v1/m/logout', { method: 'POST' });
+    } catch (_) { /* già tolto */ }
+    boot();
+  };
+}
+
+boot();

@@ -31,6 +31,14 @@ tower-http = { version = "0.6", default-features = false, features = ["compressi
 zstd = { version = "0.14", default-features = false }
 # Backup cifrati delle impostazioni del server (PBKDF2 + ChaCha20-Poly1305).
 ring = "0.17"
+# Pagina per telefoni e tablet: HTTPS in rete locale con un certificato del
+# server (MIT/Apache-2.0) e QR code per aprirla (MIT/Apache-2.0).
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+time = "0.3"
+pem = "3"
 async-compression = { version = "0.4", default-features = false, features = ["tokio", "zstd"] }
 flate2 = "1"
 crc32fast = "1"

@@ -1,0 +1,10 @@
+{
+  "name": "LanUSB",
+  "short_name": "LanUSB",
+  "start_url": "/m/",
+  "scope": "/m/",
+  "display": "standalone",
+  "background_color": "#F3F3F3",
+  "theme_color": "#005FB8",
+  "icons": [{ "src": "/m/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

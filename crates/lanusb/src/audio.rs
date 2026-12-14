@@ -28,6 +28,9 @@ pub enum Source {
     Ffmpeg { exe: PathBuf, args: Vec<String> },
     /// Tono di prova generato qui (principale finto senza ffmpeg).
     Sine { hz: f32 },
+    /// Campioni da fuori (microfono di un telefono dalla pagina web):
+    /// PCM 16 bit mono a `rate` Hz, convertiti nel formato chiesto.
+    External { feed: crate::video::Feed, rate: u32 },
 }
 
 /// Argomenti di ffmpeg: cattura `input` con il formato `fmt` di ffmpeg e
@@ -274,6 +277,12 @@ async fn produce(hub: &Hub, src: Source) {
         let r = match &src {
             Source::Sine { hz } => sine(hub, *hz, &mut idle_since).await,
             Source::Ffmpeg { exe, args } => run_ffmpeg(hub, exe, args, &mut idle_since).await,
+            Source::External { feed, rate } => {
+                if let Some(rx) = feed.subscribe() {
+                    external(hub, rx, *rate, &mut idle_since).await;
+                }
+                return;
+            }
         };
         match r {
             Ok(()) => return,
@@ -401,6 +410,73 @@ pub fn sine_chunk(f: &AudioFormat, hz: f32, start: u64) -> Bytes {
     Bytes::from(v)
 }
 
+/// Converte PCM 16 bit mono a `rate` Hz nel formato `f` (frequenza con
+/// interpolazione lineare, canali duplicati, 16 o 24 bit). `pos` tiene la
+/// posizione frazionaria tra un blocco e l'altro.
+pub struct Resampler {
+    rate: u32,
+    pos: f64,
+    last: f32,
+}
+
+impl Resampler {
+    pub fn new(rate: u32) -> Self {
+        Self { rate: rate.max(1), pos: 0.0, last: 0.0 }
+    }
+
+    pub fn convert(&mut self, pcm: &[u8], f: &AudioFormat) -> Vec<u8> {
+        let input: Vec<f32> = pcm.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+        let step = self.rate as f64 / f.rate.max(1) as f64;
+        let mut out = Vec::with_capacity((input.len() as f64 / step) as usize * f.frame_bytes() + 8);
+        // Campione «-1» = l'ultimo del blocco prima.
+        let at = |i: isize, last: f32| if i < 0 { last } else { input[i as usize] };
+        while self.pos < input.len() as f64 - 1.0 + 1.0 {
+            let i = self.pos.floor() as isize - 1;
+            let frac = (self.pos - self.pos.floor()) as f32;
+            let a = at(i, self.last);
+            let b = at(i + 1, self.last);
+            let x = a + (b - a) * frac;
+            for _ in 0..f.channels {
+                if f.bits == 24 {
+                    let v = (x.clamp(-1.0, 1.0) * 8_388_607.0) as i32;
+                    out.extend_from_slice(&v.to_le_bytes()[..3]);
+                } else {
+                    out.extend_from_slice(&((x.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes());
+                }
+            }
+            self.pos += step;
+        }
+        self.pos -= input.len() as f64;
+        if let Some(l) = input.last() {
+            self.last = *l;
+        }
+        out
+    }
+}
+
+/// Campioni da fuori finché arrivano e qualcuno ascolta.
+async fn external(hub: &Hub, mut rx: broadcast::Receiver<Bytes>, rate: u32, idle_since: &mut Option<Instant>) {
+    let f = hub.format;
+    let mut rs = Resampler::new(rate);
+    let mut chunker = Chunker::default();
+    let size = f.bytes_for_ms(CHUNK_MS);
+    loop {
+        if should_stop(hub, idle_since) {
+            return;
+        }
+        match tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
+            Ok(Ok(pcm)) => {
+                for c in chunker.push(&rs.convert(&pcm, &f), size) {
+                    publish(hub, c);
+                }
+            }
+            Ok(Err(broadcast::error::RecvError::Lagged(_))) => {}
+            Ok(Err(broadcast::error::RecvError::Closed)) => return,
+            Err(_) => {}
+        }
+    }
+}
+
 async fn sine(hub: &Hub, hz: f32, idle_since: &mut Option<Instant>) -> Result<(), String> {
     let f = hub.format;
     let frames = (f.rate * CHUNK_MS / 1000) as u64;
@@ -413,6 +489,29 @@ async fn sine(hub: &Hub, hz: f32, idle_since: &mut Option<Instant>) -> Result<()
         }
         publish(hub, sine_chunk(&f, hz, pos));
         pos += frames;
+    }
+}
+
+#[cfg(test)]
+mod resample_tests {
+    use super::*;
+
+    #[test]
+    fn mono_16k_to_stereo_48k() {
+        let mut r = Resampler::new(16_000);
+        let f = AudioFormat { rate: 48_000, channels: 2, bits: 16 };
+        // 20 ms a 16 kHz = 320 campioni → 960 campioni stereo a 48 kHz.
+        let pcm: Vec<u8> = (0..320).flat_map(|i| ((i * 50) as i16).to_le_bytes()).collect();
+        let mut total = 0;
+        for _ in 0..10 {
+            total += r.convert(&pcm, &f).len();
+        }
+        let frames = total / f.frame_bytes();
+        assert!((9590..=9610).contains(&frames), "{frames}");
+        // Stessa frequenza: un campione dentro, uno fuori.
+        let mut same = Resampler::new(48_000);
+        let g = AudioFormat { rate: 48_000, channels: 1, bits: 16 };
+        assert_eq!(same.convert(&pcm, &g).len(), pcm.len());
     }
 }
 

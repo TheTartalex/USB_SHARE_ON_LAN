@@ -90,6 +90,29 @@ pub fn multipart_part(jpeg: &[u8]) -> Bytes {
 }
 
 /// Un'immagine ricevuta dalla postazione.
+/// Flusso che arriva da fuori (telefono): chi lo guarda si iscrive al canale.
+/// Tiene solo un riferimento debole: quando chi manda chiude, il flusso finisce.
+#[derive(Clone)]
+pub struct Feed(pub std::sync::Weak<broadcast::Sender<Bytes>>);
+
+impl Feed {
+    pub fn subscribe(&self) -> Option<broadcast::Receiver<Bytes>> {
+        self.0.upgrade().map(|t| t.subscribe())
+    }
+}
+
+impl std::fmt::Debug for Feed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Feed")
+    }
+}
+
+impl PartialEq for Feed {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Weak::ptr_eq(&self.0, &other.0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
     pub data: Bytes,
@@ -242,6 +265,9 @@ pub enum Source {
     /// Gradino ridotto o compresso: ffmpeg riceve le immagini del flusso
     /// `base` e ne fa un altro.
     Transcode { base: String, exe: PathBuf, args: Vec<String>, codec: VideoCodec, max_fps: f64, encoder: Option<String> },
+    /// Immagini JPEG che arrivano da fuori (fotocamera di un telefono dalla
+    /// pagina web): il flusso finisce quando smette di mandarle.
+    External(Feed),
 }
 
 /// Trova ffmpeg: nel PATH, poi dove lo mette winget per tutto il PC.
@@ -844,6 +870,12 @@ async fn produce(me: &Arc<VideoHubs>, hub: &Hub, src: Source) {
         let started = Instant::now();
         let r = match &current {
             Source::Synthetic { fps } => synthetic(hub, *fps, &mut idle_since).await,
+            Source::External(feed) => {
+                if let Some(rx) = feed.subscribe() {
+                    external(hub, rx, &mut idle_since).await;
+                }
+                return;
+            }
             Source::Ffmpeg { exe, args } => run_ffmpeg(hub, exe, args, &mut idle_since, None).await,
             Source::Transcode { base, exe, args, max_fps, encoder, .. } => {
                 // Il flusso di partenza deve esserci già (lo tiene chi guarda).
@@ -1637,6 +1669,21 @@ async fn synthetic(hub: &Hub, fps: u32, idle_since: &mut Option<Instant>) -> Res
         n += 1;
         publish(hub, Frame::jpeg(test_jpeg(n)));
         tokio::time::sleep(period).await;
+    }
+}
+
+/// Fotogrammi da fuori finché arrivano e qualcuno guarda.
+async fn external(hub: &Hub, mut rx: broadcast::Receiver<Bytes>, idle_since: &mut Option<Instant>) {
+    loop {
+        if should_stop(hub, idle_since) {
+            return;
+        }
+        match tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
+            Ok(Ok(jpeg)) => publish(hub, Frame::jpeg(jpeg)),
+            Ok(Err(broadcast::error::RecvError::Lagged(_))) => {}
+            Ok(Err(broadcast::error::RecvError::Closed)) => return,
+            Err(_) => {} // nessuna immagine da un secondo: si controlla chi guarda
+        }
     }
 }
 
