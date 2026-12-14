@@ -2206,6 +2206,32 @@ async fn run_agent() -> anyhow::Result<()> {
                             }
                         }
                     }
+                    // Telefoni e tablet della pagina web.
+                    if let Ok(list) = api.phones().await {
+                        for p in list.into_iter().filter(|p| p["status"] == "pending") {
+                            let id = p["id"].as_str().unwrap_or_default().to_string();
+                            let key = format!("m:{id}");
+                            if id.is_empty() || asked.get(&key).is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+                                continue;
+                            }
+                            asked.insert(key, std::time::Instant::now());
+                            let (name, code, ip, agent) = (p["name"].as_str().unwrap_or(""), p["code"].as_str().unwrap_or(""), p["last_ip"].as_str().unwrap_or(""), p["agent"].as_str().unwrap_or(""));
+                            let text = lanusb_core::tr!(format!(
+                                "Il telefono o tablet «{name}» chiede di usare la pagina di LanUSB.\n\nModello: {agent}\nIndirizzo: {ip}\nCodice: {code}\n\nAccettarlo? Il codice deve essere lo stesso mostrato sul telefono.\n(Per un accesso da ospite a tempo usa la pagina Client.)"
+                            ), format!(
+                                "The phone or tablet «{name}» asks to use the LanUSB page.\n\nModel: {agent}\nAddress: {ip}\nCode: {code}\n\nAccept it? The code must be the same as the one shown on the phone.\n(For time-limited guest access use the Clients page.)"
+                            ));
+                            let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask(lanusb_core::tr!("LanUSB · nuovo telefono", "LanUSB · new phone"), &text, "Accetta", "Rifiuta")).await.ok().flatten();
+                            let r = match answer {
+                                Some(true) => api.approve_phone(&id).await,
+                                Some(false) => api.reject_phone(&id).await,
+                                None => Ok(()),
+                            };
+                            if let Err(e) = r {
+                                tracing::warn!("telefono {id}: {e:#}");
+                            }
+                        }
+                    }
                 }
                 tokio::time::sleep(Duration::from_secs(5)).await;
             }

@@ -648,6 +648,19 @@ impl ApiClient {
         Self::decode(self.send(self.http.post(self.url(&format!("/clients/{}/approve", enc(q))))).await?).await
     }
 
+    /// Telefoni e tablet della pagina web (dalla 0.4).
+    pub async fn phones(&self) -> anyhow::Result<Vec<serde_json::Value>> {
+        Self::decode(self.send(self.http.get(self.url("/m/devices"))).await?).await
+    }
+
+    pub async fn approve_phone(&self, id: &str) -> anyhow::Result<()> {
+        Self::status(self.send(self.http.post(self.url(&format!("/m/devices/{}/approve", enc(id))))).await?)
+    }
+
+    pub async fn reject_phone(&self, id: &str) -> anyhow::Result<()> {
+        Self::status(self.send(self.http.post(self.url(&format!("/m/devices/{}/reject", enc(id))))).await?)
+    }
+
     pub async fn reject_client(&self, q: &str) -> anyhow::Result<()> {
         Self::status(self.send(self.http.post(self.url(&format!("/clients/{}/reject", enc(q))))).await?)
     }

@@ -803,7 +803,11 @@ async fn admin_info(State(s): State<Arc<Server>>, who: Option<axum::Extension<Au
     let enabled = s.portal_enabled();
     let port = s.portal_http_port();
     let https = s.portal().tls().map(|_| s.portal_https_port());
-    let ips: Vec<String> = tls::lan_ips().into_iter().filter(|ip| local_ip(*ip)).map(|ip| ip.to_string()).collect();
+    let all = tls::lan_ips();
+    let mut ips: Vec<String> = all.iter().filter(|ip| local_ip(**ip)).map(|ip| ip.to_string()).collect();
+    if ips.is_empty() {
+        ips = all.iter().map(|ip| ip.to_string()).collect();
+    }
     let urls: Vec<String> = ips.iter().map(|ip| format!("http://{ip}:{port}/m/")).collect();
     let secure: Vec<String> = https.map(|p| ips.iter().map(|ip| format!("https://{ip}:{p}/m/")).collect()).unwrap_or_default();
     Ok(Json(serde_json::json!({

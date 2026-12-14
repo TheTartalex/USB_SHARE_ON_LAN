@@ -1,0 +1,67 @@
+# Telefoni e tablet (dalla 0.4)
+
+Una pagina web del server, aperta dal browser del telefono o del tablet, solo
+in rete locale (o VPN privata/Tailscale). Non serve installare nessuna app.
+
+## Come si collega un telefono
+
+1. Sul PC server: LanUSB → **Client** → sezione «Telefoni e tablet». C'è un
+   QR code con l'indirizzo `http://<IP del server>:7340/m/`.
+2. Il telefono inquadra il QR code, sceglie un nome e tocca «Chiedi l'accesso».
+   Compare un codice di 4 cifre.
+3. Sul server compare la richiesta (finestra di domanda e numero rosso su
+   «Client»): se il codice è lo stesso, **Accetta** (per sempre) oppure
+   **Ospite…** (accesso a tempo, per esempio 4 ore).
+
+Il telefono riceve un cookie valido solo per la pagina: può usare i file
+condivisi e i flussi dal vivo, nient'altro dell'API (niente impostazioni,
+niente USB, niente programmi remoti). «Rimuovi» o «Rifiuta» tolgono
+l'accesso subito.
+
+## Cosa si può fare
+
+- **Condivisi**: file scambiati ad alta velocità con il server e le altre
+  postazioni (cartella `condivisi` nella cartella dei dati del server).
+  Caricamenti a blocchi da 16 MB che riprendono da dove si erano fermati;
+  download riprendibili. Sui PC la stessa cartella è nella pagina «Condivisi».
+- **Guarda**: webcam e microfoni condivisi dal server (AutoShare) e quelli
+  degli altri telefoni.
+- **Manda**: fotocamera (480p/720p/1080p, anteriore o posteriore, fino a 25
+  immagini al secondo) e microfono del telefono. Diventano una webcam e un
+  microfono del server: ogni PC li trova in «Dispositivi» come
+  «Fotocamera – nome del telefono» e li usa come webcam e microfono virtuali
+  (Teams, Zoom, OBS), con gli stessi comandi delle webcam USB.
+
+## HTTPS e certificato
+
+I browser danno fotocamera e microfono solo alle pagine in HTTPS. Il server
+crea una sua autorità di certificazione (10 anni, in `portal/` nella
+cartella dei dati) e un certificato per il nome del PC e i suoi indirizzi di
+rete locale (rifatto da solo se gli indirizzi cambiano). La pagina in HTTPS
+è sulla porta **7346**.
+
+Una volta per telefono:
+
+- **Android**: scarica il certificato dalla pagina → Impostazioni → Sicurezza →
+  Altre impostazioni → Installa da memoria (o «Crittografia e credenziali») →
+  Certificato CA.
+- **iPhone/iPad**: scarica il certificato → Impostazioni → Profilo scaricato →
+  Installa; poi Generali → Info → Impostazioni certificati attendibili →
+  attiva «LanUSB … CA».
+
+L'impronta del certificato si vede sia sulla pagina del telefono sia nella
+pagina «Client» del server: devono coincidere.
+
+## Impostazioni
+
+Nella pagina «Server»: porta della pagina HTTPS (di fabbrica 7346) e
+interruttore «Pagina per telefoni e tablet». Il firewall si aggiorna da solo.
+
+## Sicurezza
+
+- Richieste di accesso solo da indirizzi di rete locale, VPN privata o
+  Tailscale; al massimo 20 in attesa, scordate dopo un'ora.
+- Cookie `HttpOnly`, `SameSite=Strict`; le modifiche portano un'intestazione
+  che le pagine di altri siti non possono aggiungere.
+- Le webcam e i microfoni del server seguono le stesse regole di «ammessi»
+  dei client (il nome del telefono vale come nome del client).
