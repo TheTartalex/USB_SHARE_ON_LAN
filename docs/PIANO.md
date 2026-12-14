@@ -177,7 +177,7 @@ si sceglie, si rifinisce.
 
 **Installer e disinstallatori** (dettagli in [INSTALLAZIONE.md](INSTALLAZIONE.md)):
 - ✅ Windows: `LanUSB-Setup-<versione>-x64.exe` (NSIS) con scelta
-  Client / server / Entrambi, nome del server,
+  Client / server / Entrambi (il server si sceglie poi nella finestra),
   installazione silenziosa (`/S /ROLE=client /SERVER=pc-lab`), voce in
   "App installate" con disinstallatore incluso, aggiornamento sul posto.
 - ✅ Debian 13: `.deb` con domande debconf; `apt purge` rimuove tutto

@@ -30,11 +30,11 @@ Quando un comando o un'icona non indica il server, il client sceglie così:
 4. altrimenti il server indicato all'installazione;
 5. altrimenti si ferma e **mostra i server trovati in rete** con i loro identificativi, perché l'utente scelga.
 
-I client **non si abbinano mai da sole a più server**. All'installazione si può indicare il server o lasciare il campo vuoto:
+I client **non si abbinano mai da soli a più server**. L'installer non chiede il server (dalla 0.4): si sceglie dopo, nella pagina «Server» della finestra di LanUSB, che cerca i server in rete. Solo nelle installazioni senza finestre si può indicare con `/SERVER=nome`.
 
-- **Server indicato:** il servizio chiede subito l'abbinamento a quel server.
-- **Campo vuoto e un solo server in rete:** il servizio chiede l'abbinamento a quello.
-- **Campo vuoto e più server in rete:** il servizio aspetta che l'utente scelga con `lanusb pair <nome>`. Non disturba tutti i server.
+- **Server indicato con /SERVER:** il servizio chiede subito l'abbinamento a quel server.
+- **Nessun server indicato e un solo server in rete:** il servizio chiede l'abbinamento a quello.
+- **Nessun server indicato e più server in rete:** il servizio aspetta che l'utente scelga nella pagina «Server» (o con `lanusb pair <nome>`). Non disturba tutti i server.
 
 Le icone delle App remote sul desktop puntano all'**identificativo** del server, non al suo indirizzo. Restano valide anche se il server cambia IP.
 
