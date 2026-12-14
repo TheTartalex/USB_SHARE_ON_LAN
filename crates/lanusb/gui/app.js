@@ -2223,7 +2223,7 @@ async function pageServerAdmin(main, alive) {
   const port = (name, v, proto, fixed) => `<div class="port"><input type="number" name="${name}" min="1024" max="65535" value="${v}" ${fixed ? 'disabled' : ''}><span class="pill">${proto}</span></div>`;
   const dir = (id, path) => `<div class="dir"><code title="${esc(path)}">${esc(path)}</code><button class="btn" type="button" data-open="${id}">${L('Apri', 'Open')}</button></div>`;
   const P = a.ports, V = a.services, ts = a.vpn.tailscale || {};
-  const bk = [['devices', L('Impostazioni dei dispositivi', 'Device settings')], ['clients', L('Client abbinati e chiavi di accoppiamento', 'Paired clients and pairing keys')],
+  const bk = [['devices', L('Impostazioni dei dispositivi', 'Device settings')], ['clients', L('Client e telefoni abbinati, chiavi e certificato', 'Paired clients and phones, keys and certificate')],
     ['identity', L('Identità del server (chiave privata)', 'Server identity (private key)')], ['programs', L('Programmi trovati e programmi remoti', 'Found programs and remote programs')],
     ['state', L('Stato: code dei lavori e internet condiviso', 'State: job queues and shared internet')], ['server', L('Queste impostazioni del server', 'These server settings')]];
   main.innerHTML = `<div class="head"><div><h1>${L('Server', 'Server')} · ${esc(a.running_name)}</h1><p class="sub">${L('Impostazioni di questo server', 'Settings of this server')} · LanUSB ${esc(a.version)} · ${L('identificativo', 'ID')} ${esc(a.id)}</p></div>

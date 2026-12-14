@@ -271,7 +271,7 @@ pub fn tailscale_ip() -> Option<String> {
 /// della cartella dei dati che le compongono.
 pub const PARTS: &[(&str, &[&str])] = &[
     ("devices", &["devices.json", "immagini/"]),
-    ("clients", &["clients.json", "servers.json"]),
+    ("clients", &["clients.json", "servers.json", "portal-devices.json", "portal/"]),
     ("identity", &["identity.json"]),
     ("programs", &["programmi.json", "icons/"]),
     ("state", &["rete.json", "jobs/"]),
