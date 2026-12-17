@@ -234,9 +234,29 @@ pub fn apply_print_menu(on: bool, launcher: &Path) -> Vec<String> {
         let label = lanusb_core::tr!("Stampa con LanUSB", "Print with LanUSB");
         let ico = launcher.with_file_name("lanusb.ico");
         let cmd = format!("\"{}\" gui --print \"%1\"", launcher.display());
+        // Menu di Windows 11 (pacchetto con l'estensione della shell). Se è
+        // attivo, la voce del registro non serve: Windows 11 mette anche il
+        // pacchetto in «Mostra altre opzioni», e la voce comparirebbe due volte.
+        let sys = lanusb_core::system_changes::RealSys;
+        let mut packaged = false;
+        let r = if on {
+            match launcher.parent() {
+                Some(dir) if lanusb_core::system_changes::shell_menu_available(&sys, dir) => {
+                    let r = lanusb_core::system_changes::register_shell_menu_for_user(&sys, dir);
+                    packaged = r.is_ok();
+                    r.map(drop)
+                }
+                _ => Ok(()),
+            }
+        } else {
+            lanusb_core::system_changes::unregister_shell_menu_for_user(&sys)
+        };
+        if let Err(e) = r {
+            errors.push(lanusb_core::tr!(format!("menu di Windows 11: {e}"), format!("Windows 11 menu: {e}")));
+        }
         for ext in PRINT_EXTS {
             let key = format!(r"HKCU\Software\Classes\SystemFileAssociations\{ext}\shell\LanUSB.Print");
-            let r = if on {
+            let r = if on && !packaged {
                 reg(&["add", &key, "/v", "MUIVerb", "/d", label, "/f"])
                     .and_then(|_| reg(&["add", &key, "/v", "Icon", "/d", &ico.to_string_lossy(), "/f"]))
                     .and_then(|_| reg(&["add", &format!(r"{key}\command"), "/ve", "/d", &cmd, "/f"]))
@@ -247,16 +267,6 @@ pub fn apply_print_menu(on: bool, launcher: &Path) -> Vec<String> {
             if let Err(e) = r {
                 errors.push(format!("{key}: {e}"));
             }
-        }
-        // Menu breve di Windows 11 (pacchetto con l'estensione della shell).
-        let sys = lanusb_core::system_changes::RealSys;
-        let r = if on {
-            launcher.parent().map_or(Ok(false), |dir| lanusb_core::system_changes::register_shell_menu_for_user(&sys, dir)).map(drop)
-        } else {
-            lanusb_core::system_changes::unregister_shell_menu_for_user(&sys)
-        };
-        if let Err(e) = r {
-            errors.push(lanusb_core::tr!(format!("menu di Windows 11: {e}"), format!("Windows 11 menu: {e}")));
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]

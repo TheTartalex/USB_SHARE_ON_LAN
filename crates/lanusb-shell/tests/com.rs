@@ -59,7 +59,7 @@ fn explorer_command() {
         let icon: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut PWSTR) -> HRESULT = slot(cmd, 4);
         assert_eq!(icon(cmd, std::ptr::null_mut(), &mut p), 0);
         let i = take(p);
-        assert!(i.ends_with("\\lanusbw.exe,0"), "{i}");
+        assert!(i.ends_with("\\lanusb.ico"), "{i}");
 
         // Nessuna selezione: voce nascosta. Una foto (con lettere accentate): attiva.
         let state: unsafe extern "system" fn(*mut c_void, *mut c_void, i32, *mut u32) -> HRESULT = slot(cmd, 7);

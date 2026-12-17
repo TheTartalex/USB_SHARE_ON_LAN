@@ -18,7 +18,13 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub type WsStream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+/// WebSocket verso il principale, aperto con la stessa connessione HTTP
+/// delle altre richieste (stessi indirizzi, stessi tempi): se l'elenco dei
+/// dispositivi arriva, arriva anche la finestra di un programma.
+pub type WsStream = tokio_tungstenite::WebSocketStream<reqwest::Upgraded>;
+
+/// Tempo massimo per aprire un WebSocket con il principale.
+const WS_CONNECT: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 pub struct ApiClient {
@@ -101,6 +107,17 @@ impl std::fmt::Display for Unreachable {
 
 impl std::error::Error for Unreachable {}
 
+/// Il motivo vero di un errore di rete: reqwest scrive solo «error sending
+/// request for url (…)», la causa (rifiutata, scaduta, os error 10061…) è
+/// più in fondo nella catena.
+fn net_cause(e: &reqwest::Error) -> String {
+    let mut cause: &dyn std::error::Error = e;
+    while let Some(s) = cause.source() {
+        cause = s;
+    }
+    cause.to_string()
+}
+
 impl ApiClient {
     /// `server`: "host", "host:porta" o URL completo.
     pub fn new(server: &str) -> anyhow::Result<Self> {
@@ -142,7 +159,7 @@ impl ApiClient {
             .timeout(Duration::from_secs(4))
             .send()
             .await
-            .map_err(|e| Unreachable(lanusb_core::tr!(format!("{} non risponde: {e}", self.host_port()), format!("{} does not answer: {e}", self.host_port()))))?;
+            .map_err(|e| { let e = net_cause(&e); Unreachable(lanusb_core::tr!(format!("{} non risponde: {e}", self.host_port()), format!("{} does not answer: {e}", self.host_port()))) })?;
         let h: Hello = Self::decode(r).await.map_err(|e| Unreachable(lanusb_core::tr!(format!("{} non è un server LanUSB: {e}", self.host_port()), format!("{} is not a LanUSB server: {e}", self.host_port()))))?;
         let pk = identity::public_from_hex(&h.public_key).ok_or_else(|| Unreachable(lanusb_core::tr!("chiave del server illeggibile", "unreadable server key").into()))?;
         if identity::id_from_public(&pk) != h.id || !identity::verify(&pk, &identity::hello_message(&h.id, &nonce, &h.challenge), &h.signature) {
@@ -944,30 +961,54 @@ impl ApiClient {
     }
 
     /// WebSocket verso il principale (`path` dopo /api/v1), con l'accesso
-    /// della postazione: si ripresenta se l'accesso è scaduto.
+    /// della postazione: si ripresenta se l'accesso è scaduto. La richiesta
+    /// passa da reqwest come tutte le altre (dalla 0.4.1: prima tungstenite
+    /// apriva una connessione sua, che su alcuni PC Windows restava appesa).
     pub async fn ws_connect(&self, path: &str) -> anyhow::Result<WsStream> {
-        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error as WsError};
-        let url = format!("ws{}", self.url(path).trim_start_matches("http"));
+        use reqwest::header::{CONNECTION, UPGRADE};
+        use tokio_tungstenite::tungstenite::{handshake::client::generate_key, protocol::Role};
+        // Nessun limite sulla durata (il flusso resta aperto), solo sull'apertura.
+        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).build()?;
         for attempt in 0..2 {
-            let mut req = url.as_str().into_client_request()?;
+            let mut rb = http
+                .get(self.url(path))
+                .header(CONNECTION, "Upgrade")
+                .header(UPGRADE, "websocket")
+                .header("sec-websocket-version", "13")
+                .header("sec-websocket-key", generate_key());
             if let Some(sess) = &self.session {
                 if attempt == 1 || sess.token.read().unwrap_or_else(std::sync::PoisonError::into_inner).is_none() {
                     let a = self.authenticate(&sess.identity, &sess.server_id, &sess.server_key).await?;
                     *sess.token.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(a.token);
                 }
                 if let Some(t) = sess.token.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
-                    req.headers_mut().insert(reqwest::header::AUTHORIZATION, format!("Bearer {t}").parse()?);
+                    rb = rb.bearer_auth(t);
                 }
             }
-            match tokio_tungstenite::connect_async(req).await {
-                Ok((ws, _)) => return Ok(ws),
-                Err(WsError::Http(r)) if r.status() == 401 && attempt == 0 && self.session.is_some() => continue,
-                Err(WsError::Http(r)) => {
-                    let body = r.body().as_ref().and_then(|b| serde_json::from_slice::<ApiError>(b).ok()).map(|e| e.error);
-                    bail!("{}", body.unwrap_or_else(|| lanusb_core::tr!(format!("il server ha risposto {}", r.status()), format!("the server answered {}", r.status()))));
+            let r = match tokio::time::timeout(WS_CONNECT, rb.send()).await {
+                Ok(Ok(r)) => r,
+                Ok(Err(e)) => {
+                    let e = net_cause(&e);
+                    return Err(Unreachable(lanusb_core::tr!(format!("{} non risponde: {e}", self.host_port()), format!("{} does not answer: {e}", self.host_port()))).into());
                 }
-                Err(e) => return Err(Unreachable(lanusb_core::tr!(format!("{} non risponde: {e}", self.host_port()), format!("{} does not answer: {e}", self.host_port()))).into()),
+                Err(_) => {
+                    return Err(Unreachable(lanusb_core::tr!(
+                        format!("{} non risponde da {} secondi (un antivirus o un firewall può bloccare le connessioni continue sulla porta)", self.host_port(), WS_CONNECT.as_secs()),
+                        format!("{} has not answered for {} seconds (an antivirus or firewall may block long-lived connections on the port)", self.host_port(), WS_CONNECT.as_secs())
+                    ))
+                    .into())
+                }
+            };
+            let status = r.status();
+            if status == reqwest::StatusCode::SWITCHING_PROTOCOLS {
+                let up = tokio::time::timeout(WS_CONNECT, r.upgrade()).await.map_err(|_| anyhow!(lanusb_core::tr!("il server non ha aperto il collegamento", "the server did not open the connection")))??;
+                return Ok(tokio_tungstenite::WebSocketStream::from_raw_socket(up, Role::Client, None).await);
             }
+            if status == reqwest::StatusCode::UNAUTHORIZED && attempt == 0 && self.session.is_some() {
+                continue;
+            }
+            let body = r.json::<ApiError>().await.ok().map(|e| e.error);
+            bail!("{}", body.unwrap_or_else(|| lanusb_core::tr!(format!("il server ha risposto {status}"), format!("the server answered {status}"))));
         }
         lanusb_core::tr!(bail!("accesso al server non riuscito"), bail!("sign-in to the server failed"))
     }

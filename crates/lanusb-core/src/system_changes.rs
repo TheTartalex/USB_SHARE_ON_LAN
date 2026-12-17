@@ -1084,6 +1084,11 @@ fn shell_menu_setup(sys: &dyn Sys, dir: &Path, journal: &mut Journal, log: &mut 
     journal.save();
 }
 
+/// Il menu di Windows 11 si può usare qui: file inclusi e Windows 11.
+pub fn shell_menu_available(sys: &dyn Sys, dir: &Path) -> bool {
+    shell_menu_files(dir).is_some() && windows_11(sys)
+}
+
 /// Menu di Windows 11 per l'utente che ha aperto la sessione (l'agente lo
 /// chiama all'accesso): il setup lo registra solo per chi installa.
 /// Non chiede permessi da amministratore: il certificato c'è già.

@@ -173,6 +173,20 @@ const state = (windows) => JSON.stringify({ t: 'state', windows, you: true, cont
   await o.waitForTimeout(300);
   const od = in2.find((m) => m.t === 'down');
   ok(od && od.win === undefined, 'server vecchio: clic senza numero di finestra');
+
+  // Principale irraggiungibile (0.4.1): LanUSB di questo PC manda il motivo
+  // e chiude; la finestra lo mostra invece di restare su «Collegamento…».
+  const ctx3 = await browser.newContext({ viewport: { width: 900, height: 700 } });
+  ctx3.on('weberror', (e) => errs.push(e.error().message));
+  await ctx3.routeWebSocket(/\/ws\/s\/apps\//, (ws) => {
+    ws.send(JSON.stringify({ t: 'error', msg: 'DELL:7340 non risponde: prova' }));
+    ws.close();
+  });
+  const e3 = await ctx3.newPage();
+  await e3.goto(`${base}/#/float/notepad/main`);
+  await e3.waitForTimeout(800);
+  const m3 = await e3.textContent('#v-msg');
+  ok(m3.includes('non risponde: prova'), `principale irraggiungibile: motivo mostrato («${m3}»)`);
   ok(errs.length === 0, 'nessun errore JavaScript' + (errs.length ? ': ' + errs.join(' | ') : ''));
   await browser.close();
   srv.close();
