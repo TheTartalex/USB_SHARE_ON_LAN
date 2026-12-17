@@ -1976,11 +1976,19 @@ class FloatHost extends FloatView {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     this.ws = new WebSocket(`${proto}://${location.host}/ws/s/apps/${enc(this.app)}/view?client=${enc(S.me.name)}&multi=1&patches=1`);
     this.ws.binaryType = 'blob';
-    this.ws.onmessage = (e) => (typeof e.data === 'string' ? this.onState(JSON.parse(e.data)) : this.onFrame(e.data));
+    this.error = '';
+    this.ws.onmessage = (e) => {
+      if (typeof e.data !== 'string') return this.onFrame(e.data);
+      const m = JSON.parse(e.data);
+      // Il principale non si raggiunge: il motivo arriva da LanUSB di questo PC.
+      if (m.t === 'error') { this.error = m.msg; this.msg(m.msg); return; }
+      this.onState(m);
+    };
     this.ws.onclose = () => {
       if (this.closed) return;
-      this.msg(L('Collegamento interrotto: nuovo tentativo…', 'Connection lost: trying again…'));
-      setTimeout(() => !this.closed && this.connect(), 2000);
+      const wait = this.error ? 5000 : 2000;
+      this.msg(this.error ? `${this.error} · ${L('nuovo tentativo tra poco…', 'trying again shortly…')}` : L('Collegamento interrotto: nuovo tentativo…', 'Connection lost: trying again…'));
+      setTimeout(() => !this.closed && this.connect(), wait);
     };
   }
 

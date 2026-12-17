@@ -893,14 +893,23 @@ async fn ws_proxy(State(g): State<Arc<Gui>>, Path((target, rest)): Path<(String,
         Err(r) => return r,
     };
     let pq = format!("/{rest}{}", uri.query().map(|q| format!("?{q}")).unwrap_or_default());
-    let remote = match api.ws_connect(&pq).await {
-        Ok(r) => r,
-        Err(e) => return fail(StatusCode::BAD_GATEWAY, format!("{e:#}")),
-    };
-    ws.on_upgrade(move |local| async move {
+    // La pagina ha subito il suo collegamento; quello con il principale si
+    // apre dopo: se non riesce la pagina riceve il motivo (un WebSocket
+    // rifiutato non dice perché) invece di restare su «Collegamento…».
+    ws.on_upgrade(move |mut local| async move {
         use axum::extract::ws::Message as A;
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::Message as T;
+        let remote = match api.ws_connect(&pq).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!("collegamento con {} non riuscito ({}): {e:#}", api.host_port(), rest.split('?').next().unwrap_or_default());
+                let m = serde_json::json!({ "t": "error", "msg": format!("{e:#}") }).to_string();
+                let _ = local.send(A::Text(m.into())).await;
+                let _ = local.close().await;
+                return;
+            }
+        };
         let (mut lt, mut lr) = local.split();
         let (mut rt, mut rr) = remote.split();
         let down = async {

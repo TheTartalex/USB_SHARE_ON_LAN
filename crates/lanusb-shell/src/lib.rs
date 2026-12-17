@@ -198,10 +198,12 @@ mod imp {
         dup(&t.encode_utf16().collect::<Vec<_>>(), out)
     }
 
+    // L'icona di LanUSB accanto alla DLL (i programmi non ne hanno una:
+    // con «lanusbw.exe,0» Windows mostrava l'icona generica).
     unsafe extern "system" fn get_icon(_: *mut Command, _: *mut c_void, out: *mut PWSTR) -> HRESULT {
-        match lanusbw() {
+        match module_dir() {
             Some(mut p) => {
-                p.extend(",0".encode_utf16());
+                p.extend("\\lanusb.ico".encode_utf16());
                 dup(&p, out)
             }
             None => E_FAIL,

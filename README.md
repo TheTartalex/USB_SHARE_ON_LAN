@@ -55,6 +55,11 @@ controllate ma vanno provate su un PC Windows. Cosa manca: vedi
 - **Installer più semplice**: scegliendo Client non si scrive più il nome del
   server; si sceglie dopo, dalla ricerca nella finestra.
 
+**0.4.1** (correzioni): «Stampa con LanUSB» compare una sola volta nel menu
+di Windows 11, con l'icona di LanUSB; le finestre dei programmi remoti e di
+«Stampa immagini» non restano più ferme su «Collegamento al server…»: se il
+server non si raggiunge mostrano il motivo e riprovano da sole.
+
 ![Pagina per telefoni: file condivisi, webcam del server, fotocamera del telefono](docs/img/telefoni.png)
 
 ## Schermate
