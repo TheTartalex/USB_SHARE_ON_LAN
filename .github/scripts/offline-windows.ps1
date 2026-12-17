@@ -83,13 +83,20 @@ if (Test-Path $verb) { throw '«Stampa con LanUSB» presente senza che l''utente
 if (Test-Path 'Registry::HKEY_LOCAL_MACHINE\Software\Classes\SystemFileAssociations\.jpg\shell\LanUSB.Print') { throw '«Stampa con LanUSB» ancora per tutti gli utenti' }
 $lanusb = Join-Path $dir 'lanusb.exe'
 & $lanusb shortcuts --print-menu true --show | Write-Host
-if (-not (Test-Path "$verb\command")) { throw '«Stampa con LanUSB» non aggiunto' }
-Write-Host "comando: $((Get-ItemProperty "$verb\command").'(default)')"
+# Una voce sola (0.4.1): Windows 11 mostra il comando del pacchetto anche
+# in «Mostra altre opzioni», quindi con il pacchetto la voce nel registro
+# non va scritta; senza pacchetto serve quella.
 $menu = Get-AppxPackage -Name 'LanUSB.Menu'
-if ($build -ge 22000) {
-  if ($menu) { Write-Host "menu di Windows 11 registrato: $($menu.PackageFullName) in $($menu.InstallLocation)" }
-  elseif ($server) { Write-Host 'menu di Windows 11: non registrato su Windows Server' }
-  else { throw 'menu di Windows 11 non registrato' }
+if ($menu) {
+  Write-Host "menu di Windows 11 registrato: $($menu.PackageFullName) in $($menu.InstallLocation)"
+  if (Test-Path $verb) { throw '«Stampa con LanUSB» doppio: menu di Windows 11 e voce nel registro' }
+} else {
+  if ($build -ge 22000) {
+    if ($server) { Write-Host 'menu di Windows 11: non registrato su Windows Server' }
+    else { throw 'menu di Windows 11 non registrato' }
+  }
+  if (-not (Test-Path "$verb\command")) { throw '«Stampa con LanUSB» non aggiunto' }
+  Write-Host "comando: $((Get-ItemProperty "$verb\command").'(default)')"
 }
 & $lanusb shortcuts --print-menu false --show | Write-Host
 if (Test-Path $verb) { throw '«Stampa con LanUSB» non tolto' }
