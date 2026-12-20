@@ -14,6 +14,7 @@ pub mod favorites;
 pub mod mcp;
 pub mod net;
 pub mod printwiz;
+pub mod printq;
 pub mod notify;
 pub mod obs;
 pub mod portal;

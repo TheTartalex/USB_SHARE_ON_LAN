@@ -60,6 +60,16 @@ di Windows 11, con l'icona di LanUSB; le finestre dei programmi remoti e di
 «Stampa immagini» non restano più ferme su «Collegamento al server…»: se il
 server non si raggiunge mostrano il motivo e riprovano da sole.
 
+**0.4.2** (code di stampa): in «Attività e code» si vede la coda di stampa
+del server per ogni stampante, con i documenti mandati da tutte le postazioni
+e il motivo per cui sono fermi (stampante spenta o scollegata, carta finita,
+coda in pausa). Un documento bloccato si può eliminare da qualsiasi
+postazione, anche se l'ha mandato un'altra; «Sblocca» riprende la coda,
+rimanda in stampa i documenti fermi per un errore passato e toglie quelli
+rimasti «in eliminazione». Quando la stampante torna collegata, i documenti
+rimasti in errore ripartono da soli. Una stampa AutoShare ferma non blocca
+più la coda per mezz'ora: si vede il motivo e si può annullare.
+
 ![Pagina per telefoni: file condivisi, webcam del server, fotocamera del telefono](docs/img/telefoni.png)
 
 ## Schermate

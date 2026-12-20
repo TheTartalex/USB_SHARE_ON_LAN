@@ -189,3 +189,196 @@ async fn web_pages_on_the_server_are_not_trusted() {
     let r = http.get(url("/hello?nonce=abc")).header("origin", "http://sito.example").send().await.unwrap();
     assert_ne!(r.status(), 401);
 }
+
+/// Stampante che si ferma (spenta o scollegata a metà lavoro): la stampa
+/// AutoShare resta in corso con il motivo, e quando è ferma la può togliere
+/// anche un'altra postazione, così la coda riparte.
+#[derive(Default)]
+struct StuckSink {
+    stuck: std::sync::atomic::AtomicBool,
+    submitted: std::sync::Mutex<Vec<String>>,
+    removed: std::sync::Mutex<Vec<String>>,
+}
+impl lanusb_core::autoshare::print::PrintSink for StuckSink {
+    fn name(&self) -> &'static str {
+        "stuck"
+    }
+    fn submit(&self, _: &str, _: &std::path::Path, title: &str, _: &PrintSettings) -> lanusb_core::backend::Result<String> {
+        let mut g = self.submitted.lock().unwrap();
+        g.push(title.to_string());
+        Ok(format!("job-{}", g.len()))
+    }
+    fn is_done(&self, _: &str, r: &str) -> lanusb_core::backend::Result<bool> {
+        // Solo la prima stampa si pianta.
+        Ok(r != "job-1")
+    }
+    fn problem(&self, _: &str, _: &str) -> lanusb_core::backend::Result<Option<String>> {
+        Ok(self.stuck.load(std::sync::atomic::Ordering::SeqCst).then(|| "Errore della stampante".to_string()))
+    }
+    fn remove(&self, _: &str, r: &str) -> lanusb_core::backend::Result<()> {
+        self.removed.lock().unwrap().push(r.to_string());
+        Ok(())
+    }
+}
+
+/// Coda del sistema finta: lavori mandati da altri programmi e postazioni.
+#[derive(Default)]
+struct FakeSpooler {
+    jobs: std::sync::Mutex<Vec<lanusb_core::spooler::SysJob>>,
+    actions: std::sync::Mutex<Vec<(u32, lanusb_core::spooler::JobAction)>>,
+    purged: std::sync::Mutex<Vec<u32>>,
+}
+impl PrintSpooler for FakeSpooler {
+    fn job_count(&self, _: &str) -> lanusb_core::backend::Result<usize> {
+        Ok(self.jobs.lock().unwrap().len())
+    }
+    fn pause(&self, _: &str) -> lanusb_core::backend::Result<()> {
+        Ok(())
+    }
+    fn resume(&self, _: &str) -> lanusb_core::backend::Result<()> {
+        Ok(())
+    }
+    fn queues(&self) -> lanusb_core::backend::Result<Vec<String>> {
+        Ok(vec!["DNP_DS620".into()])
+    }
+    fn jobs(&self, _: &str) -> lanusb_core::backend::Result<Vec<lanusb_core::spooler::SysJob>> {
+        Ok(self.jobs.lock().unwrap().clone())
+    }
+    fn control(&self, _: &str, id: u32, a: lanusb_core::spooler::JobAction) -> lanusb_core::backend::Result<()> {
+        use lanusb_core::spooler::{job_status, JobAction};
+        self.actions.lock().unwrap().push((id, a));
+        let mut g = self.jobs.lock().unwrap();
+        match a {
+            JobAction::Delete => g.retain(|j| j.id != id),
+            JobAction::Restart | JobAction::Resume => g.iter_mut().filter(|j| j.id == id).for_each(|j| j.status &= !(job_status::ERROR | job_status::OFFLINE | job_status::BLOCKED | job_status::PAUSED)),
+        }
+        Ok(())
+    }
+    fn purge_stuck(&self, _: &str, ids: &[u32]) -> lanusb_core::backend::Result<()> {
+        self.purged.lock().unwrap().extend_from_slice(ids);
+        self.jobs.lock().unwrap().retain(|j| !ids.contains(&j.id));
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stuck_prints_do_not_block_the_queue() {
+    use lanusb_core::spooler::{job_status, JobAction, SysJob};
+    let dir = tempfile::tempdir().unwrap();
+    let sink = Arc::new(StuckSink::default());
+    let spooler = Arc::new(FakeSpooler::default());
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    spooler.jobs.lock().unwrap().extend([
+        SysJob { id: 7, document: "Fattura.pdf".into(), owner: "utente1".into(), status: job_status::ERROR, position: 1, submitted: Some(now - 120), ..Default::default() },
+        SysJob { id: 8, document: "Foto.jpg".into(), owner: "utente2".into(), position: 2, submitted: Some(now - 60), ..Default::default() },
+    ]);
+    let srv = Server::new(ServerConfig {
+        name: "PC-Stampa".into(),
+        data_dir: dir.path().to_path_buf(),
+        backend: Arc::new(MockBackend::sample_lab()),
+        spooler: spooler.clone(),
+        share_keeps_local_access: true,
+        tick: Duration::from_millis(50),
+        refresh: Duration::from_millis(100),
+        gather_facts: false,
+        updates: false,
+        launch_via_agent: false,
+        trust_loopback: true,
+        discovery_port: None,
+        scanner: Arc::new(MockScanner { delay: Duration::from_millis(50) }),
+        print_sink: sink.clone(),
+    })
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (_tx, rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(server::serve(srv, listener, async move {
+        let _ = rx.await;
+    }));
+    let api = ApiClient::new(&addr.to_string()).unwrap();
+    let mut devs = vec![];
+    for _ in 0..50 {
+        devs = api.devices().await.unwrap_or_default();
+        if !devs.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let dnp = client::find_device(&devs, "DS620").unwrap().key.0.clone();
+    let mut p = api.settings(&dnp).await.unwrap();
+    p.mode = Mode::AutoShare;
+    p.printer_queue = Some("DNP_DS620".into());
+    api.put_settings(&dnp, &p).await.unwrap();
+
+    // --- Coda AutoShare: la prima stampa si pianta.
+    let a = api.print(&dnp, "LAB-1", "a.jpg", &PrintSettings::default(), vec![1, 2, 3]).await.unwrap();
+    let b = api.print(&dnp, "LAB-2", "b.jpg", &PrintSettings::default(), vec![4, 5, 6]).await.unwrap();
+    wait_state(&api, a.id, |s| *s == JobState::Running).await;
+    // Finché va avanti normalmente è solo di chi l'ha mandata.
+    let e = api.cancel_job(a.id, "LAB-2").await.unwrap_err().to_string();
+    assert!(!e.is_empty());
+    sink.stuck.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut note = None;
+    for _ in 0..80 {
+        let j = api.job(a.id).await.unwrap();
+        if j.note.is_some() {
+            note = Some(j);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let j = note.expect("il motivo del blocco compare nella coda");
+    assert!(j.blocked && j.note.as_deref() == Some("Errore della stampante"), "{j:?}");
+    assert_eq!(api.job(b.id).await.unwrap().state, JobState::Queued);
+    // Ferma: la toglie anche LAB-2, la stampa sparisce dalla coda del sistema
+    // e tocca alla stampa successiva.
+    api.cancel_job(a.id, "LAB-2").await.unwrap();
+    assert_eq!(api.job(a.id).await.unwrap().state, JobState::Cancelled);
+    wait_state(&api, b.id, |s| *s == JobState::Done).await;
+    assert_eq!(*sink.removed.lock().unwrap(), vec!["job-1".to_string()]);
+    assert_eq!(sink.submitted.lock().unwrap().len(), 2);
+
+    // --- Coda del sistema: lavori di altri programmi.
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let base = format!("http://{addr}/api/v1/devices/{}/print-queue", urlencode(&dnp));
+    let v: serde_json::Value = http.get(format!("{base}?client=LAB-2")).send().await.unwrap().json().await.unwrap();
+    assert_eq!(v["blocked"], true, "{v}");
+    assert!(v["reason"].as_str().unwrap().contains("Fattura.pdf"), "{v}");
+    let jobs = v["jobs"].as_array().unwrap();
+    assert_eq!(jobs[0]["id"], 7);
+    assert_eq!(jobs[0]["can_delete"], true, "bloccato: lo toglie chiunque");
+    assert_eq!(jobs[1]["can_delete"], false, "in attesa e di un altro: no");
+    // Il lavoro di un altro che non è bloccato non si tocca...
+    let r = http.delete(format!("{base}/8?client=LAB-2")).send().await.unwrap();
+    assert_eq!(r.status(), reqwest::StatusCode::FORBIDDEN);
+    // ...quello fermo sì.
+    let r = http.delete(format!("{base}/7?client=LAB-2")).send().await.unwrap();
+    assert!(r.status().is_success(), "{}", r.text().await.unwrap());
+    let v: serde_json::Value = r.json().await.unwrap_or_default();
+    assert_eq!(v["blocked"], false, "{v}");
+    assert!(spooler.actions.lock().unwrap().contains(&(7, JobAction::Delete)));
+    // Coda non bloccata: «Sblocca» da una postazione non serve.
+    let r = http.post(format!("{base}/unblock?client=LAB-2")).send().await.unwrap();
+    assert_eq!(r.status(), reqwest::StatusCode::CONFLICT);
+
+    // Un lavoro rimasto «in eliminazione» e uno in errore: «Sblocca» toglie il
+    // primo (spooler riavviato) e rimanda in stampa il secondo.
+    spooler.jobs.lock().unwrap().extend([
+        SysJob { id: 9, document: "Vecchio.pdf".into(), owner: "utente1".into(), status: job_status::DELETING, position: 1, submitted: Some(now - 3600), ..Default::default() },
+        SysJob { id: 10, document: "Nuovo.pdf".into(), owner: "utente3".into(), status: job_status::ERROR | job_status::OFFLINE, position: 3, submitted: Some(now - 30), ..Default::default() },
+    ]);
+    // La prima lettura memorizza da quando sono fermi; «in eliminazione»
+    // diventa un blocco dopo un po': si va indietro nel tempo.
+    let _ = http.get(format!("{base}?client=LAB-2")).send().await.unwrap();
+    let r = http.post(format!("{base}/unblock")).send().await.unwrap();
+    assert!(r.status().is_success());
+    let v: serde_json::Value = r.json().await.unwrap();
+    assert!(v["done"].as_array().unwrap().len() >= 2, "{v}");
+    assert_eq!(*spooler.purged.lock().unwrap(), vec![9]);
+    assert!(spooler.actions.lock().unwrap().contains(&(10, JobAction::Restart)));
+    assert_eq!(v["queue"]["blocked"], false, "{v}");
+}
+
+fn urlencode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}

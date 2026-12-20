@@ -2125,34 +2125,93 @@ async function pageShared(main, _arg, alive) {
 
 async function pageActivity(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
-  main.innerHTML = `<div class="head"><div><h1>${L('Attività e code', 'Activity and queues')}</h1><p class="sub">${L('Scansioni e stampe sui dispositivi AutoShare di', 'Scans and prints on the AutoShare devices of')} ${esc(S.current.name)}</p></div></div><div id="jobs"></div>`;
+  main.innerHTML = `<div class="head"><div><h1>${L('Attività e code', 'Activity and queues')}</h1><p class="sub">${L('Scansioni e stampe sui dispositivi di', 'Scans and prints on the devices of')} ${esc(S.current.name)}</p></div></div><div id="jobs"></div><div id="pq"></div>`;
   async function draw() {
-    const devs = (await srv('/devices')).filter((d) => d.mode === 'auto_share' && (d.kind === 'scanner' || d.kind === 'printer' || (d.functions || []).includes('scan')));
-    const lists = await Promise.all(devs.map((d) => srv(`/devices/${enc(d.key)}/jobs`).catch(() => [])));
+    const all = await srv('/devices');
+    const devs = all.filter((d) => d.mode === 'auto_share' && (d.kind === 'scanner' || d.kind === 'printer' || (d.functions || []).includes('scan')));
+    // Code di stampa del sistema (Windows/CUPS), qualunque sia la modalità:
+    // si vedono anche le stampe mandate da altri programmi e postazioni.
+    const seen = new Set();
+    const printers = all.filter((d) => d.kind === 'printer' && d.printer_queue && !seen.has(d.printer_queue) && seen.add(d.printer_queue));
+    const [lists, queues] = await Promise.all([
+      Promise.all(devs.map((d) => srv(`/devices/${enc(d.key)}/jobs`).catch(() => []))),
+      Promise.all(printers.map((d) => srv(`/devices/${enc(d.key)}/print-queue`, { fresh: true }).then((q) => ({ d, q }), (e) => ({ d, err: e.message })))),
+    ]);
     if (!alive()) return;
-    const jobs = lists.flat();
+    drawJobs(lists.flat());
+    drawQueues(queues);
+  }
+  function drawJobs(jobs) {
     if (!jobs.length) {
-      $('#jobs').innerHTML = `<div class="empty">${L('Nessun lavoro in coda. Le scansioni e le stampe chieste da qui compaiono in questa pagina.', 'No jobs in the queue. Scans and prints requested from here appear on this page.')}</div>`;
+      $('#jobs').innerHTML = `<div class="empty">${L('Nessun lavoro AutoShare in coda. Le scansioni e le stampe chieste da qui compaiono in questa pagina.', 'No AutoShare jobs in the queue. Scans and prints requested from here appear on this page.')}</div>`;
       return;
     }
     $('#jobs').innerHTML = `<table><thead><tr><th>${L('Lavoro', 'Job')}</th><th>${L('Dispositivo', 'Device')}</th><th>${L('Client', 'Client')}</th><th>${L('Stato', 'State')}</th><th></th></tr></thead><tbody>${jobs
       .map((j) => {
-        const [l, c] = JOB_STATE[j.state] || [j.state, ''];
+        let [l, c] = JOB_STATE[j.state] || [j.state, ''];
+        if (j.state === 'running' && j.note) c = 'warn';
         const mine = j.client === S.me.name;
         const pos = j.state === 'queued' && j.position ? ` · ${L(`${nth(j.position)} in coda`, `${nth(j.position)} in the queue`)}` : '';
         const a = [];
         if (mine && j.needs_confirm) a.push(`<button class="btn p" type="button" data-confirm="${esc(j.id)}">${L('Originale posizionato', 'Original placed')}</button>`);
         if (j.has_result) a.push(`<a class="btn p" href="/api/p/s/jobs/${enc(j.id)}/result" download="${esc(j.result_name || L('scansione', 'scan'))}">${L('Scarica', 'Download')}</a>`);
-        if (mine && !['done', 'failed', 'cancelled'].includes(j.state)) a.push(`<button class="btn danger" type="button" data-cancel="${esc(j.id)}">${L('Annulla', 'Cancel')}</button>`);
-        return `<tr><td><b>${esc(j.title)}</b>${j.error ? `<div class="meta">${esc(j.error)}</div>` : ''}</td><td>${esc(j.device_name)}</td><td>${esc(j.client)}${mine ? L(' (tu)', ' (you)') : ''}</td>
+        // Una stampa ferma per un problema la può togliere chiunque, anche
+        // se l'ha mandata un'altra postazione: altrimenti blocca la coda.
+        if ((mine || j.blocked) && !['done', 'failed', 'cancelled'].includes(j.state)) a.push(`<button class="btn danger" type="button" data-cancel="${esc(j.id)}" data-other="${mine ? '' : esc(j.client)}">${L('Annulla', 'Cancel')}</button>`);
+        return `<tr><td><b>${esc(j.title)}</b>${j.error ? `<div class="meta">${esc(j.error)}</div>` : ''}${j.note ? `<div class="meta warn">⚠ ${esc(j.note)}</div>` : ''}</td><td>${esc(j.device_name)}</td><td>${esc(j.client)}${mine ? L(' (tu)', ' (you)') : ''}</td>
           <td><span class="pill ${c}">${esc(l)}</span><span class="meta">${pos}</span></td><td><div class="actions">${a.join('')}</div></td></tr>`;
       })
       .join('')}</tbody></table>`;
     $('#jobs').querySelectorAll('[data-confirm]').forEach((b) => (b.onclick = async () => { await act(() => srv(`/jobs/${b.dataset.confirm}/confirm`, { method: 'POST' }), L('Scansione avviata', 'Scan started')); draw(); }));
-    $('#jobs').querySelectorAll('[data-cancel]').forEach((b) => (b.onclick = async () => { await act(() => srv(`/jobs/${b.dataset.cancel}`, { method: 'DELETE' }), L('Lavoro annullato', 'Job cancelled')); draw(); }));
+    $('#jobs').querySelectorAll('[data-cancel]').forEach((b) => (b.onclick = async () => {
+      if (b.dataset.other && !confirm(L(`La stampa è di ${b.dataset.other} ed è ferma. Annullarla per sbloccare la coda?`, `The print belongs to ${b.dataset.other} and is stuck. Cancel it to unblock the queue?`))) return;
+      await act(() => srv(`/jobs/${b.dataset.cancel}`, { method: 'DELETE' }), L('Lavoro annullato', 'Job cancelled'));
+      draw();
+    }));
+  }
+  function drawQueues(queues) {
+    const box = $('#pq');
+    if (!queues.length) { box.innerHTML = ''; return; }
+    box.innerHTML = queues
+      .map(({ d, q, err }) => {
+        const title = `<h2>${L('Coda di stampa', 'Print queue')} — ${esc((q && q.device_name) || d.name || d.printer_queue)} <span class="meta">${esc(d.printer_queue)}</span></h2>`;
+        if (err) return title + `<div class="notice">${/404|not found/i.test(err) ? L('Il server va aggiornato a LanUSB 0.4.2 per vedere la coda di stampa.', 'The server needs LanUSB 0.4.2 to show the print queue.') : esc(err)}</div>`;
+        let html = title;
+        if (q.loaned) html += `<div class="notice">${L('La stampante è in prestito in USB fisico: la coda riparte quando torna al server.', 'The printer is lent in physical USB: the queue restarts when it comes back to the server.')}</div>`;
+        if (q.blocked) html += `<div class="notice"><b>${L('Coda bloccata', 'Queue stuck')}:</b> ${esc(q.reason || '')}${q.can_unblock ? ` <button class="btn p" type="button" data-unblock="${esc(d.key)}" data-deleting="${q.jobs.some((j) => j.problem === 'deleting') ? 1 : ''}">${L('Sblocca', 'Unblock')}</button>` : ''}</div>`;
+        if (!q.jobs.length) return html + `<div class="empty">${L('Nessun documento in coda.', 'No documents in the queue.')}</div>`;
+        html += `<table><thead><tr><th>${L('Documento', 'Document')}</th><th>${L('Da', 'From')}</th><th>${L('Stato', 'State')}</th><th></th></tr></thead><tbody>${q.jobs
+          .map((j) => {
+            const who = j.client || j.owner || '—';
+            const mine = j.client && j.client === S.me.name;
+            const st = j.problem ? [j.problem_text || j.problem, j.stuck || j.problem !== 'paused' ? 'bad' : 'warn'] : j.printing ? [L('In stampa', 'Printing'), 'blue'] : [L('In attesa', 'Waiting'), ''];
+            const pages = j.total_pages ? ` · ${L('pagine', 'pages')} ${j.pages_printed}/${j.total_pages}` : '';
+            const age = j.age_secs != null ? ` · ${j.age_secs < 90 ? L('ora', 'now') : j.age_secs < 5400 ? L(`da ${Math.round(j.age_secs / 60)} min`, `${Math.round(j.age_secs / 60)} min ago`) : L(`da ${Math.round(j.age_secs / 3600)} h`, `${Math.round(j.age_secs / 3600)} h ago`)}` : '';
+            const del = j.can_delete ? `<button class="btn danger" type="button" data-pqdel="${esc(d.key)}" data-id="${j.id}" data-doc="${esc(j.document)}" data-other="${mine || !j.client ? '' : esc(who)}">${L('Elimina', 'Delete')}</button>` : '';
+            return `<tr><td><b>${esc(j.document || L('(senza nome)', '(untitled)'))}</b>${j.lanusb_job ? ` <span class="pill">AutoShare</span>` : ''}</td><td>${esc(who)}${mine ? L(' (tu)', ' (you)') : ''}</td>
+              <td><span class="pill ${st[1]}">${esc(st[0])}</span><span class="meta">${pages}${age}</span></td><td><div class="actions">${del}</div></td></tr>`;
+          })
+          .join('')}</tbody></table>`;
+        return html;
+      })
+      .join('');
+    box.querySelectorAll('[data-pqdel]').forEach((b) => (b.onclick = async () => {
+      const q = b.dataset.other ? L(`«${b.dataset.doc}» è di ${b.dataset.other}. Eliminarlo dalla coda?`, `“${b.dataset.doc}” belongs to ${b.dataset.other}. Delete it from the queue?`) : L(`Eliminare «${b.dataset.doc}» dalla coda?`, `Delete “${b.dataset.doc}” from the queue?`);
+      if (!confirm(q)) return;
+      b.disabled = true;
+      await act(() => srv(`/devices/${enc(b.dataset.pqdel)}/print-queue/${b.dataset.id}`, { method: 'DELETE' }), L('Documento eliminato', 'Document deleted'));
+      draw();
+    }));
+    box.querySelectorAll('[data-unblock]').forEach((b) => (b.onclick = async () => {
+      if (b.dataset.deleting && !confirm(L('Alcuni documenti sono rimasti «in eliminazione»: per toglierli si riavvia il servizio di stampa del server (pochi secondi, le altre stampe restano). Continuare?', 'Some documents are stuck “deleting”: removing them restarts the server print service (a few seconds, other prints stay). Continue?'))) return;
+      b.disabled = true;
+      const r = await act(() => srv(`/devices/${enc(b.dataset.unblock)}/print-queue/unblock`, { method: 'POST' }));
+      if (r) toast(r.done && r.done.length ? r.done.join(' · ') : L('Niente da sbloccare', 'Nothing to unblock'));
+      draw();
+    }));
   }
   await draw();
-  every(2000, () => { if (!document.hidden) draw().catch(() => {}); });
+  every(3000, () => { if (!document.hidden) draw().catch(() => {}); });
 }
 
 // ------------------------------------------------------------ principali

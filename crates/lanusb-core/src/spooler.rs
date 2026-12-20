@@ -23,6 +23,148 @@ pub trait PrintSpooler: Send + Sync {
     fn queue_details(&self) -> Result<Vec<QueueInfo>> {
         Ok(self.queues()?.into_iter().map(|name| QueueInfo { name, ..Default::default() }).collect())
     }
+    /// Lavori della coda con stato e proprietario.
+    fn jobs(&self, _queue: &str) -> Result<Vec<SysJob>> {
+        Ok(Vec::new())
+    }
+    /// Elimina o fa ripartire un lavoro (anche di altri utenti: il servizio
+    /// gira come amministratore).
+    fn control(&self, _queue: &str, _id: u32, _action: JobAction) -> Result<()> {
+        Err(crate::backend::BackendError::Unavailable(crate::tr!("comando non disponibile per questa coda", "command not available for this queue").into()))
+    }
+    /// Toglie a forza lavori rimasti «in eliminazione» (su Windows serve
+    /// fermare lo spooler e cancellarne i file).
+    fn purge_stuck(&self, _queue: &str, _ids: &[u32]) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Bit di stato dei lavori (come JOB_STATUS_* di Windows; su CUPS si
+/// traducono negli stessi valori).
+pub mod job_status {
+    pub const PAUSED: u32 = 0x1;
+    pub const ERROR: u32 = 0x2;
+    pub const DELETING: u32 = 0x4;
+    pub const SPOOLING: u32 = 0x8;
+    pub const PRINTING: u32 = 0x10;
+    pub const OFFLINE: u32 = 0x20;
+    pub const PAPEROUT: u32 = 0x40;
+    pub const PRINTED: u32 = 0x80;
+    pub const DELETED: u32 = 0x100;
+    pub const BLOCKED: u32 = 0x200;
+    pub const USER_INTERVENTION: u32 = 0x400;
+    pub const RESTART: u32 = 0x800;
+    pub const COMPLETE: u32 = 0x1000;
+}
+
+/// Un lavoro nella coda di stampa del sistema.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SysJob {
+    pub id: u32,
+    pub document: String,
+    /// Utente del sistema che l'ha mandato.
+    pub owner: String,
+    /// Bit di [`job_status`].
+    pub status: u32,
+    /// Testo di stato del driver (Windows), se c'è.
+    pub status_text: String,
+    /// Posizione nella coda (1 = il primo).
+    pub position: u32,
+    pub total_pages: u32,
+    pub pages_printed: u32,
+    /// Invio, in secondi Unix (UTC), se noto.
+    pub submitted: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobAction {
+    Delete,
+    /// Ristampa dall'inizio (lavoro fermo per un errore ormai passato).
+    Restart,
+    /// Riprende un lavoro messo in pausa.
+    Resume,
+}
+
+/// Perché un lavoro non va avanti.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobProblem {
+    /// Eliminazione chiesta ma non ancora finita (se dura, serve lo sblocco).
+    Deleting,
+    PaperOut,
+    Offline,
+    Intervention,
+    Blocked,
+    Error,
+    Paused,
+    /// Primo della coda da troppo tempo senza stampare nulla.
+    NoProgress,
+}
+
+/// Primo della coda fermo da tanto così senza pagine stampate: bloccato.
+pub const NO_PROGRESS_SECS: i64 = 10 * 60;
+
+impl JobProblem {
+    pub fn text(self) -> &'static str {
+        match self {
+            JobProblem::Deleting => crate::tr!("in eliminazione", "being deleted"),
+            JobProblem::PaperOut => crate::tr!("carta o supporto finito", "out of paper or media"),
+            JobProblem::Offline => crate::tr!("stampante spenta o scollegata", "printer off or disconnected"),
+            JobProblem::Intervention => crate::tr!("la stampante chiede un intervento", "the printer needs attention"),
+            JobProblem::Blocked => crate::tr!("bloccato dal driver", "blocked by the driver"),
+            JobProblem::Error => crate::tr!("errore della stampante", "printer error"),
+            JobProblem::Paused => crate::tr!("in pausa", "paused"),
+            JobProblem::NoProgress => crate::tr!("fermo da più di 10 minuti", "stuck for more than 10 minutes"),
+        }
+    }
+
+    /// Fermo per un errore che passa da sé (stampante spenta, scollegata o
+    /// in errore): quando la stampante torna il lavoro si può far ripartire.
+    pub fn restartable(self) -> bool {
+        matches!(self, JobProblem::Offline | JobProblem::Error | JobProblem::Blocked)
+    }
+}
+
+/// Il problema di un lavoro, se c'è (`now`: secondi Unix).
+pub fn job_problem(j: &SysJob, now: i64) -> Option<JobProblem> {
+    use job_status as s;
+    let st = j.status;
+    if st & (s::PRINTED | s::COMPLETE | s::DELETED) != 0 && st & s::DELETING == 0 {
+        return None;
+    }
+    let p = if st & s::DELETING != 0 {
+        JobProblem::Deleting
+    } else if st & s::PAPEROUT != 0 {
+        JobProblem::PaperOut
+    } else if st & s::OFFLINE != 0 {
+        JobProblem::Offline
+    } else if st & s::USER_INTERVENTION != 0 {
+        JobProblem::Intervention
+    } else if st & s::BLOCKED != 0 {
+        JobProblem::Blocked
+    } else if st & s::ERROR != 0 {
+        JobProblem::Error
+    } else if st & s::PAUSED != 0 {
+        JobProblem::Paused
+    } else if j.position <= 1 && j.pages_printed == 0 && st & s::SPOOLING == 0 && j.submitted.is_some_and(|t| now - t >= NO_PROGRESS_SECS) {
+        JobProblem::NoProgress
+    } else {
+        return None;
+    };
+    Some(p)
+}
+
+/// Data e ora UTC → secondi Unix (calendario gregoriano).
+pub fn unix_secs(year: i64, month: u32, day: u32, hour: u32, min: u32, sec: u32) -> i64 {
+    // Giorni dal 1970-01-01 (algoritmo di Howard Hinnant, pubblico dominio).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    days * 86_400 + i64::from(hour) * 3600 + i64::from(min) * 60 + i64::from(sec)
 }
 
 /// Una coda di stampa e quello che il sistema dice del suo collegamento.
@@ -168,6 +310,103 @@ fn native_queues() -> Option<Vec<String>> {
     )
 }
 
+/// Lavori della coda con EnumJobsW (livello 1): niente processi da avviare.
+#[cfg(windows)]
+fn native_jobs(queue: &str) -> Option<Vec<SysJob>> {
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Graphics::Printing::{ClosePrinter, EnumJobsW, OpenPrinterW, JOB_INFO_1W};
+    let name: Vec<u16> = queue.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut h: HANDLE = std::ptr::null_mut();
+    // SAFETY: nome terminato da zero, h valido finché non si chiude.
+    if unsafe { OpenPrinterW(name.as_ptr(), &mut h, std::ptr::null()) } == 0 {
+        return None;
+    }
+    let (mut need, mut n) = (0u32, 0u32);
+    // SAFETY: prima chiamata senza memoria, per sapere quanta ne serve.
+    unsafe { EnumJobsW(h, 0, u32::MAX, 1, std::ptr::null_mut(), 0, &mut need, &mut n) };
+    let out = if need == 0 {
+        Some(Vec::new())
+    } else {
+        // Memoria allineata per le strutture JOB_INFO_1W (e un po' di margine:
+        // tra le due chiamate può arrivare un lavoro).
+        let mut buf = vec![0u64; (need as usize + 4096).div_ceil(8)];
+        // SAFETY: buf ha almeno `need` byte; il sistema scrive n strutture all'inizio.
+        let ok = unsafe { EnumJobsW(h, 0, u32::MAX, 1, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut need, &mut n) } != 0;
+        ok.then(|| {
+            // SAFETY: n strutture valide all'inizio di buf, con le stringhe dentro buf.
+            let infos = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<JOB_INFO_1W>(), n as usize) };
+            infos
+                .iter()
+                .map(|i| {
+                    let t = &i.Submitted;
+                    let submitted = (t.wYear >= 1970).then(|| unix_secs(i64::from(t.wYear), u32::from(t.wMonth), u32::from(t.wDay), u32::from(t.wHour), u32::from(t.wMinute), u32::from(t.wSecond)));
+                    SysJob {
+                        id: i.JobId,
+                        document: wide(i.pDocument),
+                        owner: wide(i.pUserName),
+                        status: i.Status,
+                        status_text: wide(i.pStatus),
+                        position: i.Position,
+                        total_pages: i.TotalPages,
+                        pages_printed: i.PagesPrinted,
+                        submitted,
+                    }
+                })
+                .collect()
+        })
+    };
+    unsafe { ClosePrinter(h) };
+    out
+}
+
+/// SetJobW: elimina o fa ripartire un lavoro. Prima con i diritti da
+/// amministratore (lavori di altri utenti), poi con quelli normali.
+#[cfg(windows)]
+fn native_control(queue: &str, id: u32, action: JobAction) -> std::result::Result<(), String> {
+    use windows_sys::Win32::Foundation::{GetLastError, HANDLE};
+    use windows_sys::Win32::Graphics::Printing::{ClosePrinter, OpenPrinterW, SetJobW, JOB_CONTROL_DELETE, JOB_CONTROL_RESTART, JOB_CONTROL_RESUME, PRINTER_ALL_ACCESS, PRINTER_DEFAULTSW};
+    let name: Vec<u16> = queue.encode_utf16().chain(std::iter::once(0)).collect();
+    let admin = PRINTER_DEFAULTSW { pDatatype: std::ptr::null_mut(), pDevMode: std::ptr::null_mut(), DesiredAccess: PRINTER_ALL_ACCESS };
+    let mut h: HANDLE = std::ptr::null_mut();
+    // SAFETY: nome terminato da zero; h valido fino a ClosePrinter.
+    let opened = unsafe { OpenPrinterW(name.as_ptr(), &mut h, &admin) } != 0 || unsafe { OpenPrinterW(name.as_ptr(), &mut h, std::ptr::null()) } != 0;
+    if !opened {
+        return Err(format!("OpenPrinter: {}", std::io::Error::last_os_error()));
+    }
+    let cmd = match action {
+        JobAction::Delete => JOB_CONTROL_DELETE,
+        JobAction::Restart => JOB_CONTROL_RESTART,
+        JobAction::Resume => JOB_CONTROL_RESUME,
+    };
+    // SAFETY: h aperto sopra; livello 0 = solo comando.
+    let ok = unsafe { SetJobW(h, id, 0, std::ptr::null(), cmd) } != 0;
+    let err = unsafe { GetLastError() };
+    unsafe { ClosePrinter(h) };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("SetJob: {}", std::io::Error::from_raw_os_error(err as i32)))
+    }
+}
+
+/// Toglie lavori rimasti «in eliminazione»: Windows li libera solo fermando
+/// lo spooler. Si cancellano solo i file di quei lavori (00012.SPL/.SHD, o
+/// FP00012.* con il raggruppamento dei file), poi lo spooler riparte.
+pub const WINDOWS_PURGE_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$dir = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers' -ErrorAction SilentlyContinue).DefaultSpoolDirectory
+if (-not $dir) { $dir = Join-Path $env:windir 'System32\spool\PRINTERS' }
+Stop-Service -Name Spooler -Force
+Start-Sleep -Milliseconds 500
+try {
+  foreach ($id in ($env:LANUSB_JOBS -split ',')) {
+    if (-not $id) { continue }
+    $n = '{0:D5}' -f [int]$id
+    Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -eq $n -or $_.BaseName -eq "FP$n" } | Remove-Item -Force
+  }
+} finally { Start-Service -Name Spooler }
+"#;
+
 impl PrintSpooler for WindowsSpooler {
     fn job_count(&self, queue: &str) -> Result<usize> {
         #[cfg(windows)]
@@ -205,6 +444,38 @@ impl PrintSpooler for WindowsSpooler {
 
     fn queue_details(&self) -> Result<Vec<QueueInfo>> {
         Ok(parse_tab_queues(&powershell(WINDOWS_QUEUE_DETAILS)?))
+    }
+
+    fn jobs(&self, queue: &str) -> Result<Vec<SysJob>> {
+        #[cfg(windows)]
+        {
+            native_jobs(queue).ok_or_else(|| crate::backend::BackendError::NotFound(crate::tr!(format!("coda di stampa «{queue}» non trovata"), format!("print queue «{queue}» not found"))))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = queue;
+            Ok(Vec::new())
+        }
+    }
+
+    fn control(&self, queue: &str, id: u32, action: JobAction) -> Result<()> {
+        #[cfg(windows)]
+        {
+            native_control(queue, id, action).map_err(|e| crate::backend::BackendError::Failed { cmd: "SetJob".into(), code: None, stderr: e })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (queue, id, action);
+            Err(crate::backend::BackendError::Unavailable("SetJob".into()))
+        }
+    }
+
+    fn purge_stuck(&self, _queue: &str, ids: &[u32]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let list = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        crate::backend::run_limited_env("powershell.exe", &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", WINDOWS_PURGE_SCRIPT], &[("LANUSB_JOBS", list)], 90).map(drop)
     }
 }
 
@@ -251,6 +522,51 @@ impl PrintSpooler for CupsSpooler {
     fn queue_details(&self) -> Result<Vec<QueueInfo>> {
         Ok(parse_lpstat_devices(&run("lpstat", &["-v"])?))
     }
+
+    fn jobs(&self, queue: &str) -> Result<Vec<SysJob>> {
+        Ok(parse_lpq(&run("lpq", &["-P", queue])?))
+    }
+
+    fn control(&self, queue: &str, id: u32, action: JobAction) -> Result<()> {
+        let job = format!("{queue}-{id}");
+        match action {
+            JobAction::Delete => run("cancel", &[&job]).map(drop),
+            JobAction::Restart => run("lp", &["-i", &job, "-H", "restart"]).map(drop),
+            JobAction::Resume => run("lp", &["-i", &job, "-H", "resume"]).map(drop),
+        }
+    }
+
+    fn purge_stuck(&self, queue: &str, ids: &[u32]) -> Result<()> {
+        for id in ids {
+            let _ = run("cancel", &["-x", &format!("{queue}-{id}")]);
+        }
+        run("cupsenable", &[queue]).map(drop)
+    }
+}
+
+/// `lpq -P coda`: righe «Rank Owner Job File(s) Total Size» (es. «active
+/// root 42 foto.jpg 1024 bytes»). Il primo («active») è in stampa.
+fn parse_lpq(out: &str) -> Vec<SysJob> {
+    let mut v = Vec::new();
+    for l in out.lines() {
+        let t: Vec<&str> = l.split_whitespace().collect();
+        if t.len() < 4 {
+            continue;
+        }
+        let Ok(id) = t[2].parse::<u32>() else { continue };
+        // Gli ultimi due sono la dimensione («1024 bytes»).
+        let end = if t.len() >= 6 && t[t.len() - 2].parse::<u64>().is_ok() { t.len() - 2 } else { t.len() };
+        let document = t[3..end.max(4)].join(" ");
+        v.push(SysJob {
+            id,
+            document,
+            owner: t[1].to_string(),
+            status: if t[0] == "active" { job_status::PRINTING } else { 0 },
+            position: v.len() as u32 + 1,
+            ..Default::default()
+        });
+    }
+    v
 }
 
 /// `lpstat -v`: «device for NOME: usb://Marca/Modello?serial=…» (in italiano
@@ -479,6 +795,58 @@ mod tests {
     fn powershell_quoting() {
         assert_eq!(ps_quote("DNP DS620"), "'DNP DS620'");
         assert_eq!(ps_quote("Bob's printer"), "'Bob''s printer'");
+    }
+
+    #[test]
+    fn job_problems() {
+        use job_status as st;
+        let now = unix_secs(2026, 12, 20, 10, 0, 0);
+        let j = |status: u32, position: u32, pages: u32, age: i64| SysJob { id: 1, status, position, pages_printed: pages, submitted: Some(now - age), ..Default::default() };
+        assert_eq!(job_problem(&j(st::PRINTING, 1, 0, 30), now), None);
+        assert_eq!(job_problem(&j(st::ERROR | st::PRINTING, 1, 0, 30), now), Some(JobProblem::Error));
+        assert_eq!(job_problem(&j(st::OFFLINE | st::ERROR, 1, 0, 30), now), Some(JobProblem::Offline));
+        assert_eq!(job_problem(&j(st::PAPEROUT | st::ERROR, 1, 0, 30), now), Some(JobProblem::PaperOut));
+        assert_eq!(job_problem(&j(st::DELETING | st::ERROR, 1, 0, 30), now), Some(JobProblem::Deleting));
+        assert_eq!(job_problem(&j(st::PAUSED, 2, 0, 30), now), Some(JobProblem::Paused));
+        // Primo della coda, nessuna pagina, da più di 10 minuti.
+        assert_eq!(job_problem(&j(0, 1, 0, NO_PROGRESS_SECS + 1), now), Some(JobProblem::NoProgress));
+        // Sta stampando le pagine, o è dietro un altro: non è bloccato.
+        assert_eq!(job_problem(&j(st::PRINTING, 1, 3, NO_PROGRESS_SECS + 1), now), None);
+        assert_eq!(job_problem(&j(0, 2, 0, NO_PROGRESS_SECS + 1), now), None);
+        assert_eq!(job_problem(&j(st::SPOOLING, 1, 0, NO_PROGRESS_SECS + 1), now), None);
+        assert!(JobProblem::Offline.restartable() && JobProblem::Error.restartable());
+        assert!(!JobProblem::PaperOut.restartable() && !JobProblem::Deleting.restartable());
+    }
+
+    #[test]
+    fn unix_time() {
+        assert_eq!(unix_secs(1970, 1, 1, 0, 0, 0), 0);
+        assert_eq!(unix_secs(2000, 3, 1, 0, 0, 0), 951_868_800);
+        assert_eq!(unix_secs(2026, 12, 20, 10, 30, 15), 1_797_762_615);
+    }
+
+    #[test]
+    fn lpq_jobs() {
+        let out = "DS620 is ready and printing\n\
+                   Rank    Owner   Job     File(s)                         Total Size\n\
+                   active  root    42      foto 1.jpg                      1024 bytes\n\
+                   1st     banco   43      (stdin)                         2048 bytes\n";
+        let v = parse_lpq(out);
+        assert_eq!(v.len(), 2);
+        assert_eq!((v[0].id, v[0].document.as_str(), v[0].owner.as_str(), v[0].status), (42, "foto 1.jpg", "root", job_status::PRINTING));
+        assert_eq!((v[1].id, v[1].document.as_str(), v[1].position), (43, "(stdin)", 2));
+        assert!(parse_lpq("DS620 is ready\nno entries\n").is_empty());
+    }
+
+    /// Elenco dei lavori con la chiamata di sistema (macchine Windows della CI).
+    #[cfg(windows)]
+    #[test]
+    fn native_job_list() {
+        assert!(native_jobs("LanUSB coda che non esiste").is_none());
+        if let Some(v) = native_jobs("Microsoft Print to PDF") {
+            eprintln!("lavori su Microsoft Print to PDF: {v:?}");
+        }
+        assert!(native_control("LanUSB coda che non esiste", 1, JobAction::Delete).is_err());
     }
 
     #[test]
