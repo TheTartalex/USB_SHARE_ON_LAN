@@ -2299,6 +2299,7 @@ async function pageServerAdmin(main, alive) {
     <form class="setpage" id="sa">
       <section class="set"><h4>${L('Generale', 'General')}</h4>
         ${setRow(L('Nome mostrato ai client', 'Name shown to clients'), `<input name="name" value="${esc(a.name)}" placeholder="${esc(a.host)}">`, L('vuoto = nome del PC', 'empty = PC name'))}
+        ${(a.addresses || []).length ? setRow(L('Indirizzi in rete', 'Network addresses'), `<span>${a.addresses.map((x) => `<code>${esc(x)}</code>`).join(' ')}</span>`, L(`i client lo trovano da soli con «Cerca in rete»; altrimenti scrivi uno di questi indirizzi (porta ${P.control})`, `clients find it by themselves with “Search the network”; otherwise enter one of these addresses (port ${P.control})`)) : ''}
         ${setRow(L('Stato del servizio', 'Service status'), `<span><span class="pill ok">${L('In funzione', 'Running')}</span> <span class="meta">${L('da', 'for')} ${esc(a.uptime)} · ${a.clients} ${L('client collegati', 'clients connected')}</span></span>`)}
       </section>
       <section class="set"><h4>${L('Porte di comunicazione', 'Communication ports')}</h4>

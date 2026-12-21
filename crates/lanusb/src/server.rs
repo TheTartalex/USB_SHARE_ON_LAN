@@ -4139,6 +4139,7 @@ async fn admin_get(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<
         "name": st.name,
         "running_name": s.cfg.name,
         "host": crate::client::default_client_name(),
+        "addresses": crate::discovery::local_addresses().iter().map(ToString::to_string).collect::<Vec<_>>(),
         "id": s.identity.id(),
         "version": lanusb_core::update::Version::current().to_string(),
         "uptime": human_uptime(s.started.elapsed()),

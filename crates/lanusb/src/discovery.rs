@@ -111,6 +111,27 @@ pub async fn responder(server: Arc<Server>, port: u16, http_port: u16) -> std::i
     }))
 }
 
+/// Indirizzi IPv4 di questo PC da dare ai client (rete locale prima, poi
+/// VPN e gli altri), senza loopback e indirizzi automatici 169.254.
+pub fn local_addresses() -> Vec<Ipv4Addr> {
+    let mut v: Vec<Ipv4Addr> = if_addrs::get_if_addrs()
+        .map(|ifs| ifs.into_iter().filter_map(|i| if let if_addrs::IfAddr::V4(a) = i.addr { Some(a.ip) } else { None }).collect())
+        .unwrap_or_default();
+    v.retain(|ip| !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified());
+    v.sort_by_key(|ip| (!ip.is_private(), u32::from(*ip)));
+    v.dedup();
+    v
+}
+
+/// «192.168.1.20:7340, 100.64.0.3:7340» per i messaggi.
+pub fn local_addresses_text(port: u16) -> String {
+    let v = local_addresses();
+    if v.is_empty() {
+        return lanusb_core::tr!("nessuna rete collegata", "no network connected").to_string();
+    }
+    v.iter().map(|ip| format!("{ip}:{port}")).collect::<Vec<_>>().join(", ")
+}
+
 /// Indirizzi a cui mandare la ricerca: broadcast generale, broadcast di
 /// ogni scheda di rete (alcuni router non inoltrano il primo) e questo PC.
 fn targets(port: u16) -> Vec<SocketAddr> {

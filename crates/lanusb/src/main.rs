@@ -2050,8 +2050,26 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
         scanner: if backend_is_real { Arc::from(lanusb_core::autoshare::scan::system_scanner()) } else { Arc::new(lanusb_core::autoshare::scan::MockScanner::default()) },
         print_sink: if backend_is_real { Arc::from(lanusb_core::autoshare::print::system_print_sink()) } else { Arc::new(lanusb_core::autoshare::print::MockSink::default()) },
     })?;
-    let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| lanusb_core::tr!(format!("porta {bind} non disponibile"), format!("port {bind} not available")))?;
-    tracing::info!("in ascolto su {bind}");
+    let port: u16 = bind.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(lanusb_core::CONTROL_PORT);
+    let listener = match tokio::net::TcpListener::bind(bind).await {
+        Ok(l) => l,
+        // Di solito è il servizio di LanUSB già attivo: lo si dice chiaro,
+        // con gli indirizzi da dare ai client.
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            let addrs = lanusb::discovery::local_addresses_text(port);
+            let how = if cfg!(windows) { "Get-ScheduledTask -TaskPath \\LanUSB\\" } else { "systemctl status lanusb" };
+            lanusb_core::tr!(
+                anyhow::bail!("la porta {} è già in uso: il server LanUSB è probabilmente già attivo come servizio (controlla con «{how}»).\nIndirizzi di questo PC per i client: {addrs}", port),
+                anyhow::bail!("port {} is already in use: the LanUSB server is probably already running as a service (check with «{how}»).\nAddresses of this PC for the clients: {addrs}", port)
+            );
+        }
+        Err(e) => return Err(anyhow::Error::new(e).context(lanusb_core::tr!(format!("porta {bind} non disponibile"), format!("port {bind} not available")))),
+    };
+    if listener.local_addr().is_ok_and(|a| a.ip().is_unspecified()) {
+        tracing::info!("in ascolto su {bind} · indirizzi per i client: {}", lanusb::discovery::local_addresses_text(port));
+    } else {
+        tracing::info!("in ascolto su {bind}");
+    }
     // Tunnel USB/IP cifrato per le postazioni abbinate, sulla stessa
     // interfaccia del servizio.
     let tunnel_bind = match listener.local_addr() {
