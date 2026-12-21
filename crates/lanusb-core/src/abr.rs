@@ -21,6 +21,8 @@ pub const MAX_HEIGHT: u32 = 3456;
 pub const MAX_FPS: f64 = 120.0;
 /// Immagini al secondo minime che il regolatore difende.
 pub const MIN_FPS: f64 = 24.0;
+/// Oltre questa misura, con fps sconosciuti, la scelta automatica non va.
+const FULL_HD: u64 = 1920 * 1080;
 
 // ------------------------------------------------------------ modalità
 
@@ -168,7 +170,11 @@ pub fn pick_mode(modes: &[CaptureMode], pref: &ModePref) -> Option<CaptureMode> 
     let mjpeg = |m: &CaptureMode| u8::from(m.codec == CaptureCodec::Mjpeg);
     let pick = match pref {
         ModePref::Auto => {
-            let fluid: Vec<&&CaptureMode> = ok.iter().filter(|m| fps(m) >= MIN_FPS - 0.5).collect();
+            // Fps sconosciuti (Linux: ffmpeg non li dice) oltre il Full HD:
+            // spesso sono modalità da foto a pochi fps (es. 4208x3120 di una
+            // telecamera intraorale) che costringono il server a decodificare
+            // immagini enormi per ogni gradino. Si scelgono solo a mano.
+            let fluid: Vec<&&CaptureMode> = ok.iter().filter(|m| fps(m) >= MIN_FPS - 0.5 && (m.fps > 0.0 || m.pixels() <= FULL_HD)).collect();
             let pool: Vec<&CaptureMode> = if fluid.is_empty() { ok.clone() } else { fluid.into_iter().copied().collect() };
             pool.into_iter().max_by(|a, b| (a.pixels(), mjpeg(a)).cmp(&(b.pixels(), mjpeg(b))).then(fps(a).total_cmp(&fps(b))))
         }
@@ -557,8 +563,16 @@ mod tests {
                    [video4linux2,v4l2 @ 0x5] Compressed:        h264 :                H.264 : 1920x1080\n";
         let m = parse_v4l2_formats(out);
         assert_eq!(m.len(), 5);
-        assert_eq!(pick_mode(&m, &ModePref::Auto).unwrap().label(), "3840x2160");
+        // Fps sconosciuti: in automatico non oltre il Full HD; il 4K si sceglie a mano.
+        assert_eq!(pick_mode(&m, &ModePref::Auto).unwrap().label(), "1920x1080");
+        assert_eq!(pick_mode(&m, &ModePref::parse(Some("3840x2160"))).unwrap().label(), "3840x2160");
         assert_eq!(m[3].pixel_format.as_deref(), Some("yuyv422"));
+        // Telecamera con modalità da foto: niente 13 megapixel in automatico.
+        let cam = parse_v4l2_formats("[video4linux2,v4l2 @ 0x5] Compressed:       mjpeg :          Motion-JPEG : 4208x3120 3840x2160 1920x1080 1280x720 640x480\n");
+        assert_eq!(pick_mode(&cam, &ModePref::Auto).unwrap().label(), "1920x1080");
+        // Solo modalità grandi: se ne prende comunque una.
+        let big = parse_v4l2_formats("[video4linux2,v4l2 @ 0x5] Compressed:       mjpeg :          Motion-JPEG : 4208x3120 3840x2160\n");
+        assert!(pick_mode(&big, &ModePref::Auto).is_some());
     }
 
     #[test]
