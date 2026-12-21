@@ -131,7 +131,7 @@ function videoPlayer(canvas, urls, { onInfo, onError, onLive }) {
     last = { shown: st.shown, busy: st.busyMs, bytes: st.bytes };
     const names = { 'image/jpeg': 'MJPEG', 'video/h264': 'H.264', 'video/hevc': 'H.265', 'video/av1': 'AV1' };
     const [rung, enc2, why] = (st.info || '').split(';');
-    const whyText = { rete: VL('limitato dalla rete', 'limited by the network'), postazione: VL('limitato da questo PC', 'limited by this PC'), server: VL('limitato dal server', 'limited by the server'), margine: VL('qualità in salita', 'quality going up') }[why] || '';
+    const whyText = { rete: VL('limitato dalla rete', 'limited by the network'), postazione: VL('limitato da questo PC', 'limited by this PC'), server: VL('limitato dal server', 'limited by the server'), originale: VL('immagini originali della webcam, ridotte da questo PC (il server non ce la fa)', 'original webcam images, scaled by this PC (the server cannot keep up)'), margine: VL('qualità in salita', 'quality going up') }[why] || '';
     onInfo(`${st.w || st.sw || '?'}×${st.h || st.sh || '?'} · ${n} fps · ${names[st.codec] || st.codec}${enc2 && enc2 !== 'mjpeg' ? ' (' + enc2 + ')' : ''} · ${mbit.toFixed(1)} Mbit/s${rung ? ' · ' + VL('gradino ', 'step ') + rung : ''}${whyText ? ' · ' + whyText : ''}`);
     fetch(urls.feedback, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sid, fps: n, decode_ms: n ? busy / n : 0 }) }).catch(() => {});
   }, 1000);

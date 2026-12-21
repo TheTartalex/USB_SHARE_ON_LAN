@@ -71,6 +71,9 @@ rimasti in errore ripartono da soli. Una stampa AutoShare ferma non blocca
 più la coda per mezz'ora: si vede il motivo e si può annullare.
 Su Debian «LanUSB» compare nell'elenco delle applicazioni e il ruolo
 (client, server, entrambi) si cambia con `sudo dpkg-reconfigure lanusb`.
+Webcam con server poco potente: in automatico si sceglie al massimo il Full
+HD (non più le modalità da foto da 13 megapixel) e, se il server non riesce
+a ridurre le immagini, manda quelle originali e le riduce il client.
 
 ![Pagina per telefoni: file condivisi, webcam del server, fotocamera del telefono](docs/img/telefoni.png)
 

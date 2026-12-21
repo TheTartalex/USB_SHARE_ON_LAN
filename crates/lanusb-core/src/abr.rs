@@ -431,6 +431,8 @@ pub struct Abr {
     /// Ultimo tentativo di salita: (gradino provato, secondi da allora).
     probing: Option<(usize, u32)>,
     pub min_fps: f64,
+    /// Fermo su un gradino (vedi [`Abr::pin`]): non cambia più.
+    pinned: bool,
 }
 
 const UP_WAIT_START: u32 = 5;
@@ -440,7 +442,18 @@ impl Abr {
     /// `rungs` gradini (0 = il migliore), partendo da `start`.
     pub fn new(rungs: usize, start: usize) -> Self {
         let rungs = rungs.max(1);
-        Self { rungs, rung: start.min(rungs - 1), bad: 0, good: 0, hold: 0, up_wait: vec![UP_WAIT_START; rungs], probing: None, min_fps: MIN_FPS }
+        Self { rungs, rung: start.min(rungs - 1), bad: 0, good: 0, hold: 0, up_wait: vec![UP_WAIT_START; rungs], probing: None, min_fps: MIN_FPS, pinned: false }
+    }
+
+    /// Resta su `rung` per sempre (es. server che non riesce a ridurre le
+    /// immagini: si mandano le originali e le riduce la postazione).
+    pub fn pin(&mut self, rung: usize) {
+        self.rung = rung.min(self.rungs - 1);
+        self.pinned = true;
+    }
+
+    pub fn pinned(&self) -> bool {
+        self.pinned
     }
 
     pub fn rung(&self) -> usize {
@@ -449,8 +462,8 @@ impl Abr {
 
     /// Valuta un secondo di misure: Some((gradino nuovo, motivo)) se cambia.
     pub fn tick(&mut self, s: &AbrSample) -> Option<(usize, Bottleneck)> {
-        if s.source_fps <= 0.0 {
-            return None; // la webcam non manda: niente da regolare
+        if s.source_fps <= 0.0 || self.pinned {
+            return None; // la webcam non manda, o gradino fissato: niente da regolare
         }
         if self.hold > 0 {
             self.hold -= 1;
@@ -680,6 +693,12 @@ mod tests {
         let s = AbrSample { source_fps: 30.0, sent_fps: 15.0, encoder_fps: Some(15.0), ..Default::default() };
         b.tick(&s);
         assert_eq!(b.tick(&s).map(|x| x.1), Some(Bottleneck::Server));
+        // Server che non ce la fa: si torna all'originale e lì si resta.
+        b.pin(0);
+        assert_eq!(b.rung(), 0);
+        for _ in 0..20 {
+            assert_eq!(b.tick(&s), None);
+        }
         // Webcam a 15 fps: l'obiettivo è 15, non 24.
         let mut w = Abr::new(3, 0);
         for _ in 0..10 {

@@ -1637,10 +1637,21 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
                     client_busy: fb.map(|f| f.decode_ms * f.fps / 1000.0),
                     encoder_fps: encoder_fps.map(|_| avg(|w| w.1)),
                 };
-                if let Some((r, reason)) = abr.tick(&sample) {
+                if let Some((mut r, reason)) = abr.tick(&sample) {
+                    // Il server non riesce a ridurre le immagini (processore
+                    // debole, nessun codificatore nel chip): scendere ancora
+                    // peggiora. Si mandano le immagini originali della webcam,
+                    // copiate senza lavoro, e le riduce la postazione.
+                    let originals = reason == abr::Bottleneck::Server && ladder[0].passthrough;
+                    if originals {
+                        abr.pin(0);
+                        r = 0;
+                        tracing::warn!("video {base_key} → {}: il server non riesce a ridurre le immagini ({:.0}/{:.0} fps): immagini originali, le riduce la postazione", o.client, sample.encoder_fps.unwrap_or(0.0), sample.source_fps);
+                    }
                     let target = &ladder[r];
                     tracing::info!("video {base_key} → {}: {}x{} {} ({reason:?}; inviate {:.0}/{:.0} fps, rete ferma {:.0}%)", o.client, target.out.width, target.out.height, codec.label(), sample.sent_fps, sample.source_fps, sample.stalled * 100.0);
                     why = format!(";{}", match reason {
+                        _ if originals => "originale",
                         abr::Bottleneck::Network => "rete",
                         abr::Bottleneck::Client => "postazione",
                         abr::Bottleneck::Server => "server",
