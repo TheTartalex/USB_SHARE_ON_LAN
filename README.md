@@ -1,10 +1,38 @@
-# LanUSB
+# LanUSB: condivisione di dispositivi USB in rete locale (USB over LAN)
 
-Condivisione in rete locale di dispositivi USB (stampanti DNP / Epson SL-D800,
-webcam, scanner, fotocamere) tra server e client Windows 10/11,
-Debian 13 e Mac, con passaggio
+**LanUSB** condivide i dispositivi USB di un PC con gli altri computer della
+rete locale: stampanti fotografiche (DNP, Epson SureLab SL-D800), scanner,
+webcam, fotocamere, chiavette e dischi USB, microfoni, chiavi di licenza.
+Server e client per Windows 10/11 e Debian 13, client per Mac, con passaggio
 automatico tra client e uso contemporaneo dove il tipo di dispositivo lo
 consente.
+
+**[Scarica l'ultima versione](https://github.com/TheTartalex/USB_SHARE_ON_LAN/releases/latest)**
+(installer per Windows, pacchetti Debian e Raspberry Pi, pacchetto Mac) ·
+[Come si installa](docs/INSTALLAZIONE.md)
+
+> **In English.** LanUSB shares USB devices over the local network (USB over
+> IP, USB over Ethernet, USB over network) between Windows, Debian Linux,
+> Raspberry Pi and Mac (client). A device can be attached to one Windows or
+> Linux client as a real USB device (USB/IP, with automatic hand-over) or
+> used by several clients at once: DNP and Epson photo printers, network scanners, live webcams and
+> virtual webcam, cameras, USB drives. The program is in English on
+> non-Italian systems.
+> [Download the latest release](https://github.com/TheTartalex/USB_SHARE_ON_LAN/releases/latest).
+
+## A cosa serve
+
+- Usare da un altro PC una **stampante USB** collegata al server, con coda di
+  stampa comune e stampa automatica da una cartella (hot folder).
+- **Scanner USB in rete** per più computer, anche con il programma del
+  produttore aperto a distanza.
+- **Webcam USB in rete**: vista dal vivo, registrazione, webcam virtuale per
+  Zoom, Teams e OBS.
+- Collegare un dispositivo USB a distanza **come se fosse inserito nel PC**
+  (USB/IP, su Windows e Linux), comprese le chiavi di licenza USB.
+- Condividere **chiavette e dischi USB** come unità di rete.
+
+## Documentazione
 
 - [Architettura](docs/ARCHITETTURA.md)
 - [Piano di avanzamento, verifiche e test](docs/PIANO.md)
