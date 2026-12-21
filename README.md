@@ -69,6 +69,8 @@ rimanda in stampa i documenti fermi per un errore passato e toglie quelli
 rimasti «in eliminazione». Quando la stampante torna collegata, i documenti
 rimasti in errore ripartono da soli. Una stampa AutoShare ferma non blocca
 più la coda per mezz'ora: si vede il motivo e si può annullare.
+Su Debian «LanUSB» compare nell'elenco delle applicazioni e il ruolo
+(client, server, entrambi) si cambia con `sudo dpkg-reconfigure lanusb`.
 
 ![Pagina per telefoni: file condivisi, webcam del server, fotocamera del telefono](docs/img/telefoni.png)
 

@@ -1175,7 +1175,8 @@ pub fn linux_setup(sys: &dyn Sys, role: &Role, net: &NetPorts, journal: &mut Jou
         // non è attivo il secondo fallisce ma il primo va comunque annullato.
         let r = sys.run("systemctl", &["enable", u]).map(|_| Some(Change::SystemdUnit { name: u.into() }));
         step(journal, &mut log, u, r);
-        if let Err(e) = sys.run("systemctl", &["start", u]) {
+        // «restart»: se il ruolo è cambiato, il servizio riparte con quello nuovo.
+        if let Err(e) = sys.run("systemctl", &["restart", u]) {
             log.push(crate::tr!(format!("· {u}: si avvierà al prossimo avvio ({e})"), format!("· {u}: will start at the next boot ({e})")));
         }
     }

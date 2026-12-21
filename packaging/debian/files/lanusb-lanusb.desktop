@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=LanUSB
+Comment=Share USB devices on the local network
+Comment[it]=Condivisione di dispositivi USB nella rete locale
+Exec=/usr/bin/lanusb gui
+Icon=lanusb
+Terminal=false
+Categories=Utility;System;
+Keywords=USB;LAN;printer;scanner;stampante;

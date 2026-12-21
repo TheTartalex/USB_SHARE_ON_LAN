@@ -2355,7 +2355,9 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
                 },
             };
             let vpn_networks = if vpn_networks.is_empty() { saved.vpn_networks.clone() } else { vpn_networks };
-            let cfg = lanusb::config::InstallConfig { role: Some(role.clone()), servers, keep_awake, vpn_networks: vpn_networks.clone(), autostart: saved.autostart };
+            // Ruolo cambiato: l'avvio automatico torna quello del nuovo ruolo.
+            let autostart = if saved.role.as_ref() == Some(&role) { saved.autostart } else { None };
+            let cfg = lanusb::config::InstallConfig { role: Some(role.clone()), servers, keep_awake, vpn_networks: vpn_networks.clone(), autostart };
             cfg.save().context(lanusb_core::tr!("configurazione non salvata (serve l'amministratore)", "configuration not saved (administrator rights needed)"))?;
             let mut journal = Journal::load(&data);
             let log = if cfg!(windows) {
