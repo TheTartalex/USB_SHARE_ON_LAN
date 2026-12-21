@@ -82,6 +82,23 @@ calendario del desktop); restano stampa, rete, Bluetooth, SSH e aggiornamenti
 di sicurezza. Con `--no-desktop` dal prossimo avvio parte senza desktop.
 `sudo lanusb system server-only off` rimette tutto com'era (anche la
 disinstallazione lo fa); `lanusb system server-only` mostra cosa è spento.
+Guarda live: **schermo intero** (pulsante o doppio clic) e **Registra**, che
+chiede dove salvare. «Sul server (SSD interno)» registra le immagini
+originali della webcam (file MKV, senza ricodifica, quindi senza carico sul
+server); alla fine il file arriva da solo nella cartella Download del client
+e resta nell'elenco «Registrazioni sul server» per scaricarlo di nuovo o
+eliminarlo. La registrazione sul server continua anche chiudendo la
+finestra e si ferma da sola se lo spazio libero scende sotto 1 GB.
+«Su questo PC» registra ciò che si vede (MP4, o WebM se il sistema non ha
+l'H.264). Qualità: «Automatica» oppure una risoluzione scelta a mano, che
+resta fissa anche se gli fps calano. «Immagine…» regola luminosità,
+contrasto, saturazione, nitidezza, esposizione e messa a fuoco direttamente
+sulla webcam (server Debian; le regolazioni restano salvate) e cambia la
+modalità di cattura (per esempio più risoluzione a meno fps); con un server
+Windows le regolazioni di luminosità, contrasto e saturazione si applicano
+sull'immagine nel client. Qualità automatica: se mancano solo 1-2 fps tiene
+la qualità più alta, scende solo dopo 3 secondi di rallentamento e, appena
+la rete o il server tornano liberi, risale subito alla qualità di prima.
 
 ![Pagina per telefoni: file condivisi, webcam del server, fotocamera del telefono](docs/img/telefoni.png)
 

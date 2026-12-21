@@ -208,6 +208,10 @@ pub struct Server {
     started: std::time::Instant,
     /// Pagina per telefoni e tablet (dalla 0.4).
     portal: Arc<crate::portal::Portal>,
+    /// Registrazioni delle webcam sul disco del server.
+    recordings: Arc<crate::record::Recordings>,
+    /// Regolazioni delle webcam scelte (luminosità, contrasto...).
+    cam_controls: crate::camctl::Saved,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -315,6 +319,8 @@ impl Server {
             },
             started: std::time::Instant::now(),
             portal: crate::portal::Portal::new(&cfg.data_dir),
+            recordings: Arc::new(crate::record::Recordings::new(cfg.data_dir.join("registrazioni"))),
+            cam_controls: crate::camctl::Saved::new(&cfg.data_dir),
             cfg,
         }))
     }
@@ -365,6 +371,12 @@ impl Server {
             .route("/api/v1/devices/{key}/video", get(video_stream))
             .route("/api/v1/devices/{key}/video/feedback", post(video_feedback))
             .route("/api/v1/devices/{key}/video/modes", get(video_modes))
+            .route("/api/v1/devices/{key}/video/controls", get(video_controls).post(video_set_control))
+            .route("/api/v1/devices/{key}/video/mode", post(video_set_mode))
+            .route("/api/v1/devices/{key}/recordings", get(recordings_list).post(recording_start))
+            .route("/api/v1/devices/{key}/recordings/{id}/stop", post(recording_stop))
+            .route("/api/v1/devices/{key}/recordings/{id}/file", get(recording_file))
+            .route("/api/v1/devices/{key}/recordings/{id}", axum::routing::delete(recording_delete))
             .route("/api/v1/devices/{key}/audio", get(audio_stream))
             .route("/api/v1/devices/{key}/audio/info", get(audio_info))
             .route("/api/v1/devices/{key}/storage", get(storage_info))
@@ -2845,6 +2857,13 @@ impl Server {
         let hubs = self.video.clone();
         self.video
             .watch(&format!("cam:{key}"), || {
+                // Luminosità, contrasto... scelti dalla finestra: la webcam li
+                // dimentica quando si scollega.
+                if !mock {
+                    if let Some(node) = crate::video::camera_node(&busid, camera_id.as_deref()) {
+                        crate::camctl::apply(&node, &self.cam_controls.get(key));
+                    }
+                }
                 crate::video::camera_source(&desc, &busid, camera_id.as_deref(), mock, video_mode.as_deref()).map(|c| {
                     hubs.set_modes(&format!("cam:{key}"), c.modes, c.chosen);
                     c.source
@@ -3201,6 +3220,188 @@ async fn video_modes(State(s): State<Arc<Server>>, Path(key): Path<String>) -> J
         "encoders": s.video.encoders(),
         "ffmpeg": crate::video::find_ffmpeg().is_some(),
     }))
+}
+
+impl Server {
+    /// Webcam del server per regolazioni e registrazioni: deve esserci, in
+    /// AutoShare, collegata e ammessa per `client`. Restituisce nome, porta
+    /// e videocamera scelta.
+    fn webcam_target(&self, key: &str, client: Option<&str>) -> Result<(String, String, Option<String>), ApiErr> {
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device")))?;
+        if !matches!(e.kind, DeviceKind::Webcam | DeviceKind::StillCamera) {
+            return Err(api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è una webcam", e.info.description), format!("{} is not a webcam", e.info.description))));
+        }
+        if e.settings.mode != Mode::AutoShare || !e.online {
+            return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("la webcam non è condivisa dal server o non è collegata", "the webcam is not shared by the server or not plugged in")));
+        }
+        if let Some(c) = client {
+            if !e.settings.is_allowed(c) {
+                return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {c} non è ammesso per questa webcam"), format!("client {c} is not allowed for this webcam"))));
+            }
+        }
+        let name = e.settings.display_name.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| e.info.description.clone());
+        Ok((name, e.info.busid.clone(), e.settings.camera_id.clone()))
+    }
+
+    fn controls_view(&self, key: &str, client: Option<&str>) -> Result<serde_json::Value, ApiErr> {
+        let (_, busid, camera_id) = self.webcam_target(key, client)?;
+        let (modes, chosen) = self.video.modes(&format!("cam:{key}")).unwrap_or_default();
+        let video_mode = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).devices.get(&DeviceKey(key.to_string())).and_then(|e| e.settings.video_mode.clone());
+        let node = if self.cfg.gather_facts { crate::video::camera_node(&busid, camera_id.as_deref()) } else { None };
+        let (controls, error) = match node.as_deref().map(crate::camctl::list) {
+            Some(Ok(c)) => (c, None),
+            Some(Err(e)) => (Vec::new(), Some(e)),
+            None => (Vec::new(), None),
+        };
+        Ok(serde_json::json!({
+            "supported": !controls.is_empty(),
+            "controls": controls,
+            "error": error,
+            "modes": modes,
+            "chosen": chosen,
+            "video_mode": video_mode,
+        }))
+    }
+}
+
+/// Regolazioni della webcam (luminosità, contrasto...) e modalità.
+async fn video_controls(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    match tokio::task::spawn_blocking(move || s.controls_view(&key, client.as_deref())).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => e.into_response(),
+        Err(e) => api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ControlBody {
+    #[serde(default)]
+    id: Option<u32>,
+    #[serde(default)]
+    value: Option<i32>,
+    /// Tutte ai valori della webcam.
+    #[serde(default)]
+    reset: bool,
+}
+
+async fn video_set_control(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>, Json(b): Json<ControlBody>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    let r = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, ApiErr> {
+        let (name, busid, camera_id) = s.webcam_target(&key, client.as_deref())?;
+        let node = crate::video::camera_node(&busid, camera_id.as_deref()).ok_or_else(|| api_err(StatusCode::CONFLICT, lanusb_core::tr!("la webcam non si trova sul server", "the webcam is not found on the server")))?;
+        if b.reset {
+            for c in crate::camctl::list(&node).map_err(|e| api_err(StatusCode::SERVICE_UNAVAILABLE, e))? {
+                let _ = crate::camctl::set(&node, c.id, c.default);
+            }
+            s.cam_controls.clear(&key);
+            tracing::info!("webcam {name}: regolazioni ai valori della webcam ({})", client.as_deref().unwrap_or("server"));
+        } else if let (Some(id), Some(value)) = (b.id, b.value) {
+            crate::camctl::set(&node, id, value).map_err(|e| api_err(StatusCode::BAD_REQUEST, e))?;
+            s.cam_controls.put(&key, id, value);
+        }
+        s.controls_view(&key, client.as_deref())
+    })
+    .await;
+    match r {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => e.into_response(),
+        Err(e) => api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ModeBody {
+    /// «1920x1080», «3840x2160@30», «max_fps» o vuoto (automatica).
+    #[serde(default)]
+    mode: Option<String>,
+}
+
+/// Modalità della webcam scelta dalla finestra «Guarda live»: si salva e la
+/// cattura riparte (chi guarda si ricollega da solo).
+async fn video_set_mode(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>, Json(b): Json<ModeBody>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    let (name, _, _) = match s.webcam_target(&key, client.as_deref()) {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
+    if s.recordings.list(&key, None).iter().any(|r| r.recording) {
+        return api_err(StatusCode::CONFLICT, lanusb_core::tr!("c'è una registrazione in corso: fermala prima di cambiare modalità", "a recording is running: stop it before changing mode")).into_response();
+    }
+    let mode = b.mode.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+    {
+        let mut g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let inner = &mut *g;
+        let Some(e) = inner.devices.get_mut(&DeviceKey(key.clone())) else {
+            return api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device")).into_response();
+        };
+        let new = DeviceSettings { video_mode: mode.clone(), ..e.settings.clone() };
+        if let Err(io) = inner.store.set(DeviceKey(key.clone()), new.clone()) {
+            return api_err(StatusCode::INTERNAL_SERVER_ERROR, lanusb_core::tr!(format!("salvataggio non riuscito: {io}"), format!("saving failed: {io}"))).into_response();
+        }
+        e.settings = new;
+    }
+    tracing::info!("webcam {name}: modalità {} scelta da {}", mode.as_deref().unwrap_or("automatica"), client.as_deref().unwrap_or("server"));
+    s.video.restart(&format!("cam:{key}"));
+    StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(serde::Deserialize, Default)]
+struct RecQuery {
+    #[serde(default)]
+    client: Option<String>,
+}
+
+async fn recordings_list(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<RecQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    let dir = s.recordings.dir().to_path_buf();
+    let free = tokio::task::spawn_blocking(move || crate::storage::space(&dir).or_else(|| dir.parent().and_then(crate::storage::space))).await.ok().flatten();
+    Json(serde_json::json!({ "recordings": s.recordings.list(&key, client.as_deref()), "free": free.map(|f| f.1) })).into_response()
+}
+
+async fn recording_start(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<RecQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    let (name, _, _) = match s.webcam_target(&key, client.as_deref()) {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
+    let Some(exe) = crate::video::find_ffmpeg() else {
+        return api_err(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("ffmpeg manca sul server", "ffmpeg is missing on the server")).into_response();
+    };
+    let viewer = match watch_blocking(&s, &key, client.clone()).await {
+        Ok(v) => v,
+        Err(e) => return e.into_response(),
+    };
+    match s.recordings.start(&key, &name, client.as_deref().unwrap_or(""), viewer, &exe) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => api_err(StatusCode::CONFLICT, e).into_response(),
+    }
+}
+
+async fn recording_stop(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((key, id)): Path<(String, String)>, Query(q): Query<RecQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    match s.recordings.stop(&key, &id, client.as_deref()).await {
+        Some(v) => Json(v).into_response(),
+        None => api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("registrazione sconosciuta", "unknown recording")).into_response(),
+    }
+}
+
+async fn recording_file(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((key, id)): Path<(String, String)>, Query(q): Query<RecQuery>, headers: axum::http::HeaderMap) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    match s.recordings.file(&key, &id, client.as_deref()) {
+        Some((path, name)) => crate::transfer::serve_file(&path, &name, Some("video/x-matroska"), &headers, false).await,
+        None => api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("registrazione sconosciuta o ancora in corso", "unknown recording or still running")).into_response(),
+    }
+}
+
+async fn recording_delete(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((key, id)): Path<(String, String)>, Query(q): Query<RecQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    if s.recordings.delete(&key, &id, client.as_deref()).await {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("registrazione sconosciuta", "unknown recording")).into_response()
+    }
 }
 
 /// Le immagini di chi guarda, come flusso MJPEG (anche nel browser).
@@ -3752,6 +3953,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     job_watcher.abort();
     printer_watch.abort();
     print_queue_watch.abort();
+    server.recordings.stop_all().await;
     let _ = tokio::task::spawn_blocking(move || worker.join()).await;
     res.map_err(Into::into)
 }

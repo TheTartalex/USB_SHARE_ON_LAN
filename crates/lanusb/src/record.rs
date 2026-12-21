@@ -1,0 +1,303 @@
+//! **Registrazioni delle webcam sul server**: le immagini che la webcam
+//! manda (MJPEG) si copiano così come sono in un file Matroska (`.mkv`),
+//! senza ricodificare: il processore del server non lavora, anche se è
+//! poco potente. I tempi sono quelli veri di arrivo delle immagini.
+//!
+//! Le registrazioni stanno nella cartella dei dati del server
+//! (`registrazioni`), con un indice: chi le ha fatte le vede, le scarica e
+//! le cancella; il PC server (operatore) le vede tutte.
+
+use crate::video::Viewer;
+use lanusb_core::abr::VideoCodec;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::AsyncWriteExt;
+
+/// Sotto questo spazio libero la registrazione si ferma da sola.
+const MIN_FREE: u64 = 1 << 30;
+
+/// Una registrazione (in corso o finita), come la vede la finestra.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RecView {
+    pub id: String,
+    /// Dispositivo (chiave) e nome.
+    pub key: String,
+    pub device: String,
+    /// Chi l'ha avviata («» = il PC server).
+    pub client: String,
+    /// Nome del file.
+    pub name: String,
+    /// Inizio (secondi Unix).
+    pub started: i64,
+    pub seconds: f64,
+    pub bytes: u64,
+    #[serde(default)]
+    pub recording: bool,
+    /// Perché si è fermata da sola (video interrotto, disco pieno...).
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+struct Rec {
+    view: Mutex<RecView>,
+    path: PathBuf,
+    begun: Instant,
+    bytes: AtomicU64,
+    stop: tokio::sync::Notify,
+    stopping: AtomicBool,
+    done: tokio::sync::watch::Sender<bool>,
+}
+
+impl Rec {
+    fn snapshot(&self) -> RecView {
+        let mut v = self.view.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        if v.recording {
+            v.seconds = self.begun.elapsed().as_secs_f64();
+            v.bytes = self.bytes.load(Ordering::Relaxed);
+        }
+        v
+    }
+}
+
+pub struct Recordings {
+    dir: PathBuf,
+    list: Mutex<Vec<Arc<Rec>>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Nome di file sicuro su ogni sistema.
+fn file_safe(s: &str) -> String {
+    let t: String = s.chars().map(|c| if c.is_alphanumeric() || " -_.()".contains(c) { c } else { '_' }).collect();
+    let t = t.trim().trim_matches('.').to_string();
+    if t.is_empty() { "webcam".into() } else { t.chars().take(60).collect() }
+}
+
+fn new_id() -> String {
+    use ring::rand::SecureRandom;
+    let mut b = [0u8; 6];
+    let _ = ring::rand::SystemRandom::new().fill(&mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Argomenti di ffmpeg: le immagini dallo standard input, copiate senza
+/// ricodificare, con l'ora di arrivo come tempo.
+pub fn record_args(codec: VideoCodec, out: &Path) -> Vec<String> {
+    let format = match codec {
+        VideoCodec::Mjpeg => "mjpeg",
+        c => c.ffmpeg_format(),
+    };
+    ["-hide_banner", "-loglevel", "error", "-y", "-use_wallclock_as_timestamps", "1", "-f", format, "-i", "pipe:0", "-c:v", "copy", "-f", "matroska"]
+        .iter()
+        .map(|s| s.to_string())
+        .chain([out.to_string_lossy().into_owned()])
+        .collect()
+}
+
+impl Recordings {
+    /// Le registrazioni nella cartella `dir` (quelle dell'indice con il file
+    /// ancora presente).
+    pub fn new(dir: PathBuf) -> Self {
+        let index: Vec<RecView> = std::fs::read(dir.join("indice.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let list = index
+            .into_iter()
+            .filter_map(|mut v| {
+                let path = dir.join(&v.name);
+                let size = std::fs::metadata(&path).ok()?.len();
+                v.recording = false;
+                v.bytes = size;
+                let (done, _) = tokio::sync::watch::channel(true);
+                Some(Arc::new(Rec { view: Mutex::new(v), path, begun: Instant::now(), bytes: AtomicU64::new(size), stop: Default::default(), stopping: AtomicBool::new(true), done }))
+            })
+            .collect();
+        Self { dir, list: Mutex::new(list) }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn save_index(&self) {
+        let all: Vec<RecView> = lock(&self.list).iter().map(|r| r.snapshot()).collect();
+        if std::fs::create_dir_all(&self.dir).is_ok() {
+            if let Err(e) = lanusb_core::fsutil::write_atomic(&self.dir.join("indice.json"), &serde_json::to_vec_pretty(&all).unwrap_or_default()) {
+                tracing::warn!("indice delle registrazioni non salvato: {e}");
+            }
+        }
+    }
+
+    /// Registrazioni del dispositivo `key` (tutte se `client` è None).
+    pub fn list(&self, key: &str, client: Option<&str>) -> Vec<RecView> {
+        let mut v: Vec<RecView> = lock(&self.list).iter().map(|r| r.snapshot()).filter(|r| r.key == key && client.is_none_or(|c| r.client.eq_ignore_ascii_case(c))).collect();
+        v.sort_by_key(|r| std::cmp::Reverse(r.started));
+        v
+    }
+
+    fn find(&self, key: &str, id: &str, client: Option<&str>) -> Option<Arc<Rec>> {
+        lock(&self.list).iter().find(|r| {
+            let v = lock(&r.view);
+            v.key == key && v.id == id && client.is_none_or(|c| v.client.eq_ignore_ascii_case(c))
+        }).cloned()
+    }
+
+    /// Percorso e nome del file di una registrazione finita.
+    pub fn file(&self, key: &str, id: &str, client: Option<&str>) -> Option<(PathBuf, String)> {
+        let r = self.find(key, id, client)?;
+        let v = r.snapshot();
+        (!v.recording).then(|| (r.path.clone(), v.name))
+    }
+
+    /// Avvia una registrazione del flusso `viewer` (resta accesa finché non
+    /// la si ferma, anche se la finestra si chiude).
+    pub fn start(self: &Arc<Self>, key: &str, device: &str, client: &str, mut viewer: Viewer, exe: &Path) -> Result<RecView, String> {
+        if lock(&self.list).iter().any(|r| r.snapshot().recording && lock(&r.view).key == key && lock(&r.view).client.eq_ignore_ascii_case(client)) {
+            return Err(lanusb_core::tr!("stai già registrando questa webcam", "you are already recording this webcam").into());
+        }
+        std::fs::create_dir_all(&self.dir).map_err(|e| lanusb_core::tr!(format!("cartella delle registrazioni non creata: {e}"), format!("recordings folder not created: {e}")))?;
+        if let Some((_, free)) = crate::storage::space(&self.dir) {
+            if free < MIN_FREE * 2 {
+                return Err(lanusb_core::tr!("spazio quasi finito sul disco del server", "the server disk is almost full").into());
+            }
+        }
+        let stamp: String = crate::logfile::local_now().chars().take(19).map(|c| if c == ':' { '.' } else { c }).collect();
+        let mut name = format!("{} {stamp}.mkv", file_safe(device));
+        if self.dir.join(&name).exists() {
+            name = format!("{} {stamp} {}.mkv", file_safe(device), &new_id()[..4]);
+        }
+        let path = self.dir.join(&name);
+        let mut cmd = tokio::process::Command::new(exe);
+        cmd.args(record_args(viewer.codec(), &path)).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000);
+        crate::supervise::die_with_me(&mut cmd);
+        let mut child = cmd.spawn().map_err(|e| lanusb_core::tr!(format!("ffmpeg non parte: {e}"), format!("ffmpeg does not start: {e}")))?;
+        crate::supervise::tie_child(&child);
+        let mut stdin = child.stdin.take().ok_or("ffmpeg: stdin")?;
+        let view = RecView { id: new_id(), key: key.into(), device: device.into(), client: client.into(), name, started: unix_now(), seconds: 0.0, bytes: 0, recording: true, error: None };
+        let (done, _) = tokio::sync::watch::channel(false);
+        let rec = Arc::new(Rec { view: Mutex::new(view.clone()), path: path.clone(), begun: Instant::now(), bytes: AtomicU64::new(0), stop: Default::default(), stopping: AtomicBool::new(false), done });
+        lock(&self.list).push(rec.clone());
+        self.save_index();
+        tracing::info!("registrazione {} di {device} per {}: {}", view.id, if client.is_empty() { "il server" } else { client }, path.display());
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut error: Option<String> = None;
+            let mut stderr = child.stderr.take();
+            let mut n = 0u64;
+            loop {
+                tokio::select! {
+                    f = viewer.next() => {
+                        let Some(f) = f else {
+                            error = Some(lanusb_core::tr!("il video della webcam si è interrotto", "the webcam video stopped").into());
+                            break;
+                        };
+                        if let Err(e) = stdin.write_all(&f.data).await {
+                            error = Some(lanusb_core::tr!(format!("ffmpeg si è fermato: {e}"), format!("ffmpeg stopped: {e}")));
+                            break;
+                        }
+                        rec.bytes.fetch_add(f.data.len() as u64, Ordering::Relaxed);
+                        n += 1;
+                        // Ogni 300 immagini (10-20 s): c'è ancora posto?
+                        if n.is_multiple_of(300) {
+                            if let Some((_, free)) = crate::storage::space(&me.dir) {
+                                if free < MIN_FREE {
+                                    error = Some(lanusb_core::tr!("fermata: spazio quasi finito sul disco del server", "stopped: the server disk is almost full").into());
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    _ = rec.stop.notified() => break,
+                }
+            }
+            drop(viewer);
+            // Fine dell'ingresso: ffmpeg chiude il file come si deve.
+            let _ = stdin.shutdown().await;
+            drop(stdin);
+            let status = tokio::time::timeout(Duration::from_secs(20), child.wait()).await;
+            let mut msg = String::new();
+            if let Some(mut e) = stderr.take() {
+                use tokio::io::AsyncReadExt;
+                let mut b = Vec::new();
+                let _ = tokio::time::timeout(Duration::from_secs(1), e.read_to_end(&mut b)).await;
+                msg = lanusb_core::text::decode(&b).trim().lines().last().unwrap_or_default().to_string();
+            }
+            match status {
+                Ok(Ok(s)) if s.success() => {}
+                Ok(Ok(_)) if error.is_none() && !msg.is_empty() => error = Some(format!("ffmpeg: {msg}")),
+                Err(_) => {
+                    let _ = child.start_kill();
+                    error.get_or_insert_with(|| lanusb_core::tr!("ffmpeg non ha chiuso il file", "ffmpeg did not close the file").into());
+                }
+                _ => {}
+            }
+            let size = std::fs::metadata(&rec.path).map(|m| m.len()).unwrap_or(0);
+            {
+                let mut v = lock(&rec.view);
+                v.recording = false;
+                v.seconds = rec.begun.elapsed().as_secs_f64();
+                v.bytes = size;
+                v.error = error.clone();
+                tracing::info!("registrazione {} finita: {:.0} s, {} byte{}", v.id, v.seconds, size, error.as_deref().map(|e| format!(" ({e})")).unwrap_or_default());
+            }
+            rec.stopping.store(true, Ordering::SeqCst);
+            me.save_index();
+            let _ = rec.done.send(true);
+        });
+        Ok(view)
+    }
+
+    /// Ferma la registrazione e aspetta che il file sia chiuso.
+    pub async fn stop(&self, key: &str, id: &str, client: Option<&str>) -> Option<RecView> {
+        let r = self.find(key, id, client)?;
+        let mut done = r.done.subscribe();
+        if !*done.borrow() {
+            r.stop.notify_one();
+            let _ = tokio::time::timeout(Duration::from_secs(25), done.wait_for(|d| *d)).await;
+        }
+        Some(r.snapshot())
+    }
+
+    /// Ferma tutte le registrazioni (spegnimento del server).
+    pub async fn stop_all(&self) {
+        let all: Vec<(String, String)> = lock(&self.list).iter().map(|r| r.snapshot()).filter(|v| v.recording).map(|v| (v.key, v.id)).collect();
+        for (k, id) in all {
+            self.stop(&k, &id, None).await;
+        }
+    }
+
+    /// Cancella una registrazione (fermandola se è in corso).
+    pub async fn delete(&self, key: &str, id: &str, client: Option<&str>) -> bool {
+        let Some(r) = self.find(key, id, client) else { return false };
+        self.stop(key, id, client).await;
+        let _ = std::fs::remove_file(&r.path);
+        lock(&self.list).retain(|x| !Arc::ptr_eq(x, &r));
+        self.save_index();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_names_and_args() {
+        assert_eq!(file_safe("proCam / e-con: 4K"), "proCam _ e-con_ 4K");
+        assert_eq!(file_safe("..."), "webcam");
+        let a = record_args(VideoCodec::Mjpeg, Path::new("/tmp/x.mkv"));
+        assert!(a.windows(2).any(|w| w == ["-c:v", "copy"]));
+        assert!(a.windows(2).any(|w| w == ["-f", "mjpeg"]));
+        assert_eq!(a.last().map(String::as_str), Some("/tmp/x.mkv"));
+    }
+}

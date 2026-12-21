@@ -31,6 +31,8 @@ pub mod mem;
 pub mod jobs;
 pub mod listen;
 pub mod logfile;
+pub mod record;
+pub mod camctl;
 pub mod remote;
 pub mod serial;
 pub mod server;

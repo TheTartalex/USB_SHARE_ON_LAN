@@ -26,7 +26,11 @@ async function videoAccept() {
 // Lettore del video: legge il flusso multipart del server, decodifica JPEG
 // (createImageBitmap) o H.264/H.265/AV1 (WebCodecs), disegna sempre
 // l'immagine più recente e ogni secondo dice al server quante ne mostra.
-function videoPlayer(canvas, urls, { onInfo, onError, onLive }) {
+// Facoltativi: `quality()` (null = automatica, 0 = originale, altezza)
+// mandata al server col riscontro, `filter()` (filtro del disegno, es.
+// regolazioni fatte su questo PC), `onLadder(altezze)`, `reconnect` (se il
+// flusso cade si ricollega da solo).
+function videoPlayer(canvas, urls, { onInfo, onError, onLive, quality, filter, onLadder, reconnect }) {
   const ctl = new AbortController();
   const sid = Math.random().toString(16).slice(2, 10);
   const ctx = canvas.getContext('2d');
@@ -43,6 +47,8 @@ function videoPlayer(canvas, urls, { onInfo, onError, onLive }) {
     if (stopped) return;
     if (latest) {
       if (canvas.width !== st.w || canvas.height !== st.h) { canvas.width = st.w; canvas.height = st.h; }
+      const f = (filter && filter()) || 'none';
+      if (ctx.filter !== f) ctx.filter = f;
       ctx.drawImage(latest, 0, 0, st.w, st.h);
       latest.close(); latest = null; st.shown++;
     }
@@ -82,12 +88,22 @@ function videoPlayer(canvas, urls, { onInfo, onError, onLive }) {
     if (starts.size > 64) starts.delete(starts.keys().next().value);
     decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: ts, data }));
   };
+  let tries = 0; let ladder = '';
+  // Flusso caduto (cambio di modalità della webcam, rete): si riprova.
+  const again = (m) => {
+    if (stopped) return;
+    if (!reconnect || tries >= 30) { onError(m); return; }
+    tries++;
+    onError(m + VL(' · ricollegamento…', ' · reconnecting…'));
+    decoder = null; waitKey = true;
+    setTimeout(() => { if (!stopped) run(); }, Math.min(5000, 800 * tries));
+  };
   const run = async () => {
     const accept = await videoAccept();
     const url = urls.stream(accept, sid);
     let r;
-    try { r = await fetch(url, { signal: ctl.signal, cache: 'no-store' }); } catch (e) { if (!stopped) onError(VL('Server non raggiungibile: ', 'Server not reachable: ') + e.message); return; }
-    if (!r.ok) { const j = await r.json().catch(() => null); onError(VL('Video non disponibile: ', 'Video not available: ') + ((j && j.error) || r.status)); return; }
+    try { r = await fetch(url, { signal: ctl.signal, cache: 'no-store' }); } catch (e) { if (!stopped) again(VL('Server non raggiungibile: ', 'Server not reachable: ') + e.message); return; }
+    if (!r.ok) { const j = await r.json().catch(() => null); again(VL('Video non disponibile: ', 'Video not available: ') + ((j && j.error) || r.status)); return; }
     const reader = r.body.getReader();
     let buf = new Uint8Array(0);
     const dec = new TextDecoder();
@@ -114,12 +130,15 @@ function videoPlayer(canvas, urls, { onInfo, onError, onLive }) {
         while (buf.length && (buf[0] === 13 || buf[0] === 10)) buf = buf.subarray(1);
         const type = h['content-type'] || 'image/jpeg';
         st.codec = type; st.info = h['x-info'] || st.info;
+        tries = 0;
+        const lad = (st.info.split(';')[3] || '');
+        if (lad !== ladder) { ladder = lad; if (onLadder) onLadder(lad ? lad.split(',').map(Number) : []); }
         if (h['x-size']) { const [w, hh] = h['x-size'].split('x').map(Number); st.sw = w; st.sh = hh; }
         onLive();
         try { if (type === 'image/jpeg') jpeg(data); else coded(data, h); } catch (e) { console.warn('video:', e && e.message); waitKey = true; decoder = null; }
       }
     }
-    if (!stopped) onError(VL('Il video si è interrotto: riapri la finestra', 'The video stopped: reopen the window'));
+    if (!stopped) again(reconnect ? VL('Il video si è interrotto', 'The video stopped') : VL('Il video si è interrotto: riapri la finestra', 'The video stopped: reopen the window'));
   };
   run();
   // Ogni secondo: statistiche a video e riscontro al server.
@@ -131,9 +150,10 @@ function videoPlayer(canvas, urls, { onInfo, onError, onLive }) {
     last = { shown: st.shown, busy: st.busyMs, bytes: st.bytes };
     const names = { 'image/jpeg': 'MJPEG', 'video/h264': 'H.264', 'video/hevc': 'H.265', 'video/av1': 'AV1' };
     const [rung, enc2, why] = (st.info || '').split(';');
-    const whyText = { rete: VL('limitato dalla rete', 'limited by the network'), postazione: VL('limitato da questo PC', 'limited by this PC'), server: VL('limitato dal server', 'limited by the server'), originale: VL('immagini originali della webcam, ridotte da questo PC (il server non ce la fa)', 'original webcam images, scaled by this PC (the server cannot keep up)'), margine: VL('qualità in salita', 'quality going up') }[why] || '';
+    const whyText = { rete: VL('limitato dalla rete', 'limited by the network'), postazione: VL('limitato da questo PC', 'limited by this PC'), server: VL('limitato dal server', 'limited by the server'), originale: VL('immagini originali della webcam, ridotte da questo PC (il server non ce la fa)', 'original webcam images, scaled by this PC (the server cannot keep up)'), margine: VL('qualità in salita', 'quality going up'), scelta: VL('qualità scelta a mano', 'quality chosen by hand') }[why] || '';
     onInfo(`${st.w || st.sw || '?'}×${st.h || st.sh || '?'} · ${n} fps · ${names[st.codec] || st.codec}${enc2 && enc2 !== 'mjpeg' ? ' (' + enc2 + ')' : ''} · ${mbit.toFixed(1)} Mbit/s${rung ? ' · ' + VL('gradino ', 'step ') + rung : ''}${whyText ? ' · ' + whyText : ''}`);
-    fetch(urls.feedback, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sid, fps: n, decode_ms: n ? busy / n : 0 }) }).catch(() => {});
+    const q = quality ? quality() : null;
+    fetch(urls.feedback, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sid, fps: n, decode_ms: n ? busy / n : 0, quality: q === undefined ? null : q }) }).catch(() => {});
   }, 1000);
   return () => {
     stopped = true; clearInterval(timer); ctl.abort();

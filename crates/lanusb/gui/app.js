@@ -1019,29 +1019,297 @@ function videoEncodersText(vm) {
   return L('Codifica nel chip video del server: ', 'Encoding in the server video chip: ') + t + L('. La trasmissione si adatta da sola a rete e PC per restare sopra i 24 fps.', '. The stream adapts by itself to network and PCs to stay above 24 fps.');
 }
 
+// Scarica un indirizzo come file (finisce nella cartella Download).
+function downloadUrl(url, name) {
+  const a = document.createElement('a');
+  a.href = url; a.download = name || ''; a.style.display = 'none';
+  document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1000);
+}
+
+// Registrazione su questo PC di quello che si vede (acquisizione indiretta
+// del flusso): MediaRecorder sul disegno del lettore. Se il browser lo
+// permette si sceglie subito il file e si scrive man mano sul disco.
+async function localRecorder(canvas, baseName) {
+  const types = ['video/mp4;codecs=avc1.640033', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  const type = types.find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+  if (!type || !canvas.captureStream) throw new Error(L('questo PC non sa registrare il video dalla finestra', 'this PC cannot record video from the window'));
+  const ext = type.startsWith('video/mp4') ? 'mp4' : 'webm';
+  const name = `${baseName}.${ext}`;
+  let writable = null;
+  if (window.showSaveFilePicker) {
+    try {
+      const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Video', accept: { [type.split(';')[0]]: ['.' + ext] } }] });
+      writable = await h.createWritable();
+    } catch (e) {
+      if (e && e.name === 'AbortError') return null; // annullato
+      writable = null;
+    }
+  }
+  const stream = canvas.captureStream(30);
+  const px = Math.max(640 * 360, canvas.width * canvas.height);
+  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: Math.round(Math.min(40e6, Math.max(4e6, px * 30 * 0.2))) });
+  const chunks = []; let bytes = 0; let chain = Promise.resolve();
+  rec.ondataavailable = (e) => {
+    if (!e.data || !e.data.size) return;
+    bytes += e.data.size;
+    if (writable) { const blob = e.data; chain = chain.then(() => writable.write(blob)); } else chunks.push(e.data);
+  };
+  const started = Date.now();
+  rec.start(1000);
+  return {
+    name, local: true,
+    info: () => ({ seconds: (Date.now() - started) / 1000, bytes }),
+    stop: () => new Promise((resolve) => {
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (writable) { await chain.catch(() => {}); await writable.close().catch(() => {}); resolve(L('salvata nel file scelto', 'saved to the chosen file')); return; }
+        const url = URL.createObjectURL(new Blob(chunks, { type: type.split(';')[0] }));
+        downloadUrl(url, name);
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        resolve(L('salvata nella cartella Download', 'saved to the Downloads folder'));
+      };
+      rec.stop();
+    }),
+  };
+}
+
+// Regolazioni fatte solo su questo PC (server senza regolazioni della webcam).
+const LOCAL_ADJ = [['brightness', L('Luminosità', 'Brightness')], ['contrast', L('Contrasto', 'Contrast')], ['saturate', L('Saturazione', 'Saturation')]];
+
 async function webcamDialog(d) {
   let stop = null;
+  const base = `/api/p/s/devices/${enc(d.key)}`;
+  const q = `client=${enc(S.me.name)}`;
+  const adjKey = `lanusb-adj:${d.key}`;
+  let adj = {};
+  try { adj = JSON.parse(localStorage.getItem(adjKey) || '{}'); } catch (e) { adj = {}; }
+  const filterText = () => LOCAL_ADJ.filter(([k]) => adj[k] && adj[k] !== 100).map(([k]) => `${k}(${adj[k]}%)`).join(' ');
+  let quality = null; // null = automatica, 0 = originale, altrimenti altezza
+  let rec = null; let recTimer = 0; let listTimer = 0; let closed = false;
+  const fileBase = () => `${d.name} ${new Date().toLocaleString(IT ? 'it-IT' : 'en-GB').replace(/[/:]/g, '-').replace(',', '')}`.replace(/[\\/:*?"<>|]/g, '_');
   await dialog(`<h3>${esc(d.name)}</h3>
-    <canvas class="cam" id="cam" aria-label="${L('Video della webcam', 'Webcam video')}"></canvas>
+    <div class="camwrap" id="camwrap">
+      <canvas class="cam" id="cam" aria-label="${L('Video della webcam', 'Webcam video')}" title="${L('Doppio clic: schermo intero', 'Double-click: full screen')}"></canvas>
+      <div class="camhud"><span class="rec-dot" id="cam-hud-rec" hidden>● REC</span><span id="cam-hud"></span>
+        <button class="btn" type="button" id="cam-hud-rec-stop" hidden>■ ${L('Ferma registrazione', 'Stop recording')}</button>
+        <button class="btn" type="button" id="cam-hud-exit">${L('Esci dallo schermo intero', 'Exit full screen')}</button></div>
+    </div>
     <p class="meta" id="cam-msg">${L('Collegamento al video…', 'Connecting to the video…')}</p>
     <p class="meta" id="cam-stats"></p>
-    <div class="dlg-actions"><a class="btn" href="/api/p/s/devices/${enc(d.key)}/snapshot?client=${enc(S.me.name)}" download="${esc(d.name)}.jpg">${L('Scatta foto', 'Take photo')}</a><button class="btn p" value="">${L('Chiudi', 'Close')}</button></div>`, {
+    <div class="cam-bar">
+      <button class="btn" type="button" id="cam-full">⛶ ${L('Schermo intero', 'Full screen')}</button>
+      <button class="btn" type="button" id="cam-rec">● ${L('Registra', 'Record')}</button>
+      <label class="cam-q">${L('Qualità', 'Quality')} <select id="cam-quality"><option value="">${L('Automatica (la più alta possibile)', 'Automatic (highest possible)')}</option></select></label>
+      <button class="btn" type="button" id="cam-adj-btn" aria-expanded="false">${L('Immagine…', 'Picture…')}</button>
+      <a class="btn" href="${base}/snapshot?${q}" download="${esc(d.name)}.jpg">${L('Scatta foto', 'Take photo')}</a>
+    </div>
+    <div class="cam-where" id="cam-where" hidden>
+      <p><b>${L('Dove registrare?', 'Where to record?')}</b></p>
+      <button class="btn p" type="button" id="cam-rec-server">${L('Sul server (SSD interno)', 'On the server (internal SSD)')}</button>
+      <span class="meta">${L('Immagini originali della webcam, nessun lavoro per il server né per questo PC; continua anche chiudendo la finestra. Alla fine il file arriva su questo PC.', 'Original webcam images, no work for the server or this PC; it goes on even if you close the window. At the end the file comes to this PC.')}</span>
+      <button class="btn" type="button" id="cam-rec-local">${L('Su questo PC', 'On this PC')}</button>
+      <span class="meta">${L('Registra quello che vedi qui (con la qualità della trasmissione e le regolazioni di questo PC), scritto direttamente su questo PC.', 'Records what you see here (with the stream quality and this PC\'s adjustments), written directly on this PC.')}</span>
+      <button class="btn" type="button" id="cam-rec-cancel">${L('Annulla', 'Cancel')}</button>
+    </div>
+    <div class="cam-adj" id="cam-adj" hidden></div>
+    <div id="cam-recs"></div>
+    <div class="dlg-actions"><button class="btn p" value="">${L('Chiudi', 'Close')}</button></div>`, {
     wide: true,
     onOpen: () => {
       let live = false;
-      const q = `client=${enc(S.me.name)}`;
+      const wrap = $('#camwrap'); const canvas = $('#cam');
+      const msg = (t) => { if ($('#cam-msg')) $('#cam-msg').textContent = t; };
       const urls = {
-        stream: (accept, sid) => `/api/p/s/devices/${enc(d.key)}/video?${q}&sid=${sid}${accept.length ? '&accept=' + accept.join(',') : ''}`,
-        feedback: `/api/p/s/devices/${enc(d.key)}/video/feedback?${q}`,
+        stream: (accept, sid) => `${base}/video?${q}&sid=${sid}${accept.length ? '&accept=' + accept.join(',') : ''}`,
+        feedback: `${base}/video/feedback?${q}`,
       };
-      stop = videoPlayer($('#cam'), urls, {
-        onLive: () => { if (!live) { live = true; $('#cam-msg').textContent = L('Dal vivo dal server, trasmissione adattiva', 'Live from the server, adaptive streaming'); } },
-        onInfo: (t) => { if ($('#cam-stats')) $('#cam-stats').textContent = t; },
-        onError: (m) => { if ($('#cam-msg')) $('#cam-msg').textContent = m; },
+      const fillQuality = (heights) => {
+        const sel = $('#cam-quality'); if (!sel) return;
+        const cur = sel.value;
+        const opts = [['', L('Automatica (la più alta possibile)', 'Automatic (highest possible)')]];
+        if (heights.length) opts.push(['0', L(`Originale ${heights[0]}p (massima, anche con meno fps)`, `Original ${heights[0]}p (highest, even with fewer fps)`)]);
+        for (const h of heights.slice(1)) opts.push([String(h), `${h}p`]);
+        sel.innerHTML = opts.map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('');
+      };
+      stop = videoPlayer(canvas, urls, {
+        reconnect: true,
+        quality: () => quality,
+        filter: filterText,
+        onLadder: fillQuality,
+        onLive: () => { if (!live) { live = true; msg(L('Dal vivo dal server, trasmissione adattiva', 'Live from the server, adaptive streaming')); } },
+        onInfo: (t) => { if ($('#cam-stats')) $('#cam-stats').textContent = t; if ($('#cam-hud')) $('#cam-hud').textContent = t; },
+        onError: (m) => { live = false; msg(m); },
       });
-      setTimeout(() => { if (!live && $('#cam-msg')) $('#cam-msg').textContent = L('Il video non arriva: la webcam è collegata e libera sul server?', 'No video yet: is the webcam plugged in and free on the server?'); }, 20000);
+      setTimeout(() => { if (!live && $('#cam-msg')) msg(L('Il video non arriva: la webcam è collegata e libera sul server?', 'No video yet: is the webcam plugged in and free on the server?')); }, 20000);
+
+      // Schermo intero (anche con doppio clic sull'immagine; Esc per uscire).
+      const full = () => (document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen()).catch((e) => msg(e.message));
+      // Esc a schermo intero esce dallo schermo intero, non chiude la finestra.
+      $('#dlg').oncancel = (e) => { if (document.fullscreenElement) e.preventDefault(); };
+      $('#cam-full').onclick = full;
+      canvas.ondblclick = full;
+      $('#cam-hud-exit').onclick = () => document.exitFullscreen().catch(() => {});
+
+      $('#cam-quality').onchange = (e) => {
+        const v = e.target.value;
+        quality = v === '' ? null : Number(v);
+        msg(quality === null ? L('Qualità automatica: la più alta che rete, server e PC reggono', 'Automatic quality: the highest network, server and PC can handle') : L('Qualità fissa: resta questa anche se gli fps calano', 'Fixed quality: it stays even if fps drop'));
+      };
+
+      // ---- registrazione
+      const recBtn = $('#cam-rec');
+      const showRec = (on) => {
+        recBtn.textContent = on ? `■ ${L('Ferma registrazione', 'Stop recording')}` : `● ${L('Registra', 'Record')}`;
+        recBtn.classList.toggle('danger', on);
+        $('#cam-hud-rec').hidden = !on; $('#cam-hud-rec-stop').hidden = !on;
+      };
+      const tickRec = async () => {
+        if (!rec || closed) return;
+        let info;
+        if (rec.local) info = rec.info();
+        else {
+          const l = await srv(`/devices/${enc(d.key)}/recordings?${q}`, { fresh: true }).catch(() => null);
+          const r = l && (l.recordings || []).find((x) => x.id === rec.id);
+          if (r && !r.recording) { finishServer(r); return; }
+          info = r || { seconds: (Date.now() - rec.t0) / 1000, bytes: 0 };
+        }
+        const t = `● ${L('Registrazione', 'Recording')} ${rec.local ? L('su questo PC', 'on this PC') : L('sul server', 'on the server')} · ${clock(info.seconds)} · ${size(info.bytes || 0)}`;
+        msg(t);
+        $('#cam-hud-rec').textContent = `● REC ${clock(info.seconds)}`;
+        recTimer = setTimeout(tickRec, rec.local ? 1000 : 2000);
+      };
+      const finishServer = (r) => {
+        rec = null; clearTimeout(recTimer); showRec(false);
+        if (r.error) msg(L('Registrazione fermata: ', 'Recording stopped: ') + r.error);
+        if (r.bytes > 0) {
+          downloadUrl(`${base}/recordings/${enc(r.id)}/file?${q}`, r.name);
+          msg(L(`Registrazione di ${clock(r.seconds)} (${size(r.bytes)}): la sto scaricando su questo PC, nella cartella Download. Resta anche sul server.`, `Recording of ${clock(r.seconds)} (${size(r.bytes)}): downloading to this PC, in the Downloads folder. It also stays on the server.`) + (r.error ? ' · ' + r.error : ''));
+        }
+        drawRecs();
+      };
+      const stopRec = async () => {
+        if (!rec) return;
+        const r = rec;
+        clearTimeout(recTimer);
+        if (r.local) {
+          rec = null; showRec(false);
+          const where = await r.stop();
+          msg(L('Registrazione ', 'Recording ') + where);
+          return;
+        }
+        msg(L('Chiusura del file sul server…', 'Closing the file on the server…'));
+        try {
+          const v = await srv(`/devices/${enc(d.key)}/recordings/${enc(r.id)}/stop?${q}`, { method: 'POST' });
+          finishServer(v);
+        } catch (e) { msg(e.message); }
+      };
+      recBtn.onclick = () => { if (rec) stopRec(); else $('#cam-where').hidden = !$('#cam-where').hidden; };
+      $('#cam-hud-rec-stop').onclick = stopRec;
+      $('#cam-rec-cancel').onclick = () => { $('#cam-where').hidden = true; };
+      $('#cam-rec-server').onclick = async () => {
+        $('#cam-where').hidden = true;
+        try {
+          const v = await srv(`/devices/${enc(d.key)}/recordings?${q}`, { method: 'POST' });
+          rec = { id: v.id, local: false, t0: Date.now() };
+          showRec(true); tickRec();
+        } catch (e) { msg(L('Registrazione non avviata: ', 'Recording not started: ') + e.message); }
+      };
+      $('#cam-rec-local').onclick = async () => {
+        $('#cam-where').hidden = true;
+        try {
+          const r = await localRecorder(canvas, fileBase());
+          if (!r) return;
+          rec = r; showRec(true); tickRec();
+        } catch (e) { msg(L('Registrazione non avviata: ', 'Recording not started: ') + e.message); }
+      };
+
+      // ---- registrazioni sul server (anche di prima)
+      const drawRecs = async () => {
+        clearTimeout(listTimer);
+        if (closed || !$('#cam-recs')) return;
+        const l = await srv(`/devices/${enc(d.key)}/recordings?${q}`, { fresh: true }).catch(() => null);
+        if (!l || closed || !$('#cam-recs')) return;
+        const list = l.recordings || [];
+        // Registrazione avviata prima (finestra chiusa e riaperta): si riprende.
+        const running = list.find((r) => r.recording);
+        if (running && !rec) { rec = { id: running.id, local: false, t0: Date.now() - running.seconds * 1000 }; showRec(true); tickRec(); }
+        $('#cam-recs').innerHTML = list.length ? `<h4>${L('Registrazioni sul server', 'Recordings on the server')}${l.free != null ? ` <span class="meta">· ${L('liberi', 'free')} ${size(l.free)}</span>` : ''}</h4><table><tbody>${list.map((r) => `<tr><td><span class="name">🎬 ${esc(r.name)}</span><div class="meta">${clock(r.seconds)} · ${size(r.bytes)}${r.client ? '' : ' · ' + L('dal server', 'from the server')}${r.recording ? ' · ' + L('in corso', 'running') : ''}${r.error ? ' · ' + esc(r.error) : ''}</div></td>
+          <td class="acts">${r.recording ? '' : `<a class="btn" href="${base}/recordings/${enc(r.id)}/file?${q}" download="${esc(r.name)}">${L('Scarica', 'Download')}</a> <button class="btn" type="button" data-del="${esc(r.id)}">${L('Elimina', 'Delete')}</button>`}</td></tr>`).join('')}</tbody></table>` : '';
+        $('#cam-recs').querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => {
+          if (!confirm(L('Eliminare la registrazione dal server?', 'Delete the recording from the server?'))) return;
+          await srv(`/devices/${enc(d.key)}/recordings/${enc(b.dataset.del)}?${q}`, { method: 'DELETE' }).catch((e) => msg(e.message));
+          drawRecs();
+        }; });
+        listTimer = setTimeout(drawRecs, 15000);
+      };
+      drawRecs();
+
+      // ---- immagine: regolazioni della webcam (server Linux) o di questo PC
+      const adjBox = $('#cam-adj');
+      const modeLabel = (m) => `${m.width}×${m.height}${m.fps ? ' · ' + Math.round(m.fps) + ' fps' : ''}${m.codec === 'raw' ? L(' (non compresso)', ' (uncompressed)') : ''}`;
+      const modeValue = (m) => `${m.width}x${m.height}${m.fps ? '@' + Math.round(m.fps) : ''}`;
+      let sendT = 0;
+      const drawAdj = (c) => {
+        const modes = c.modes || [];
+        let h = '';
+        if (modes.length) {
+          const seen = new Set();
+          const opts = [['', L('Automatica (la più alta con almeno 24 fps, al massimo Full HD se gli fps non si sanno)', 'Automatic (highest with at least 24 fps, at most Full HD if fps are unknown)')], ['max_fps', L('Più immagini al secondo', 'Most frames per second')]];
+          for (const m of modes) { const v = modeValue(m); if (!seen.has(v)) { seen.add(v); opts.push([v, modeLabel(m)]); } }
+          h += `<label class="cam-mode">${L('Modalità della webcam (vale per tutti; le modalità grandi danno più dettagli e meno fps)', 'Webcam mode (applies to everyone; big modes give more detail and fewer fps)')}<select id="cam-mode">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === (c.video_mode || '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+        }
+        if (c.supported) {
+          h += `<p class="meta">${L('Regolazioni della webcam: valgono per tutti quelli che guardano e per le registrazioni, e restano salvate.', 'Webcam controls: they apply to everyone watching and to recordings, and are saved.')}</p><div class="cam-set">`;
+          for (const k of c.controls) {
+            const dis = k.inactive ? 'disabled' : '';
+            if (k.kind === 'bool') h += `<label class="chk"><input type="checkbox" data-ctl="${k.id}" ${k.value ? 'checked' : ''} ${dis}> ${esc(k.name)}</label>`;
+            else if (k.kind === 'menu') h += `<label>${esc(k.name)}<select data-ctl="${k.id}" ${dis}>${k.menu.map(([v, n]) => `<option value="${v}" ${v === k.value ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+            else h += `<label>${esc(k.name)} <span class="meta" data-val="${k.id}">${k.value}</span><input type="range" data-ctl="${k.id}" min="${k.min}" max="${k.max}" step="${k.step}" value="${k.value}" ${dis}></label>`;
+          }
+          h += `</div><button class="btn" type="button" id="cam-adj-reset">${L('Valori della webcam', 'Webcam defaults')}</button>`;
+        } else {
+          h += `<p class="meta">${c.error ? esc(c.error) + ' · ' : ''}${L('Il server non offre le regolazioni di questa webcam: si regola l\'immagine solo su questo PC (vale anche per la registrazione su questo PC).', 'The server does not offer controls for this webcam: the picture is adjusted on this PC only (also applies to recording on this PC).')}</p><div class="cam-set">`;
+          for (const [k, n] of LOCAL_ADJ) h += `<label>${n} <span class="meta" data-lval="${k}">${adj[k] || 100}%</span><input type="range" data-adj="${k}" min="30" max="200" step="5" value="${adj[k] || 100}"></label>`;
+          h += `</div><button class="btn" type="button" id="cam-adj-reset">${L('Ripristina', 'Reset')}</button>`;
+        }
+        adjBox.innerHTML = h;
+        const send = (body) => srv(`/devices/${enc(d.key)}/video/controls?${q}`, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }).then((c2) => { if (!adjBox.hidden) drawAdj(c2); }).catch((e) => msg(e.message));
+        adjBox.querySelectorAll('[data-ctl]').forEach((el) => {
+          const id = Number(el.dataset.ctl);
+          const val = () => (el.type === 'checkbox' ? (el.checked ? 1 : 0) : Number(el.value));
+          el.oninput = () => { const s2 = adjBox.querySelector(`[data-val="${id}"]`); if (s2) s2.textContent = el.value; clearTimeout(sendT); sendT = setTimeout(() => send({ id, value: val() }), 150); };
+          el.onchange = () => { clearTimeout(sendT); send({ id, value: val() }); };
+        });
+        adjBox.querySelectorAll('[data-adj]').forEach((el) => {
+          el.oninput = () => { adj[el.dataset.adj] = Number(el.value); adjBox.querySelector(`[data-lval="${el.dataset.adj}"]`).textContent = el.value + '%'; localStorage.setItem(adjKey, JSON.stringify(adj)); };
+        });
+        const reset = $('#cam-adj-reset');
+        if (reset) reset.onclick = () => { if (c.supported) send({ reset: true }); else { adj = {}; localStorage.removeItem(adjKey); drawAdj(c); } };
+        const mode = $('#cam-mode');
+        if (mode) mode.onchange = async () => {
+          msg(L('Cambio di modalità: la webcam riparte…', 'Changing mode: the webcam restarts…'));
+          try {
+            await srv(`/devices/${enc(d.key)}/video/mode?${q}`, { method: 'POST', body: JSON.stringify({ mode: mode.value }), headers: { 'Content-Type': 'application/json' } });
+            quality = null; if ($('#cam-quality')) $('#cam-quality').value = '';
+          } catch (e) { msg(e.message); }
+        };
+      };
+      $('#cam-adj-btn').onclick = async () => {
+        adjBox.hidden = !adjBox.hidden;
+        $('#cam-adj-btn').setAttribute('aria-expanded', String(!adjBox.hidden));
+        if (adjBox.hidden) return;
+        adjBox.innerHTML = `<p class="meta">${L('Lettura delle regolazioni…', 'Reading the controls…')}</p>`;
+        try { drawAdj(await srv(`/devices/${enc(d.key)}/video/controls?${q}`, { fresh: true })); } catch (e) { drawAdj({ supported: false, error: e.message, modes: [] }); }
+      };
     },
   });
+  closed = true;
+  $('#dlg').oncancel = null;
+  clearTimeout(recTimer); clearTimeout(listTimer);
+  // La registrazione su questo PC finisce con la finestra; quella sul server continua.
+  if (rec && rec.local) { const where = await rec.stop(); toast(L('Registrazione ', 'Recording ') + where); }
+  else if (rec) toast(L('La registrazione sul server continua: la fermi riaprendo «Guarda live».', 'The recording on the server goes on: stop it by reopening «Watch live».'));
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   // Chiudendo si smette di guardare (il principale ferma la cattura).
   if (stop) stop();
 }
