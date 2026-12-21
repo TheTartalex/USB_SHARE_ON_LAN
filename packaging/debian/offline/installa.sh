@@ -18,4 +18,6 @@ echo "deb [trusted=yes] file:$REPO ./" > "$LIST"
 # Solo questo archivio: niente rete. Gli elenchi degli altri archivi restano.
 apt-get update -o Dir::Etc::sourcelist=sources.list.d/lanusb-offline.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0
 DEBIAN_FRONTEND=${DEBIAN_FRONTEND:-} apt-get install -y lanusb
-echo "LanUSB installato. Apri «LanUSB» dal menu delle applicazioni."
+echo "LanUSB installato. Apri «LanUSB» dall'elenco delle applicazioni."
+lanusb system autostart 2>/dev/null || true
+echo "Per cambiare ruolo (client, server, entrambi): sudo dpkg-reconfigure lanusb"

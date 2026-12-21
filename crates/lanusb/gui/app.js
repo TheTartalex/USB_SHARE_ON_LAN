@@ -94,7 +94,13 @@ async function fetchApi(path, opts = {}) {
 const srv = (p, o) => call('/api/p/s' + p, o);
 const loc = (p, o) => call('/api/p/local' + p, o);
 
+// Registro del client: avvisi mostrati ed errori della finestra.
+const note = (level, text) => { fetch('/api/client-log', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ level, text: String(text) }) }).catch(() => {}); };
+window.addEventListener('error', (e) => { if (e.message) note('error', `${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`); });
+window.addEventListener('unhandledrejection', (e) => note('error', (e.reason && e.reason.message) || e.reason));
+
 function toast(msg, bad = false) {
+  note(bad ? 'error' : 'info', msg);
   const t = document.createElement('div');
   t.className = 'toast' + (bad ? ' bad' : '');
   t.textContent = msg;
@@ -304,11 +310,14 @@ function every(msecs, fn) {
 async function refreshUses() {
   try { S.uses = await call('/api/uses'); } catch (_) { S.uses = []; }
   try { S.fav = await call('/api/favorites'); } catch (_) { S.fav = { favorites: [], paused: false }; }
+  try { S.hot = (await call('/api/hot-folders')).folders; } catch (_) { S.hot = []; }
 }
 
 // Preferiti: collegati in USB fisico a ogni accesso (li tiene l'agente).
 const favOf = (d) => (S.fav && S.current ? S.fav.favorites.find((f) => f.key === d.key && f.server === S.current.addr) : null);
 const isFav = (d) => !!favOf(d);
+// Stampa automatica: foto lasciate in una cartella di questo PC.
+const hotOf = (d) => (S.hot && S.current ? S.hot.find((h) => h.key === d.key && h.server === S.current.addr) : null);
 
 async function pageDevices(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
@@ -454,6 +463,11 @@ function deviceCard(d, own) {
     const as = [];
     if (sv.includes('scan')) as.push(`<button class="btn" type="button" data-act="scan" data-key="${k}">${L('Scansiona…', 'Scan…')}</button>`);
     if (sv.includes('print')) as.push(`<button class="btn" type="button" data-act="print" data-key="${k}">${L('Stampa foto…', 'Print photo…')}</button>`);
+    if (sv.includes('print')) {
+      const hot = hotOf(d);
+      as.push(`<button class="btn" type="button" data-act="hot" data-key="${k}" title="${L('Le foto lasciate in una cartella di questo PC si stampano da sole', 'Photos dropped into a folder on this PC are printed automatically')}">${L('Stampa automatica…', 'Automatic printing…')}</button>`);
+      if (hot) text += `<br><b>${L('Stampa automatica attiva', 'Automatic printing on')}</b>: ${esc(hot.folder)}`;
+    }
     // Vicini: dal vivo (video e audio), virtuali, poi il webserver largo.
     const live = [], virt = [], web = [];
     if (sv.includes('video')) {
@@ -549,6 +563,7 @@ async function deviceAction(a, key) {
     await act(() => call(`/api/use/${enc(key)}`, { method: 'DELETE' }), L(`${d.name} rilasciato`, `${d.name} released`));
   } else if (a === 'scan') return scanDialog(d);
   else if (a === 'print') return printDialog(d);
+  else if (a === 'hot') return hotDialog(d);
   else if (a === 'watch') return webcamDialog(d);
   else if (a === 'listen') return audioDialog(d);
   else if (a === 'mic') await act(() => call(`/api/use/${enc('mic:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: microfono virtuale in avvio…`, `${d.name}: virtual microphone starting…`));
@@ -600,6 +615,33 @@ async function printDialog(d) {
   const q = `?client=${enc(S.me.name)}&name=${enc(file.name)}&settings=${enc(JSON.stringify({ copies }))}`;
   const r = await act(() => srv(`/devices/${enc(d.key)}/print${q}`, { method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' } }), L(`${file.name} in coda di stampa`, `${file.name} queued for printing`));
   if (r) location.hash = '#/attivita';
+}
+
+// Stampa automatica: una cartella di questo PC per stampante.
+async function hotDialog(d) {
+  const [info, st] = await Promise.all([call('/api/hot-folders?name=' + enc(d.name)), srv(`/devices/${enc(d.key)}/settings`).catch(() => ({}))]);
+  S.hot = info.folders;
+  const h = hotOf(d);
+  const presets = Object.keys(st.print_presets || {});
+  const v = await dialog(`<h3>${L('Stampa automatica', 'Automatic printing')} · ${esc(d.name)}</h3>
+    <p>${L('Le foto (JPEG, PNG, TIFF) lasciate in questa cartella si stampano da sole, in ordine. Poi passano in «Stampate»; quelle non riuscite in «Non stampate».', 'Photos (JPEG, PNG, TIFF) dropped into this folder are printed automatically, in order. They then move to “Printed”; failed ones to “Not printed”.')}</p>
+    <label class="field">${L('Cartella su questo PC', 'Folder on this PC')} <input type="text" name="folder" value="${esc(h ? h.folder : info.default)}" required spellcheck="false"></label>
+    <div class="fields">
+      <label class="field">${L('Copie', 'Copies')} <input type="number" name="copies" min="1" max="99" value="${h ? h.copies : 1}"></label>
+      <label class="field">${L('Foto sul foglio', 'Photo on the sheet')} <select name="fit">${[['', L('Come da stampante', 'Printer default')], ['fill', L('Riempi (ritaglia i bordi)', 'Fill (crops the edges)')], ['fit', L('Intera (bordi bianchi)', 'Whole (white borders)')]].map(([x, t]) => `<option value="${x}" ${((h && h.fit) || '') === x ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      ${presets.length ? `<label class="field">Preset <select name="preset"><option value="">—</option>${presets.map((p) => `<option ${h && h.preset === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>` : ''}
+    </div>
+    <p class="meta">${L('Funziona anche a finestra chiusa, finché LanUSB è attivo su questo PC. Se il server è spento le foto aspettano nella cartella.', 'Works with the window closed too, as long as LanUSB is running on this PC. If the server is off, photos wait in the folder.')}</p>
+    <div class="dlg-actions"><button class="btn" value="" formnovalidate>${L('Annulla', 'Cancel')}</button>${h ? `<button class="btn" value="open" formnovalidate>${L('Apri la cartella', 'Open the folder')}</button><button class="btn" value="off" formnovalidate>${L('Spegni', 'Turn off')}</button>` : ''}<button class="btn p" value="ok">${h ? L('Salva', 'Save') : L('Accendi', 'Turn on')}</button></div>`);
+  if (!v) return;
+  const send = (json, msg) => act(() => call('/api/hot-folders', { method: 'POST', json: { key: d.key, on: true, ...json } }), msg);
+  if (v === 'open') return send({ open: true });
+  if (v === 'off') await send({ on: false }, L('Stampa automatica spenta', 'Automatic printing off'));
+  else {
+    const f = formData();
+    await send({ name: d.name, folder: f.folder, copies: Math.max(1, +f.copies || 1), fit: f.fit || null, preset: f.preset || null }, L('Stampa automatica accesa', 'Automatic printing on'));
+  }
+  route();
 }
 
 // «Stampa con LanUSB» dal menu dei file: la foto va nella cartella di
@@ -1019,29 +1061,297 @@ function videoEncodersText(vm) {
   return L('Codifica nel chip video del server: ', 'Encoding in the server video chip: ') + t + L('. La trasmissione si adatta da sola a rete e PC per restare sopra i 24 fps.', '. The stream adapts by itself to network and PCs to stay above 24 fps.');
 }
 
+// Scarica un indirizzo come file (finisce nella cartella Download).
+function downloadUrl(url, name) {
+  const a = document.createElement('a');
+  a.href = url; a.download = name || ''; a.style.display = 'none';
+  document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1000);
+}
+
+// Registrazione su questo PC di quello che si vede (acquisizione indiretta
+// del flusso): MediaRecorder sul disegno del lettore. Se il browser lo
+// permette si sceglie subito il file e si scrive man mano sul disco.
+async function localRecorder(canvas, baseName) {
+  const types = ['video/mp4;codecs=avc1.640033', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  const type = types.find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+  if (!type || !canvas.captureStream) throw new Error(L('questo PC non sa registrare il video dalla finestra', 'this PC cannot record video from the window'));
+  const ext = type.startsWith('video/mp4') ? 'mp4' : 'webm';
+  const name = `${baseName}.${ext}`;
+  let writable = null;
+  if (window.showSaveFilePicker) {
+    try {
+      const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Video', accept: { [type.split(';')[0]]: ['.' + ext] } }] });
+      writable = await h.createWritable();
+    } catch (e) {
+      if (e && e.name === 'AbortError') return null; // annullato
+      writable = null;
+    }
+  }
+  const stream = canvas.captureStream(30);
+  const px = Math.max(640 * 360, canvas.width * canvas.height);
+  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: Math.round(Math.min(40e6, Math.max(4e6, px * 30 * 0.2))) });
+  const chunks = []; let bytes = 0; let chain = Promise.resolve();
+  rec.ondataavailable = (e) => {
+    if (!e.data || !e.data.size) return;
+    bytes += e.data.size;
+    if (writable) { const blob = e.data; chain = chain.then(() => writable.write(blob)); } else chunks.push(e.data);
+  };
+  const started = Date.now();
+  rec.start(1000);
+  return {
+    name, local: true,
+    info: () => ({ seconds: (Date.now() - started) / 1000, bytes }),
+    stop: () => new Promise((resolve) => {
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (writable) { await chain.catch(() => {}); await writable.close().catch(() => {}); resolve(L('salvata nel file scelto', 'saved to the chosen file')); return; }
+        const url = URL.createObjectURL(new Blob(chunks, { type: type.split(';')[0] }));
+        downloadUrl(url, name);
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        resolve(L('salvata nella cartella Download', 'saved to the Downloads folder'));
+      };
+      rec.stop();
+    }),
+  };
+}
+
+// Regolazioni fatte solo su questo PC (server senza regolazioni della webcam).
+const LOCAL_ADJ = [['brightness', L('Luminosità', 'Brightness')], ['contrast', L('Contrasto', 'Contrast')], ['saturate', L('Saturazione', 'Saturation')]];
+
 async function webcamDialog(d) {
   let stop = null;
+  const base = `/api/p/s/devices/${enc(d.key)}`;
+  const q = `client=${enc(S.me.name)}`;
+  const adjKey = `lanusb-adj:${d.key}`;
+  let adj = {};
+  try { adj = JSON.parse(localStorage.getItem(adjKey) || '{}'); } catch (e) { adj = {}; }
+  const filterText = () => LOCAL_ADJ.filter(([k]) => adj[k] && adj[k] !== 100).map(([k]) => `${k}(${adj[k]}%)`).join(' ');
+  let quality = null; // null = automatica, 0 = originale, altrimenti altezza
+  let rec = null; let recTimer = 0; let listTimer = 0; let closed = false;
+  const fileBase = () => `${d.name} ${new Date().toLocaleString(IT ? 'it-IT' : 'en-GB').replace(/[/:]/g, '-').replace(',', '')}`.replace(/[\\/:*?"<>|]/g, '_');
   await dialog(`<h3>${esc(d.name)}</h3>
-    <canvas class="cam" id="cam" aria-label="${L('Video della webcam', 'Webcam video')}"></canvas>
+    <div class="camwrap" id="camwrap">
+      <canvas class="cam" id="cam" aria-label="${L('Video della webcam', 'Webcam video')}" title="${L('Doppio clic: schermo intero', 'Double-click: full screen')}"></canvas>
+      <div class="camhud"><span class="rec-dot" id="cam-hud-rec" hidden>● REC</span><span id="cam-hud"></span>
+        <button class="btn" type="button" id="cam-hud-rec-stop" hidden>■ ${L('Ferma registrazione', 'Stop recording')}</button>
+        <button class="btn" type="button" id="cam-hud-exit">${L('Esci dallo schermo intero', 'Exit full screen')}</button></div>
+    </div>
     <p class="meta" id="cam-msg">${L('Collegamento al video…', 'Connecting to the video…')}</p>
     <p class="meta" id="cam-stats"></p>
-    <div class="dlg-actions"><a class="btn" href="/api/p/s/devices/${enc(d.key)}/snapshot?client=${enc(S.me.name)}" download="${esc(d.name)}.jpg">${L('Scatta foto', 'Take photo')}</a><button class="btn p" value="">${L('Chiudi', 'Close')}</button></div>`, {
+    <div class="cam-bar">
+      <button class="btn" type="button" id="cam-full">⛶ ${L('Schermo intero', 'Full screen')}</button>
+      <button class="btn" type="button" id="cam-rec">● ${L('Registra', 'Record')}</button>
+      <label class="cam-q">${L('Qualità', 'Quality')} <select id="cam-quality"><option value="">${L('Automatica (la più alta possibile)', 'Automatic (highest possible)')}</option></select></label>
+      <button class="btn" type="button" id="cam-adj-btn" aria-expanded="false">${L('Immagine…', 'Picture…')}</button>
+      <a class="btn" href="${base}/snapshot?${q}" download="${esc(d.name)}.jpg">${L('Scatta foto', 'Take photo')}</a>
+    </div>
+    <div class="cam-where" id="cam-where" hidden>
+      <p><b>${L('Dove registrare?', 'Where to record?')}</b></p>
+      <button class="btn p" type="button" id="cam-rec-server">${L('Sul server (SSD interno)', 'On the server (internal SSD)')}</button>
+      <span class="meta">${L('Immagini originali della webcam, nessun lavoro per il server né per questo PC; continua anche chiudendo la finestra. Alla fine il file arriva su questo PC.', 'Original webcam images, no work for the server or this PC; it goes on even if you close the window. At the end the file comes to this PC.')}</span>
+      <button class="btn" type="button" id="cam-rec-local">${L('Su questo PC', 'On this PC')}</button>
+      <span class="meta">${L('Registra quello che vedi qui (con la qualità della trasmissione e le regolazioni di questo PC), scritto direttamente su questo PC.', 'Records what you see here (with the stream quality and this PC\'s adjustments), written directly on this PC.')}</span>
+      <button class="btn" type="button" id="cam-rec-cancel">${L('Annulla', 'Cancel')}</button>
+    </div>
+    <div class="cam-adj" id="cam-adj" hidden></div>
+    <div id="cam-recs"></div>
+    <div class="dlg-actions"><button class="btn p" value="">${L('Chiudi', 'Close')}</button></div>`, {
     wide: true,
     onOpen: () => {
       let live = false;
-      const q = `client=${enc(S.me.name)}`;
+      const wrap = $('#camwrap'); const canvas = $('#cam');
+      const msg = (t) => { if ($('#cam-msg')) $('#cam-msg').textContent = t; };
       const urls = {
-        stream: (accept, sid) => `/api/p/s/devices/${enc(d.key)}/video?${q}&sid=${sid}${accept.length ? '&accept=' + accept.join(',') : ''}`,
-        feedback: `/api/p/s/devices/${enc(d.key)}/video/feedback?${q}`,
+        stream: (accept, sid) => `${base}/video?${q}&sid=${sid}${accept.length ? '&accept=' + accept.join(',') : ''}`,
+        feedback: `${base}/video/feedback?${q}`,
       };
-      stop = videoPlayer($('#cam'), urls, {
-        onLive: () => { if (!live) { live = true; $('#cam-msg').textContent = L('Dal vivo dal server, trasmissione adattiva', 'Live from the server, adaptive streaming'); } },
-        onInfo: (t) => { if ($('#cam-stats')) $('#cam-stats').textContent = t; },
-        onError: (m) => { if ($('#cam-msg')) $('#cam-msg').textContent = m; },
+      const fillQuality = (heights) => {
+        const sel = $('#cam-quality'); if (!sel) return;
+        const cur = sel.value;
+        const opts = [['', L('Automatica (la più alta possibile)', 'Automatic (highest possible)')]];
+        if (heights.length) opts.push(['0', L(`Originale ${heights[0]}p (massima, anche con meno fps)`, `Original ${heights[0]}p (highest, even with fewer fps)`)]);
+        for (const h of heights.slice(1)) opts.push([String(h), `${h}p`]);
+        sel.innerHTML = opts.map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('');
+      };
+      stop = videoPlayer(canvas, urls, {
+        reconnect: true,
+        quality: () => quality,
+        filter: filterText,
+        onLadder: fillQuality,
+        onLive: () => { if (!live) { live = true; msg(L('Dal vivo dal server, trasmissione adattiva', 'Live from the server, adaptive streaming')); } },
+        onInfo: (t) => { if ($('#cam-stats')) $('#cam-stats').textContent = t; if ($('#cam-hud')) $('#cam-hud').textContent = t; },
+        onError: (m) => { live = false; msg(m); },
       });
-      setTimeout(() => { if (!live && $('#cam-msg')) $('#cam-msg').textContent = L('Il video non arriva: la webcam è collegata e libera sul server?', 'No video yet: is the webcam plugged in and free on the server?'); }, 20000);
+      setTimeout(() => { if (!live && $('#cam-msg')) msg(L('Il video non arriva: la webcam è collegata e libera sul server?', 'No video yet: is the webcam plugged in and free on the server?')); }, 20000);
+
+      // Schermo intero (anche con doppio clic sull'immagine; Esc per uscire).
+      const full = () => (document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen()).catch((e) => msg(e.message));
+      // Esc a schermo intero esce dallo schermo intero, non chiude la finestra.
+      $('#dlg').oncancel = (e) => { if (document.fullscreenElement) e.preventDefault(); };
+      $('#cam-full').onclick = full;
+      canvas.ondblclick = full;
+      $('#cam-hud-exit').onclick = () => document.exitFullscreen().catch(() => {});
+
+      $('#cam-quality').onchange = (e) => {
+        const v = e.target.value;
+        quality = v === '' ? null : Number(v);
+        msg(quality === null ? L('Qualità automatica: la più alta che rete, server e PC reggono', 'Automatic quality: the highest network, server and PC can handle') : L('Qualità fissa: resta questa anche se gli fps calano', 'Fixed quality: it stays even if fps drop'));
+      };
+
+      // ---- registrazione
+      const recBtn = $('#cam-rec');
+      const showRec = (on) => {
+        recBtn.textContent = on ? `■ ${L('Ferma registrazione', 'Stop recording')}` : `● ${L('Registra', 'Record')}`;
+        recBtn.classList.toggle('danger', on);
+        $('#cam-hud-rec').hidden = !on; $('#cam-hud-rec-stop').hidden = !on;
+      };
+      const tickRec = async () => {
+        if (!rec || closed) return;
+        let info;
+        if (rec.local) info = rec.info();
+        else {
+          const l = await srv(`/devices/${enc(d.key)}/recordings?${q}`, { fresh: true }).catch(() => null);
+          const r = l && (l.recordings || []).find((x) => x.id === rec.id);
+          if (r && !r.recording) { finishServer(r); return; }
+          info = r || { seconds: (Date.now() - rec.t0) / 1000, bytes: 0 };
+        }
+        const t = `● ${L('Registrazione', 'Recording')} ${rec.local ? L('su questo PC', 'on this PC') : L('sul server', 'on the server')} · ${clock(info.seconds)} · ${size(info.bytes || 0)}`;
+        msg(t);
+        $('#cam-hud-rec').textContent = `● REC ${clock(info.seconds)}`;
+        recTimer = setTimeout(tickRec, rec.local ? 1000 : 2000);
+      };
+      const finishServer = (r) => {
+        rec = null; clearTimeout(recTimer); showRec(false);
+        if (r.error) msg(L('Registrazione fermata: ', 'Recording stopped: ') + r.error);
+        if (r.bytes > 0) {
+          downloadUrl(`${base}/recordings/${enc(r.id)}/file?${q}`, r.name);
+          msg(L(`Registrazione di ${clock(r.seconds)} (${size(r.bytes)}): la sto scaricando su questo PC, nella cartella Download. Resta anche sul server.`, `Recording of ${clock(r.seconds)} (${size(r.bytes)}): downloading to this PC, in the Downloads folder. It also stays on the server.`) + (r.error ? ' · ' + r.error : ''));
+        }
+        drawRecs();
+      };
+      const stopRec = async () => {
+        if (!rec) return;
+        const r = rec;
+        clearTimeout(recTimer);
+        if (r.local) {
+          rec = null; showRec(false);
+          const where = await r.stop();
+          msg(L('Registrazione ', 'Recording ') + where);
+          return;
+        }
+        msg(L('Chiusura del file sul server…', 'Closing the file on the server…'));
+        try {
+          const v = await srv(`/devices/${enc(d.key)}/recordings/${enc(r.id)}/stop?${q}`, { method: 'POST' });
+          finishServer(v);
+        } catch (e) { msg(e.message); }
+      };
+      recBtn.onclick = () => { if (rec) stopRec(); else $('#cam-where').hidden = !$('#cam-where').hidden; };
+      $('#cam-hud-rec-stop').onclick = stopRec;
+      $('#cam-rec-cancel').onclick = () => { $('#cam-where').hidden = true; };
+      $('#cam-rec-server').onclick = async () => {
+        $('#cam-where').hidden = true;
+        try {
+          const v = await srv(`/devices/${enc(d.key)}/recordings?${q}`, { method: 'POST' });
+          rec = { id: v.id, local: false, t0: Date.now() };
+          showRec(true); tickRec();
+        } catch (e) { msg(L('Registrazione non avviata: ', 'Recording not started: ') + e.message); }
+      };
+      $('#cam-rec-local').onclick = async () => {
+        $('#cam-where').hidden = true;
+        try {
+          const r = await localRecorder(canvas, fileBase());
+          if (!r) return;
+          rec = r; showRec(true); tickRec();
+        } catch (e) { msg(L('Registrazione non avviata: ', 'Recording not started: ') + e.message); }
+      };
+
+      // ---- registrazioni sul server (anche di prima)
+      const drawRecs = async () => {
+        clearTimeout(listTimer);
+        if (closed || !$('#cam-recs')) return;
+        const l = await srv(`/devices/${enc(d.key)}/recordings?${q}`, { fresh: true }).catch(() => null);
+        if (!l || closed || !$('#cam-recs')) return;
+        const list = l.recordings || [];
+        // Registrazione avviata prima (finestra chiusa e riaperta): si riprende.
+        const running = list.find((r) => r.recording);
+        if (running && !rec) { rec = { id: running.id, local: false, t0: Date.now() - running.seconds * 1000 }; showRec(true); tickRec(); }
+        $('#cam-recs').innerHTML = list.length ? `<h4>${L('Registrazioni sul server', 'Recordings on the server')}${l.free != null ? ` <span class="meta">· ${L('liberi', 'free')} ${size(l.free)}</span>` : ''}</h4><table><tbody>${list.map((r) => `<tr><td><span class="name">🎬 ${esc(r.name)}</span><div class="meta">${clock(r.seconds)} · ${size(r.bytes)}${r.client ? '' : ' · ' + L('dal server', 'from the server')}${r.recording ? ' · ' + L('in corso', 'running') : ''}${r.error ? ' · ' + esc(r.error) : ''}</div></td>
+          <td class="acts">${r.recording ? '' : `<a class="btn" href="${base}/recordings/${enc(r.id)}/file?${q}" download="${esc(r.name)}">${L('Scarica', 'Download')}</a> <button class="btn" type="button" data-del="${esc(r.id)}">${L('Elimina', 'Delete')}</button>`}</td></tr>`).join('')}</tbody></table>${l.max_days ? `<p class="meta">${L(`Si eliminano da sole dopo ${l.max_days} giorni o, le più vecchie per prime, quando il disco del server è pieno oltre il ${l.max_used}%: scarica quelle che vuoi tenere.`, `They are deleted automatically after ${l.max_days} days or, oldest first, when the server disk is more than ${l.max_used}% full: download the ones you want to keep.`)}</p>` : ''}` : '';
+        $('#cam-recs').querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => {
+          if (!confirm(L('Eliminare la registrazione dal server?', 'Delete the recording from the server?'))) return;
+          await srv(`/devices/${enc(d.key)}/recordings/${enc(b.dataset.del)}?${q}`, { method: 'DELETE' }).catch((e) => msg(e.message));
+          drawRecs();
+        }; });
+        listTimer = setTimeout(drawRecs, 15000);
+      };
+      drawRecs();
+
+      // ---- immagine: regolazioni della webcam (server Linux) o di questo PC
+      const adjBox = $('#cam-adj');
+      const modeLabel = (m) => `${m.width}×${m.height}${m.fps ? ' · ' + Math.round(m.fps) + ' fps' : ''}${m.codec === 'raw' ? L(' (non compresso)', ' (uncompressed)') : ''}`;
+      const modeValue = (m) => `${m.width}x${m.height}${m.fps ? '@' + Math.round(m.fps) : ''}`;
+      let sendT = 0;
+      const drawAdj = (c) => {
+        const modes = c.modes || [];
+        let h = '';
+        if (modes.length) {
+          const seen = new Set();
+          const opts = [['', L('Automatica (la più alta con almeno 24 fps, al massimo Full HD se gli fps non si sanno)', 'Automatic (highest with at least 24 fps, at most Full HD if fps are unknown)')], ['max_fps', L('Più immagini al secondo', 'Most frames per second')]];
+          for (const m of modes) { const v = modeValue(m); if (!seen.has(v)) { seen.add(v); opts.push([v, modeLabel(m)]); } }
+          h += `<label class="cam-mode">${L('Modalità della webcam (vale per tutti; le modalità grandi danno più dettagli e meno fps)', 'Webcam mode (applies to everyone; big modes give more detail and fewer fps)')}<select id="cam-mode">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === (c.video_mode || '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+        }
+        if (c.supported) {
+          h += `<p class="meta">${L('Regolazioni della webcam: valgono per tutti quelli che guardano e per le registrazioni, e restano salvate.', 'Webcam controls: they apply to everyone watching and to recordings, and are saved.')}</p><div class="cam-set">`;
+          for (const k of c.controls) {
+            const dis = k.inactive ? 'disabled' : '';
+            if (k.kind === 'bool') h += `<label class="chk"><input type="checkbox" data-ctl="${k.id}" ${k.value ? 'checked' : ''} ${dis}> ${esc(k.name)}</label>`;
+            else if (k.kind === 'menu') h += `<label>${esc(k.name)}<select data-ctl="${k.id}" ${dis}>${k.menu.map(([v, n]) => `<option value="${v}" ${v === k.value ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+            else h += `<label>${esc(k.name)} <span class="meta" data-val="${k.id}">${k.value}</span><input type="range" data-ctl="${k.id}" min="${k.min}" max="${k.max}" step="${k.step}" value="${k.value}" ${dis}></label>`;
+          }
+          h += `</div><button class="btn" type="button" id="cam-adj-reset">${L('Valori della webcam', 'Webcam defaults')}</button>`;
+        } else {
+          h += `<p class="meta">${c.error ? esc(c.error) + ' · ' : ''}${L('Il server non offre le regolazioni di questa webcam: si regola l\'immagine solo su questo PC (vale anche per la registrazione su questo PC).', 'The server does not offer controls for this webcam: the picture is adjusted on this PC only (also applies to recording on this PC).')}</p><div class="cam-set">`;
+          for (const [k, n] of LOCAL_ADJ) h += `<label>${n} <span class="meta" data-lval="${k}">${adj[k] || 100}%</span><input type="range" data-adj="${k}" min="30" max="200" step="5" value="${adj[k] || 100}"></label>`;
+          h += `</div><button class="btn" type="button" id="cam-adj-reset">${L('Ripristina', 'Reset')}</button>`;
+        }
+        adjBox.innerHTML = h;
+        const send = (body) => srv(`/devices/${enc(d.key)}/video/controls?${q}`, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }).then((c2) => { if (!adjBox.hidden) drawAdj(c2); }).catch((e) => msg(e.message));
+        adjBox.querySelectorAll('[data-ctl]').forEach((el) => {
+          const id = Number(el.dataset.ctl);
+          const val = () => (el.type === 'checkbox' ? (el.checked ? 1 : 0) : Number(el.value));
+          el.oninput = () => { const s2 = adjBox.querySelector(`[data-val="${id}"]`); if (s2) s2.textContent = el.value; clearTimeout(sendT); sendT = setTimeout(() => send({ id, value: val() }), 150); };
+          el.onchange = () => { clearTimeout(sendT); send({ id, value: val() }); };
+        });
+        adjBox.querySelectorAll('[data-adj]').forEach((el) => {
+          el.oninput = () => { adj[el.dataset.adj] = Number(el.value); adjBox.querySelector(`[data-lval="${el.dataset.adj}"]`).textContent = el.value + '%'; localStorage.setItem(adjKey, JSON.stringify(adj)); };
+        });
+        const reset = $('#cam-adj-reset');
+        if (reset) reset.onclick = () => { if (c.supported) send({ reset: true }); else { adj = {}; localStorage.removeItem(adjKey); drawAdj(c); } };
+        const mode = $('#cam-mode');
+        if (mode) mode.onchange = async () => {
+          msg(L('Cambio di modalità: la webcam riparte…', 'Changing mode: the webcam restarts…'));
+          try {
+            await srv(`/devices/${enc(d.key)}/video/mode?${q}`, { method: 'POST', body: JSON.stringify({ mode: mode.value }), headers: { 'Content-Type': 'application/json' } });
+            quality = null; if ($('#cam-quality')) $('#cam-quality').value = '';
+          } catch (e) { msg(e.message); }
+        };
+      };
+      $('#cam-adj-btn').onclick = async () => {
+        adjBox.hidden = !adjBox.hidden;
+        $('#cam-adj-btn').setAttribute('aria-expanded', String(!adjBox.hidden));
+        if (adjBox.hidden) return;
+        adjBox.innerHTML = `<p class="meta">${L('Lettura delle regolazioni…', 'Reading the controls…')}</p>`;
+        try { drawAdj(await srv(`/devices/${enc(d.key)}/video/controls?${q}`, { fresh: true })); } catch (e) { drawAdj({ supported: false, error: e.message, modes: [] }); }
+      };
     },
   });
+  closed = true;
+  $('#dlg').oncancel = null;
+  clearTimeout(recTimer); clearTimeout(listTimer);
+  // La registrazione su questo PC finisce con la finestra; quella sul server continua.
+  if (rec && rec.local) { const where = await rec.stop(); toast(L('Registrazione ', 'Recording ') + where); }
+  else if (rec) toast(L('La registrazione sul server continua: la fermi riaprendo «Guarda live».', 'The recording on the server goes on: stop it by reopening «Watch live».'));
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   // Chiudendo si smette di guardare (il principale ferma la cattura).
   if (stop) stop();
 }
@@ -2125,34 +2435,93 @@ async function pageShared(main, _arg, alive) {
 
 async function pageActivity(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
-  main.innerHTML = `<div class="head"><div><h1>${L('Attività e code', 'Activity and queues')}</h1><p class="sub">${L('Scansioni e stampe sui dispositivi AutoShare di', 'Scans and prints on the AutoShare devices of')} ${esc(S.current.name)}</p></div></div><div id="jobs"></div>`;
+  main.innerHTML = `<div class="head"><div><h1>${L('Attività e code', 'Activity and queues')}</h1><p class="sub">${L('Scansioni e stampe sui dispositivi di', 'Scans and prints on the devices of')} ${esc(S.current.name)}</p></div></div><div id="jobs"></div><div id="pq"></div>`;
   async function draw() {
-    const devs = (await srv('/devices')).filter((d) => d.mode === 'auto_share' && (d.kind === 'scanner' || d.kind === 'printer' || (d.functions || []).includes('scan')));
-    const lists = await Promise.all(devs.map((d) => srv(`/devices/${enc(d.key)}/jobs`).catch(() => [])));
+    const all = await srv('/devices');
+    const devs = all.filter((d) => d.mode === 'auto_share' && (d.kind === 'scanner' || d.kind === 'printer' || (d.functions || []).includes('scan')));
+    // Code di stampa del sistema (Windows/CUPS), qualunque sia la modalità:
+    // si vedono anche le stampe mandate da altri programmi e postazioni.
+    const seen = new Set();
+    const printers = all.filter((d) => d.kind === 'printer' && d.printer_queue && !seen.has(d.printer_queue) && seen.add(d.printer_queue));
+    const [lists, queues] = await Promise.all([
+      Promise.all(devs.map((d) => srv(`/devices/${enc(d.key)}/jobs`).catch(() => []))),
+      Promise.all(printers.map((d) => srv(`/devices/${enc(d.key)}/print-queue`, { fresh: true }).then((q) => ({ d, q }), (e) => ({ d, err: e.message })))),
+    ]);
     if (!alive()) return;
-    const jobs = lists.flat();
+    drawJobs(lists.flat());
+    drawQueues(queues);
+  }
+  function drawJobs(jobs) {
     if (!jobs.length) {
-      $('#jobs').innerHTML = `<div class="empty">${L('Nessun lavoro in coda. Le scansioni e le stampe chieste da qui compaiono in questa pagina.', 'No jobs in the queue. Scans and prints requested from here appear on this page.')}</div>`;
+      $('#jobs').innerHTML = `<div class="empty">${L('Nessun lavoro AutoShare in coda. Le scansioni e le stampe chieste da qui compaiono in questa pagina.', 'No AutoShare jobs in the queue. Scans and prints requested from here appear on this page.')}</div>`;
       return;
     }
     $('#jobs').innerHTML = `<table><thead><tr><th>${L('Lavoro', 'Job')}</th><th>${L('Dispositivo', 'Device')}</th><th>${L('Client', 'Client')}</th><th>${L('Stato', 'State')}</th><th></th></tr></thead><tbody>${jobs
       .map((j) => {
-        const [l, c] = JOB_STATE[j.state] || [j.state, ''];
+        let [l, c] = JOB_STATE[j.state] || [j.state, ''];
+        if (j.state === 'running' && j.note) c = 'warn';
         const mine = j.client === S.me.name;
         const pos = j.state === 'queued' && j.position ? ` · ${L(`${nth(j.position)} in coda`, `${nth(j.position)} in the queue`)}` : '';
         const a = [];
         if (mine && j.needs_confirm) a.push(`<button class="btn p" type="button" data-confirm="${esc(j.id)}">${L('Originale posizionato', 'Original placed')}</button>`);
         if (j.has_result) a.push(`<a class="btn p" href="/api/p/s/jobs/${enc(j.id)}/result" download="${esc(j.result_name || L('scansione', 'scan'))}">${L('Scarica', 'Download')}</a>`);
-        if (mine && !['done', 'failed', 'cancelled'].includes(j.state)) a.push(`<button class="btn danger" type="button" data-cancel="${esc(j.id)}">${L('Annulla', 'Cancel')}</button>`);
-        return `<tr><td><b>${esc(j.title)}</b>${j.error ? `<div class="meta">${esc(j.error)}</div>` : ''}</td><td>${esc(j.device_name)}</td><td>${esc(j.client)}${mine ? L(' (tu)', ' (you)') : ''}</td>
+        // Una stampa ferma per un problema la può togliere chiunque, anche
+        // se l'ha mandata un'altra postazione: altrimenti blocca la coda.
+        if ((mine || j.blocked) && !['done', 'failed', 'cancelled'].includes(j.state)) a.push(`<button class="btn danger" type="button" data-cancel="${esc(j.id)}" data-other="${mine ? '' : esc(j.client)}">${L('Annulla', 'Cancel')}</button>`);
+        return `<tr><td><b>${esc(j.title)}</b>${j.error ? `<div class="meta">${esc(j.error)}</div>` : ''}${j.note ? `<div class="meta warn">⚠ ${esc(j.note)}</div>` : ''}</td><td>${esc(j.device_name)}</td><td>${esc(j.client)}${mine ? L(' (tu)', ' (you)') : ''}</td>
           <td><span class="pill ${c}">${esc(l)}</span><span class="meta">${pos}</span></td><td><div class="actions">${a.join('')}</div></td></tr>`;
       })
       .join('')}</tbody></table>`;
     $('#jobs').querySelectorAll('[data-confirm]').forEach((b) => (b.onclick = async () => { await act(() => srv(`/jobs/${b.dataset.confirm}/confirm`, { method: 'POST' }), L('Scansione avviata', 'Scan started')); draw(); }));
-    $('#jobs').querySelectorAll('[data-cancel]').forEach((b) => (b.onclick = async () => { await act(() => srv(`/jobs/${b.dataset.cancel}`, { method: 'DELETE' }), L('Lavoro annullato', 'Job cancelled')); draw(); }));
+    $('#jobs').querySelectorAll('[data-cancel]').forEach((b) => (b.onclick = async () => {
+      if (b.dataset.other && !confirm(L(`La stampa è di ${b.dataset.other} ed è ferma. Annullarla per sbloccare la coda?`, `The print belongs to ${b.dataset.other} and is stuck. Cancel it to unblock the queue?`))) return;
+      await act(() => srv(`/jobs/${b.dataset.cancel}`, { method: 'DELETE' }), L('Lavoro annullato', 'Job cancelled'));
+      draw();
+    }));
+  }
+  function drawQueues(queues) {
+    const box = $('#pq');
+    if (!queues.length) { box.innerHTML = ''; return; }
+    box.innerHTML = queues
+      .map(({ d, q, err }) => {
+        const title = `<h2>${L('Coda di stampa', 'Print queue')} — ${esc((q && q.device_name) || d.name || d.printer_queue)} <span class="meta">${esc(d.printer_queue)}</span></h2>`;
+        if (err) return title + `<div class="notice">${/404|not found/i.test(err) ? L('Il server va aggiornato a LanUSB 0.4.2 per vedere la coda di stampa.', 'The server needs LanUSB 0.4.2 to show the print queue.') : esc(err)}</div>`;
+        let html = title;
+        if (q.loaned) html += `<div class="notice">${L('La stampante è in prestito in USB fisico: la coda riparte quando torna al server.', 'The printer is lent in physical USB: the queue restarts when it comes back to the server.')}</div>`;
+        if (q.blocked) html += `<div class="notice"><b>${L('Coda bloccata', 'Queue stuck')}:</b> ${esc(q.reason || '')}${q.can_unblock ? ` <button class="btn p" type="button" data-unblock="${esc(d.key)}" data-deleting="${q.jobs.some((j) => j.problem === 'deleting') ? 1 : ''}">${L('Sblocca', 'Unblock')}</button>` : ''}</div>`;
+        if (!q.jobs.length) return html + `<div class="empty">${L('Nessun documento in coda.', 'No documents in the queue.')}</div>`;
+        html += `<table><thead><tr><th>${L('Documento', 'Document')}</th><th>${L('Da', 'From')}</th><th>${L('Stato', 'State')}</th><th></th></tr></thead><tbody>${q.jobs
+          .map((j) => {
+            const who = j.client || j.owner || '—';
+            const mine = j.client && j.client === S.me.name;
+            const st = j.problem ? [j.problem_text || j.problem, j.stuck || j.problem !== 'paused' ? 'bad' : 'warn'] : j.printing ? [L('In stampa', 'Printing'), 'blue'] : [L('In attesa', 'Waiting'), ''];
+            const pages = j.total_pages ? ` · ${L('pagine', 'pages')} ${j.pages_printed}/${j.total_pages}` : '';
+            const age = j.age_secs != null ? ` · ${j.age_secs < 90 ? L('ora', 'now') : j.age_secs < 5400 ? L(`da ${Math.round(j.age_secs / 60)} min`, `${Math.round(j.age_secs / 60)} min ago`) : L(`da ${Math.round(j.age_secs / 3600)} h`, `${Math.round(j.age_secs / 3600)} h ago`)}` : '';
+            const del = j.can_delete ? `<button class="btn danger" type="button" data-pqdel="${esc(d.key)}" data-id="${j.id}" data-doc="${esc(j.document)}" data-other="${mine || !j.client ? '' : esc(who)}">${L('Elimina', 'Delete')}</button>` : '';
+            return `<tr><td><b>${esc(j.document || L('(senza nome)', '(untitled)'))}</b>${j.lanusb_job ? ` <span class="pill">AutoShare</span>` : ''}</td><td>${esc(who)}${mine ? L(' (tu)', ' (you)') : ''}</td>
+              <td><span class="pill ${st[1]}">${esc(st[0])}</span><span class="meta">${pages}${age}</span></td><td><div class="actions">${del}</div></td></tr>`;
+          })
+          .join('')}</tbody></table>`;
+        return html;
+      })
+      .join('');
+    box.querySelectorAll('[data-pqdel]').forEach((b) => (b.onclick = async () => {
+      const q = b.dataset.other ? L(`«${b.dataset.doc}» è di ${b.dataset.other}. Eliminarlo dalla coda?`, `“${b.dataset.doc}” belongs to ${b.dataset.other}. Delete it from the queue?`) : L(`Eliminare «${b.dataset.doc}» dalla coda?`, `Delete “${b.dataset.doc}” from the queue?`);
+      if (!confirm(q)) return;
+      b.disabled = true;
+      await act(() => srv(`/devices/${enc(b.dataset.pqdel)}/print-queue/${b.dataset.id}`, { method: 'DELETE' }), L('Documento eliminato', 'Document deleted'));
+      draw();
+    }));
+    box.querySelectorAll('[data-unblock]').forEach((b) => (b.onclick = async () => {
+      if (b.dataset.deleting && !confirm(L('Alcuni documenti sono rimasti «in eliminazione»: per toglierli si riavvia il servizio di stampa del server (pochi secondi, le altre stampe restano). Continuare?', 'Some documents are stuck “deleting”: removing them restarts the server print service (a few seconds, other prints stay). Continue?'))) return;
+      b.disabled = true;
+      const r = await act(() => srv(`/devices/${enc(b.dataset.unblock)}/print-queue/unblock`, { method: 'POST' }));
+      if (r) toast(r.done && r.done.length ? r.done.join(' · ') : L('Niente da sbloccare', 'Nothing to unblock'));
+      draw();
+    }));
   }
   await draw();
-  every(2000, () => { if (!document.hidden) draw().catch(() => {}); });
+  every(3000, () => { if (!document.hidden) draw().catch(() => {}); });
 }
 
 // ------------------------------------------------------------ principali
@@ -2240,6 +2609,7 @@ async function pageServerAdmin(main, alive) {
     <form class="setpage" id="sa">
       <section class="set"><h4>${L('Generale', 'General')}</h4>
         ${setRow(L('Nome mostrato ai client', 'Name shown to clients'), `<input name="name" value="${esc(a.name)}" placeholder="${esc(a.host)}">`, L('vuoto = nome del PC', 'empty = PC name'))}
+        ${(a.addresses || []).length ? setRow(L('Indirizzi in rete', 'Network addresses'), `<span>${a.addresses.map((x) => `<code>${esc(x)}</code>`).join(' ')}</span>`, L(`i client lo trovano da soli con «Cerca in rete»; altrimenti scrivi uno di questi indirizzi (porta ${P.control})`, `clients find it by themselves with “Search the network”; otherwise enter one of these addresses (port ${P.control})`)) : ''}
         ${setRow(L('Stato del servizio', 'Service status'), `<span><span class="pill ok">${L('In funzione', 'Running')}</span> <span class="meta">${L('da', 'for')} ${esc(a.uptime)} · ${a.clients} ${L('client collegati', 'clients connected')}</span></span>`)}
       </section>
       <section class="set"><h4>${L('Porte di comunicazione', 'Communication ports')}</h4>
@@ -2593,10 +2963,12 @@ async function shortcutsCard(box, alive) {
 async function pageDoctor(main, _arg, alive) {
   main.innerHTML = `<div class="head"><div><h1>${L('Diagnostica', 'Diagnostics')}</h1><p class="sub" id="doc-sub">${L('Quello che serve a LanUSB su questo PC, e cosa fare quando manca qualcosa.', 'What LanUSB needs on this PC, and what to do when something is missing.')}</p></div>
     <button class="btn" type="button" id="doc-export" disabled>${L('Esporta pacchetto diagnostico', 'Export diagnostic package')}</button>
+    <button class="btn" type="button" id="doc-log" title="${L('Operazioni eseguite ed errori comparsi su questo PC nelle ultime 72 ore', 'Operations and errors on this PC in the last 72 hours')}">${L('Registro del client', 'Client log')}</button>
     <button class="btn" type="button" id="doc-fixall" hidden></button>
     <button class="btn" type="button" id="doc-notify" title="${L('Mostra una notifica di prova e controlla che l\'agente (icona nell\'area di notifica) sia attivo', 'Shows a test notification and checks that the agent (notification area icon) is running')}">${L('Prova notifica', 'Test notification')}</button>
     <button class="btn" type="button" id="doc-again">${L('Ripeti controlli', 'Run checks again')}</button></div><div id="doc"><p class="meta">${L('Controllo in corso (qualche secondo)…', 'Checking (a few seconds)…')}</p></div>`;
   $('#doc-again').onclick = () => { CACHE.delete('/api/doctor'); route(); };
+  $('#doc-log').onclick = clientLog;
   $('#doc-notify').onclick = async () => {
     const r = await act(() => call('/api/notify-test', { method: 'POST' }));
     if (!r) return;
@@ -2673,6 +3045,42 @@ async function runFixes(ids, admin) {
   } finally {
     document.querySelectorAll('[data-fix], #doc-fixall, #doc-again').forEach((b) => (b.disabled = false));
   }
+}
+
+// Registro del client: ultime 72 ore, le righe più recenti in alto.
+async function clientLog() {
+  const get = async () => (await fetch('/api/client-log', { credentials: 'same-origin' })).text();
+  let text = await get().catch(() => '');
+  dialog(`<h2>${L('Registro del client', 'Client log')}</h2>
+    <p class="meta">${L('Operazioni eseguite ed errori comparsi su questo PC. Si conservano solo le ultime 72 ore.', 'Operations and errors on this PC. Only the last 72 hours are kept.')}</p>
+    <div class="cam-bar"><label><input type="checkbox" id="log-bad"> ${L('Solo avvisi ed errori', 'Only warnings and errors')}</label>
+      <input type="search" id="log-find" placeholder="${L('Cerca…', 'Search…')}">
+      <button class="btn" type="button" id="log-again">${L('Aggiorna', 'Refresh')}</button>
+      <button class="btn" type="button" id="log-save">${L('Salva', 'Save')}</button>
+      <button class="btn" type="button" id="log-dir">${L('Apri la cartella', 'Open the folder')}</button></div>
+    <pre class="log-view" id="log-view" tabindex="0"></pre>
+    <div class="dlg-actions"><button class="btn" value="">${L('Chiudi', 'Close')}</button></div>`, { wide: true, onOpen: () => {
+    const paint = () => {
+      const find = $('#log-find').value.trim().toLowerCase();
+      // Una voce può avere più righe (traccia di un errore interno).
+      const items = text.split(/\n(?=\d{4}-\d\d-\d\d )/).filter((x) => x.trim());
+      const show = items.filter((x) => (!$('#log-bad').checked || /\] +(WARN|ERROR|CRASH) /.test(x)) && (!find || x.toLowerCase().includes(find)));
+      $('#log-view').innerHTML = show.slice(-2000).reverse().map((x) => `<span class="${/\] +(ERROR|CRASH) /.test(x) ? 'l-bad' : /\] +WARN /.test(x) ? 'l-warn' : ''}">${esc(x.trimEnd())}</span>`).join('\n') || L('Nessuna voce.', 'No entries.');
+    };
+    $('#log-bad').onchange = paint;
+    $('#log-find').oninput = paint;
+    $('#log-find').onkeydown = (e) => { if (e.key === 'Enter') e.preventDefault(); };
+    $('#log-again').onclick = async () => { text = await get().catch(() => text); paint(); };
+    $('#log-dir').onclick = () => act(() => call('/api/open-dir', { method: 'POST', json: { dir: 'client-logs' } }));
+    $('#log-save').onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+      a.download = `lanusb-client-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.log`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    };
+    paint();
+  } });
 }
 
 async function exportDoctor(list) {

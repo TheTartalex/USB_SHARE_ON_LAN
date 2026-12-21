@@ -275,6 +275,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/doctor", get(|| async { Json(crate::doctor::run_all().await) }))
         .route("/api/doctor/fix", post(doctor_fix))
         .route("/api/logs", get(logs))
+        .route("/api/client-log", get(client_log).post(client_log_note))
         .route("/api/notify-test", post(notify_test))
         .route("/api/internet", get(internet_state).post(internet_set))
         .route("/api/server/restart", post(restart_local_server))
@@ -284,6 +285,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/uses/stop-all", post(stop_all_uses))
         .route("/api/disconnect-all", post(disconnect_all))
         .route("/api/favorites", get(get_favorites).post(set_favorite))
+        .route("/api/hot-folders", get(get_hot_folders).post(set_hot_folder))
         .route("/api/shortcuts", get(get_shortcuts).post(set_shortcuts))
         .route("/api/float", post(open_float))
         .route("/api/stage", post(stage_file))
@@ -291,6 +293,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/stage/{id}/data", get(staged_data))
         .route("/api/p/{target}/{*rest}", any(proxy).layer(axum::extract::DefaultBodyLimit::max(crate::exchange::MAX_UPLOAD)))
         .route("/ws/{target}/{*rest}", get(ws_proxy))
+        .layer(axum::middleware::from_fn(log_operations))
         .layer(axum::middleware::from_fn_with_state(gui.clone(), guard));
     Router::new()
         .route("/", get(index))
@@ -511,6 +514,113 @@ async fn logs() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text)
 }
 
+/// Registro del client, ultime 72 ore (gli ultimi 4 MB).
+async fn client_log() -> impl IntoResponse {
+    let text = tokio::task::spawn_blocking(|| crate::logfile::client_log(4 << 20)).await.unwrap_or_default();
+    ([(header::CONTENT_TYPE, "text/plain; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], text)
+}
+
+#[derive(Deserialize)]
+struct LogNote {
+    level: String,
+    text: String,
+}
+
+/// Avvisi ed errori comparsi nella finestra (anche quelli di JavaScript).
+async fn client_log_note(Json(n): Json<LogNote>) -> StatusCode {
+    let text: String = n.text.chars().take(500).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if n.level == "error" {
+        tracing::error!("finestra: {text}");
+    } else {
+        tracing::info!("finestra: {text}");
+    }
+    StatusCode::NO_CONTENT
+}
+
+/// Cosa fa una richiesta della finestra, per il registro. None: segnali
+/// continui e letture, che non sono operazioni.
+fn operation(method: &axum::http::Method, path: &str) -> Option<String> {
+    use axum::http::Method;
+    let p = path.strip_prefix("/api/").unwrap_or(path);
+    let quiet = ["ping", "bye", "client-log"].contains(&p) || ["/video/feedback", "/heartbeat", "/poll"].iter().any(|e| p.ends_with(e));
+    let download = method == Method::GET && (p.ends_with("/file") || p.contains("/download"));
+    if quiet || (matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) && !download) {
+        return None;
+    }
+    let del = method == Method::DELETE;
+    let has = |s: &str| p.contains(s);
+    let what = match p {
+        _ if p.starts_with("use/") => if del { "rilascia il dispositivo" } else { "usa il dispositivo" },
+        "uses/stop-all" | "disconnect-all" => "scollega tutto",
+        "connect" => "si collega al server",
+        "pair" => "abbinamento al server",
+        "forget" => "server dimenticato",
+        "favorites" => "preferiti",
+        "hot-folders" => "stampa automatica da una cartella",
+        "shortcuts" => "scorciatoie",
+        "doctor/fix" => "riparazione",
+        "internet" => "Internet dal server",
+        "stage" => "file preparato per la stampa",
+        _ if has("/recordings") && download => "scarica una registrazione",
+        _ if has("/recordings") && del => "elimina una registrazione",
+        _ if has("/recordings") && p.ends_with("/stop") => "ferma la registrazione",
+        _ if has("/recordings") => "avvia la registrazione",
+        _ if p.ends_with("/video/controls") => "regolazione della webcam",
+        _ if p.ends_with("/video/mode") => "modalità della webcam",
+        _ if has("/print-queue") => "coda di stampa",
+        _ if p.ends_with("/print") => "stampa",
+        _ if p.ends_with("/scan") && has("/devices/") => "scansione",
+        _ if has("/settings") => "impostazioni",
+        _ if download => "scarica un file",
+        _ if del => "elimina",
+        _ => "operazione",
+    };
+    Some(format!("{what} · {method} /{p}"))
+}
+
+/// Registro del client: ogni operazione chiesta dalla finestra con l'esito
+/// e il motivo degli errori. Niente parametri né contenuti (possono avere
+/// password o dati personali).
+async fn log_operations(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    /// Letture non riuscite (la finestra le ripete ogni pochi secondi): la
+    /// stessa si scrive una volta ogni dieci minuti.
+    static SEEN: std::sync::Mutex<Option<HashMap<String, Instant>>> = std::sync::Mutex::new(None);
+    let op = operation(req.method(), req.uri().path());
+    let read = format!("{} {}", req.method(), req.uri().path());
+    let quiet = ["/api/ping", "/api/bye", "/api/client-log"].contains(&req.uri().path());
+    let start = Instant::now();
+    let res = next.run(req).await;
+    let (status, ms) = (res.status(), start.elapsed().as_millis());
+    if !status.is_client_error() && !status.is_server_error() {
+        if let Some(op) = op {
+            tracing::info!("{op}: riuscita ({ms} ms)");
+        }
+        return res;
+    }
+    let first = op.is_some() || {
+        let mut g = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let m = g.get_or_insert_with(HashMap::new);
+        m.retain(|_, t| t.elapsed() < Duration::from_secs(600));
+        m.insert(format!("{read} {status}"), Instant::now()).is_none()
+    };
+    if quiet || !first {
+        return res;
+    }
+    // Il motivo sta nel corpo (`{"error": "…"}`), sempre piccolo.
+    let small = axum::body::HttpBody::size_hint(res.body()).upper().is_some_and(|n| n <= 64 * 1024);
+    let what = op.unwrap_or(read);
+    if !small {
+        tracing::error!("{what}: errore {} ({ms} ms)", status.as_u16());
+        return res;
+    }
+    let (parts, body) = res.into_parts();
+    let bytes = axum::body::to_bytes(body, 64 * 1024).await.unwrap_or_default();
+    let why = serde_json::from_slice::<serde_json::Value>(&bytes).ok().and_then(|v| v.get("error")?.as_str().map(str::to_string)).unwrap_or_default();
+    let why: String = why.chars().take(400).collect();
+    tracing::error!("{what}: errore {} ({ms} ms) {why}", status.as_u16());
+    Response::from_parts(parts, axum::body::Body::from(bytes))
+}
+
 async fn local_server_alive() -> bool {
     let url = format!("http://127.0.0.1:{}/api/v1/hello?nonce=interfaccia", crate::server_admin::local_control_port());
     match reqwest::Client::builder().timeout(Duration::from_secs(4)).no_proxy().build() {
@@ -611,15 +721,20 @@ async fn open_dir(Json(r): Json<OpenDir>) -> Response {
         "program" => std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)),
         "data" => Some(crate::config::data_dir()),
         "logs" => Some(crate::logfile::Kind::Service.dir()),
+        "client-logs" => Some(crate::logfile::Kind::Gui.dir()),
         _ => None,
     };
     let Some(dir) = dir.filter(|d| d.is_dir()) else { return fail(StatusCode::NOT_FOUND, lanusb_core::tr!("cartella non trovata", "folder not found")) };
+    show_dir(&dir)
+}
+
+fn show_dir(dir: &std::path::Path) -> Response {
     let r = if cfg!(windows) {
-        std::process::Command::new("explorer").arg(&dir).spawn()
+        std::process::Command::new("explorer").arg(dir).spawn()
     } else if cfg!(target_os = "macos") {
-        std::process::Command::new("open").arg(&dir).spawn()
+        std::process::Command::new("open").arg(dir).spawn()
     } else {
-        std::process::Command::new("xdg-open").arg(&dir).spawn()
+        std::process::Command::new("xdg-open").arg(dir).spawn()
     };
     match r {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
@@ -1154,6 +1269,59 @@ async fn set_favorite(State(g): State<Arc<Gui>>, Json(r): Json<FavReq>) -> Respo
     match crate::favorites::set(crate::favorites::Favorite { server, key: r.key, name: r.name, when }, r.on) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+#[derive(Deserialize)]
+struct HotQuery {
+    #[serde(default)]
+    name: String,
+}
+
+async fn get_hot_folders(Query(q): Query<HotQuery>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "folders": crate::hotfolder::load(), "default": crate::hotfolder::default_folder(&q.name) }))
+}
+
+#[derive(Deserialize)]
+struct HotReq {
+    key: String,
+    on: bool,
+    /// Apre la cartella già accesa invece di cambiarla.
+    #[serde(default)]
+    open: bool,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    folder: String,
+    #[serde(default)]
+    copies: u32,
+    #[serde(default)]
+    preset: Option<String>,
+    #[serde(default)]
+    fit: Option<lanusb_core::autoshare::print::FitMode>,
+}
+
+async fn set_hot_folder(State(g): State<Arc<Gui>>, Json(r): Json<HotReq>) -> Response {
+    let server = match g.current.lock().await.as_ref() {
+        Some((_, c)) => c.addr.clone(),
+        None => return fail(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("nessun server collegato", "no server connected")),
+    };
+    if r.open {
+        return match crate::hotfolder::load().into_iter().find(|h| h.server == server && h.key == r.key) {
+            Some(h) => show_dir(&h.folder),
+            None => fail(StatusCode::NOT_FOUND, lanusb_core::tr!("cartella non trovata", "folder not found")),
+        };
+    }
+    if !r.on {
+        return match crate::hotfolder::disable(&server, &r.key) {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+        };
+    }
+    let h = crate::hotfolder::HotFolder { server, key: r.key, name: r.name, folder: PathBuf::from(r.folder.trim()), copies: r.copies, preset: r.preset.filter(|p| !p.is_empty()), fit: r.fit };
+    match crate::hotfolder::enable(h) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => fail(StatusCode::BAD_REQUEST, e),
     }
 }
 

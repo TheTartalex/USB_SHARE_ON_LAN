@@ -60,6 +60,68 @@ di Windows 11, con l'icona di LanUSB; le finestre dei programmi remoti e di
 «Stampa immagini» non restano più ferme su «Collegamento al server…»: se il
 server non si raggiunge mostrano il motivo e riprovano da sole.
 
+**0.4.2** (code di stampa): in «Attività e code» si vede la coda di stampa
+del server per ogni stampante, con i documenti mandati da tutte le postazioni
+e il motivo per cui sono fermi (stampante spenta o scollegata, carta finita,
+coda in pausa). Un documento bloccato si può eliminare da qualsiasi
+postazione, anche se l'ha mandato un'altra; «Sblocca» riprende la coda,
+rimanda in stampa i documenti fermi per un errore passato e toglie quelli
+rimasti «in eliminazione». Quando la stampante torna collegata, i documenti
+rimasti in errore ripartono da soli. Una stampa AutoShare ferma non blocca
+più la coda per mezz'ora: si vede il motivo e si può annullare.
+Su Debian «LanUSB» compare nell'elenco delle applicazioni e il ruolo
+(client, server, entrambi) si cambia con `sudo dpkg-reconfigure lanusb`.
+Webcam con server poco potente: in automatico si sceglie al massimo il Full
+HD (non più le modalità da foto da 13 megapixel) e, se il server non riesce
+a ridurre le immagini, manda quelle originali e le riduce il client (per
+un'ora le visioni nuove partono già così).
+PC usato solo come server (Debian): `sudo lanusb system server-only on`
+spegne i servizi che non servono (aggiornamenti dei programmi in background,
+firmware, modem, ricerca di stampanti in rete, indicizzazione dei file,
+calendario del desktop); restano stampa, rete, Bluetooth, SSH e aggiornamenti
+di sicurezza. Con `--no-desktop` dal prossimo avvio parte senza desktop.
+`sudo lanusb system server-only off` rimette tutto com'era (anche la
+disinstallazione lo fa); `lanusb system server-only` mostra cosa è spento.
+Guarda live: **schermo intero** (pulsante o doppio clic) e **Registra**, che
+chiede dove salvare. «Sul server (SSD interno)» registra le immagini
+originali della webcam (file MKV, senza ricodifica, quindi senza carico sul
+server); alla fine il file arriva da solo nella cartella Download del client
+e resta nell'elenco «Registrazioni sul server» per scaricarlo di nuovo o
+eliminarlo. La registrazione sul server continua anche chiudendo la
+finestra e si ferma da sola se lo spazio libero scende sotto 1 GB.
+Le registrazioni sul server si eliminano da sole dopo 30 giorni e, quando il
+disco è pieno oltre il 50%, dalle più vecchie finché torna sotto (mai quelle
+in corso o finite da meno di un'ora).
+«Su questo PC» registra ciò che si vede (MP4, o WebM se il sistema non ha
+l'H.264). Qualità: «Automatica» oppure una risoluzione scelta a mano, che
+resta fissa anche se gli fps calano. «Immagine…» regola luminosità,
+contrasto, saturazione, nitidezza, esposizione e messa a fuoco direttamente
+sulla webcam (server Debian; le regolazioni restano salvate) e cambia la
+modalità di cattura (per esempio più risoluzione a meno fps); con un server
+Windows le regolazioni di luminosità, contrasto e saturazione si applicano
+sull'immagine nel client. Qualità automatica: se mancano solo 1-2 fps tiene
+la qualità più alta, scende solo dopo 3 secondi di rallentamento e, appena
+la rete o il server tornano liberi, risale subito alla qualità di prima.
+**USB fisico da un server Debian a un client Windows**: un dispositivo
+rimasto in errore dopo una caduta del collegamento (il server rifiutava ogni
+nuovo tentativo) viene rimesso a posto da solo; il client Windows non lascia
+più in giro tentativi del driver che si accavallano ai suoi e aspetta fino a
+5 secondi che il dispositivo compaia; il risparmio energetico USB resta
+spento anche quando il dispositivo si riavvia. Nel log del server ci sono la
+velocità USB del dispositivo e, alla caduta, i messaggi del kernel («dal
+kernel: …»). Una webcam USB 3 che manda immagini non compresse può superare
+da sola la rete gigabit: in USB fisico conviene una porta o un cavo USB 2.
+**Stampa automatica da una cartella**: per ogni stampante AutoShare si
+sceglie una cartella del client («Stampa automatica…»), con copie e preset.
+Le foto lasciate lì si stampano da sole, in ordine, e passano in «Stampate»;
+quelle rifiutate o fallite in «Non stampate». Si accende solo su una cartella
+senza foto; con il server spento le foto aspettano.
+**Registro del client**: tutte le operazioni fatte dal client e gli errori,
+con il motivo, per le ultime 72 ore («Diagnostica» → «Registro del client»;
+file in `logs` nella cartella dati dell'utente).
+Stampanti DNP e Citizen su un server Debian: se manca il driver, la
+diagnostica propone di installare Gutenprint.
+
 ![Pagina per telefoni: file condivisi, webcam del server, fotocamera del telefono](docs/img/telefoni.png)
 
 ## Schermate

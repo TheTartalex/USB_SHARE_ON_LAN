@@ -378,6 +378,10 @@ pub fn profile(dev: &UsbDeviceInfo, facts: &HostFacts, installed: &[CatalogMatch
         }
         DeviceKind::Printer => {
             warnings.push(crate::tr!("Nessuna coda di stampa trovata per questa stampante: installa il driver del produttore sul server per usare AutoShare.", "No print queue found for this printer: install the manufacturer's driver on the server to use AutoShare.").into());
+            // DNP: su Debian il driver libero le stampa via USB.
+            if cfg!(target_os = "linux") && matches!(dev.vid, Some(0x1343 | 0x1452)) {
+                warnings.push(crate::tr!("Per le DNP c'è il driver libero Gutenprint: installalo dalla Diagnostica, poi aggiungi la stampante in CUPS.", "DNP printers have the free Gutenprint driver: install it from Diagnostics, then add the printer in CUPS.").into());
+            }
             (Mode::Physical, vec![], crate::tr!("senza driver sul server si può usare solo in USB fisico", "without a driver on the server it can only be used as physical USB").into())
         }
         DeviceKind::Scanner if has(&|a| matches!(a, Access::WiaScanner { .. } | Access::SaneScanner { .. })) => (

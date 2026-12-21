@@ -1168,6 +1168,22 @@ pub fn find_device<'a>(devices: &'a [DeviceView], query: &str) -> anyhow::Result
     }
 }
 
+/// Motivo di un collegamento USB/IP non riuscito, senza il comando intero.
+fn attach_reason(e: &lanusb_core::backend::BackendError) -> String {
+    use lanusb_core::backend::BackendError;
+    match e {
+        BackendError::Failed { code, stderr, .. } => {
+            let why = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" · ");
+            match (why.is_empty(), code) {
+                (false, _) => format!("usbip: {why}"),
+                (true, Some(c)) => lanusb_core::tr!(format!("usbip non riuscito (codice {c}), nessun messaggio"), format!("usbip failed (code {c}), no message")),
+                (true, None) => lanusb_core::tr!("usbip non riuscito, nessun messaggio", "usbip failed, no message").to_string(),
+            }
+        }
+        e => e.to_string(),
+    }
+}
+
 /// Eventi del ciclo d'uso, per riga di comando, notifiche e interfaccia.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UseEvent {
@@ -1409,8 +1425,14 @@ pub async fn run_use(
                 if lost_now().is_some() {
                     break;
                 }
-                on_event(UseEvent::AttachRetry { attempt, error: e.to_string() });
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                // Il comando intero finisce nel registro; nella scheda della
+                // finestra (tre righe) il motivo, che prima restava tagliato.
+                tracing::warn!("collegamento {busid}, tentativo {attempt}: {e}");
+                on_event(UseEvent::AttachRetry { attempt, error: attach_reason(&e) });
+                // Dopo un collegamento caduto il server reimposta il
+                // dispositivo (una webcam ci mette qualche secondo): si
+                // lascia sempre un po' più di tempo.
+                tokio::time::sleep(Duration::from_secs(u64::from(attempt.clamp(1, 4)))).await;
             }
         }
     }

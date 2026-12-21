@@ -92,12 +92,15 @@ pub struct JobBook<S> {
     serve_counter: u64,
     last_served: HashMap<ClientId, u64>,
     last_finished: Option<(ClientId, Millis)>,
+    /// Annullati mentre erano in corso: il dispositivo resta occupato finché
+    /// chi li esegue non ha davvero smesso.
+    stopping: Vec<JobId>,
     pub rules: JobRules,
 }
 
 impl<S> Default for JobBook<S> {
     fn default() -> Self {
-        Self { jobs: Vec::new(), seq: 0, serve_counter: 0, last_served: HashMap::new(), last_finished: None, rules: JobRules::default() }
+        Self { jobs: Vec::new(), seq: 0, serve_counter: 0, last_served: HashMap::new(), last_finished: None, stopping: Vec::new(), rules: JobRules::default() }
     }
 }
 
@@ -131,15 +134,19 @@ impl<S> JobBook<S> {
         self.jobs.iter().find(|j| j.id == id)
     }
 
-    /// Annulla un lavoro non ancora iniziato. `by = None`: operatore del
-    /// principale (può annullare qualsiasi lavoro).
-    pub fn cancel(&mut self, id: JobId, by: Option<&str>, now: Millis) -> Result<(), JobError> {
+    /// Annulla un lavoro in attesa o in corso (chi lo esegue se ne accorge e
+    /// lo ferma). `by = None`: operatore del principale. `anyone`: il lavoro
+    /// è bloccato e lo può togliere chiunque, così non ferma gli altri.
+    pub fn cancel(&mut self, id: JobId, by: Option<&str>, anyone: bool, now: Millis) -> Result<(), JobError> {
         let j = self.jobs.iter_mut().find(|j| j.id == id).ok_or(JobError::Unknown)?;
-        if by.is_some_and(|c| c != j.client) {
+        if !anyone && by.is_some_and(|c| c != j.client) {
             return Err(JobError::NotOwner);
         }
-        if !matches!(j.state, JobState::Queued | JobState::WaitingConfirm) {
+        if j.state.is_finished() {
             return Err(JobError::NotCancellable);
+        }
+        if j.state == JobState::Running {
+            self.stopping.push(id);
         }
         j.state = JobState::Cancelled;
         j.finished = Some(now);
@@ -203,7 +210,7 @@ impl<S> JobBook<S> {
     /// Prossimo lavoro da eseguire, se il dispositivo è libero. Gestisce
     /// riserva e conferme. `paused`: AutoShare in pausa (prestito USB fisico).
     pub fn next_runnable(&mut self, now: Millis, paused: bool) -> Option<JobId> {
-        if paused || self.running().is_some() {
+        if paused || self.running().is_some() || !self.stopping.is_empty() {
             return None;
         }
         // Conferma scaduta: il lavoro torna in fondo e libera la riserva.
@@ -245,7 +252,14 @@ impl<S> JobBook<S> {
     }
 
     pub fn finish(&mut self, id: JobId, result: Result<(), String>, now: Millis) {
+        self.stopping.retain(|s| *s != id);
         if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) {
+            // Annullato mentre era in corso: resta annullato.
+            if j.state == JobState::Cancelled {
+                self.last_finished = Some((j.client.clone(), now));
+                self.prune();
+                return;
+            }
             j.state = match result {
                 Ok(()) => JobState::Done,
                 Err(error) => JobState::Failed { error },
@@ -366,12 +380,32 @@ mod tests {
         let mut b = JobBook::default();
         let a = b.submit("A", Priority::Normal, false, false, 1, t(0));
         assert_eq!(b.next_runnable(t(0), true), None, "in pausa per prestito USB fisico");
-        assert_eq!(b.cancel(a, Some("B"), t(1)), Err(JobError::NotOwner));
+        assert_eq!(b.cancel(a, Some("B"), false, t(1)), Err(JobError::NotOwner));
         let id = b.next_runnable(t(1), false).unwrap();
         b.start(id, t(1));
-        assert_eq!(b.cancel(a, Some("A"), t(2)), Err(JobError::NotCancellable));
         b.finish(id, Err("carta esaurita".into()), t(3));
         assert!(matches!(b.get(a).unwrap().state, JobState::Failed { .. }));
+        assert_eq!(b.cancel(a, Some("A"), false, t(4)), Err(JobError::NotCancellable), "già finito");
+    }
+
+    #[test]
+    fn running_job_can_be_cancelled() {
+        let mut b = JobBook::default();
+        let a = b.submit("A", Priority::Normal, false, false, 1, t(0));
+        let next = b.submit("B", Priority::Normal, false, false, 2, t(0));
+        let id = b.next_runnable(t(0), false).unwrap();
+        assert_eq!(id, a);
+        b.start(a, t(0));
+        // Un altro client non può, se il lavoro non è bloccato…
+        assert_eq!(b.cancel(a, Some("B"), false, t(1)), Err(JobError::NotOwner));
+        // …ma sì quando è bloccato e ferma la coda.
+        b.cancel(a, Some("B"), true, t(2)).unwrap();
+        assert_eq!(b.get(a).unwrap().state, JobState::Cancelled);
+        assert_eq!(b.next_runnable(t(2), false), None, "chi lo esegue non ha ancora smesso");
+        // Chi lo eseguiva finisce dopo: resta annullato e la coda va avanti.
+        b.finish(a, Ok(()), t(3));
+        assert_eq!(b.get(a).unwrap().state, JobState::Cancelled);
+        assert_eq!(b.next_runnable(t(3), false), Some(next));
     }
 
     #[test]

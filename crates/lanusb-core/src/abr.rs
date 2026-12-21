@@ -21,6 +21,8 @@ pub const MAX_HEIGHT: u32 = 3456;
 pub const MAX_FPS: f64 = 120.0;
 /// Immagini al secondo minime che il regolatore difende.
 pub const MIN_FPS: f64 = 24.0;
+/// Oltre questa misura, con fps sconosciuti, la scelta automatica non va.
+const FULL_HD: u64 = 1920 * 1080;
 
 // ------------------------------------------------------------ modalità
 
@@ -168,7 +170,11 @@ pub fn pick_mode(modes: &[CaptureMode], pref: &ModePref) -> Option<CaptureMode> 
     let mjpeg = |m: &CaptureMode| u8::from(m.codec == CaptureCodec::Mjpeg);
     let pick = match pref {
         ModePref::Auto => {
-            let fluid: Vec<&&CaptureMode> = ok.iter().filter(|m| fps(m) >= MIN_FPS - 0.5).collect();
+            // Fps sconosciuti (Linux: ffmpeg non li dice) oltre il Full HD:
+            // spesso sono modalità da foto a pochi fps (es. 4208x3120 di una
+            // telecamera intraorale) che costringono il server a decodificare
+            // immagini enormi per ogni gradino. Si scelgono solo a mano.
+            let fluid: Vec<&&CaptureMode> = ok.iter().filter(|m| fps(m) >= MIN_FPS - 0.5 && (m.fps > 0.0 || m.pixels() <= FULL_HD)).collect();
             let pool: Vec<&CaptureMode> = if fluid.is_empty() { ok.clone() } else { fluid.into_iter().copied().collect() };
             pool.into_iter().max_by(|a, b| (a.pixels(), mjpeg(a)).cmp(&(b.pixels(), mjpeg(b))).then(fps(a).total_cmp(&fps(b))))
         }
@@ -422,19 +428,63 @@ pub struct Abr {
     hold: u32,
     /// Secondi stabili richiesti prima di provare a salire, per gradino.
     up_wait: Vec<u32>,
-    /// Ultimo tentativo di salita: (gradino provato, secondi da allora).
-    probing: Option<(usize, u32)>,
+    /// Ultimo tentativo di salita: (gradino provato, gradino di partenza,
+    /// secondi da allora).
+    probing: Option<(usize, usize, u32)>,
+    /// Gradino da cui si è scesi per un calo: appena c'è margine si torna
+    /// subito lì, non un gradino alla volta.
+    resume: Option<usize>,
     pub min_fps: f64,
+    /// Fermo su un gradino (vedi [`Abr::pin`]): non cambia più.
+    pinned: bool,
+    /// Il gradino 0 non costa niente al server (immagini originali copiate):
+    /// per tornarci non serve che il server riesca a ricodificare.
+    free_top: bool,
 }
 
-const UP_WAIT_START: u32 = 5;
-const UP_WAIT_MAX: u32 = 120;
+const UP_WAIT_START: u32 = 3;
+const UP_WAIT_MAX: u32 = 20;
 
 impl Abr {
     /// `rungs` gradini (0 = il migliore), partendo da `start`.
     pub fn new(rungs: usize, start: usize) -> Self {
         let rungs = rungs.max(1);
-        Self { rungs, rung: start.min(rungs - 1), bad: 0, good: 0, hold: 0, up_wait: vec![UP_WAIT_START; rungs], probing: None, min_fps: MIN_FPS }
+        Self {
+            rungs,
+            rung: start.min(rungs - 1),
+            bad: 0,
+            good: 0,
+            hold: 0,
+            up_wait: vec![UP_WAIT_START; rungs],
+            probing: None,
+            resume: None,
+            min_fps: MIN_FPS,
+            pinned: false,
+            free_top: false,
+        }
+    }
+
+    /// Il gradino 0 è la copia delle immagini originali (niente lavoro sul server).
+    pub fn set_free_top(&mut self, free: bool) {
+        self.free_top = free;
+    }
+
+    /// Resta su `rung` finché non si chiama [`Abr::unpin`] (scelta a mano,
+    /// o server che non riesce a ridurre le immagini).
+    pub fn pin(&mut self, rung: usize) {
+        self.rung = rung.min(self.rungs - 1);
+        self.pinned = true;
+    }
+
+    /// Di nuovo automatico, dal gradino attuale.
+    pub fn unpin(&mut self) {
+        self.pinned = false;
+        (self.bad, self.good, self.hold, self.probing, self.resume) = (0, 0, 2, None, None);
+        self.up_wait.iter_mut().for_each(|w| *w = UP_WAIT_START);
+    }
+
+    pub fn pinned(&self) -> bool {
+        self.pinned
     }
 
     pub fn rung(&self) -> usize {
@@ -442,66 +492,86 @@ impl Abr {
     }
 
     /// Valuta un secondo di misure: Some((gradino nuovo, motivo)) se cambia.
+    ///
+    /// Si preferisce la qualità: 1-2 immagini al secondo sotto l'obiettivo
+    /// non fanno scendere, e si scende solo dopo tre secondi di fila (due se
+    /// si è sotto la metà). Dopo un calo si torna al gradino di prima appena
+    /// ci sono tre secondi di margine.
     pub fn tick(&mut self, s: &AbrSample) -> Option<(usize, Bottleneck)> {
-        if s.source_fps <= 0.0 {
-            return None; // la webcam non manda: niente da regolare
+        if s.source_fps <= 0.0 || self.pinned {
+            return None; // la webcam non manda, o gradino fissato: niente da regolare
         }
         if self.hold > 0 {
             self.hold -= 1;
         }
-        if let Some((tried, t)) = self.probing.as_mut() {
+        if let Some((tried, _, t)) = self.probing.as_mut() {
             *t += 1;
-            if *t > 6 {
+            if *t > 5 {
                 // Salita riuscita: si riparte dall'attesa breve.
                 self.up_wait[*tried] = UP_WAIT_START;
                 self.probing = None;
+                if self.resume.is_some_and(|r| r >= self.rung) {
+                    self.resume = None;
+                }
             }
         }
-        // Obiettivo: 24 fps, o quelli della webcam se ne fa meno.
+        // Obiettivo: 24 fps, o quelli della webcam se ne fa meno; con un
+        // margine di 2-3 immagini al secondo a favore della qualità.
         let target = s.source_fps.min(self.min_fps);
+        let slack = (target * 0.1).max(2.5).min(target * 0.25);
         let client = s.client_fps.unwrap_or(f64::INFINITY);
         let encoder = s.encoder_fps.unwrap_or(f64::INFINITY);
         let delivered = s.sent_fps.min(client).min(encoder);
         let busy = s.client_busy.unwrap_or(0.0);
-        let bad = delivered < target * 0.95 || busy > 0.92;
+        let severe = delivered < target * 0.5;
+        let bad = delivered < target - slack || busy > 0.92;
         if bad {
             self.good = 0;
             self.bad += 1;
             let failed_probe = self.probing.take();
-            // Due secondi di fila (subito se il tentativo di salita è fallito).
-            if (self.bad >= 2 || failed_probe.is_some()) && self.hold == 0 && self.rung + 1 < self.rungs {
-                if let Some((tried, _)) = failed_probe {
+            let due = if severe { 2 } else { 3 };
+            if (self.bad >= due || failed_probe.is_some()) && self.hold == 0 && self.rung + 1 < self.rungs {
+                if let Some((tried, _, _)) = failed_probe {
                     self.up_wait[tried] = (self.up_wait[tried] * 2).min(UP_WAIT_MAX);
                 }
-                let why = if encoder < target * 0.9 {
+                let why = if encoder < target - slack {
                     Bottleneck::Server
                 } else if busy > 0.85 || client < s.sent_fps * 0.8 {
                     Bottleneck::Client
                 } else {
                     Bottleneck::Network
                 };
-                // Salita fallita: si torna dove si era; altrimenti giù di uno
-                // (di due se si è sotto la metà).
+                // Salita fallita: si torna dove si era (e non si ritenta
+                // subito il salto lungo); altrimenti giù di uno (di due se
+                // si è sotto la metà), ricordando da dove.
                 self.rung = match failed_probe {
-                    Some((tried, _)) => tried + 1,
-                    None => (self.rung + if delivered < target * 0.5 { 2 } else { 1 }).min(self.rungs - 1),
+                    Some((_, from, _)) => {
+                        self.resume = None;
+                        from
+                    }
+                    None => {
+                        self.resume = Some(self.resume.map_or(self.rung, |r| r.min(self.rung)));
+                        (self.rung + if severe { 2 } else { 1 }).min(self.rungs - 1)
+                    }
                 };
                 self.bad = 0;
-                self.hold = 3;
+                self.hold = 2;
                 return Some((self.rung, why));
             }
             return None;
         }
         self.bad = 0;
+        let up = self.resume.filter(|r| *r < self.rung).unwrap_or(self.rung.saturating_sub(1));
         // Margine: la rete non frena, la postazione non è al limite e il
-        // server (se ricodifica) tiene il passo con la webcam.
-        let roomy = s.stalled < 0.25 && busy < 0.6 && encoder >= s.source_fps * 0.9 && client >= s.sent_fps * 0.9;
+        // server tiene il passo con la webcam (se per salire deve ricodificare).
+        let server_ok = encoder >= s.source_fps.min(self.min_fps) - slack || (self.free_top && up == 0);
+        let roomy = s.stalled < 0.3 && busy < 0.7 && server_ok && client >= s.sent_fps * 0.85;
         if roomy && self.rung > 0 && self.hold == 0 {
             self.good += 1;
-            if self.good >= self.up_wait[self.rung - 1] {
+            if self.good >= self.up_wait[up] {
                 self.good = 0;
-                self.rung -= 1;
-                self.probing = Some((self.rung, 0));
+                self.probing = Some((up, self.rung, 0));
+                self.rung = up;
                 self.hold = 2;
                 return Some((self.rung, Bottleneck::Headroom));
             }
@@ -557,8 +627,16 @@ mod tests {
                    [video4linux2,v4l2 @ 0x5] Compressed:        h264 :                H.264 : 1920x1080\n";
         let m = parse_v4l2_formats(out);
         assert_eq!(m.len(), 5);
-        assert_eq!(pick_mode(&m, &ModePref::Auto).unwrap().label(), "3840x2160");
+        // Fps sconosciuti: in automatico non oltre il Full HD; il 4K si sceglie a mano.
+        assert_eq!(pick_mode(&m, &ModePref::Auto).unwrap().label(), "1920x1080");
+        assert_eq!(pick_mode(&m, &ModePref::parse(Some("3840x2160"))).unwrap().label(), "3840x2160");
         assert_eq!(m[3].pixel_format.as_deref(), Some("yuyv422"));
+        // Telecamera con modalità da foto: niente 13 megapixel in automatico.
+        let cam = parse_v4l2_formats("[video4linux2,v4l2 @ 0x5] Compressed:       mjpeg :          Motion-JPEG : 4208x3120 3840x2160 1920x1080 1280x720 640x480\n");
+        assert_eq!(pick_mode(&cam, &ModePref::Auto).unwrap().label(), "1920x1080");
+        // Solo modalità grandi: se ne prende comunque una.
+        let big = parse_v4l2_formats("[video4linux2,v4l2 @ 0x5] Compressed:       mjpeg :          Motion-JPEG : 4208x3120 3840x2160\n");
+        assert!(pick_mode(&big, &ModePref::Auto).is_some());
     }
 
     #[test]
@@ -618,27 +696,41 @@ mod tests {
     #[test]
     fn slow_network_steps_down_then_recovers() {
         let mut a = Abr::new(5, 0);
-        // Rete lenta: 15 fps su 60. Dopo due secondi giù di un gradino.
+        // Rete lenta: 15 fps su 24. Dopo tre secondi giù di un gradino.
+        assert_eq!(a.tick(&sample(15.0, 0.9)), None);
         assert_eq!(a.tick(&sample(15.0, 0.9)), None);
         assert_eq!(a.tick(&sample(15.0, 0.9)), Some((1, Bottleneck::Network)));
-        // 20 fps: ancora sotto 24, un gradino (dopo la pausa di 3 s).
-        for _ in 0..3 {
-            a.tick(&sample(20.0, 0.8));
-        }
-        assert_eq!(a.rung(), 2);
+        // Sotto la metà: giù di due, dopo due secondi (e la pausa).
+        let downs: Vec<_> = (0..3).filter_map(|_| a.tick(&sample(8.0, 0.9))).collect();
+        assert_eq!(downs, vec![(3, Bottleneck::Network)]);
         // Ora 40 fps ma la rete è al limite: si resta.
         for _ in 0..20 {
             assert_eq!(a.tick(&sample(40.0, 0.6)), None);
         }
-        // La rete si libera: dopo 5 s stabili si prova a salire.
-        let ups: Vec<_> = (0..6).filter_map(|_| a.tick(&sample(60.0, 0.05))).collect();
-        assert_eq!(ups, vec![(1, Bottleneck::Headroom)]);
+        // La rete si libera: dopo 3 s stabili si torna subito al massimo,
+        // non un gradino alla volta.
+        let ups: Vec<_> = (0..4).filter_map(|_| a.tick(&sample(60.0, 0.05))).collect();
+        assert_eq!(ups, vec![(0, Bottleneck::Headroom)]);
+    }
+
+    #[test]
+    fn one_or_two_fps_short_keeps_the_quality() {
+        let mut a = Abr::new(4, 0);
+        for _ in 0..30 {
+            assert_eq!(a.tick(&sample(22.0, 0.5)), None);
+        }
+        assert_eq!(a.rung(), 0);
+        // Webcam a 15 fps: l'obiettivo è 15, non 24.
+        let mut w = Abr::new(3, 0);
+        for _ in 0..10 {
+            assert_eq!(w.tick(&AbrSample { source_fps: 15.0, sent_fps: 13.0, ..Default::default() }), None);
+        }
     }
 
     #[test]
     fn failed_probe_doubles_the_wait() {
         let mut a = Abr::new(4, 2);
-        for _ in 0..5 {
+        for _ in 0..3 {
             a.tick(&sample(60.0, 0.0));
         }
         assert_eq!(a.rung(), 1);
@@ -647,13 +739,57 @@ mod tests {
         }
         // Il gradino più alto non regge: si torna giù subito...
         assert_eq!(a.tick(&sample(10.0, 0.9)), Some((2, Bottleneck::Network)));
-        // ...e il prossimo tentativo arriva dopo 10 s, non 5.
+        // ...e il prossimo tentativo arriva dopo 6 s, non 3.
         let mut n = 0;
         while a.rung() == 2 && n < 40 {
             a.tick(&sample(60.0, 0.0));
             n += 1;
         }
-        assert!(n >= 10, "{n}");
+        assert!((6..=10).contains(&n), "{n}");
+        // Dopo molti tentativi falliti si riprova comunque entro 20 s.
+        let mut b = Abr::new(3, 1);
+        for _ in 0..8 {
+            while b.rung() == 1 {
+                b.tick(&sample(60.0, 0.0));
+            }
+            b.tick(&sample(5.0, 1.0));
+        }
+        let mut n = 0;
+        while b.rung() == 1 && n < 60 {
+            b.tick(&sample(60.0, 0.0));
+            n += 1;
+        }
+        assert!(n <= UP_WAIT_MAX + 3, "{n}");
+    }
+
+    #[test]
+    fn back_to_originals_without_the_server() {
+        // Gradino ridotto: il server ricodifica a fatica (18 fps), ma il
+        // gradino 0 è la copia delle originali: si torna lì.
+        let mut a = Abr::new(4, 1);
+        a.set_free_top(true);
+        let s = AbrSample { source_fps: 30.0, sent_fps: 30.0, encoder_fps: Some(23.0), ..Default::default() };
+        let ups: Vec<_> = (0..4).filter_map(|_| a.tick(&s)).collect();
+        assert_eq!(ups, vec![(0, Bottleneck::Headroom)]);
+        // Senza: si resta (salire chiederebbe al server ancora più lavoro).
+        let mut b = Abr::new(4, 2);
+        let s = AbrSample { encoder_fps: Some(15.0), ..s };
+        for _ in 0..10 {
+            b.tick(&s);
+        }
+        assert_eq!(b.rung(), 3);
+    }
+
+    #[test]
+    fn manual_pin_and_back_to_auto() {
+        let mut a = Abr::new(4, 0);
+        a.pin(2);
+        for _ in 0..10 {
+            assert_eq!(a.tick(&sample(60.0, 0.0)), None);
+        }
+        a.unpin();
+        let ups: Vec<_> = (0..8).filter_map(|_| a.tick(&sample(60.0, 0.0))).collect();
+        assert_eq!(ups.first(), Some(&(1, Bottleneck::Headroom)));
     }
 
     #[test]
@@ -665,11 +801,13 @@ mod tests {
         let mut b = Abr::new(4, 1);
         let s = AbrSample { source_fps: 30.0, sent_fps: 15.0, encoder_fps: Some(15.0), ..Default::default() };
         b.tick(&s);
+        b.tick(&s);
         assert_eq!(b.tick(&s).map(|x| x.1), Some(Bottleneck::Server));
-        // Webcam a 15 fps: l'obiettivo è 15, non 24.
-        let mut w = Abr::new(3, 0);
-        for _ in 0..10 {
-            assert_eq!(w.tick(&AbrSample { source_fps: 15.0, sent_fps: 15.0, ..Default::default() }), None);
+        // Server che non ce la fa: si torna all'originale e lì si resta.
+        b.pin(0);
+        assert_eq!(b.rung(), 0);
+        for _ in 0..20 {
+            assert_eq!(b.tick(&s), None);
         }
     }
 }

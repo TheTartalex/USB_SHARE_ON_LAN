@@ -122,6 +122,12 @@ pub enum Change {
     /// Debian / macOS: servizio abilitato.
     SystemdUnit { name: String },
     LaunchdJob { plist: PathBuf },
+    /// Debian, «solo server»: servizio non necessario spento. `user` = dei
+    /// programmi delle sessioni degli utenti (bloccato per tutti); `masked` =
+    /// bloccato (non lo riavvia nessuno), altrimenti tolto dall'avvio.
+    ServiceOff { name: String, user: bool, masked: bool, was_enabled: bool, was_active: bool },
+    /// Debian, «solo server» senza desktop: avvio predefinito di prima.
+    DefaultTarget { previous: String },
 }
 
 impl Change {
@@ -149,7 +155,14 @@ impl Change {
             Change::FirewalldPort { port } => crate::tr!(format!("porta firewalld {port}"), format!("firewalld port {port}")),
             Change::SystemdUnit { name } => crate::tr!(format!("servizio {name}"), format!("service {name}")),
             Change::LaunchdJob { plist } => crate::tr!(format!("servizio {}", plist.display()), format!("service {}", plist.display())),
+            Change::ServiceOff { name, .. } => crate::tr!(format!("servizio {name} spento (solo server)"), format!("service {name} off (server only)")),
+            Change::DefaultTarget { previous } => crate::tr!(format!("avvio senza desktop (prima: {previous})"), format!("start-up without desktop (before: {previous})")),
         }
+    }
+
+    /// Fatta da «solo server» (si annulla con `server-only off`).
+    pub fn is_server_only(&self) -> bool {
+        matches!(self, Change::ServiceOff { .. } | Change::DefaultTarget { .. })
     }
 
     /// Annulla la modifica.
@@ -233,6 +246,20 @@ impl Change {
                 let _ = sys.run("launchctl", &["bootout", "system", &p]);
                 std::fs::remove_file(plist).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(Into::into)
             }
+            Change::ServiceOff { name, user: true, .. } => sys.run("systemctl", &["--global", "unmask", name]).map(drop),
+            Change::ServiceOff { name, masked, was_enabled, was_active, .. } => {
+                if *masked {
+                    sys.run("systemctl", &["unmask", name])?;
+                } else if *was_enabled {
+                    sys.run("systemctl", &["enable", name])?;
+                }
+                if *was_active {
+                    // Riavviarlo adesso può fallire (systemd non attivo): conta lo sblocco.
+                    let _ = sys.run("systemctl", &["start", name]);
+                }
+                Ok(())
+            }
+            Change::DefaultTarget { previous } => sys.run("systemctl", &["set-default", previous]).map(drop),
         }
     }
 }
@@ -291,6 +318,25 @@ impl Journal {
         }
         failed.reverse();
         self.changes = failed.iter().map(|(c, _)| c.clone()).collect();
+        self.save();
+        failed
+    }
+
+    /// Annulla, in ordine inverso, solo le voci scelte; le altre restano.
+    pub fn revert_where(&mut self, sys: &dyn Sys, pick: impl Fn(&Change) -> bool) -> Vec<(Change, String)> {
+        let mut failed = Vec::new();
+        let mut kept = Vec::new();
+        while let Some(c) = self.changes.pop() {
+            if !pick(&c) {
+                kept.push(c);
+            } else if let Err(e) = c.revert(sys) {
+                failed.push((c.clone(), e.to_string()));
+                kept.push(c);
+            }
+        }
+        kept.reverse();
+        failed.reverse();
+        self.changes = kept;
         self.save();
         failed
     }
@@ -1175,11 +1221,144 @@ pub fn linux_setup(sys: &dyn Sys, role: &Role, net: &NetPorts, journal: &mut Jou
         // non è attivo il secondo fallisce ma il primo va comunque annullato.
         let r = sys.run("systemctl", &["enable", u]).map(|_| Some(Change::SystemdUnit { name: u.into() }));
         step(journal, &mut log, u, r);
-        if let Err(e) = sys.run("systemctl", &["start", u]) {
+        // «restart»: se il ruolo è cambiato, il servizio riparte con quello nuovo.
+        if let Err(e) = sys.run("systemctl", &["restart", u]) {
             log.push(crate::tr!(format!("· {u}: si avvierà al prossimo avvio ({e})"), format!("· {u}: will start at the next boot ({e})")));
         }
     }
     log
+}
+
+// ------------------------------------------------------------ solo server
+
+/// Servizi di Debian che su un PC usato solo come server LanUSB consumano
+/// processore, memoria o disco senza servire: aggiornamenti dei programmi
+/// in background (non quelli di sicurezza), firmware, modem, ricerca di
+/// stampanti in rete, indicizzazione dei file e simili. Si bloccano solo
+/// se ci sono; restano stampa (CUPS), rete, Bluetooth, accesso remoto e
+/// aggiornamenti di sicurezza.
+pub const SERVER_ONLY_SYSTEM: &[&str] = &[
+    "packagekit.service",
+    "fwupd.service",
+    "fwupd-refresh.timer",
+    "ModemManager.service",
+    "cups-browsed.service",
+    "geoclue.service",
+    "kerneloops.service",
+    "whoopsie.service",
+    "apport.service",
+    "motion.service",
+    "man-db.timer",
+    "plocate-updatedb.timer",
+    "mlocate.timer",
+    "e2scrub_all.timer",
+];
+
+/// Programmi delle sessioni degli utenti (desktop GNOME): indicizzazione
+/// dei file (Tracker, LocalSearch) e calendario/rubrica di Evolution.
+pub const SERVER_ONLY_USER: &[&str] = &[
+    "localsearch-3.service",
+    "localsearch-control-3.service",
+    "localsearch-writeback-3.service",
+    "tracker-miner-fs-3.service",
+    "tracker-miner-fs-control-3.service",
+    "tracker-extract-3.service",
+    "tracker-writeback-3.service",
+    "tracker-miner-rss-3.service",
+    "evolution-source-registry.service",
+    "evolution-calendar-factory.service",
+    "evolution-addressbook-factory.service",
+];
+
+/// `systemctl show -p ...`: «Chiave=valore» per riga.
+fn unit_props(sys: &dyn Sys, name: &str) -> std::collections::HashMap<String, String> {
+    let out = sys.run("systemctl", &["show", name, "-p", "LoadState", "-p", "UnitFileState", "-p", "ActiveState"]).unwrap_or_default();
+    out.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect()
+}
+
+/// Programma delle sessioni installato e non bloccato (`show` non va con
+/// `--global`: si guarda l'elenco dei file dei servizi).
+fn user_unit_present(sys: &dyn Sys, name: &str) -> bool {
+    let out = sys.run("systemctl", &["--global", "list-unit-files", "--no-legend", name]).unwrap_or_default();
+    out.lines().any(|l| {
+        let mut w = l.split_whitespace();
+        w.next() == Some(name) && w.next().is_some_and(|state| state != "masked")
+    })
+}
+
+/// Utenti con una sessione aperta (`loginctl list-users`), per fermare
+/// subito i programmi bloccati e non solo dal prossimo accesso.
+fn logged_in_users(sys: &dyn Sys) -> Vec<String> {
+    let out = sys.run("loginctl", &["list-users", "--no-legend"]).unwrap_or_default();
+    out.lines().filter_map(|l| l.split_whitespace().nth(1)).filter(|u| *u != "gdm" && *u != "Debian-gdm").map(str::to_string).collect()
+}
+
+/// «Solo server»: spegne i servizi superflui annotandoli (si riaccendono
+/// con [`server_only_off`] o disinstallando). Con `no_desktop` dal prossimo
+/// avvio il PC parte senza desktop (solo terminale e accesso remoto).
+pub fn server_only_on(sys: &dyn Sys, journal: &mut Journal, no_desktop: bool) -> Vec<String> {
+    let mut log = Vec::new();
+    for &name in SERVER_ONLY_SYSTEM {
+        let p = unit_props(sys, name);
+        let get = |k: &str| p.get(k).map(String::as_str).unwrap_or("");
+        // Non installato, o già bloccato da qualcuno (non lo sblocchiamo noi).
+        if get("LoadState") != "loaded" {
+            continue;
+        }
+        let was_enabled = get("UnitFileState").starts_with("enabled");
+        let was_active = matches!(get("ActiveState"), "active" | "activating" | "reloading");
+        // Bloccato: nemmeno gli altri programmi lo riavviano (packagekit,
+        // fwupd e ModemManager partono a richiesta). Se il file del servizio
+        // è stato scritto a mano in /etc non si può: tolto dall'avvio.
+        let r = match sys.run("systemctl", &["mask", "--now", name]) {
+            Ok(_) => Ok(Some(Change::ServiceOff { name: name.into(), user: false, masked: true, was_enabled, was_active })),
+            Err(_) => sys
+                .run("systemctl", &["disable", "--now", name])
+                .map(|_| Some(Change::ServiceOff { name: name.into(), user: false, masked: false, was_enabled, was_active })),
+        };
+        step(journal, &mut log, name, r);
+    }
+    let mut user_units = Vec::new();
+    for &name in SERVER_ONLY_USER {
+        if !user_unit_present(sys, name) {
+            continue;
+        }
+        let r = sys
+            .run("systemctl", &["--global", "mask", name])
+            .map(|_| Some(Change::ServiceOff { name: name.into(), user: true, masked: true, was_enabled: false, was_active: false }));
+        if r.is_ok() {
+            user_units.push(name);
+        }
+        step(journal, &mut log, name, r);
+    }
+    if !user_units.is_empty() {
+        for u in logged_in_users(sys) {
+            let mut args = vec!["--user".to_string(), format!("--machine={u}@"), "stop".into()];
+            args.extend(user_units.iter().map(|s| s.to_string()));
+            let _ = sys.run("systemctl", &args.iter().map(String::as_str).collect::<Vec<_>>());
+        }
+    }
+    if no_desktop {
+        let previous = sys.run("systemctl", &["get-default"]).unwrap_or_default().trim().to_string();
+        if previous == "multi-user.target" {
+            log.push(crate::tr!("· avvio senza desktop: già così", "· start-up without desktop: already so").into());
+        } else {
+            let previous = if previous.is_empty() { "graphical.target".to_string() } else { previous };
+            let r = sys.run("systemctl", &["set-default", "multi-user.target"]).map(|_| Some(Change::DefaultTarget { previous }));
+            step(journal, &mut log, "multi-user.target", r);
+            log.push(crate::tr!(
+                "  dal prossimo avvio niente desktop: si entra dal terminale (Ctrl+Alt+F2) o in SSH; per il desktop una volta sola: sudo systemctl start gdm",
+                "  from the next start-up no desktop: sign in from the console (Ctrl+Alt+F2) or SSH; for the desktop once: sudo systemctl start gdm"
+            )
+            .into());
+        }
+    }
+    log
+}
+
+/// Annulla «solo server»: riaccende quello che aveva spento.
+pub fn server_only_off(sys: &dyn Sys, journal: &mut Journal) -> Vec<(Change, String)> {
+    journal.revert_where(sys, Change::is_server_only)
 }
 
 // ------------------------------------------------------------ pulizia
@@ -1409,6 +1588,69 @@ mod tests {
         let failed = j.revert_all(&sys);
         assert_eq!(failed.len(), 1);
         assert_eq!(Journal::load(dir.path()).changes, vec![Change::SystemdUnit { name: "lanusb.service".into() }]);
+    }
+
+    #[test]
+    fn server_only_turns_off_and_back_on() {
+        const LOADED_ON: &str = "LoadState=loaded\nUnitFileState=enabled\nActiveState=active";
+        const LOADED_STATIC: &str = "LoadState=loaded\nUnitFileState=static\nActiveState=inactive";
+        let sys = Fake {
+            answers: vec![
+                ("show packagekit.service", Ok(LOADED_STATIC)),
+                ("show ModemManager.service", Ok(LOADED_ON)),
+                // Già bloccato da qualcuno: non è nostro.
+                ("show fwupd.service", Ok("LoadState=masked\nUnitFileState=masked\nActiveState=inactive")),
+                // Scritto a mano in /etc: non si blocca, si toglie dall'avvio.
+                ("mask --now cups-browsed.service", Err("unit file exists")),
+                ("show cups-browsed.service", Ok(LOADED_ON)),
+                ("list-unit-files --no-legend tracker-miner-fs-3.service", Ok("tracker-miner-fs-3.service static -")),
+                ("list-unit-files --no-legend evolution-source-registry.service", Ok("evolution-source-registry.service masked -")),
+                ("list-users", Ok(" 1000 lab no active\n  120 Debian-gdm no active")),
+                ("get-default", Ok("graphical.target\n")),
+                ("show", Ok("LoadState=not-found")),
+            ],
+            ..Default::default()
+        };
+        let mut j = Journal::in_memory();
+        j.record(Change::SystemdUnit { name: "lanusb.service".into() });
+        server_only_on(&sys, &mut j, true);
+        let off = |n: &str, masked, was_enabled, was_active| Change::ServiceOff { name: n.into(), user: false, masked, was_enabled, was_active };
+        assert_eq!(
+            j.changes,
+            vec![
+                Change::SystemdUnit { name: "lanusb.service".into() },
+                off("packagekit.service", true, false, false),
+                off("ModemManager.service", true, true, true),
+                off("cups-browsed.service", false, true, true),
+                Change::ServiceOff { name: "tracker-miner-fs-3.service".into(), user: true, masked: true, was_enabled: false, was_active: false },
+                Change::DefaultTarget { previous: "graphical.target".into() },
+            ]
+        );
+        {
+            let calls = sys.calls.borrow();
+            assert!(calls.contains(&"systemctl --user --machine=lab@ stop tracker-miner-fs-3.service".to_string()));
+            assert!(!calls.iter().any(|c| c.contains("gdm@")));
+            assert!(!calls.iter().any(|c| c.contains("mask --now fwupd.service")));
+        }
+        // Seconda volta: niente di nuovo.
+        server_only_on(&sys, &mut j, false);
+        assert_eq!(j.changes.len(), 6);
+        sys.calls.borrow_mut().clear();
+        assert!(server_only_off(&sys, &mut j).is_empty());
+        assert_eq!(j.changes, vec![Change::SystemdUnit { name: "lanusb.service".into() }]);
+        let calls = sys.calls.borrow();
+        assert_eq!(
+            *calls,
+            vec![
+                "systemctl set-default graphical.target",
+                "systemctl --global unmask tracker-miner-fs-3.service",
+                "systemctl enable cups-browsed.service",
+                "systemctl start cups-browsed.service",
+                "systemctl unmask ModemManager.service",
+                "systemctl start ModemManager.service",
+                "systemctl unmask packagekit.service",
+            ]
+        );
     }
 
     #[test]

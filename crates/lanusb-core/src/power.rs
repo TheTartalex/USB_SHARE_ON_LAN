@@ -131,16 +131,15 @@ impl UsbAutosuspend {
             return;
         }
         for busid in shared {
-            if self.saved.contains_key(busid) {
-                continue;
-            }
+            // Si ricontrolla ogni volta: un dispositivo che si reimposta o si
+            // ricollega alla stessa porta riparte con la sospensione accesa.
             let ctl = self.sysfs.join(busid).join("power/control");
             if let Ok(prev) = std::fs::read_to_string(&ctl) {
                 let prev = prev.trim().to_string();
                 if prev != "on" && std::fs::write(&ctl, "on").is_err() {
                     continue;
                 }
-                self.saved.insert(busid.clone(), prev);
+                self.saved.entry(busid.clone()).or_insert(prev);
             }
         }
         let gone: Vec<String> = self.saved.keys().filter(|b| !shared.contains(b)).cloned().collect();
@@ -179,6 +178,10 @@ mod tests {
         u.update(&["1-2".into(), "1-3".into(), "9-9".into()]);
         assert_eq!(read("1-2"), "on");
         assert_eq!(read("1-3"), "on\n", "già acceso: non toccato");
+        // Reimpostato dal kernel: si rimette «on», il valore di prima resta.
+        std::fs::write(root.path().join("1-2/power/control"), "auto\n").unwrap();
+        u.update(&["1-2".into(), "1-3".into()]);
+        assert_eq!(read("1-2"), "on");
         u.update(&["1-3".into()]);
         assert_eq!(read("1-2"), "auto", "valore di prima");
         u.update(&["1-2".into()]);

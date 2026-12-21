@@ -5,8 +5,9 @@ set -e
 case "$1" in
 configure)
     systemctl daemon-reload >/dev/null 2>&1 || true
-    if [ -z "$2" ] || [ ! -f /etc/lanusb/config.json ]; then
-        # Prima installazione: configura il sistema annotando ogni modifica.
+    if [ -z "$2" ] || [ ! -f /etc/lanusb/config.json ] || [ "${DEBCONF_RECONFIGURE:-}" = 1 ]; then
+        # Prima installazione, o ruolo cambiato con «sudo dpkg-reconfigure
+        # lanusb»: configura il sistema annotando ogni modifica.
         db_get lanusb/role; ROLE="$RET"
         db_get lanusb/server; SERVER="$RET"
         set -- system setup --role "$ROLE"

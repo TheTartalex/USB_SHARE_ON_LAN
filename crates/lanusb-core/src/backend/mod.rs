@@ -50,6 +50,11 @@ pub trait HostBackend: Send + Sync {
     fn keep_awake(&self, _busid: &str) -> Result<bool> {
         Ok(false)
     }
+    /// Rimette in funzione i dispositivi condivisi rimasti bloccati in
+    /// errore (rifiutano ogni collegamento) e dice quali, con l'esito.
+    fn recover(&self) -> Vec<(String, Result<()>)> {
+        Vec::new()
+    }
 }
 
 /// Avviato da PowerShell 7, Windows PowerShell 5 erediterebbe i percorsi
@@ -81,11 +86,20 @@ fn clean_env(c: &mut Command, program: &str) {
 /// Come [`run`], ma ferma il comando se supera `secs` secondi (per i
 /// programmi che potrebbero aspettare una risposta che nessuno darà).
 pub fn run_limited(program: &str, args: &[&str], secs: u64) -> Result<String> {
+    run_limited_env(program, args, &[], secs)
+}
+
+/// Come [`run_limited`], con variabili d'ambiente in più (per passare
+/// valori qualsiasi a uno script senza metterli nella riga di comando).
+pub fn run_limited_env(program: &str, args: &[&str], env: &[(&str, String)], secs: u64) -> Result<String> {
     use std::io::Read;
     use std::process::Stdio;
     let cmd = format!("{program} {}", args.join(" "));
     let mut c = Command::new(program);
     c.args(ps_args(program, args)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    for (k, v) in env {
+        c.env(k, v);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

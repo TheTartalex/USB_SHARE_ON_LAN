@@ -114,6 +114,7 @@ fn package_for(tool: &str) -> Option<&'static str> {
         "ffmpeg" => Some("ffmpeg"),
         "gphoto2" => Some("gphoto2"),
         "xdotool" => Some("xdotool"),
+        "gutenprint" => Some("printer-driver-gutenprint"),
         "xvfb" => Some("xvfb"),
         "browser" => Some("chromium"),
         "notify" => Some("libnotify-bin"),
@@ -563,6 +564,23 @@ pub async fn run_all() -> Vec<Check> {
         #[cfg(target_os = "linux")]
         {
             out.push(tool(srv, "xdotool", find_tool("xdotool", &[]), tr!("mouse e tastiera delle App remote", "mouse and keyboard of remote apps"), "sudo apt install xdotool".into()).fix("pkg:xdotool"));
+            // Driver liberi: le DNP e molte Epson/Canon stampano da Debian.
+            let gp = ["/usr/lib/cups/driver", "/usr/lib/cups/backend"].iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("gutenprint"));
+            out.push(if gp {
+                check(srv, "Gutenprint", Status::Ok, tr!("driver di stampa per DNP, Epson, Canon e altre", "print drivers for DNP, Epson, Canon and others"), None)
+            } else {
+                check(
+                    srv,
+                    "Gutenprint",
+                    Status::Warn,
+                    tr!(
+                        "manca: driver liberi per stampare da questo server con DNP (DS40, DS80, DS620, DS820, RX1, QW410), Epson SL-D700 e molte altre",
+                        "missing: free drivers to print from this server with DNP (DS40, DS80, DS620, DS820, RX1, QW410), Epson SL-D700 and many more"
+                    ),
+                    Some("sudo apt install printer-driver-gutenprint".into()),
+                )
+                .fix("pkg:gutenprint")
+            });
             let x = find_tool("Xvfb", &[]);
             out.push(match x {
                 Some(p) => check(srv, "Xvfb", Status::Ok, p.display().to_string(), None),

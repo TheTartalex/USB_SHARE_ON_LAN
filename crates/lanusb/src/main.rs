@@ -680,6 +680,17 @@ enum SystemAction {
         #[arg(value_enum)]
         mode: Option<AutoStartArg>,
     },
+    /// Debian: PC usato solo come server. «on» spegne i servizi che non
+    /// servono (aggiornamenti dei programmi in background, firmware, modem,
+    /// ricerca di stampanti in rete, indicizzazione dei file...), «off» li
+    /// riaccende come prima. Senza valore mostra cosa è spento.
+    ServerOnly {
+        #[arg(value_enum)]
+        mode: Option<OnOffArg>,
+        /// Con «on»: dal prossimo avvio niente desktop (terminale e SSH).
+        #[arg(long)]
+        no_desktop: bool,
+    },
     /// Installa il driver dello schermo virtuale (Windows, modalità Nascosto).
     VirtualDisplay {
         /// File .inf del pacchetto firmato.
@@ -705,6 +716,12 @@ enum AutoStartArg {
     Client,
     Server,
     Both,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum OnOffArg {
+    On,
+    Off,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -2050,8 +2067,26 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
         scanner: if backend_is_real { Arc::from(lanusb_core::autoshare::scan::system_scanner()) } else { Arc::new(lanusb_core::autoshare::scan::MockScanner::default()) },
         print_sink: if backend_is_real { Arc::from(lanusb_core::autoshare::print::system_print_sink()) } else { Arc::new(lanusb_core::autoshare::print::MockSink::default()) },
     })?;
-    let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| lanusb_core::tr!(format!("porta {bind} non disponibile"), format!("port {bind} not available")))?;
-    tracing::info!("in ascolto su {bind}");
+    let port: u16 = bind.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(lanusb_core::CONTROL_PORT);
+    let listener = match tokio::net::TcpListener::bind(bind).await {
+        Ok(l) => l,
+        // Di solito è il servizio di LanUSB già attivo: lo si dice chiaro,
+        // con gli indirizzi da dare ai client.
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            let addrs = lanusb::discovery::local_addresses_text(port);
+            let how = if cfg!(windows) { "Get-ScheduledTask -TaskPath \\LanUSB\\" } else { "systemctl status lanusb" };
+            lanusb_core::tr!(
+                anyhow::bail!("la porta {} è già in uso: il server LanUSB è probabilmente già attivo come servizio (controlla con «{how}»).\nIndirizzi di questo PC per i client: {addrs}", port),
+                anyhow::bail!("port {} is already in use: the LanUSB server is probably already running as a service (check with «{how}»).\nAddresses of this PC for the clients: {addrs}", port)
+            );
+        }
+        Err(e) => return Err(anyhow::Error::new(e).context(lanusb_core::tr!(format!("porta {bind} non disponibile"), format!("port {bind} not available")))),
+    };
+    if listener.local_addr().is_ok_and(|a| a.ip().is_unspecified()) {
+        tracing::info!("in ascolto su {bind} · indirizzi per i client: {}", lanusb::discovery::local_addresses_text(port));
+    } else {
+        tracing::info!("in ascolto su {bind}");
+    }
     // Tunnel USB/IP cifrato per le postazioni abbinate, sulla stessa
     // interfaccia del servizio.
     let tunnel_bind = match listener.local_addr() {
@@ -2108,6 +2143,8 @@ async fn run_agent() -> anyhow::Result<()> {
         let launcher = exe.with_file_name(if cfg!(windows) { "lanusbw.exe" } else { "lanusb" });
         let launcher = if launcher.exists() { launcher } else { exe.clone() };
         tokio::spawn(lanusb::favorites::run(launcher.clone(), name.clone()));
+        // Foto lasciate in una cartella: in coda da sole (se accesa).
+        tokio::spawn(lanusb::hotfolder::run(name.clone()));
         // API locale per Home Assistant, script e il server MCP.
         match lanusb::automation::serve(launcher, name.clone()).await {
             Ok(port) => tracing::info!("API di automazione sulla porta {port}"),
@@ -2355,7 +2392,9 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
                 },
             };
             let vpn_networks = if vpn_networks.is_empty() { saved.vpn_networks.clone() } else { vpn_networks };
-            let cfg = lanusb::config::InstallConfig { role: Some(role.clone()), servers, keep_awake, vpn_networks: vpn_networks.clone(), autostart: saved.autostart };
+            // Ruolo cambiato: l'avvio automatico torna quello del nuovo ruolo.
+            let autostart = if saved.role.as_ref() == Some(&role) { saved.autostart } else { None };
+            let cfg = lanusb::config::InstallConfig { role: Some(role.clone()), servers, keep_awake, vpn_networks: vpn_networks.clone(), autostart };
             cfg.save().context(lanusb_core::tr!("configurazione non salvata (serve l'amministratore)", "configuration not saved (administrator rights needed)"))?;
             let mut journal = Journal::load(&data);
             let log = if cfg!(windows) {
@@ -2406,6 +2445,45 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
             let on = |b: bool| if b { lanusb_core::tr!("sì", "yes") } else { lanusb_core::tr!("no", "no") };
             println!("{}: {}", lanusb_core::tr!("Client all'accesso", "Client at sign-in"), on(cfg.starts_client()));
             println!("{}: {}", lanusb_core::tr!("Server all'accensione", "Server at start-up"), on(cfg.starts_server()));
+        }
+        SystemAction::ServerOnly { mode, no_desktop } => {
+            if !cfg!(target_os = "linux") {
+                lanusb_core::tr!(anyhow::bail!("disponibile solo su Debian e Raspberry Pi OS"), anyhow::bail!("available only on Debian and Raspberry Pi OS"));
+            }
+            if mode.is_some() && !std::path::Path::new("/run/systemd/system").exists() {
+                lanusb_core::tr!(anyhow::bail!("il sistema non è avviato con systemd: niente da spegnere"), anyhow::bail!("the system was not started with systemd: nothing to turn off"));
+            }
+            if mode.is_some() && !lanusb::doctor::is_admin() {
+                lanusb_core::tr!(anyhow::bail!("serve l'amministratore: sudo lanusb system server-only …"), anyhow::bail!("administrator rights needed: sudo lanusb system server-only …"));
+            }
+            let mut journal = Journal::load(&data);
+            match mode {
+                Some(OnOffArg::On) => {
+                    let log = sc::server_only_on(&RealSys, &mut journal, no_desktop);
+                    log.iter().for_each(|l| lanusb::logfile::print_line(l));
+                    if !journal.changes.iter().any(sc::Change::is_server_only) {
+                        lanusb_core::tr!(println!("Niente da spegnere: i servizi superflui non ci sono o sono già spenti."), println!("Nothing to turn off: the unneeded services are missing or already off."));
+                    } else {
+                        lanusb_core::tr!(println!("Solo server attivo. Per tornare come prima: sudo lanusb system server-only off"), println!("Server only is on. To go back: sudo lanusb system server-only off"));
+                    }
+                }
+                Some(OnOffArg::Off) => {
+                    let failed = sc::server_only_off(&RealSys, &mut journal);
+                    for (c, e) in &failed {
+                        lanusb::logfile::print_line(&format!("✗ {}: {e}", c.describe_it()));
+                    }
+                    lanusb_core::tr!(println!("Servizi riaccesi come prima{}.", if failed.is_empty() { "" } else { " (con le eccezioni elencate)" }), println!("Services back as before{}.", if failed.is_empty() { "" } else { " (with the exceptions listed)" }));
+                }
+                None => {
+                    let on: Vec<_> = journal.changes.iter().filter(|c| c.is_server_only()).collect();
+                    if on.is_empty() {
+                        lanusb_core::tr!(println!("Solo server: spento (sudo lanusb system server-only on per attivarlo)."), println!("Server only: off (sudo lanusb system server-only on to turn it on)."));
+                    }
+                    for c in on {
+                        lanusb::logfile::print_line(&c.describe_it());
+                    }
+                }
+            }
         }
         SystemAction::VirtualDisplay { inf, nefcon } => {
             let mut journal = Journal::load(&data);
@@ -2555,7 +2633,7 @@ impl UseNotifier {
 }
 
 fn print_event(e: UseEvent) {
-    lanusb::logfile::line("INFO", &format!("uso: {e:?}"));
+    lanusb::logfile::line(if matches!(e, UseEvent::AttachRetry { .. }) { "WARN" } else { "INFO" }, &format!("uso: {e:?}"));
     match e {
         UseEvent::Waiting { position, holder } => match holder {
             Some(h) => lanusb_core::tr!(println!("In coda: posizione {position}. Ora lo usa {h}."), println!("Queued: position {position}. {h} is using it now.")),

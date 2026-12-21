@@ -324,6 +324,18 @@ pub fn v4l2_node(sys_class: &Path, busid: &str) -> Option<PathBuf> {
     found.into_iter().next().map(|(_, p)| p)
 }
 
+/// Linux: nodo /dev/videoN della webcam (scelta nelle impostazioni o
+/// trovata dalla porta); None sugli altri sistemi.
+pub fn camera_node(busid: &str, camera_id: Option<&str>) -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    match camera_id {
+        Some(c) => Some(PathBuf::from(c)),
+        None => v4l2_node(Path::new("/sys/class/video4linux"), busid),
+    }
+}
+
 /// Nomi delle videocamere nell'elenco di ffmpeg (DirectShow o AVFoundation).
 pub fn parse_camera_list(stderr: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -690,6 +702,10 @@ pub struct Feedback {
     /// Millisecondi medi per decodificare e mostrare un'immagine.
     #[serde(default)]
     pub decode_ms: f64,
+    /// Qualità scelta a mano nella finestra: None = automatica, 0 = immagini
+    /// originali, altrimenti l'altezza (es. 720), anche a scapito degli fps.
+    #[serde(default)]
+    pub quality: Option<u32>,
 }
 
 /// Modalità di cattura di una webcam e quella scelta.
@@ -777,6 +793,14 @@ impl VideoHubs {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         Ok(())
+    }
+
+    /// Ferma subito il flusso `key` anche se qualcuno guarda (cambio di
+    /// modalità): chi guarda riceve la fine e si ricollega.
+    pub fn restart(&self, key: &str) {
+        if let Some(h) = lock(&self.hubs).get(key) {
+            h.stop_now.store(true, Ordering::SeqCst);
+        }
     }
 
     /// Postazioni che guardano ora ogni flusso (i gradini ridotti, con
@@ -1489,9 +1513,23 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
             .collect()
     };
     let mut ladder = build(codec, source_fps);
+    let mut why = String::new();
     // Si parte da 1080p (o meno) e si sale se c'è margine.
     let start = if o.adaptive { ladder.iter().position(|r| r.out.height <= 1080).unwrap_or(0) } else { 0 };
     let mut abr = abr::Abr::new(ladder.len(), start);
+    abr.set_free_top(ladder[0].passthrough);
+    // Qualità scelta a mano (gradino), dalla finestra di chi guarda.
+    let mut manual: Option<usize> = None;
+    // Il server non ci è riuscito poco fa con questa webcam: subito le
+    // originali, senza fargli provare di nuovo a ridurle.
+    let remembered = o.adaptive && ladder[0].passthrough && weak_server(base_key);
+    if remembered {
+        abr = abr::Abr::new(ladder.len(), 0);
+        abr.set_free_top(true);
+        abr.pin(0);
+        why = ";originale".into();
+        tracing::info!("video {base_key} → {}: immagini originali (il server non è riuscito a ridurle poco fa)", o.client);
+    }
     let open = |r: &Rendition| -> Result<Current, String> {
         let viewer = if r.passthrough { base.resubscribe().ok_or("fine del flusso")? } else { hubs.rendition(base_key, r)? };
         let mut meta = viewer.meta();
@@ -1514,7 +1552,6 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let (mut base_n, mut cur_n) = (base.produced(), cur.viewer.produced());
-    let mut why = String::new();
     // Misure degli ultimi secondi (webcam, codificate, inviate): a 15-20 fps
     // un secondo solo sbaglia di 1-2 immagini e basta a far scendere di
     // gradino. Dopo un cambio si aspetta che il codificatore nuovo sia partito.
@@ -1531,6 +1568,8 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
                     codec = VideoCodec::Mjpeg;
                     ladder = build(codec, source_fps);
                     abr = abr::Abr::new(ladder.len(), abr.rung().min(ladder.len() - 1));
+                    abr.set_free_top(ladder[0].passthrough);
+                    manual = None;
                     cur = open(&ladder[abr.rung()])?;
                     next = None;
                     queue.clear();
@@ -1591,7 +1630,8 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
                     if f.key && cur.meta.codec_string.is_none() {
                         cur.meta.codec_string = cur.viewer.meta().codec_string;
                     }
-                    let info = format!("{}/{};{}{}", abr.rung() + 1, ladder.len(), cur.rendition.encoder.as_ref().map_or("mjpeg", |e| e.name.as_str()), why);
+                    let heights: Vec<String> = ladder.iter().map(|r| r.out.height.to_string()).collect();
+                    let info = format!("{}/{};{}{};{}", abr.rung() + 1, ladder.len(), cur.rendition.encoder.as_ref().map_or("mjpeg", |e| e.name.as_str()), if why.is_empty() { ";" } else { why.as_str() }, heights.join(","));
                     permit.send(video_part(&f, cur.viewer.codec(), &cur.meta, &info));
                     sent += 1;
                 }
@@ -1620,6 +1660,40 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
                 if !o.adaptive || next.is_some() {
                     continue;
                 }
+                // Qualità scelta a mano: si fissa il gradino (anche se gli fps
+                // calano); «Automatica» torna al regolatore.
+                if let Some(f) = fb {
+                    let want = f.quality.map(|h| if h == 0 { 0 } else { ladder.iter().position(|r| r.out.height <= h).unwrap_or(ladder.len() - 1) });
+                    if want != manual {
+                        manual = want;
+                        let r = match want {
+                            Some(r) => {
+                                abr.pin(r);
+                                why = ";scelta".into();
+                                r
+                            }
+                            None => {
+                                abr.unpin();
+                                why.clear();
+                                if ladder[0].passthrough && weak_server(base_key) {
+                                    abr.pin(0);
+                                    why = ";originale".into();
+                                }
+                                abr.rung()
+                            }
+                        };
+                        tracing::info!("video {base_key} → {}: qualità {}", o.client, want.map_or("automatica".to_string(), |r| format!("{}x{} scelta a mano", ladder[r].out.width, ladder[r].out.height)));
+                        if r != ladder.iter().position(|l| l.id() == cur.rendition.id()).unwrap_or(usize::MAX) {
+                            match open(&ladder[r]) {
+                                Ok(n) => next = Some(n),
+                                Err(e) => tracing::warn!("video {base_key}: gradino non disponibile: {e}"),
+                            }
+                        }
+                        window.clear();
+                        warmup = 2;
+                        continue;
+                    }
+                }
                 if warmup > 0 {
                     warmup -= 1;
                     continue;
@@ -1637,10 +1711,22 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
                     client_busy: fb.map(|f| f.decode_ms * f.fps / 1000.0),
                     encoder_fps: encoder_fps.map(|_| avg(|w| w.1)),
                 };
-                if let Some((r, reason)) = abr.tick(&sample) {
+                if let Some((mut r, reason)) = abr.tick(&sample) {
+                    // Il server non riesce a ridurre le immagini (processore
+                    // debole, nessun codificatore nel chip): scendere ancora
+                    // peggiora. Si mandano le immagini originali della webcam,
+                    // copiate senza lavoro, e le riduce la postazione.
+                    let originals = reason == abr::Bottleneck::Server && ladder[0].passthrough;
+                    if originals {
+                        abr.pin(0);
+                        mark_weak_server(base_key);
+                        r = 0;
+                        tracing::warn!("video {base_key} → {}: il server non riesce a ridurre le immagini ({:.0}/{:.0} fps): immagini originali, le riduce la postazione", o.client, sample.encoder_fps.unwrap_or(0.0), sample.source_fps);
+                    }
                     let target = &ladder[r];
                     tracing::info!("video {base_key} → {}: {}x{} {} ({reason:?}; inviate {:.0}/{:.0} fps, rete ferma {:.0}%)", o.client, target.out.width, target.out.height, codec.label(), sample.sent_fps, sample.source_fps, sample.stalled * 100.0);
                     why = format!(";{}", match reason {
+                        _ if originals => "originale",
                         abr::Bottleneck::Network => "rete",
                         abr::Bottleneck::Client => "postazione",
                         abr::Bottleneck::Server => "server",
@@ -1656,6 +1742,23 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
             }
         }
     }
+}
+
+/// Webcam per cui il server non è riuscito a ridurre le immagini, con
+/// l'ora: per un'ora le visioni nuove partono dalle originali.
+static WEAK_SERVER: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+const WEAK_SERVER_FOR: Duration = Duration::from_secs(3600);
+
+fn weak_server(key: &str) -> bool {
+    let mut v = WEAK_SERVER.lock().unwrap_or_else(|e| e.into_inner());
+    v.retain(|(_, t)| t.elapsed() < WEAK_SERVER_FOR);
+    v.iter().any(|(k, _)| k == key)
+}
+
+fn mark_weak_server(key: &str) {
+    let mut v = WEAK_SERVER.lock().unwrap_or_else(|e| e.into_inner());
+    v.retain(|(k, _)| k != key);
+    v.push((key.to_string(), Instant::now()));
 }
 
 /// Immagini di prova (JPEG minimo valido con un contatore nei commenti): servono a provare il trasporto senza webcam né ffmpeg.
@@ -1907,6 +2010,35 @@ mod tests {
         }
         assert_eq!(first_info.as_deref(), Some("1/4"));
         assert!(stepped, "il gradino non è cambiato");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn quality_chosen_by_hand() {
+        let Some(exe) = find_ffmpeg() else { return };
+        let hubs = Arc::new(VideoHubs::default());
+        hubs.set_encoders(Vec::new());
+        let base = hubs.watch("cam:q", || Ok(Source::Ffmpeg { exe, args: ffmpeg_args("lavfi", "testsrc2=size=1280x720:rate=30", false) })).unwrap();
+        let mut rx = adaptive_stream(hubs.clone(), "cam:q".into(), base, SendOpts { adaptive: true, sid: Some("|v1".into()), client: "mano".into(), ..Default::default() });
+        let mut r = PartReader::default();
+        let mut seen = None;
+        let until = Instant::now() + Duration::from_secs(25);
+        while Instant::now() < until {
+            // Il lettore chiede 360p (anche se la rete regge l'originale).
+            hubs.feedback("|v1", Feedback { fps: 30.0, decode_ms: 1.0, quality: Some(360) });
+            let Ok(Some(b)) = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await else { break };
+            for p in r.push(&b) {
+                let info = p.info.clone().unwrap_or_default();
+                // Gradini e altezze nelle informazioni del flusso.
+                assert!(info.split(';').nth(3).is_some_and(|l| l.starts_with("720,")), "{info}");
+                if info.contains(";scelta") && abr::jpeg_size(&p.data).is_some_and(|(_, h)| h == 360) {
+                    seen = Some(info);
+                }
+            }
+            if seen.is_some() {
+                break;
+            }
+        }
+        assert!(seen.is_some(), "la qualità scelta non è arrivata");
     }
 
     /// Le immagini ricevute si decodificano davvero con ffmpeg (tutti i

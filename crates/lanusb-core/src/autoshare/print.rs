@@ -77,7 +77,20 @@ pub trait PrintSink: Send + Sync {
     fn submit(&self, queue: &str, file: &Path, title: &str, s: &PrintSettings) -> Result<String>;
     /// Il lavoro di sistema è terminato (stampato o rimosso)?
     fn is_done(&self, queue: &str, job_ref: &str) -> Result<bool>;
+    /// Perché il lavoro di sistema non va avanti (carta finita, stampante
+    /// spenta…), se si sa.
+    fn problem(&self, _queue: &str, _job_ref: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+    /// Toglie il lavoro dalla coda di sistema (lavoro annullato).
+    fn remove(&self, _queue: &str, _job_ref: &str) -> Result<()> {
+        Ok(())
+    }
 }
+
+/// Tempo massimo per consegnare un lavoro alla coda di Windows: un driver
+/// che non risponde non deve bloccare la coda AutoShare per sempre.
+pub const WINDOWS_SUBMIT_LIMIT_SECS: u64 = 180;
 
 pub fn system_print_sink() -> Box<dyn PrintSink> {
     if cfg!(windows) {
@@ -129,6 +142,10 @@ impl PrintSink for CupsSink {
     fn is_done(&self, queue: &str, job_ref: &str) -> Result<bool> {
         let out = run("lpstat", &["-W", "not-completed", "-o", queue])?;
         Ok(!out.lines().any(|l| l.split_whitespace().next() == Some(job_ref)))
+    }
+
+    fn remove(&self, _queue: &str, job_ref: &str) -> Result<()> {
+        run("cancel", &[job_ref]).map(drop)
     }
 }
 
@@ -191,17 +208,14 @@ pub fn windows_printable(file: &Path) -> bool {
         || head.starts_with(b"GIF8")
 }
 
-fn powershell_env(script: &str, env: &[(&str, String)]) -> Result<String> {
-    let mut cmd = std::process::Command::new("powershell.exe");
-    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &format!("{}{script}", crate::backend::PS_UTF8)]);
-    for (k, v) in env {
-        cmd.env(k, v);
-    }
-    let out = cmd.output().map_err(|e| BackendError::Failed { cmd: "powershell".into(), code: None, stderr: e.to_string() })?;
-    if !out.status.success() {
-        return Err(BackendError::Failed { cmd: "powershell".into(), code: out.status.code(), stderr: crate::text::decode(&out.stderr).trim().to_string() });
-    }
-    Ok(crate::text::decode(&out.stdout).trim().to_string())
+fn powershell_env(script: &str, env: &[(&str, String)], secs: u64) -> Result<String> {
+    crate::backend::run_limited_env("powershell.exe", &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], env, secs).map(|o| o.trim().to_string())
+}
+
+/// Lavoro di Windows con il nome del documento `title`.
+fn windows_job(queue: &str, title: &str) -> Result<Option<crate::spooler::SysJob>> {
+    use crate::spooler::PrintSpooler;
+    Ok(crate::spooler::WindowsSpooler.jobs(queue)?.into_iter().find(|j| j.document == title))
 }
 
 impl PrintSink for WindowsPrintSink {
@@ -230,14 +244,52 @@ impl PrintSink for WindowsPrintSink {
                 ("LANUSB_MEDIA", s.media.clone().unwrap_or_default()),
                 ("LANUSB_FIT", match s.fit { Some(FitMode::Fit) => "fit".into(), _ => "fill".into() }),
             ],
-        )?;
+            WINDOWS_SUBMIT_LIMIT_SECS,
+        )
+        .map_err(|e| match e {
+            BackendError::Failed { code: None, .. } => BackendError::Failed {
+                cmd: crate::tr!("stampa AutoShare", "AutoShare print").into(),
+                code: None,
+                stderr: crate::tr!(
+                    format!("il driver della stampante non ha accettato il lavoro entro {} minuti (stampante spenta o driver bloccato?)", WINDOWS_SUBMIT_LIMIT_SECS / 60),
+                    format!("the printer driver did not accept the job within {} minutes (printer off or driver stuck?)", WINDOWS_SUBMIT_LIMIT_SECS / 60)
+                ),
+            },
+            e => e,
+        })?;
         // Il nome del documento identifica il lavoro nello spooler.
         Ok(title.to_string())
     }
 
     fn is_done(&self, queue: &str, job_ref: &str) -> Result<bool> {
-        let n = powershell_env(WINDOWS_JOB_PENDING_SCRIPT, &[("LANUSB_QUEUE", queue.to_string()), ("LANUSB_TITLE", job_ref.to_string())])?;
+        if cfg!(windows) {
+            // Chiamata di sistema: niente PowerShell ogni 2 secondi.
+            return Ok(windows_job(queue, job_ref)?.is_none());
+        }
+        let n = powershell_env(WINDOWS_JOB_PENDING_SCRIPT, &[("LANUSB_QUEUE", queue.to_string()), ("LANUSB_TITLE", job_ref.to_string())], 60)?;
         Ok(n.trim() == "0")
+    }
+
+    fn problem(&self, queue: &str, job_ref: &str) -> Result<Option<String>> {
+        let Some(j) = windows_job(queue, job_ref)? else { return Ok(None) };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        Ok(crate::spooler::job_problem(&j, now).map(|p| {
+            // Il driver a volte dice di più (es. «Inchiostro esaurito»).
+            let extra = j.status_text.trim();
+            if extra.is_empty() {
+                p.text().to_string()
+            } else {
+                format!("{} ({extra})", p.text())
+            }
+        }))
+    }
+
+    fn remove(&self, queue: &str, job_ref: &str) -> Result<()> {
+        use crate::spooler::PrintSpooler;
+        match windows_job(queue, job_ref)? {
+            Some(j) => crate::spooler::WindowsSpooler.control(queue, j.id, crate::spooler::JobAction::Delete),
+            None => Ok(()),
+        }
     }
 }
 

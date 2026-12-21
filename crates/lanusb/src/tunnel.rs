@@ -381,10 +381,26 @@ async fn handle(gate: Arc<dyn Gate>, stream: TcpStream, peer: SocketAddr, permit
     }
     check_import(&first, &proof.busid).map_err(|e| anyhow!(e))?;
     let local = TcpStream::connect(adm.usbip).await.with_context(|| format!("demone USB/IP {} non raggiungibile", adm.usbip))?;
-    tracing::info!("tunnel USB/IP aperto: {} da {peer}", proof.busid);
+    #[cfg(target_os = "linux")]
+    let speed = lanusb_core::backend::linux::usb_speed(&proof.busid).map(|s| format!(" ({s} Mbit/s)")).unwrap_or_default();
+    #[cfg(not(target_os = "linux"))]
+    let speed = "";
+    tracing::info!("tunnel USB/IP aperto: {}{speed} da {peer}", proof.busid);
     let r = ch.splice(local, first, adm.stop.clone()).await;
     drop(adm.guard);
     tracing::info!("tunnel USB/IP chiuso: {} da {peer}", proof.busid);
+    // Perché è caduto lo dice il kernel (reset, errori dei trasferimenti).
+    #[cfg(target_os = "linux")]
+    {
+        let busid = proof.busid.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let b = busid.clone();
+            for l in tokio::task::spawn_blocking(move || lanusb_core::backend::linux::kernel_notes(&b)).await.unwrap_or_default() {
+                tracing::info!("{busid}, dal kernel: {l}");
+            }
+        });
+    }
     r.map_err(Into::into)
 }
 

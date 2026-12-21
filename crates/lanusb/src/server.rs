@@ -198,6 +198,8 @@ pub struct Server {
     tunnel_port: std::sync::atomic::AtomicU16,
     /// Stampanti senza coda: ultimo tentativo di trovarla da soli.
     queue_probe: Mutex<HashMap<DeviceKey, std::time::Instant>>,
+    /// Code di stampa del sistema: lavori fermi, ripartenze, «Stampa immagini».
+    print_watch: Mutex<crate::printq::Watch>,
     /// Client che girano su questo stesso PC (chiedono da 127.0.0.1): per
     /// loro «Usa su questo PC» ridà il dispositivo a Windows, senza USB/IP.
     local_clients: Mutex<std::collections::HashSet<String>>,
@@ -206,6 +208,10 @@ pub struct Server {
     started: std::time::Instant,
     /// Pagina per telefoni e tablet (dalla 0.4).
     portal: Arc<crate::portal::Portal>,
+    /// Registrazioni delle webcam sul disco del server.
+    recordings: Arc<crate::record::Recordings>,
+    /// Regolazioni delle webcam scelte (luminosità, contrasto...).
+    cam_controls: crate::camctl::Saved,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -303,6 +309,7 @@ impl Server {
             volumes: Mutex::new(HashMap::new()),
             tunnel_port: std::sync::atomic::AtomicU16::new(0),
             queue_probe: Mutex::new(HashMap::new()),
+            print_watch: Mutex::new(Default::default()),
             local_clients: Mutex::new(Default::default()),
             launch_ready: tokio::sync::Notify::new(),
             settings: {
@@ -312,6 +319,8 @@ impl Server {
             },
             started: std::time::Instant::now(),
             portal: crate::portal::Portal::new(&cfg.data_dir),
+            recordings: Arc::new(crate::record::Recordings::new(cfg.data_dir.join("registrazioni"))),
+            cam_controls: crate::camctl::Saved::new(&cfg.data_dir),
             cfg,
         }))
     }
@@ -350,6 +359,9 @@ impl Server {
             .route("/api/v1/devices/{key}/print", post(submit_print).layer(axum::extract::DefaultBodyLimit::max(crate::jobs::MAX_PRINT_BYTES)))
             .route("/api/v1/devices/{key}/jobs", get(list_jobs))
             .route("/api/v1/devices/{key}/supplies", get(printer_supplies))
+            .route("/api/v1/devices/{key}/print-queue", get(print_queue))
+            .route("/api/v1/devices/{key}/print-queue/unblock", post(print_queue_unblock))
+            .route("/api/v1/devices/{key}/print-queue/{id}", axum::routing::delete(print_queue_delete))
             .route("/api/v1/devices/{key}/camera", get(camera_info))
             .route("/api/v1/devices/{key}/camera/file", get(camera_file))
             .route("/api/v1/devices/{key}/camera/capture", post(camera_capture))
@@ -359,6 +371,12 @@ impl Server {
             .route("/api/v1/devices/{key}/video", get(video_stream))
             .route("/api/v1/devices/{key}/video/feedback", post(video_feedback))
             .route("/api/v1/devices/{key}/video/modes", get(video_modes))
+            .route("/api/v1/devices/{key}/video/controls", get(video_controls).post(video_set_control))
+            .route("/api/v1/devices/{key}/video/mode", post(video_set_mode))
+            .route("/api/v1/devices/{key}/recordings", get(recordings_list).post(recording_start))
+            .route("/api/v1/devices/{key}/recordings/{id}/stop", post(recording_stop))
+            .route("/api/v1/devices/{key}/recordings/{id}/file", get(recording_file))
+            .route("/api/v1/devices/{key}/recordings/{id}", axum::routing::delete(recording_delete))
             .route("/api/v1/devices/{key}/audio", get(audio_stream))
             .route("/api/v1/devices/{key}/audio/info", get(audio_info))
             .route("/api/v1/devices/{key}/storage", get(storage_info))
@@ -469,6 +487,17 @@ impl Server {
     /// Rilegge i dispositivi dal backend e allinea lo stato.
     pub fn refresh_devices(&self) {
         let locals = self.locals();
+        {
+            // Rimasti in errore dopo un collegamento caduto: rifiuterebbero
+            // ogni nuovo tentativo. Non insieme agli altri comandi.
+            let _turn = self.apply_turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (busid, r) in self.cfg.backend.recover() {
+                match r {
+                    Ok(()) => tracing::warn!("{busid}: bloccato in errore dopo un collegamento caduto, rimesso in condivisione"),
+                    Err(e) => tracing::warn!("{busid}: bloccato in errore, ripristino non riuscito: {e}"),
+                }
+            }
+        }
         let list = match self.cfg.backend.list() {
             Ok(l) => l,
             Err(e) => {
@@ -1843,6 +1872,99 @@ impl Server {
         })
     }
 
+    /// Coda di stampa del dispositivo: (coda, nome, in prestito USB fisico).
+    fn print_queue_target(&self, key: &str) -> Result<(String, String, bool), ApiErr> {
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let fail = |c: StatusCode, m: &str| (c, Json(ApiError { error: m.to_string() }));
+        let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device")))?;
+        let q = e
+            .settings
+            .printer_queue
+            .clone()
+            .ok_or_else(|| fail(StatusCode::CONFLICT, lanusb_core::tr!("nessuna coda di stampa impostata per il dispositivo", "no print queue set for the device")))?;
+        let name = e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone());
+        Ok((q, name, e.arbiter.holder_client().is_some()))
+    }
+
+    /// La coda del sistema è in pausa?
+    async fn queue_paused(&self, queue: &str) -> bool {
+        if !self.cfg.gather_facts {
+            return false;
+        }
+        if cfg!(windows) {
+            let q = queue.to_string();
+            return tokio::task::spawn_blocking(move || lanusb_core::spooler::windows_queue_state(&q)).await.ok().flatten().is_some_and(|st| st.reasons.iter().any(|r| r == "paused"));
+        }
+        crate::supplies::printer_status(queue).await.is_some_and(|st| st.reasons.iter().any(|r| r == "paused"))
+    }
+
+    async fn print_queue_view(&self, key: &str, by: Option<&str>) -> Result<crate::printq::QueueView, ApiErr> {
+        let (queue, name, loaned) = self.print_queue_target(key)?;
+        let (sp, q2) = (self.cfg.spooler.clone(), queue.clone());
+        let jobs = tokio::task::spawn_blocking(move || sp.jobs(&q2))
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: e.to_string() })))?
+            .map_err(|e| (StatusCode::BAD_GATEWAY, Json(ApiError { error: lanusb_core::tr!(format!("coda di stampa non letta: {e}"), format!("print queue not read: {e}")) })))?;
+        let queue_paused = self.queue_paused(&queue).await;
+        let autoshare = self.jobs.print_refs();
+        let mut w = self.print_watch.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(crate::printq::view(&mut w, crate::printq::ViewInput { queue: &queue, device_name: &name, jobs, now: unix_now(), by, autoshare: &autoshare, loaned, queue_paused }))
+    }
+
+    /// Controllo delle code di stampa del sistema: i lavori rimasti in errore
+    /// (stampante spenta o scollegata, porta USB sparita durante un prestito)
+    /// ripartono da soli quando la stampante è di nuovo collegata.
+    fn spawn_print_queue_watch(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let s = self.clone();
+        tokio::spawn(async move {
+            // Code che non si leggono (es. CUPS assente): si riprova più tardi.
+            let mut skip: HashMap<String, std::time::Instant> = HashMap::new();
+            loop {
+                let targets: Vec<(String, String, bool)> = {
+                    let g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut v: Vec<(String, String, bool)> = Vec::new();
+                    for e in g.devices.values().filter(|e| e.kind == DeviceKind::Printer) {
+                        let Some(q) = e.settings.printer_queue.clone() else { continue };
+                        if v.iter().any(|(x, _, _)| *x == q) {
+                            continue;
+                        }
+                        let name = e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone());
+                        v.push((q, name, e.online && e.arbiter.holder_client().is_none()));
+                    }
+                    v
+                };
+                skip.retain(|_, t| t.elapsed() < Duration::from_secs(300));
+                for (queue, name, ready) in targets {
+                    if skip.contains_key(&queue) {
+                        continue;
+                    }
+                    let (sp, q2) = (s.cfg.spooler.clone(), queue.clone());
+                    let jobs = match tokio::task::spawn_blocking(move || sp.jobs(&q2)).await {
+                        Ok(Ok(j)) => j,
+                        _ => {
+                            skip.insert(queue, std::time::Instant::now());
+                            continue;
+                        }
+                    };
+                    let restart = {
+                        let mut w = s.print_watch.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        crate::printq::auto_restarts(&mut w, &queue, &jobs, unix_now(), ready)
+                    };
+                    for id in restart {
+                        let doc = jobs.iter().find(|j| j.id == id).map(|j| j.document.clone()).unwrap_or_default();
+                        let (sp, q2) = (s.cfg.spooler.clone(), queue.clone());
+                        match tokio::task::spawn_blocking(move || sp.control(&q2, id, lanusb_core::spooler::JobAction::Restart)).await {
+                            Ok(Ok(())) => tracing::warn!("stampante {name}: «{doc}» era fermo in errore nella coda «{queue}», rimandato in stampa"),
+                            Ok(Err(e)) => tracing::warn!("stampante {name}: «{doc}» fermo in errore, non rimandato: {e}"),
+                            Err(_) => {}
+                        }
+                    }
+                }
+                tokio::time::sleep((s.cfg.refresh * 10).clamp(Duration::from_millis(500), Duration::from_secs(15))).await;
+            }
+        })
+    }
+
     /// Lavoratore: avvia i lavori pronti e li esegue in parallelo tra
     /// dispositivi diversi (uno alla volta per dispositivo).
     fn spawn_job_worker(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
@@ -1897,6 +2019,11 @@ async fn list_events(State(s): State<Arc<Server>>, who: Option<axum::Extension<A
 
 /// Chi fa la richiesta: la postazione riconosciuta, oppure (dallo stesso
 /// PC) il nome indicato; `None` come "operatore" se non lo indica.
+/// Secondi Unix adesso.
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
 fn requester(who: &Option<axum::Extension<AuthClient>>, declared: Option<&str>) -> Option<String> {
     match who {
         Some(w) => Some(w.0.name.clone()),
@@ -1978,6 +2105,143 @@ async fn printer_supplies(State(s): State<Arc<Server>>, Path(key): Path<String>)
     };
     let Some(queue) = queue else { return Ok(Json(Default::default())) };
     Ok(Json(crate::supplies::printer_status(&queue).await.unwrap_or_default()))
+}
+
+/// Coda di stampa del sistema del dispositivo (vedi [`crate::printq`]).
+async fn print_queue(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<JobClientQuery>) -> ApiResult<crate::printq::QueueView> {
+    let by = requester(&who, q.client.as_deref());
+    s.print_queue_view(&key, by.as_deref()).await.map(Json)
+}
+
+/// Elimina un lavoro dalla coda del sistema: il proprietario, l'operatore del
+/// server o, se il lavoro è bloccato, qualsiasi postazione.
+async fn print_queue_delete(
+    State(s): State<Arc<Server>>,
+    who: Option<axum::Extension<AuthClient>>,
+    Path((key, id)): Path<(String, u32)>,
+    Query(q): Query<JobClientQuery>,
+) -> ApiResult<crate::printq::QueueView> {
+    use lanusb_core::spooler::{JobAction, JobProblem};
+    let by = requester(&who, q.client.as_deref());
+    let v = s.print_queue_view(&key, by.as_deref()).await?;
+    let Some(j) = v.jobs.iter().find(|j| j.id == id).cloned() else {
+        return err(StatusCode::NOT_FOUND, lanusb_core::tr!("il lavoro non è più in coda", "the job is no longer in the queue"));
+    };
+    if !j.can_delete {
+        return err(
+            StatusCode::FORBIDDEN,
+            lanusb_core::tr!(
+                "il lavoro è di un'altra postazione: si può eliminare solo quando è bloccato",
+                "the job belongs to another workstation: it can only be deleted when it is stuck"
+            ),
+        );
+    }
+    // Stampa AutoShare: si annulla (chi la segue la toglie anche dalla coda
+    // del sistema, e la coda AutoShare va avanti).
+    if let Some(jid) = j.lanusb_job {
+        let _ = s.jobs.cancel(jid, None, s.now());
+    }
+    let (sp, queue) = (s.cfg.spooler.clone(), v.queue.clone());
+    let r = tokio::task::spawn_blocking(move || sp.control(&queue, id, JobAction::Delete)).await.unwrap_or_else(|e| Err(lanusb_core::backend::BackendError::Unavailable(e.to_string())));
+    let who_did = by.clone().unwrap_or_else(|| lanusb_core::tr!("operatore del server", "server operator").into());
+    match r {
+        Ok(()) => tracing::info!("coda «{}»: lavoro {id} «{}» eliminato da {who_did}", v.queue, j.document),
+        Err(e) => {
+            // Sparito nel frattempo (stampato o tolto): va bene così.
+            let still = s.print_queue_view(&key, by.as_deref()).await.map(|v| v.jobs.iter().any(|x| x.id == id)).unwrap_or(true);
+            if still && j.lanusb_job.is_none() {
+                tracing::warn!("coda «{}»: lavoro {id} non eliminato: {e}", v.queue);
+                return err(StatusCode::BAD_GATEWAY, lanusb_core::tr!(format!("il sistema non ha eliminato il lavoro: {e}"), format!("the system did not delete the job: {e}")));
+            }
+        }
+    }
+    // Windows ci mette un attimo: si aspetta che sparisca o resti «in eliminazione».
+    for _ in 0..10 {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        match s.print_queue_view(&key, by.as_deref()).await {
+            Ok(v) if v.jobs.iter().all(|x| x.id != id || x.problem == Some(JobProblem::Deleting)) => return Ok(Json(v)),
+            Ok(_) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    s.print_queue_view(&key, by.as_deref()).await.map(Json)
+}
+
+#[derive(serde::Serialize)]
+struct UnblockResult {
+    /// Cosa è stato fatto, per la postazione.
+    done: Vec<String>,
+    queue: crate::printq::QueueView,
+}
+
+/// «Sblocca»: coda in pausa ripresa, lavori fermi per un errore passato
+/// rimandati, lavori rimasti «in eliminazione» tolti a forza.
+async fn print_queue_unblock(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<JobClientQuery>) -> ApiResult<UnblockResult> {
+    use lanusb_core::spooler::{JobAction, JobProblem};
+    let by = requester(&who, q.client.as_deref());
+    let v = s.print_queue_view(&key, by.as_deref()).await?;
+    if v.loaned {
+        return err(
+            StatusCode::CONFLICT,
+            lanusb_core::tr!("la stampante è in prestito in USB fisico: la coda riparte quando torna al server", "the printer is lent in physical USB: the queue restarts when it comes back to the server"),
+        );
+    }
+    if by.is_some() && !v.can_unblock {
+        return err(StatusCode::CONFLICT, lanusb_core::tr!("la coda non è bloccata", "the queue is not stuck"));
+    }
+    let who_did = by.clone().unwrap_or_else(|| lanusb_core::tr!("operatore del server", "server operator").into());
+    let sp = s.cfg.spooler.clone();
+    let queue = v.queue.clone();
+    let jobs = v.jobs.clone();
+    let paused = v.paused;
+    let done = tokio::task::spawn_blocking(move || {
+        let mut done = Vec::new();
+        if paused {
+            match sp.resume(&queue) {
+                Ok(()) => done.push(lanusb_core::tr!("coda ripresa", "queue resumed").to_string()),
+                Err(e) => done.push(lanusb_core::tr!(format!("coda non ripresa: {e}"), format!("queue not resumed: {e}"))),
+            }
+        }
+        // Rimasti «in eliminazione»: solo fermando lo spooler.
+        let deleting: Vec<u32> = jobs.iter().filter(|j| j.problem == Some(JobProblem::Deleting)).map(|j| j.id).collect();
+        if !deleting.is_empty() {
+            match sp.purge_stuck(&queue, &deleting) {
+                Ok(()) => done.push(match deleting.len() {
+                    1 => lanusb_core::tr!("tolto il documento rimasto «in eliminazione» (servizio di stampa riavviato)", "removed the document stuck «deleting» (print service restarted)").to_string(),
+                    n => lanusb_core::tr!(format!("tolti {n} documenti rimasti «in eliminazione» (servizio di stampa riavviato)"), format!("removed {n} documents stuck «deleting» (print service restarted)")),
+                }),
+                Err(e) => done.push(lanusb_core::tr!(format!("lavori «in eliminazione» non tolti: {e}"), format!("jobs «deleting» not removed: {e}"))),
+            }
+        }
+        for j in &jobs {
+            let Some(p) = j.problem else { continue };
+            let action = match p {
+                JobProblem::Paused => Some(JobAction::Resume),
+                // Ristampa dall'inizio solo se non ha stampato nulla (niente doppioni).
+                p if (p.restartable() || p == JobProblem::NoProgress) && j.pages_printed == 0 => Some(JobAction::Restart),
+                _ => None,
+            };
+            match action {
+                Some(a) => match sp.control(&queue, j.id, a) {
+                    Ok(()) => done.push(lanusb_core::tr!(format!("«{}» rimandato in stampa", j.document), format!("«{}» sent to print again", j.document))),
+                    Err(e) => done.push(lanusb_core::tr!(format!("«{}» non rimandato: {e}", j.document), format!("«{}» not sent again: {e}", j.document))),
+                },
+                None if p != JobProblem::Deleting => done.push(format!(
+                    "«{}»: {} — {}",
+                    j.document,
+                    j.problem_text.clone().unwrap_or_default(),
+                    lanusb_core::tr!("serve un intervento sulla stampante, oppure eliminalo", "the printer needs attention, or delete it")
+                )),
+                None => {}
+            }
+        }
+        done
+    })
+    .await
+    .unwrap_or_default();
+    tracing::info!("coda «{}» sbloccata da {who_did}: {}", v.queue, if done.is_empty() { "niente da fare".to_string() } else { done.join(" · ") });
+    let queue = s.print_queue_view(&key, by.as_deref()).await?;
+    Ok(Json(UnblockResult { done, queue }))
 }
 
 async fn get_job(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> ApiResult<JobView> {
@@ -2069,6 +2333,7 @@ async fn print_wizard(State(s): State<Arc<Server>>, who: Option<axum::Extension<
     };
     let id = format!("print-{}", &lanusb_core::identity::random_nonce()[..12]);
     tracing::info!("Stampa immagini di {} per {client}", r.name);
+    s.print_watch.lock().unwrap_or_else(std::sync::PoisonError::into_inner).wizard_opened(&r.name, &client);
     s.adhoc_apps.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id.clone(), app);
     Ok(Json(serde_json::json!({ "id": id })))
 }
@@ -2603,6 +2868,13 @@ impl Server {
         let hubs = self.video.clone();
         self.video
             .watch(&format!("cam:{key}"), || {
+                // Luminosità, contrasto... scelti dalla finestra: la webcam li
+                // dimentica quando si scollega.
+                if !mock {
+                    if let Some(node) = crate::video::camera_node(&busid, camera_id.as_deref()) {
+                        crate::camctl::apply(&node, &self.cam_controls.get(key));
+                    }
+                }
                 crate::video::camera_source(&desc, &busid, camera_id.as_deref(), mock, video_mode.as_deref()).map(|c| {
                     hubs.set_modes(&format!("cam:{key}"), c.modes, c.chosen);
                     c.source
@@ -2959,6 +3231,188 @@ async fn video_modes(State(s): State<Arc<Server>>, Path(key): Path<String>) -> J
         "encoders": s.video.encoders(),
         "ffmpeg": crate::video::find_ffmpeg().is_some(),
     }))
+}
+
+impl Server {
+    /// Webcam del server per regolazioni e registrazioni: deve esserci, in
+    /// AutoShare, collegata e ammessa per `client`. Restituisce nome, porta
+    /// e videocamera scelta.
+    fn webcam_target(&self, key: &str, client: Option<&str>) -> Result<(String, String, Option<String>), ApiErr> {
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let e = g.devices.get(&DeviceKey(key.to_string())).ok_or_else(|| api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device")))?;
+        if !matches!(e.kind, DeviceKind::Webcam | DeviceKind::StillCamera) {
+            return Err(api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è una webcam", e.info.description), format!("{} is not a webcam", e.info.description))));
+        }
+        if e.settings.mode != Mode::AutoShare || !e.online {
+            return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("la webcam non è condivisa dal server o non è collegata", "the webcam is not shared by the server or not plugged in")));
+        }
+        if let Some(c) = client {
+            if !e.settings.is_allowed(c) {
+                return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {c} non è ammesso per questa webcam"), format!("client {c} is not allowed for this webcam"))));
+            }
+        }
+        let name = e.settings.display_name.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| e.info.description.clone());
+        Ok((name, e.info.busid.clone(), e.settings.camera_id.clone()))
+    }
+
+    fn controls_view(&self, key: &str, client: Option<&str>) -> Result<serde_json::Value, ApiErr> {
+        let (_, busid, camera_id) = self.webcam_target(key, client)?;
+        let (modes, chosen) = self.video.modes(&format!("cam:{key}")).unwrap_or_default();
+        let video_mode = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).devices.get(&DeviceKey(key.to_string())).and_then(|e| e.settings.video_mode.clone());
+        let node = if self.cfg.gather_facts { crate::video::camera_node(&busid, camera_id.as_deref()) } else { None };
+        let (controls, error) = match node.as_deref().map(crate::camctl::list) {
+            Some(Ok(c)) => (c, None),
+            Some(Err(e)) => (Vec::new(), Some(e)),
+            None => (Vec::new(), None),
+        };
+        Ok(serde_json::json!({
+            "supported": !controls.is_empty(),
+            "controls": controls,
+            "error": error,
+            "modes": modes,
+            "chosen": chosen,
+            "video_mode": video_mode,
+        }))
+    }
+}
+
+/// Regolazioni della webcam (luminosità, contrasto...) e modalità.
+async fn video_controls(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    match tokio::task::spawn_blocking(move || s.controls_view(&key, client.as_deref())).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => e.into_response(),
+        Err(e) => api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ControlBody {
+    #[serde(default)]
+    id: Option<u32>,
+    #[serde(default)]
+    value: Option<i32>,
+    /// Tutte ai valori della webcam.
+    #[serde(default)]
+    reset: bool,
+}
+
+async fn video_set_control(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>, Json(b): Json<ControlBody>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    let r = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, ApiErr> {
+        let (name, busid, camera_id) = s.webcam_target(&key, client.as_deref())?;
+        let node = crate::video::camera_node(&busid, camera_id.as_deref()).ok_or_else(|| api_err(StatusCode::CONFLICT, lanusb_core::tr!("la webcam non si trova sul server", "the webcam is not found on the server")))?;
+        if b.reset {
+            for c in crate::camctl::list(&node).map_err(|e| api_err(StatusCode::SERVICE_UNAVAILABLE, e))? {
+                let _ = crate::camctl::set(&node, c.id, c.default);
+            }
+            s.cam_controls.clear(&key);
+            tracing::info!("webcam {name}: regolazioni ai valori della webcam ({})", client.as_deref().unwrap_or("server"));
+        } else if let (Some(id), Some(value)) = (b.id, b.value) {
+            crate::camctl::set(&node, id, value).map_err(|e| api_err(StatusCode::BAD_REQUEST, e))?;
+            s.cam_controls.put(&key, id, value);
+        }
+        s.controls_view(&key, client.as_deref())
+    })
+    .await;
+    match r {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => e.into_response(),
+        Err(e) => api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ModeBody {
+    /// «1920x1080», «3840x2160@30», «max_fps» o vuoto (automatica).
+    #[serde(default)]
+    mode: Option<String>,
+}
+
+/// Modalità della webcam scelta dalla finestra «Guarda live»: si salva e la
+/// cattura riparte (chi guarda si ricollega da solo).
+async fn video_set_mode(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>, Json(b): Json<ModeBody>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    let (name, _, _) = match s.webcam_target(&key, client.as_deref()) {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
+    if s.recordings.list(&key, None).iter().any(|r| r.recording) {
+        return api_err(StatusCode::CONFLICT, lanusb_core::tr!("c'è una registrazione in corso: fermala prima di cambiare modalità", "a recording is running: stop it before changing mode")).into_response();
+    }
+    let mode = b.mode.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+    {
+        let mut g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let inner = &mut *g;
+        let Some(e) = inner.devices.get_mut(&DeviceKey(key.clone())) else {
+            return api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device")).into_response();
+        };
+        let new = DeviceSettings { video_mode: mode.clone(), ..e.settings.clone() };
+        if let Err(io) = inner.store.set(DeviceKey(key.clone()), new.clone()) {
+            return api_err(StatusCode::INTERNAL_SERVER_ERROR, lanusb_core::tr!(format!("salvataggio non riuscito: {io}"), format!("saving failed: {io}"))).into_response();
+        }
+        e.settings = new;
+    }
+    tracing::info!("webcam {name}: modalità {} scelta da {}", mode.as_deref().unwrap_or("automatica"), client.as_deref().unwrap_or("server"));
+    s.video.restart(&format!("cam:{key}"));
+    StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(serde::Deserialize, Default)]
+struct RecQuery {
+    #[serde(default)]
+    client: Option<String>,
+}
+
+async fn recordings_list(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<RecQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    let dir = s.recordings.dir().to_path_buf();
+    let free = tokio::task::spawn_blocking(move || crate::storage::space(&dir).or_else(|| dir.parent().and_then(crate::storage::space))).await.ok().flatten();
+    Json(serde_json::json!({ "recordings": s.recordings.list(&key, client.as_deref()), "free": free.map(|f| f.1), "max_days": crate::record::MAX_AGE_DAYS, "max_used": crate::record::MAX_USED_PERCENT })).into_response()
+}
+
+async fn recording_start(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<RecQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    let (name, _, _) = match s.webcam_target(&key, client.as_deref()) {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
+    let Some(exe) = crate::video::find_ffmpeg() else {
+        return api_err(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("ffmpeg manca sul server", "ffmpeg is missing on the server")).into_response();
+    };
+    let viewer = match watch_blocking(&s, &key, client.clone()).await {
+        Ok(v) => v,
+        Err(e) => return e.into_response(),
+    };
+    match s.recordings.start(&key, &name, client.as_deref().unwrap_or(""), viewer, &exe) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => api_err(StatusCode::CONFLICT, e).into_response(),
+    }
+}
+
+async fn recording_stop(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((key, id)): Path<(String, String)>, Query(q): Query<RecQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    match s.recordings.stop(&key, &id, client.as_deref()).await {
+        Some(v) => Json(v).into_response(),
+        None => api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("registrazione sconosciuta", "unknown recording")).into_response(),
+    }
+}
+
+async fn recording_file(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((key, id)): Path<(String, String)>, Query(q): Query<RecQuery>, headers: axum::http::HeaderMap) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    match s.recordings.file(&key, &id, client.as_deref()) {
+        Some((path, name)) => crate::transfer::serve_file(&path, &name, Some("video/x-matroska"), &headers, false).await,
+        None => api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("registrazione sconosciuta o ancora in corso", "unknown recording or still running")).into_response(),
+    }
+}
+
+async fn recording_delete(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((key, id)): Path<(String, String)>, Query(q): Query<RecQuery>) -> axum::response::Response {
+    let client = requester(&who, q.client.as_deref());
+    if s.recordings.delete(&key, &id, client.as_deref()).await {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("registrazione sconosciuta", "unknown recording")).into_response()
+    }
 }
 
 /// Le immagini di chi guarda, come flusso MJPEG (anche nel browser).
@@ -3468,6 +3922,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     let job_worker = server.spawn_job_worker();
     let job_watcher = server.spawn_job_watcher();
     let printer_watch = server.spawn_printer_watch();
+    let print_queue_watch = server.spawn_print_queue_watch();
     let discovery_task = match server.cfg.discovery_port {
         Some(port) => {
             let http_port = listener.local_addr()?.port();
@@ -3481,6 +3936,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
         }
         None => None,
     };
+    let rec_cleaner = server.recordings.spawn_cleaner(stop.clone());
     let escl_task = tokio::spawn(crate::escl::announce(server.clone(), listener.local_addr()?.port(), stop.clone()));
     if server.cfg.gather_facts {
         server.spawn_auto_backup(stop.clone());
@@ -3508,6 +3964,9 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     job_worker.abort();
     job_watcher.abort();
     printer_watch.abort();
+    print_queue_watch.abort();
+    rec_cleaner.abort();
+    server.recordings.stop_all().await;
     let _ = tokio::task::spawn_blocking(move || worker.join()).await;
     res.map_err(Into::into)
 }
@@ -3895,6 +4354,7 @@ async fn admin_get(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<
         "name": st.name,
         "running_name": s.cfg.name,
         "host": crate::client::default_client_name(),
+        "addresses": crate::discovery::local_addresses().iter().map(ToString::to_string).collect::<Vec<_>>(),
         "id": s.identity.id(),
         "version": lanusb_core::update::Version::current().to_string(),
         "uptime": human_uptime(s.started.elapsed()),

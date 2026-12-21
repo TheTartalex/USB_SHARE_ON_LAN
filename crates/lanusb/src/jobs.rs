@@ -56,6 +56,12 @@ pub struct JobView {
     /// Scansione pronta da scaricare.
     pub has_result: bool,
     pub result_name: Option<String>,
+    /// Perché il lavoro non va avanti (dalla coda di stampa del sistema).
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Bloccato: lo può annullare anche un altro client, così la coda riparte.
+    #[serde(default)]
+    pub blocked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,6 +97,8 @@ pub struct JobsService {
     books: Mutex<HashMap<(DeviceKey, JobKind), Entry>>,
     /// Lavoro → (dispositivo, file del risultato).
     results: Mutex<HashMap<JobId, (DeviceKey, PathBuf)>>,
+    /// Stampe in corso ferme nella coda di sistema: lavoro → motivo.
+    notes: Mutex<HashMap<JobId, String>>,
     pub changed: tokio::sync::Notify,
 }
 
@@ -112,7 +120,7 @@ impl JobsService {
         // File di lavori di una sessione precedente: non più raggiungibili.
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
-        Ok(Self { dir, scanner, sink, books: Mutex::new(HashMap::new()), results: Mutex::new(HashMap::new()), changed: tokio::sync::Notify::new() })
+        Ok(Self { dir, scanner, sink, books: Mutex::new(HashMap::new()), results: Mutex::new(HashMap::new()), notes: Mutex::new(HashMap::new()), changed: tokio::sync::Notify::new() })
     }
 
     fn view(&self, key: &DeviceKey, e: &Entry, id: JobId) -> Option<JobView> {
@@ -122,6 +130,7 @@ impl JobsService {
             JobSpec::Print { name, settings, .. } => (JobKind::Print, format!("{name} ×{}", settings.copies)),
         };
         let result = self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id).map(|(_, p)| p.clone());
+        let note = if j.state == JobState::Running { self.notes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id).cloned() } else { None };
         Some(JobView {
             id,
             device: key.0.clone(),
@@ -134,6 +143,8 @@ impl JobsService {
             needs_confirm: j.needs_confirm,
             has_result: result.is_some(),
             result_name: result.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())),
+            blocked: note.is_some(),
+            note,
         })
     }
 
@@ -211,11 +222,20 @@ impl JobsService {
         Ok(())
     }
 
+    /// Annulla un lavoro: in attesa, o anche in corso (una stampa in corso
+    /// viene tolta pure dalla coda di sistema). Un lavoro bloccato lo può
+    /// annullare qualsiasi client.
     pub fn cancel(&self, id: JobId, by: Option<&str>, now: Millis) -> Result<(), JobsError> {
+        let blocked = self.notes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(&id);
         let mut g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let e = g.values_mut().find(|e| e.book.get(id).is_some()).ok_or(JobsError::Unknown)?;
-        e.book.cancel(id, by, now)?;
-        if let Some(JobSpec::Print { file, .. }) = e.book.get(id).map(|j| &j.spec) {
+        let was_running = e.book.get(id).is_some_and(|j| j.state == JobState::Running);
+        e.book.cancel(id, by, blocked, now)?;
+        if let Some(j) = e.book.get(id) {
+            tracing::info!("lavoro {} di {} annullato da {}{}", id.0, j.client, by.unwrap_or("operatore del server"), if blocked { " (era bloccato)" } else { "" });
+        }
+        // Il file di una stampa in corso lo toglie chi la esegue.
+        if let (false, Some(JobSpec::Print { file, .. })) = (was_running, e.book.get(id).map(|j| &j.spec)) {
             let _ = std::fs::remove_file(file);
         }
         drop(g);
@@ -278,21 +298,57 @@ impl JobsService {
                 // Nome del documento unico: serve a seguirlo nella coda di sistema.
                 let title = format!("LanUSB {} {name}", &id.0.simple().to_string()[..8]);
                 let r = self.sink.submit(&queue, file, &title, settings).map_err(|e| e.to_string());
-                let r = r.and_then(|job_ref| {
-                    let start = std::time::Instant::now();
-                    while start.elapsed() < PRINT_WATCH_LIMIT {
-                        match self.sink.is_done(&queue, &job_ref) {
-                            Ok(true) => return Ok(()),
-                            Ok(false) => std::thread::sleep(Duration::from_secs(2)),
-                            Err(e) => return Err(e.to_string()),
-                        }
-                    }
-                    tracing::warn!("stampa {job_ref} ancora in coda dopo 30 minuti: la coda AutoShare prosegue");
-                    Ok(())
-                });
+                let r = r.and_then(|job_ref| self.watch_print(id, &queue, &job_ref));
+                self.notes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
                 let _ = std::fs::remove_file(file);
                 r.map(|_| None)
             }
+        }
+    }
+
+    fn cancelled(&self, id: JobId) -> bool {
+        let g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        g.values().any(|e| e.book.get(id).is_some_and(|j| j.state == JobState::Cancelled))
+    }
+
+    /// Segue la stampa nella coda di sistema finché non è finita. Se si
+    /// ferma (carta finita, stampante spenta…) il motivo si vede nella coda
+    /// AutoShare e chiunque la può annullare; annullata, si toglie anche
+    /// dalla coda di sistema.
+    fn watch_print(&self, id: JobId, queue: &str, job_ref: &str) -> Result<(), String> {
+        let start = std::time::Instant::now();
+        loop {
+            if self.cancelled(id) {
+                tracing::info!("stampa {job_ref} annullata: tolta dalla coda «{queue}»");
+                return self.sink.remove(queue, job_ref).map_err(|e| e.to_string());
+            }
+            match self.sink.is_done(queue, job_ref) {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                Err(e) => return Err(e.to_string()),
+            }
+            let problem = self.sink.problem(queue, job_ref).unwrap_or(None);
+            let changed = {
+                let mut n = self.notes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let before = n.get(&id).cloned();
+                match &problem {
+                    Some(p) => n.insert(id, p.clone()),
+                    None => n.remove(&id),
+                };
+                before != problem
+            };
+            if changed {
+                match &problem {
+                    Some(p) => tracing::warn!("stampa {job_ref} ferma nella coda «{queue}»: {p}"),
+                    None => tracing::info!("stampa {job_ref} di nuovo in corso"),
+                }
+                self.changed.notify_waiters();
+            }
+            if start.elapsed() >= PRINT_WATCH_LIMIT && problem.is_none() {
+                tracing::warn!("stampa {job_ref} ancora in coda dopo 30 minuti: la coda AutoShare prosegue");
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_secs(2));
         }
     }
 
@@ -321,6 +377,16 @@ impl JobsService {
         });
         drop(g);
         self.changed.notify_waiters();
+    }
+
+    /// Stampe AutoShare (anche finite di recente), per riconoscerle nella
+    /// coda di sistema: (prime 8 cifre del numero, numero, client).
+    pub fn print_refs(&self) -> crate::printq::AutoShareJobs {
+        let g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        g.iter()
+            .filter(|((_, kind), _)| *kind == JobKind::Print)
+            .flat_map(|(_, e)| e.book.listing().into_iter().map(|j| (j.id.0.simple().to_string()[..8].to_string(), j.id, j.client.clone())))
+            .collect()
     }
 
     /// Ci sono lavori in attesa o in corso (il principale non si aggiorna).
