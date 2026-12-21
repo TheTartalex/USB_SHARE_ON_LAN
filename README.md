@@ -73,7 +73,15 @@ Su Debian «LanUSB» compare nell'elenco delle applicazioni e il ruolo
 (client, server, entrambi) si cambia con `sudo dpkg-reconfigure lanusb`.
 Webcam con server poco potente: in automatico si sceglie al massimo il Full
 HD (non più le modalità da foto da 13 megapixel) e, se il server non riesce
-a ridurre le immagini, manda quelle originali e le riduce il client.
+a ridurre le immagini, manda quelle originali e le riduce il client (per
+un'ora le visioni nuove partono già così).
+PC usato solo come server (Debian): `sudo lanusb system server-only on`
+spegne i servizi che non servono (aggiornamenti dei programmi in background,
+firmware, modem, ricerca di stampanti in rete, indicizzazione dei file,
+calendario del desktop); restano stampa, rete, Bluetooth, SSH e aggiornamenti
+di sicurezza. Con `--no-desktop` dal prossimo avvio parte senza desktop.
+`sudo lanusb system server-only off` rimette tutto com'era (anche la
+disinstallazione lo fa); `lanusb system server-only` mostra cosa è spento.
 
 ![Pagina per telefoni: file condivisi, webcam del server, fotocamera del telefono](docs/img/telefoni.png)
 

@@ -1489,9 +1489,19 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
             .collect()
     };
     let mut ladder = build(codec, source_fps);
+    let mut why = String::new();
     // Si parte da 1080p (o meno) e si sale se c'è margine.
     let start = if o.adaptive { ladder.iter().position(|r| r.out.height <= 1080).unwrap_or(0) } else { 0 };
     let mut abr = abr::Abr::new(ladder.len(), start);
+    // Il server non ci è riuscito poco fa con questa webcam: subito le
+    // originali, senza fargli provare di nuovo a ridurle.
+    let remembered = o.adaptive && ladder[0].passthrough && weak_server(base_key);
+    if remembered {
+        abr = abr::Abr::new(ladder.len(), 0);
+        abr.pin(0);
+        why = ";originale".into();
+        tracing::info!("video {base_key} → {}: immagini originali (il server non è riuscito a ridurle poco fa)", o.client);
+    }
     let open = |r: &Rendition| -> Result<Current, String> {
         let viewer = if r.passthrough { base.resubscribe().ok_or("fine del flusso")? } else { hubs.rendition(base_key, r)? };
         let mut meta = viewer.meta();
@@ -1514,7 +1524,6 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let (mut base_n, mut cur_n) = (base.produced(), cur.viewer.produced());
-    let mut why = String::new();
     // Misure degli ultimi secondi (webcam, codificate, inviate): a 15-20 fps
     // un secondo solo sbaglia di 1-2 immagini e basta a far scendere di
     // gradino. Dopo un cambio si aspetta che il codificatore nuovo sia partito.
@@ -1645,6 +1654,7 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
                     let originals = reason == abr::Bottleneck::Server && ladder[0].passthrough;
                     if originals {
                         abr.pin(0);
+                        mark_weak_server(base_key);
                         r = 0;
                         tracing::warn!("video {base_key} → {}: il server non riesce a ridurre le immagini ({:.0}/{:.0} fps): immagini originali, le riduce la postazione", o.client, sample.encoder_fps.unwrap_or(0.0), sample.source_fps);
                     }
@@ -1667,6 +1677,23 @@ async fn send_adaptive(hubs: &Arc<VideoHubs>, base_key: &str, mut base: Viewer, 
             }
         }
     }
+}
+
+/// Webcam per cui il server non è riuscito a ridurre le immagini, con
+/// l'ora: per un'ora le visioni nuove partono dalle originali.
+static WEAK_SERVER: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+const WEAK_SERVER_FOR: Duration = Duration::from_secs(3600);
+
+fn weak_server(key: &str) -> bool {
+    let mut v = WEAK_SERVER.lock().unwrap_or_else(|e| e.into_inner());
+    v.retain(|(_, t)| t.elapsed() < WEAK_SERVER_FOR);
+    v.iter().any(|(k, _)| k == key)
+}
+
+fn mark_weak_server(key: &str) {
+    let mut v = WEAK_SERVER.lock().unwrap_or_else(|e| e.into_inner());
+    v.retain(|(k, _)| k != key);
+    v.push((key.to_string(), Instant::now()));
 }
 
 /// Immagini di prova (JPEG minimo valido con un contatore nei commenti): servono a provare il trasporto senza webcam né ffmpeg.

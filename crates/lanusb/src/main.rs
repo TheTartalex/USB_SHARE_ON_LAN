@@ -680,6 +680,17 @@ enum SystemAction {
         #[arg(value_enum)]
         mode: Option<AutoStartArg>,
     },
+    /// Debian: PC usato solo come server. «on» spegne i servizi che non
+    /// servono (aggiornamenti dei programmi in background, firmware, modem,
+    /// ricerca di stampanti in rete, indicizzazione dei file...), «off» li
+    /// riaccende come prima. Senza valore mostra cosa è spento.
+    ServerOnly {
+        #[arg(value_enum)]
+        mode: Option<OnOffArg>,
+        /// Con «on»: dal prossimo avvio niente desktop (terminale e SSH).
+        #[arg(long)]
+        no_desktop: bool,
+    },
     /// Installa il driver dello schermo virtuale (Windows, modalità Nascosto).
     VirtualDisplay {
         /// File .inf del pacchetto firmato.
@@ -705,6 +716,12 @@ enum AutoStartArg {
     Client,
     Server,
     Both,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum OnOffArg {
+    On,
+    Off,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -2426,6 +2443,45 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
             let on = |b: bool| if b { lanusb_core::tr!("sì", "yes") } else { lanusb_core::tr!("no", "no") };
             println!("{}: {}", lanusb_core::tr!("Client all'accesso", "Client at sign-in"), on(cfg.starts_client()));
             println!("{}: {}", lanusb_core::tr!("Server all'accensione", "Server at start-up"), on(cfg.starts_server()));
+        }
+        SystemAction::ServerOnly { mode, no_desktop } => {
+            if !cfg!(target_os = "linux") {
+                lanusb_core::tr!(anyhow::bail!("disponibile solo su Debian e Raspberry Pi OS"), anyhow::bail!("available only on Debian and Raspberry Pi OS"));
+            }
+            if mode.is_some() && !std::path::Path::new("/run/systemd/system").exists() {
+                lanusb_core::tr!(anyhow::bail!("il sistema non è avviato con systemd: niente da spegnere"), anyhow::bail!("the system was not started with systemd: nothing to turn off"));
+            }
+            if mode.is_some() && !lanusb::doctor::is_admin() {
+                lanusb_core::tr!(anyhow::bail!("serve l'amministratore: sudo lanusb system server-only …"), anyhow::bail!("administrator rights needed: sudo lanusb system server-only …"));
+            }
+            let mut journal = Journal::load(&data);
+            match mode {
+                Some(OnOffArg::On) => {
+                    let log = sc::server_only_on(&RealSys, &mut journal, no_desktop);
+                    log.iter().for_each(|l| lanusb::logfile::print_line(l));
+                    if !journal.changes.iter().any(sc::Change::is_server_only) {
+                        lanusb_core::tr!(println!("Niente da spegnere: i servizi superflui non ci sono o sono già spenti."), println!("Nothing to turn off: the unneeded services are missing or already off."));
+                    } else {
+                        lanusb_core::tr!(println!("Solo server attivo. Per tornare come prima: sudo lanusb system server-only off"), println!("Server only is on. To go back: sudo lanusb system server-only off"));
+                    }
+                }
+                Some(OnOffArg::Off) => {
+                    let failed = sc::server_only_off(&RealSys, &mut journal);
+                    for (c, e) in &failed {
+                        lanusb::logfile::print_line(&format!("✗ {}: {e}", c.describe_it()));
+                    }
+                    lanusb_core::tr!(println!("Servizi riaccesi come prima{}.", if failed.is_empty() { "" } else { " (con le eccezioni elencate)" }), println!("Services back as before{}.", if failed.is_empty() { "" } else { " (with the exceptions listed)" }));
+                }
+                None => {
+                    let on: Vec<_> = journal.changes.iter().filter(|c| c.is_server_only()).collect();
+                    if on.is_empty() {
+                        lanusb_core::tr!(println!("Solo server: spento (sudo lanusb system server-only on per attivarlo)."), println!("Server only: off (sudo lanusb system server-only on to turn it on)."));
+                    }
+                    for c in on {
+                        lanusb::logfile::print_line(&c.describe_it());
+                    }
+                }
+            }
         }
         SystemAction::VirtualDisplay { inf, nefcon } => {
             let mut journal = Journal::load(&data);
