@@ -32,6 +32,11 @@ pub async fn layer(req: axum::extract::Request, next: axum::middleware::Next) ->
                 .into_response();
         }
     };
+    // Interfaccia di un client: le sue operazioni le scrive già
+    // `gui::log_operations`, con il motivo degli errori.
+    if path.starts_with("/api/") && !path.starts_with("/api/v1/") && peer.is_empty() {
+        return res;
+    }
     let took = start.elapsed();
     let st = res.status();
     let ms = took.as_millis();

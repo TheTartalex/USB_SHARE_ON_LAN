@@ -1429,7 +1429,10 @@ pub async fn run_use(
                 // finestra (tre righe) il motivo, che prima restava tagliato.
                 tracing::warn!("collegamento {busid}, tentativo {attempt}: {e}");
                 on_event(UseEvent::AttachRetry { attempt, error: attach_reason(&e) });
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                // Dopo un collegamento caduto il server reimposta il
+                // dispositivo (una webcam ci mette qualche secondo): si
+                // lascia sempre un po' più di tempo.
+                tokio::time::sleep(Duration::from_secs(u64::from(attempt.clamp(1, 4)))).await;
             }
         }
     }

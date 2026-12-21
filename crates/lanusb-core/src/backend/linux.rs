@@ -6,24 +6,36 @@
 
 use super::{run, BackendError, HostBackend, Result};
 use crate::model::{UsbDeviceInfo, UsbInterface};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 pub struct LinuxHostBackend {
     sysfs_usb: PathBuf,
     usbip_exe: String,
+    /// Ultimo ripristino di ogni dispositivo bloccato in errore.
+    recovered: Mutex<HashMap<String, Instant>>,
 }
+
+/// `usbip_status`: il ripristino USB dopo un collegamento caduto non è
+/// riuscito. Il kernel rifiuta ogni collegamento finché non si rifà
+/// unbind + bind.
+const STATUS_ERROR: &str = "3";
+/// Tra un ripristino e l'altro dello stesso dispositivo.
+const RECOVER_EVERY: Duration = Duration::from_secs(10);
 
 impl Default for LinuxHostBackend {
     fn default() -> Self {
-        Self { sysfs_usb: PathBuf::from("/sys/bus/usb"), usbip_exe: "usbip".into() }
+        Self::with_sysfs("/sys/bus/usb")
     }
 }
 
 impl LinuxHostBackend {
     /// Per i test: radice alternativa al posto di `/sys/bus/usb`.
     pub fn with_sysfs(root: impl Into<PathBuf>) -> Self {
-        Self { sysfs_usb: root.into(), usbip_exe: "usbip".into() }
+        Self { sysfs_usb: root.into(), usbip_exe: "usbip".into(), recovered: Mutex::default() }
     }
 }
 
@@ -99,6 +111,27 @@ impl HostBackend for LinuxHostBackend {
         keep_awake_at(&self.sysfs_usb.join("devices").join(busid))
     }
 
+    fn recover(&self) -> Vec<(String, Result<()>)> {
+        let Ok(rd) = fs::read_dir(self.sysfs_usb.join("drivers/usbip-host")) else { return vec![] };
+        let stuck: Vec<String> = rd
+            .filter_map(|e| e.ok())
+            .filter(|e| read_trim(&e.path().join("usbip_status")).as_deref() == Some(STATUS_ERROR))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|b| is_device_busid(b))
+            .collect();
+        let mut last = self.recovered.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut out = Vec::new();
+        for busid in stuck {
+            if last.get(&busid).is_some_and(|t| t.elapsed() < RECOVER_EVERY) {
+                continue;
+            }
+            last.insert(busid.clone(), Instant::now());
+            let r = self.disconnect(&busid);
+            out.push((busid, r));
+        }
+        out
+    }
+
     fn disconnect(&self, busid: &str) -> Result<()> {
         // Ricollegare il driver chiude la connessione remota e lascia il
         // dispositivo di nuovo condiviso.
@@ -119,6 +152,32 @@ pub fn keep_awake_at(dev_dir: &Path) -> Result<bool> {
     }
     fs::write(&p, "on")?;
     Ok(true)
+}
+
+/// Cosa ha scritto il kernel sull'USB negli ultimi due minuti (server
+/// USB/IP, reset, video): dice perché un collegamento è caduto. Vuoto se il
+/// registro di sistema non si può leggere.
+pub fn kernel_notes(busid: &str) -> Vec<String> {
+    super::run_limited("journalctl", &["-k", "--since", "-2min", "--no-pager", "-o", "cat", "-n", "400"], 5).map(|o| usb_lines(&o, busid)).unwrap_or_default()
+}
+
+/// Le ultime righe che riguardano `busid` o i moduli USB/IP.
+fn usb_lines(log: &str, busid: &str) -> Vec<String> {
+    let mine = |l: &str| {
+        l.contains("usbip")
+            || l.match_indices(busid).any(|(i, _)| {
+                let after = l[i + busid.len()..].chars().next();
+                let before = l[..i].chars().next_back();
+                !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-') && !after.is_some_and(|c| c.is_ascii_digit() || c == '.' || c == '-')
+            })
+    };
+    let v: Vec<String> = log.lines().map(str::trim).filter(|l| mine(l)).map(|l| l.chars().take(200).collect()).collect();
+    v[v.len().saturating_sub(12)..].to_vec()
+}
+
+/// Velocità del collegamento USB in Mbit/s (480 = USB 2, 5000 = USB 3).
+pub fn usb_speed(busid: &str) -> Option<u32> {
+    read_trim(&Path::new("/sys/bus/usb/devices").join(busid).join("speed"))?.parse().ok()
 }
 
 /// "1-4", "2-1.3" sì; "usb1", "1-4:1.0" no.
@@ -223,6 +282,33 @@ mod tests {
         assert!(b.keep_awake("1-2").unwrap());
         assert_eq!(fs::read_to_string(&ctl).unwrap(), "on");
         assert!(!b.keep_awake("1-2").unwrap(), "già sveglio");
+    }
+
+    #[test]
+    fn stuck_device_is_bound_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let r = root.path();
+        write(&r.join("drivers/usbip-host/2-3/usbip_status"), "3\n");
+        write(&r.join("drivers/usbip-host/1-4/usbip_status"), "1\n");
+        write(&r.join("drivers/usbip-host/1-5/usbip_status"), "2\n");
+        let (exe, log) = (r.join("usbip"), r.join("chiamate"));
+        write(&exe, &format!("#!/bin/sh\necho \"$@\" >> {}\n", log.display()));
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut b = LinuxHostBackend::with_sysfs(r);
+        b.usbip_exe = exe.to_string_lossy().into_owned();
+        let done = b.recover();
+        assert_eq!(done.len(), 1);
+        assert!(done[0].0 == "2-3" && done[0].1.is_ok());
+        assert_eq!(fs::read_to_string(&log).unwrap(), "unbind -b 2-3\nbind -b 2-3\n");
+        // Subito dopo non si insiste.
+        assert!(b.recover().is_empty());
+    }
+
+    #[test]
+    fn kernel_lines_of_the_device() {
+        let log = "usb 2-3: reset SuperSpeed USB device number 4\nusb 2-3.1: altro\nusb 12-3: altro\nusbip-host 2-3: stub up\nr8169 enp3s0: link up\nusbip_host: vendor syscall\nuvcvideo 2-3:1.1: Failed\n";
+        assert_eq!(usb_lines(log, "2-3"), ["usb 2-3: reset SuperSpeed USB device number 4", "usbip-host 2-3: stub up", "usbip_host: vendor syscall", "uvcvideo 2-3:1.1: Failed"]);
     }
 
     #[test]

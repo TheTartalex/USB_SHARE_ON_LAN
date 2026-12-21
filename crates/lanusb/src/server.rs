@@ -487,6 +487,17 @@ impl Server {
     /// Rilegge i dispositivi dal backend e allinea lo stato.
     pub fn refresh_devices(&self) {
         let locals = self.locals();
+        {
+            // Rimasti in errore dopo un collegamento caduto: rifiuterebbero
+            // ogni nuovo tentativo. Non insieme agli altri comandi.
+            let _turn = self.apply_turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (busid, r) in self.cfg.backend.recover() {
+                match r {
+                    Ok(()) => tracing::warn!("{busid}: bloccato in errore dopo un collegamento caduto, rimesso in condivisione"),
+                    Err(e) => tracing::warn!("{busid}: bloccato in errore, ripristino non riuscito: {e}"),
+                }
+            }
+        }
         let list = match self.cfg.backend.list() {
             Ok(l) => l,
             Err(e) => {
@@ -3357,7 +3368,7 @@ async fn recordings_list(State(s): State<Arc<Server>>, who: Option<axum::Extensi
     let client = requester(&who, q.client.as_deref());
     let dir = s.recordings.dir().to_path_buf();
     let free = tokio::task::spawn_blocking(move || crate::storage::space(&dir).or_else(|| dir.parent().and_then(crate::storage::space))).await.ok().flatten();
-    Json(serde_json::json!({ "recordings": s.recordings.list(&key, client.as_deref()), "free": free.map(|f| f.1) })).into_response()
+    Json(serde_json::json!({ "recordings": s.recordings.list(&key, client.as_deref()), "free": free.map(|f| f.1), "max_days": crate::record::MAX_AGE_DAYS, "max_used": crate::record::MAX_USED_PERCENT })).into_response()
 }
 
 async fn recording_start(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<RecQuery>) -> axum::response::Response {
@@ -3925,6 +3936,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
         }
         None => None,
     };
+    let rec_cleaner = server.recordings.spawn_cleaner(stop.clone());
     let escl_task = tokio::spawn(crate::escl::announce(server.clone(), listener.local_addr()?.port(), stop.clone()));
     if server.cfg.gather_facts {
         server.spawn_auto_backup(stop.clone());
@@ -3953,6 +3965,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     job_watcher.abort();
     printer_watch.abort();
     print_queue_watch.abort();
+    rec_cleaner.abort();
     server.recordings.stop_all().await;
     let _ = tokio::task::spawn_blocking(move || worker.join()).await;
     res.map_err(Into::into)

@@ -1,11 +1,15 @@
 //! File di log testuali: comandi, richieste, dispositivi, avvisi, errori e
 //! crash, sul server e sui client.
 //!
-//! Un file per tipo di processo (`servizio.log`, `interfaccia.log`,
-//! `agente.log`, `comandi.log`) nella cartella `logs`: quella di sistema
-//! per il servizio, quella dell'utente per il resto. Ogni file arriva a
-//! 1 MB, poi diventa `.1.log` (fino a `.3.log`): circa 4 MB per tipo. I file
-//! più vecchi di 10 giorni si cancellano.
+//! **Server** (`servizio.log`, cartella di sistema): il file arriva a 1 MB,
+//! poi diventa `.1.log` (fino a `.3.log`); quelli più vecchi di 10 giorni si
+//! cancellano.
+//!
+//! **Client** (cartella dell'utente): finestra, agente e comandi scrivono
+//! nello stesso registro, un file al giorno (`client-2026-12-21.log`), con
+//! le operazioni eseguite e gli errori comparsi. Si tengono solo le ultime
+//! 72 ore: i giorni più vecchi si cancellano e dal più vecchio rimasto (che
+//! nessuno scrive più) si tolgono le righe scadute.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -31,6 +35,15 @@ pub fn set_max_age_days(days: u32) {
     MAX_AGE_SECS.store(u64::from(days.clamp(1, 365)) * 24 * 3600, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Registro del client: quante ore si conservano.
+pub const CLIENT_HOURS: i64 = 72;
+/// Dimensione di una parte del registro del client e parti al giorno.
+const CLIENT_PART: u64 = 4 << 20;
+const CLIENT_PARTS: u32 = 8;
+const CLIENT_STEM: &str = "client";
+/// File dei client fino alla 0.4.1.
+const OLD_CLIENT_STEMS: [&str; 3] = ["interfaccia", "agente", "comandi"];
+
 /// Tipo di processo: dà il nome al file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -48,9 +61,7 @@ impl Kind {
     pub fn file_stem(self) -> &'static str {
         match self {
             Kind::Service => "servizio",
-            Kind::Gui => "interfaccia",
-            Kind::Agent => "agente",
-            Kind::Cli => "comandi",
+            Kind::Gui | Kind::Agent | Kind::Cli => CLIENT_STEM,
         }
     }
 
@@ -85,6 +96,8 @@ struct State {
     last: String,
     repeats: u32,
     since: Option<std::time::Instant>,
+    /// Registro del client: giorno del file in uso e ultima pulizia.
+    daily: Option<(String, std::time::Instant)>,
 }
 
 /// Righe uguali di fila (un errore che si ripete a ogni controllo) si
@@ -97,7 +110,20 @@ impl Rotating {
         let path = dir.join(format!("{stem}.log"));
         prune(dir, stem, SystemTime::now());
         let (file, size) = open_append(&path);
-        Self { state: Mutex::new(State { path, file, size, last: String::new(), repeats: 0, since: None }), tag: tag.to_string() }
+        Self { state: Mutex::new(State { path, file, size, last: String::new(), repeats: 0, since: None, daily: None }), tag: tag.to_string() }
+    }
+
+    /// Registro del client: un file al giorno, solo le ultime 72 ore.
+    pub fn open_daily(dir: &Path, tag: &str) -> Self {
+        let _ = std::fs::create_dir_all(dir);
+        let now = local_now();
+        trim_client(dir, &now);
+        for stem in OLD_CLIENT_STEMS {
+            prune_older(dir, stem, SystemTime::now(), Duration::from_secs(CLIENT_HOURS as u64 * 3600));
+        }
+        let (path, file, size) = open_part(dir, &now[..10]);
+        let daily = Some((now[..10].to_string(), std::time::Instant::now()));
+        Self { state: Mutex::new(State { path, file, size, last: String::new(), repeats: 0, since: None, daily }), tag: tag.to_string() }
     }
 
     pub fn path(&self) -> PathBuf {
@@ -129,7 +155,32 @@ impl Rotating {
 }
 
 impl State {
+    /// Registro del client: file del giorno, parte nuova se è pieno,
+    /// pulizia ogni ora.
+    fn write_daily(&mut self, text: &[u8]) {
+        let dir = self.path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let now = local_now();
+        let Some((day, trimmed)) = self.daily.as_mut() else { return };
+        let new_day = *day != now[..10];
+        if new_day || trimmed.elapsed() >= Duration::from_secs(3600) {
+            *trimmed = std::time::Instant::now();
+            trim_client(&dir, &now);
+        }
+        if new_day || self.file.is_none() || self.size >= CLIENT_PART {
+            *day = now[..10].to_string();
+            (self.path, self.file, self.size) = open_part(&dir, &now[..10]);
+        }
+        if let Some(f) = self.file.as_mut() {
+            if f.write_all(text).is_ok() {
+                self.size += text.len() as u64;
+            }
+        }
+    }
+
     fn write_raw(&mut self, text: &[u8]) {
+        if self.daily.is_some() {
+            return self.write_daily(text);
+        }
         let s = self;
         if s.size >= MAX_FILE {
             s.rotate();
@@ -176,14 +227,143 @@ fn open_append(p: &Path) -> (Option<File>, u64) {
     }
 }
 
+/// La prima parte del giorno in cui c'è ancora posto e che si può scrivere
+/// (un comando dato da amministratore può averne creata una sua). Oltre
+/// l'ultima non si scrive più fino a domani.
+fn open_part(dir: &Path, day: &str) -> (PathBuf, Option<File>, u64) {
+    let mut path = dir.join(format!("{CLIENT_STEM}-{day}.log"));
+    for n in 0..CLIENT_PARTS {
+        if n > 0 {
+            path = dir.join(format!("{CLIENT_STEM}-{day}.{n}.log"));
+        }
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() >= CLIENT_PART) {
+            continue;
+        }
+        if let (Some(f), size) = open_append(&path) {
+            return (path, Some(f), size);
+        }
+    }
+    (path, None, 0)
+}
+
+/// Data e ora (come [`local_now`]) di `hours` ore prima, a giorni interi.
+fn hours_before(now: &str, hours: i64) -> Option<String> {
+    let n = |r: std::ops::Range<usize>| now.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    // Giorni dal calendario e ritorno (algoritmo di Hinnant).
+    let (y2, m2) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + (153 * m2 + 2) / 5 + d - 1 - hours / 24;
+    let era = days.div_euclid(146_097);
+    let doe = days - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    Some(format!("{y:04}-{m:02}-{:02}{}", doy - (153 * mp + 2) / 5 + 1, now.get(10..)?))
+}
+
+/// Una riga comincia con data e ora? (Le righe di seguito, come la traccia
+/// di un errore interno, no.)
+fn line_time(l: &str) -> Option<&str> {
+    let t = l.get(..23)?;
+    let b = t.as_bytes();
+    (b[4] == b'-' && b[7] == b'-' && b[10] == b' ' && b[13] == b':' && b[0].is_ascii_digit()).then_some(t)
+}
+
+/// Solo le righe da `from` in poi; quelle senza ora seguono la precedente.
+fn lines_since(text: &str, from: &str) -> String {
+    let mut keep = false;
+    text.split_inclusive('\n')
+        .filter(|l| {
+            if let Some(t) = line_time(l) {
+                keep = t >= from;
+            }
+            keep
+        })
+        .collect()
+}
+
+/// File del registro del client con il loro giorno, dal più vecchio.
+fn client_files(dir: &Path) -> Vec<(String, u32, PathBuf)> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
+    let mut v: Vec<(String, u32, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let rest = name.strip_prefix(CLIENT_STEM)?.strip_prefix('-')?.strip_suffix(".log")?;
+            let (day, part) = rest.split_once('.').unwrap_or((rest, "0"));
+            (day.len() == 10 && day.is_ascii()).then_some((day.to_string(), part.parse().ok()?, e.path()))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+/// Toglie dal registro del client quello che ha più di 72 ore.
+fn trim_client(dir: &Path, now: &str) {
+    let Some(from) = hours_before(now, CLIENT_HOURS) else { return };
+    for (day, _, path) in client_files(dir) {
+        if day.as_str() < &from[..10] {
+            let _ = std::fs::remove_file(&path);
+        } else if day == from[..10] {
+            let Ok(b) = std::fs::read(&path) else { continue };
+            let text = String::from_utf8_lossy(&b);
+            let kept = lines_since(&text, &from);
+            if kept.is_empty() {
+                let _ = std::fs::remove_file(&path);
+            } else if kept.len() < text.len() {
+                let _ = lanusb_core::fsutil::write_atomic(&path, kept.as_bytes());
+            }
+        }
+    }
+}
+
+/// Registro del client (ultime 72 ore, in ordine di tempo), al massimo gli
+/// ultimi `max` byte.
+pub fn client_log(max: usize) -> String {
+    client_log_in(&Kind::Gui.dir(), &local_now(), max)
+}
+
+fn client_log_in(dir: &Path, now: &str, max: usize) -> String {
+    let from = hours_before(now, CLIENT_HOURS).unwrap_or_default();
+    let mut out = String::new();
+    for (_, _, p) in client_files(dir) {
+        if let Ok(b) = std::fs::read(&p) {
+            out.push_str(&lines_since(&String::from_utf8_lossy(&b), &from));
+        }
+    }
+    if out.len() > max {
+        // Dalla prima riga intera.
+        let start = out.char_indices().map(|(i, _)| i).find(|i| *i >= out.len() - max).unwrap_or(0);
+        let start = out[start..].find('\n').map_or(start, |i| start + i + 1);
+        out.drain(..start);
+    }
+    out
+}
+
+/// Pulizia ogni ora anche se non si scrive nulla (agente sempre acceso).
+fn spawn_client_trimmer() {
+    let _ = std::thread::Builder::new().name("lanusb-registro".into()).spawn(|| loop {
+        std::thread::sleep(Duration::from_secs(3600));
+        trim_client(&Kind::Gui.dir(), &local_now());
+    });
+}
+
 /// Toglie i file vecchi (`stem.N.log` oltre KEEP o più vecchi di MAX_AGE).
 fn prune(dir: &Path, stem: &str, now: SystemTime) {
+    prune_older(dir, stem, now, max_age());
+}
+
+fn prune_older(dir: &Path, stem: &str, now: SystemTime, max_age: Duration) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let Some(rest) = name.strip_prefix(&format!("{stem}.")) else { continue };
         let Some(n) = rest.strip_suffix(".log") else { continue };
-        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > max_age());
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > max_age);
         let beyond = n.parse::<usize>().is_ok_and(|i| i > KEEP);
         if (old && n.parse::<usize>().is_ok()) || beyond {
             let _ = std::fs::remove_file(e.path());
@@ -191,7 +371,7 @@ fn prune(dir: &Path, stem: &str, now: SystemTime) {
     }
     // Il file in uso fermo da troppo tempo.
     let cur = dir.join(format!("{stem}.log"));
-    if std::fs::metadata(&cur).and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > max_age()) {
+    if std::fs::metadata(&cur).and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > max_age) {
         let _ = std::fs::remove_file(cur);
     }
 }
@@ -267,7 +447,10 @@ pub fn init(kind: Kind, what: &str) {
         set_max_age_days(st.log_days);
         default_filter = st.log_filter();
     }
-    let mut file = Rotating::open(&kind.dir(), kind.file_stem(), &tag);
+    let mut file = if kind == Kind::Service { Rotating::open(&kind.dir(), kind.file_stem(), &tag) } else { Rotating::open_daily(&kind.dir(), &tag) };
+    if matches!(kind, Kind::Gui | Kind::Agent) {
+        spawn_client_trimmer();
+    }
     // Servizio avviato da utente (prove): cartella di sistema non scrivibile.
     if file.state.lock().map(|s| s.file.is_none()).unwrap_or(false) && kind == Kind::Service {
         file = Rotating::open(&Kind::Cli.dir(), Kind::Service.file_stem(), &tag);
@@ -397,6 +580,41 @@ mod tests {
         let mut names: Vec<String> = std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         assert_eq!(names, vec!["altro.log"]);
+    }
+
+    #[test]
+    fn client_log_keeps_72_hours() {
+        assert_eq!(hours_before("2026-12-21 20:31:05.123", 72).unwrap(), "2026-12-18 20:31:05.123");
+        assert_eq!(hours_before("2027-01-02 00:00:00.000", 72).unwrap(), "2026-12-30 00:00:00.000");
+        assert_eq!(hours_before("2028-03-01 08:00:00.000", 72).unwrap(), "2028-02-27 08:00:00.000");
+        let d = tempfile::tempdir().unwrap();
+        let w = |n: &str, t: &str| std::fs::write(d.path().join(n), t).unwrap();
+        w("client-2026-12-17.log", "2026-12-17 10:00:00.000 [1 gui]  INFO via\n");
+        w("client-2026-12-18.log", "2026-12-18 10:00:00.000 [1 gui] CRASH vecchio\n  traccia vecchia\n2026-12-18 21:00:00.000 [1 gui] CRASH buono\n  traccia buona\n");
+        w("client-2026-12-21.log", "2026-12-21 09:00:00.000 [1 gui]  INFO oggi\n");
+        w("client-2026-12-21.1.log", "2026-12-21 10:00:00.000 [1 gui]  INFO dopo\n");
+        w("servizio.log", "altro\n");
+        trim_client(d.path(), "2026-12-21 20:00:00.000");
+        assert!(!d.path().join("client-2026-12-17.log").exists());
+        assert!(d.path().join("servizio.log").exists());
+        let all = client_log_in(d.path(), "2026-12-21 20:00:00.000", 1 << 20);
+        assert_eq!(all, "2026-12-18 21:00:00.000 [1 gui] CRASH buono\n  traccia buona\n2026-12-21 09:00:00.000 [1 gui]  INFO oggi\n2026-12-21 10:00:00.000 [1 gui]  INFO dopo\n");
+        assert_eq!(client_log_in(d.path(), "2026-12-21 20:00:00.000", 60), "2026-12-21 10:00:00.000 [1 gui]  INFO dopo\n");
+    }
+
+    #[test]
+    fn client_log_is_shared_and_split() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (Rotating::open_daily(d.path(), "1 gui"), Rotating::open_daily(d.path(), "2 agent"));
+        assert_eq!(a.path(), b.path());
+        a.write_lines(format!("{} [1 gui]  INFO uno\n", local_now()).as_bytes());
+        b.write_lines(format!("{} [2 agent]  INFO due\n", local_now()).as_bytes());
+        let t = client_log_in(d.path(), &local_now(), 1 << 20);
+        assert!(t.contains("uno") && t.contains("due"), "{t}");
+        // Pieno: si passa alla parte successiva.
+        a.write_lines(&vec![b'x'; CLIENT_PART as usize]);
+        a.write_lines(b"fine\n");
+        assert!(a.path().to_string_lossy().ends_with(".1.log"), "{}", a.path().display());
     }
 
     #[test]

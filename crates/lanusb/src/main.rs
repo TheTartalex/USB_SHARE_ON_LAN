@@ -2143,6 +2143,8 @@ async fn run_agent() -> anyhow::Result<()> {
         let launcher = exe.with_file_name(if cfg!(windows) { "lanusbw.exe" } else { "lanusb" });
         let launcher = if launcher.exists() { launcher } else { exe.clone() };
         tokio::spawn(lanusb::favorites::run(launcher.clone(), name.clone()));
+        // Foto lasciate in una cartella: in coda da sole (se accesa).
+        tokio::spawn(lanusb::hotfolder::run(name.clone()));
         // API locale per Home Assistant, script e il server MCP.
         match lanusb::automation::serve(launcher, name.clone()).await {
             Ok(port) => tracing::info!("API di automazione sulla porta {port}"),
@@ -2631,7 +2633,7 @@ impl UseNotifier {
 }
 
 fn print_event(e: UseEvent) {
-    lanusb::logfile::line("INFO", &format!("uso: {e:?}"));
+    lanusb::logfile::line(if matches!(e, UseEvent::AttachRetry { .. }) { "WARN" } else { "INFO" }, &format!("uso: {e:?}"));
     match e {
         UseEvent::Waiting { position, holder } => match holder {
             Some(h) => lanusb_core::tr!(println!("In coda: posizione {position}. Ora lo usa {h}."), println!("Queued: position {position}. {h} is using it now.")),

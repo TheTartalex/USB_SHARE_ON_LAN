@@ -50,6 +50,11 @@ pub trait HostBackend: Send + Sync {
     fn keep_awake(&self, _busid: &str) -> Result<bool> {
         Ok(false)
     }
+    /// Rimette in funzione i dispositivi condivisi rimasti bloccati in
+    /// errore (rifiutano ogni collegamento) e dice quali, con l'esito.
+    fn recover(&self) -> Vec<(String, Result<()>)> {
+        Vec::new()
+    }
 }
 
 /// Avviato da PowerShell 7, Windows PowerShell 5 erediterebbe i percorsi

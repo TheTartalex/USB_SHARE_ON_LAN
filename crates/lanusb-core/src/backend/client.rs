@@ -66,6 +66,24 @@ impl UsbipClient {
     }
 }
 
+impl UsbipClient {
+    /// `usbip attach` senza i tentativi automatici del driver di Windows
+    /// (`--once`): se il collegamento non riesce riprova già LanUSB, con un
+    /// tunnel nuovo; quelli del driver, in parallelo, trovavano la porta
+    /// chiusa o il dispositivo occupato. Le versioni che non conoscono
+    /// l'opzione la rifiutano: si ripete senza.
+    fn attach_once(&self, args: &[&str]) -> Result<()> {
+        if cfg!(windows) || !self.exe.is_empty() {
+            let once: Vec<&str> = args.iter().copied().chain(["--once"]).collect();
+            match self.run(&once) {
+                Err(BackendError::Failed { stderr, .. }) if stderr.contains("once") => {}
+                r => return r.map(drop),
+            }
+        }
+        self.run(args).map(drop)
+    }
+}
+
 fn missing_usbip_win2(why: &str) -> BackendError {
     let why = if why.is_empty() { String::new() } else { format!(" ({why})") };
     BackendError::Unavailable(crate::tr!(
@@ -101,17 +119,23 @@ impl ClientBackend for UsbipClient {
         if let Some(p) = self.ports()?.into_iter().find(same) {
             return Ok(p);
         }
+        // Opzione globale, prima del comando (usbip-win2 e usbip di Linux).
         let port = tcp_port.to_string();
-        if tcp_port == crate::USBIP_PORT {
-            self.run(&["attach", "-r", host, "-b", busid])?;
-        } else {
-            // Opzione globale, prima del comando (usbip-win2 e usbip di Linux).
-            self.run(&["--tcp-port", &port, "attach", "-r", host, "-b", busid])?;
+        let mut args: Vec<&str> = if tcp_port == crate::USBIP_PORT { vec![] } else { vec!["--tcp-port", &port] };
+        args.extend(["attach", "-r", host, "-b", busid]);
+        self.attach_once(&args)?;
+        // Il dispositivo può comparire nell'elenco con un attimo di ritardo
+        // (primo collegamento, driver da installare): arrendersi subito
+        // chiuderebbe il tunnel, cioè staccherebbe un dispositivo buono.
+        let mut found = None;
+        for wait in [0u64, 200, 500, 1000, 1500, 2000] {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            found = self.ports()?.into_iter().find(same);
+            if found.is_some() {
+                break;
+            }
         }
-        self.ports()?
-            .into_iter()
-            .find(same)
-            .ok_or_else(|| BackendError::Parse { cmd: "usbip port".into(), detail: crate::tr!(format!("collegamento a {host}/{busid} non trovato dopo attach"), format!("connection to {host}/{busid} not found after attach")) })
+        found.ok_or_else(|| BackendError::Parse { cmd: "usbip port".into(), detail: crate::tr!(format!("collegamento a {host}/{busid} non trovato dopo attach"), format!("connection to {host}/{busid} not found after attach")) })
     }
 
     fn detach(&self, port: u32) -> Result<()> {
@@ -165,6 +189,38 @@ mod tests {
                 ImportedPort { port: 8, host: "pc-stampa".into(), tcp_port: 3240, busid: "2-1.3".into() },
             ]
         );
+    }
+
+    /// Finto `usbip`: `port` mostra il dispositivo solo dalla terza volta;
+    /// `--once` accettata o rifiutata come fanno le versioni vecchie.
+    #[cfg(unix)]
+    fn fake(dir: &std::path::Path, once: bool) -> UsbipClient {
+        use std::os::unix::fs::PermissionsExt;
+        let exe = dir.join("usbip");
+        let d = dir.display();
+        let refuse = if once { "" } else { "case \"$*\" in *--once*) echo 'The following argument was not expected: --once' >&2; exit 109;; esac\n" };
+        std::fs::write(
+            &exe,
+            format!("#!/bin/sh\necho \"$*\" >> {d}/chiamate\n{refuse}if [ \"$1\" = port ]; then\n  n=$(grep -c '^port' {d}/chiamate)\n  [ \"$n\" -ge 3 ] && printf 'Port 01: device in use at SuperSpeed\\n  -> usbip://127.0.0.1:50123/2-3\\n'\nfi\nexit 0\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        UsbipClient::with_exe(exe.to_string_lossy())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attach_waits_for_the_port_and_falls_back_without_once() {
+        for once in [true, false] {
+            let t = tempfile::tempdir().unwrap();
+            let p = fake(t.path(), once).attach("127.0.0.1", 50123, "2-3").unwrap();
+            assert_eq!((p.port, p.busid.as_str()), (1, "2-3"));
+            let calls = std::fs::read_to_string(t.path().join("chiamate")).unwrap();
+            let attach: Vec<&str> = calls.lines().filter(|l| l.contains("attach")).collect();
+            let plain = "--tcp-port 50123 attach -r 127.0.0.1 -b 2-3";
+            let with = format!("{plain} --once");
+            assert_eq!(attach, if once { vec![with.as_str()] } else { vec![with.as_str(), plain] });
+        }
     }
 
     #[test]

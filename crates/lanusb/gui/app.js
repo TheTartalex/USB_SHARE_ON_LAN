@@ -94,7 +94,13 @@ async function fetchApi(path, opts = {}) {
 const srv = (p, o) => call('/api/p/s' + p, o);
 const loc = (p, o) => call('/api/p/local' + p, o);
 
+// Registro del client: avvisi mostrati ed errori della finestra.
+const note = (level, text) => { fetch('/api/client-log', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ level, text: String(text) }) }).catch(() => {}); };
+window.addEventListener('error', (e) => { if (e.message) note('error', `${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`); });
+window.addEventListener('unhandledrejection', (e) => note('error', (e.reason && e.reason.message) || e.reason));
+
 function toast(msg, bad = false) {
+  note(bad ? 'error' : 'info', msg);
   const t = document.createElement('div');
   t.className = 'toast' + (bad ? ' bad' : '');
   t.textContent = msg;
@@ -304,11 +310,14 @@ function every(msecs, fn) {
 async function refreshUses() {
   try { S.uses = await call('/api/uses'); } catch (_) { S.uses = []; }
   try { S.fav = await call('/api/favorites'); } catch (_) { S.fav = { favorites: [], paused: false }; }
+  try { S.hot = (await call('/api/hot-folders')).folders; } catch (_) { S.hot = []; }
 }
 
 // Preferiti: collegati in USB fisico a ogni accesso (li tiene l'agente).
 const favOf = (d) => (S.fav && S.current ? S.fav.favorites.find((f) => f.key === d.key && f.server === S.current.addr) : null);
 const isFav = (d) => !!favOf(d);
+// Stampa automatica: foto lasciate in una cartella di questo PC.
+const hotOf = (d) => (S.hot && S.current ? S.hot.find((h) => h.key === d.key && h.server === S.current.addr) : null);
 
 async function pageDevices(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
@@ -454,6 +463,11 @@ function deviceCard(d, own) {
     const as = [];
     if (sv.includes('scan')) as.push(`<button class="btn" type="button" data-act="scan" data-key="${k}">${L('Scansiona…', 'Scan…')}</button>`);
     if (sv.includes('print')) as.push(`<button class="btn" type="button" data-act="print" data-key="${k}">${L('Stampa foto…', 'Print photo…')}</button>`);
+    if (sv.includes('print')) {
+      const hot = hotOf(d);
+      as.push(`<button class="btn" type="button" data-act="hot" data-key="${k}" title="${L('Le foto lasciate in una cartella di questo PC si stampano da sole', 'Photos dropped into a folder on this PC are printed automatically')}">${L('Stampa automatica…', 'Automatic printing…')}</button>`);
+      if (hot) text += `<br><b>${L('Stampa automatica attiva', 'Automatic printing on')}</b>: ${esc(hot.folder)}`;
+    }
     // Vicini: dal vivo (video e audio), virtuali, poi il webserver largo.
     const live = [], virt = [], web = [];
     if (sv.includes('video')) {
@@ -549,6 +563,7 @@ async function deviceAction(a, key) {
     await act(() => call(`/api/use/${enc(key)}`, { method: 'DELETE' }), L(`${d.name} rilasciato`, `${d.name} released`));
   } else if (a === 'scan') return scanDialog(d);
   else if (a === 'print') return printDialog(d);
+  else if (a === 'hot') return hotDialog(d);
   else if (a === 'watch') return webcamDialog(d);
   else if (a === 'listen') return audioDialog(d);
   else if (a === 'mic') await act(() => call(`/api/use/${enc('mic:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: microfono virtuale in avvio…`, `${d.name}: virtual microphone starting…`));
@@ -600,6 +615,33 @@ async function printDialog(d) {
   const q = `?client=${enc(S.me.name)}&name=${enc(file.name)}&settings=${enc(JSON.stringify({ copies }))}`;
   const r = await act(() => srv(`/devices/${enc(d.key)}/print${q}`, { method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' } }), L(`${file.name} in coda di stampa`, `${file.name} queued for printing`));
   if (r) location.hash = '#/attivita';
+}
+
+// Stampa automatica: una cartella di questo PC per stampante.
+async function hotDialog(d) {
+  const [info, st] = await Promise.all([call('/api/hot-folders?name=' + enc(d.name)), srv(`/devices/${enc(d.key)}/settings`).catch(() => ({}))]);
+  S.hot = info.folders;
+  const h = hotOf(d);
+  const presets = Object.keys(st.print_presets || {});
+  const v = await dialog(`<h3>${L('Stampa automatica', 'Automatic printing')} · ${esc(d.name)}</h3>
+    <p>${L('Le foto (JPEG, PNG, TIFF) lasciate in questa cartella si stampano da sole, in ordine. Poi passano in «Stampate»; quelle non riuscite in «Non stampate».', 'Photos (JPEG, PNG, TIFF) dropped into this folder are printed automatically, in order. They then move to “Printed”; failed ones to “Not printed”.')}</p>
+    <label class="field">${L('Cartella su questo PC', 'Folder on this PC')} <input type="text" name="folder" value="${esc(h ? h.folder : info.default)}" required spellcheck="false"></label>
+    <div class="fields">
+      <label class="field">${L('Copie', 'Copies')} <input type="number" name="copies" min="1" max="99" value="${h ? h.copies : 1}"></label>
+      <label class="field">${L('Foto sul foglio', 'Photo on the sheet')} <select name="fit">${[['', L('Come da stampante', 'Printer default')], ['fill', L('Riempi (ritaglia i bordi)', 'Fill (crops the edges)')], ['fit', L('Intera (bordi bianchi)', 'Whole (white borders)')]].map(([x, t]) => `<option value="${x}" ${((h && h.fit) || '') === x ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      ${presets.length ? `<label class="field">Preset <select name="preset"><option value="">—</option>${presets.map((p) => `<option ${h && h.preset === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>` : ''}
+    </div>
+    <p class="meta">${L('Funziona anche a finestra chiusa, finché LanUSB è attivo su questo PC. Se il server è spento le foto aspettano nella cartella.', 'Works with the window closed too, as long as LanUSB is running on this PC. If the server is off, photos wait in the folder.')}</p>
+    <div class="dlg-actions"><button class="btn" value="" formnovalidate>${L('Annulla', 'Cancel')}</button>${h ? `<button class="btn" value="open" formnovalidate>${L('Apri la cartella', 'Open the folder')}</button><button class="btn" value="off" formnovalidate>${L('Spegni', 'Turn off')}</button>` : ''}<button class="btn p" value="ok">${h ? L('Salva', 'Save') : L('Accendi', 'Turn on')}</button></div>`);
+  if (!v) return;
+  const send = (json, msg) => act(() => call('/api/hot-folders', { method: 'POST', json: { key: d.key, on: true, ...json } }), msg);
+  if (v === 'open') return send({ open: true });
+  if (v === 'off') await send({ on: false }, L('Stampa automatica spenta', 'Automatic printing off'));
+  else {
+    const f = formData();
+    await send({ name: d.name, folder: f.folder, copies: Math.max(1, +f.copies || 1), fit: f.fit || null, preset: f.preset || null }, L('Stampa automatica accesa', 'Automatic printing on'));
+  }
+  route();
 }
 
 // «Stampa con LanUSB» dal menu dei file: la foto va nella cartella di
@@ -1234,7 +1276,7 @@ async function webcamDialog(d) {
         const running = list.find((r) => r.recording);
         if (running && !rec) { rec = { id: running.id, local: false, t0: Date.now() - running.seconds * 1000 }; showRec(true); tickRec(); }
         $('#cam-recs').innerHTML = list.length ? `<h4>${L('Registrazioni sul server', 'Recordings on the server')}${l.free != null ? ` <span class="meta">· ${L('liberi', 'free')} ${size(l.free)}</span>` : ''}</h4><table><tbody>${list.map((r) => `<tr><td><span class="name">🎬 ${esc(r.name)}</span><div class="meta">${clock(r.seconds)} · ${size(r.bytes)}${r.client ? '' : ' · ' + L('dal server', 'from the server')}${r.recording ? ' · ' + L('in corso', 'running') : ''}${r.error ? ' · ' + esc(r.error) : ''}</div></td>
-          <td class="acts">${r.recording ? '' : `<a class="btn" href="${base}/recordings/${enc(r.id)}/file?${q}" download="${esc(r.name)}">${L('Scarica', 'Download')}</a> <button class="btn" type="button" data-del="${esc(r.id)}">${L('Elimina', 'Delete')}</button>`}</td></tr>`).join('')}</tbody></table>` : '';
+          <td class="acts">${r.recording ? '' : `<a class="btn" href="${base}/recordings/${enc(r.id)}/file?${q}" download="${esc(r.name)}">${L('Scarica', 'Download')}</a> <button class="btn" type="button" data-del="${esc(r.id)}">${L('Elimina', 'Delete')}</button>`}</td></tr>`).join('')}</tbody></table>${l.max_days ? `<p class="meta">${L(`Si eliminano da sole dopo ${l.max_days} giorni o, le più vecchie per prime, quando il disco del server è pieno oltre il ${l.max_used}%: scarica quelle che vuoi tenere.`, `They are deleted automatically after ${l.max_days} days or, oldest first, when the server disk is more than ${l.max_used}% full: download the ones you want to keep.`)}</p>` : ''}` : '';
         $('#cam-recs').querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => {
           if (!confirm(L('Eliminare la registrazione dal server?', 'Delete the recording from the server?'))) return;
           await srv(`/devices/${enc(d.key)}/recordings/${enc(b.dataset.del)}?${q}`, { method: 'DELETE' }).catch((e) => msg(e.message));
@@ -2921,10 +2963,12 @@ async function shortcutsCard(box, alive) {
 async function pageDoctor(main, _arg, alive) {
   main.innerHTML = `<div class="head"><div><h1>${L('Diagnostica', 'Diagnostics')}</h1><p class="sub" id="doc-sub">${L('Quello che serve a LanUSB su questo PC, e cosa fare quando manca qualcosa.', 'What LanUSB needs on this PC, and what to do when something is missing.')}</p></div>
     <button class="btn" type="button" id="doc-export" disabled>${L('Esporta pacchetto diagnostico', 'Export diagnostic package')}</button>
+    <button class="btn" type="button" id="doc-log" title="${L('Operazioni eseguite ed errori comparsi su questo PC nelle ultime 72 ore', 'Operations and errors on this PC in the last 72 hours')}">${L('Registro del client', 'Client log')}</button>
     <button class="btn" type="button" id="doc-fixall" hidden></button>
     <button class="btn" type="button" id="doc-notify" title="${L('Mostra una notifica di prova e controlla che l\'agente (icona nell\'area di notifica) sia attivo', 'Shows a test notification and checks that the agent (notification area icon) is running')}">${L('Prova notifica', 'Test notification')}</button>
     <button class="btn" type="button" id="doc-again">${L('Ripeti controlli', 'Run checks again')}</button></div><div id="doc"><p class="meta">${L('Controllo in corso (qualche secondo)…', 'Checking (a few seconds)…')}</p></div>`;
   $('#doc-again').onclick = () => { CACHE.delete('/api/doctor'); route(); };
+  $('#doc-log').onclick = clientLog;
   $('#doc-notify').onclick = async () => {
     const r = await act(() => call('/api/notify-test', { method: 'POST' }));
     if (!r) return;
@@ -3001,6 +3045,42 @@ async function runFixes(ids, admin) {
   } finally {
     document.querySelectorAll('[data-fix], #doc-fixall, #doc-again').forEach((b) => (b.disabled = false));
   }
+}
+
+// Registro del client: ultime 72 ore, le righe più recenti in alto.
+async function clientLog() {
+  const get = async () => (await fetch('/api/client-log', { credentials: 'same-origin' })).text();
+  let text = await get().catch(() => '');
+  dialog(`<h2>${L('Registro del client', 'Client log')}</h2>
+    <p class="meta">${L('Operazioni eseguite ed errori comparsi su questo PC. Si conservano solo le ultime 72 ore.', 'Operations and errors on this PC. Only the last 72 hours are kept.')}</p>
+    <div class="cam-bar"><label><input type="checkbox" id="log-bad"> ${L('Solo avvisi ed errori', 'Only warnings and errors')}</label>
+      <input type="search" id="log-find" placeholder="${L('Cerca…', 'Search…')}">
+      <button class="btn" type="button" id="log-again">${L('Aggiorna', 'Refresh')}</button>
+      <button class="btn" type="button" id="log-save">${L('Salva', 'Save')}</button>
+      <button class="btn" type="button" id="log-dir">${L('Apri la cartella', 'Open the folder')}</button></div>
+    <pre class="log-view" id="log-view" tabindex="0"></pre>
+    <div class="dlg-actions"><button class="btn" value="">${L('Chiudi', 'Close')}</button></div>`, { wide: true, onOpen: () => {
+    const paint = () => {
+      const find = $('#log-find').value.trim().toLowerCase();
+      // Una voce può avere più righe (traccia di un errore interno).
+      const items = text.split(/\n(?=\d{4}-\d\d-\d\d )/).filter((x) => x.trim());
+      const show = items.filter((x) => (!$('#log-bad').checked || /\] +(WARN|ERROR|CRASH) /.test(x)) && (!find || x.toLowerCase().includes(find)));
+      $('#log-view').innerHTML = show.slice(-2000).reverse().map((x) => `<span class="${/\] +(ERROR|CRASH) /.test(x) ? 'l-bad' : /\] +WARN /.test(x) ? 'l-warn' : ''}">${esc(x.trimEnd())}</span>`).join('\n') || L('Nessuna voce.', 'No entries.');
+    };
+    $('#log-bad').onchange = paint;
+    $('#log-find').oninput = paint;
+    $('#log-find').onkeydown = (e) => { if (e.key === 'Enter') e.preventDefault(); };
+    $('#log-again').onclick = async () => { text = await get().catch(() => text); paint(); };
+    $('#log-dir').onclick = () => act(() => call('/api/open-dir', { method: 'POST', json: { dir: 'client-logs' } }));
+    $('#log-save').onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+      a.download = `lanusb-client-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.log`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    };
+    paint();
+  } });
 }
 
 async function exportDoctor(list) {

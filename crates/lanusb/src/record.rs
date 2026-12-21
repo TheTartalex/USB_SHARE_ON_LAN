@@ -6,6 +6,10 @@
 //! Le registrazioni stanno nella cartella dei dati del server
 //! (`registrazioni`), con un indice: chi le ha fatte le vede, le scarica e
 //! le cancella; il PC server (operatore) le vede tutte.
+//!
+//! **Pulizia automatica**: si cancellano da sole le registrazioni finite
+//! con più di 30 giorni e, quando il disco del server è pieno oltre la
+//! metà, le più vecchie finché torna sotto la metà (mai quelle in corso).
 
 use crate::video::Viewer;
 use lanusb_core::abr::VideoCodec;
@@ -19,6 +23,38 @@ use tokio::io::AsyncWriteExt;
 
 /// Sotto questo spazio libero la registrazione si ferma da sola.
 const MIN_FREE: u64 = 1 << 30;
+/// Le registrazioni più vecchie di così si cancellano da sole.
+pub const MAX_AGE_DAYS: i64 = 30;
+/// Oltre questa parte di disco occupata si cancellano le più vecchie.
+pub const MAX_USED_PERCENT: u64 = 50;
+
+/// Per il disco pieno non si toccano quelle finite da meno di così: il
+/// client deve fare in tempo a scaricarle.
+const JUST_DONE_SECS: i64 = 3600;
+
+/// Quali registrazioni cancellare (id), con il disco (`totale, libero`) e
+/// l'ora `now` (secondi Unix): quelle troppo vecchie, poi le più vecchie
+/// finché il disco torna pieno al massimo a metà. Mai quelle in corso.
+fn to_clean(list: &[RecView], space: Option<(u64, u64)>, now: i64) -> Vec<String> {
+    let mut done: Vec<&RecView> = list.iter().filter(|r| !r.recording).collect();
+    done.sort_by_key(|r| r.started);
+    let (old, rest): (Vec<_>, Vec<_>) = done.into_iter().partition(|r| now - r.started > MAX_AGE_DAYS * 86_400);
+    let mut out: Vec<String> = old.iter().map(|r| r.id.clone()).collect();
+    if let Some((total, free)) = space {
+        let mut used = total.saturating_sub(free).saturating_sub(old.iter().map(|r| r.bytes).sum());
+        for r in rest {
+            if used <= total / 100 * MAX_USED_PERCENT {
+                break;
+            }
+            if now - (r.started + r.seconds as i64) < JUST_DONE_SECS {
+                continue;
+            }
+            used = used.saturating_sub(r.bytes);
+            out.push(r.id.clone());
+        }
+    }
+    out
+}
 
 /// Una registrazione (in corso o finita), come la vede la finestra.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -136,6 +172,56 @@ impl Recordings {
         }
     }
 
+    /// Pulizia automatica (vedi l'inizio del file): cancella i file e
+    /// restituisce i nomi di quelli cancellati.
+    pub fn clean(&self) -> Vec<String> {
+        let all: Vec<RecView> = lock(&self.list).iter().map(|r| r.snapshot()).collect();
+        if all.is_empty() {
+            return Vec::new();
+        }
+        let ids = to_clean(&all, crate::storage::space(&self.dir), unix_now());
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let mut names = Vec::new();
+        lock(&self.list).retain(|r| {
+            let v = lock(&r.view);
+            if v.recording || !ids.contains(&v.id) {
+                return true;
+            }
+            match std::fs::remove_file(&r.path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    tracing::warn!("registrazione {} non cancellata: {e}", v.name);
+                    return true;
+                }
+            }
+            tracing::info!("registrazione cancellata da sola ({}): {}", if unix_now() - v.started > MAX_AGE_DAYS * 86_400 { "più di 30 giorni" } else { "disco pieno oltre la metà" }, v.name);
+            names.push(v.name.clone());
+            false
+        });
+        self.save_index();
+        names
+    }
+
+    /// Pulizia all'avvio e poi ogni ora, finché `stop` non diventa vero.
+    pub fn spawn_cleaner(self: &Arc<Self>, stop: Arc<AtomicBool>) -> tokio::task::JoinHandle<()> {
+        let me = self.clone();
+        tokio::spawn(async move {
+            while !stop.load(Ordering::Relaxed) {
+                let m = me.clone();
+                let _ = tokio::task::spawn_blocking(move || m.clean()).await;
+                for _ in 0..360 {
+                    if stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                }
+            }
+        })
+    }
+
     /// Registrazioni del dispositivo `key` (tutte se `client` è None).
     pub fn list(&self, key: &str, client: Option<&str>) -> Vec<RecView> {
         let mut v: Vec<RecView> = lock(&self.list).iter().map(|r| r.snapshot()).filter(|r| r.key == key && client.is_none_or(|c| r.client.eq_ignore_ascii_case(c))).collect();
@@ -164,6 +250,7 @@ impl Recordings {
             return Err(lanusb_core::tr!("stai già registrando questa webcam", "you are already recording this webcam").into());
         }
         std::fs::create_dir_all(&self.dir).map_err(|e| lanusb_core::tr!(format!("cartella delle registrazioni non creata: {e}"), format!("recordings folder not created: {e}")))?;
+        self.clean();
         if let Some((_, free)) = crate::storage::space(&self.dir) {
             if free < MIN_FREE * 2 {
                 return Err(lanusb_core::tr!("spazio quasi finito sul disco del server", "the server disk is almost full").into());
@@ -209,6 +296,8 @@ impl Recordings {
                         n += 1;
                         // Ogni 300 immagini (10-20 s): c'è ancora posto?
                         if n.is_multiple_of(300) {
+                            let m = me.clone();
+                            let _ = tokio::task::spawn_blocking(move || m.clean()).await;
                             if let Some((_, free)) = crate::storage::space(&me.dir) {
                                 if free < MIN_FREE {
                                     error = Some(lanusb_core::tr!("fermata: spazio quasi finito sul disco del server", "stopped: the server disk is almost full").into());
@@ -299,5 +388,49 @@ mod tests {
         assert!(a.windows(2).any(|w| w == ["-c:v", "copy"]));
         assert!(a.windows(2).any(|w| w == ["-f", "mjpeg"]));
         assert_eq!(a.last().map(String::as_str), Some("/tmp/x.mkv"));
+    }
+
+    #[test]
+    fn old_recordings_and_half_full_disk() {
+        const G: u64 = 1 << 30;
+        let now = 100 * 86_400;
+        let r = |id: &str, hours_ago: i64, gb: u64, recording: bool| RecView {
+            id: id.into(), key: "k".into(), device: "d".into(), client: String::new(), name: format!("{id}.mkv"),
+            started: now - hours_ago * 3600, seconds: 60.0, bytes: gb * G, recording, error: None,
+        };
+        let list = [r("ieri", 24, 5, false), r("vecchia", 31 * 24, 1, false), r("media", 240, 20, false), r("incorso", 40 * 24, 30, true), r("appena", 1, 9, false)];
+        let clean = |free: u64| to_clean(&list, Some((100 * G, free * G)), now);
+        // 30% pieno: solo quella di 31 giorni (mai quella in corso).
+        assert_eq!(clean(70), ["vecchia"]);
+        // 60% pieno: tolte «vecchia» e «media» si è già sotto la metà.
+        assert_eq!(clean(40), ["vecchia", "media"]);
+        // 80% pieno: tutte, tranne quella in corso e quella appena finita.
+        assert_eq!(clean(20), ["vecchia", "media", "ieri"]);
+        // Disco sconosciuto: conta solo l'età.
+        assert_eq!(to_clean(&list, None, now), ["vecchia"]);
+        assert!(to_clean(&list[..1], Some((100 * G, 90 * G)), now).is_empty());
+    }
+
+    #[test]
+    fn cleaning_removes_file_and_index() {
+        let dir = std::env::temp_dir().join(format!("lanusb-rec-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let v = |id: &str, days: i64| RecView {
+            id: id.into(), key: "k".into(), device: "d".into(), client: "pc".into(), name: format!("{id}.mkv"),
+            started: unix_now() - days * 86_400, seconds: 1.0, bytes: 3, recording: false, error: None,
+        };
+        // «nuova» è appena finita: resta anche se il disco di prova è pieno.
+        let mut new = v("nuova", 0);
+        new.started = unix_now();
+        for n in ["vecchia", "nuova"] {
+            std::fs::write(dir.join(format!("{n}.mkv")), b"abc").unwrap();
+        }
+        std::fs::write(dir.join("indice.json"), serde_json::to_vec(&[v("vecchia", 31), new]).unwrap()).unwrap();
+        let r = Recordings::new(dir.clone());
+        assert_eq!(r.clean(), ["vecchia.mkv"]);
+        assert!(!dir.join("vecchia.mkv").exists() && dir.join("nuova.mkv").exists());
+        let again = Recordings::new(dir.clone()).list("k", None);
+        assert_eq!(again.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["nuova"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

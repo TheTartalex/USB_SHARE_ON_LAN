@@ -115,7 +115,7 @@ Tre modi di mandare lavori, **una sola coda** sul server:
 |---|---|---|
 | **Stampante di sistema** sul client, con il driver del produttore | Windows: qualsiasi programma, compreso il software originale DNP ed Epson SureLab Order Controller | Quelle del driver scelte dal client (formato, lucido/opaco, taglio 2×6, copie, profilo colore) viaggiano con il lavoro e il server stampa esattamente con quelle |
 | **IPP (stampa di rete standard)** | Mac, Debian, PC senza driver | Formato, copie, qualità + **preset LanUSB** del produttore (es. "DS620 15×20 opaco") che il server traduce nelle impostazioni del driver |
-| **Cartelle calde** (hot folder) | Flussi photo lab, software che esporta in cartella | Una cartella di rete per preset: le foto lasciate lì si stampano in ordine |
+| **Cartelle calde** (hot folder) | Flussi photo lab, software che esporta in cartella | **Fatto (0.4.2)**: una cartella del client per stampante, con copie e preset; le foto lasciate lì si stampano in ordine |
 
 **«Stampa con LanUSB»** (dalla 0.3.5; dalla 0.3.11 si attiva per ogni
 client in Impostazioni → Scorciatoie, o `lanusb shortcuts --print-menu true`):
