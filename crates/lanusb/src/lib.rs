@@ -30,6 +30,7 @@ pub mod supplies;
 pub mod camera;
 pub mod mem;
 pub mod jobs;
+pub mod photos;
 pub mod listen;
 pub mod logfile;
 pub mod record;

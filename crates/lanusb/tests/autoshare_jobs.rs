@@ -382,3 +382,92 @@ async fn stuck_prints_do_not_block_the_queue() {
 fn urlencode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
+
+/// Scanner finto con due foto sul vetro (rettangoli scuri su fondo chiaro).
+struct TwoPhotos(std::sync::atomic::AtomicUsize);
+impl lanusb_core::autoshare::scan::ScanBackend for TwoPhotos {
+    fn name(&self) -> &'static str {
+        "due foto"
+    }
+    fn capabilities(&self, _: &lanusb_core::autoshare::scan::ScanTarget) -> lanusb_core::backend::Result<lanusb_core::autoshare::scan::ScanCaps> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(lanusb_core::autoshare::scan::ScanCaps { known: true, resolutions: vec![100, 1200, 4800], deep: true, ..Default::default() })
+    }
+    fn scan(&self, _: &lanusb_core::autoshare::scan::ScanTarget, s: &ScanSettings, out: &std::path::Path) -> lanusb_core::backend::Result<()> {
+        assert_eq!(out.extension().unwrap(), "png", "per separare le foto serve un PNG");
+        assert!(!s.split && s.bit_depth == 8);
+        let (w, h) = (827u32, 1169u32);
+        let px: Vec<u8> = (0..h).flat_map(|y| (0..w).map(move |x| if (100..500).contains(&y) && ((50..350).contains(&x) || (400..700).contains(&x)) { 70 } else { 245 })).collect();
+        let mut e = png::Encoder::new(std::fs::File::create(out)?, w, h);
+        e.set_color(png::ColorType::Grayscale);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header().unwrap().write_image_data(&px).unwrap();
+        Ok(())
+    }
+}
+
+/// Più foto sul vetro: un lavoro, un file per foto e lo ZIP con tutte. Le
+/// capacità dello scanner si chiedono una volta sola.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn several_photos_come_back_as_separate_files() {
+    use lanusb_core::autoshare::scan::{ColorMode, ScanFormat};
+    let dir = tempfile::tempdir().unwrap();
+    let scanner = Arc::new(TwoPhotos(Default::default()));
+    let srv = Server::new(ServerConfig {
+        name: "PC-Foto".into(),
+        data_dir: dir.path().to_path_buf(),
+        backend: Arc::new(MockBackend::sample_lab()),
+        spooler: Arc::new(NoSpooler),
+        share_keeps_local_access: true,
+        tick: Duration::from_millis(50),
+        refresh: Duration::from_millis(100),
+        gather_facts: false,
+        updates: false,
+        launch_via_agent: false,
+        trust_loopback: true,
+        discovery_port: None,
+        scanner: scanner.clone(),
+        print_sink: Arc::new(MockSink::default()),
+    })
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(server::serve(srv, listener, std::future::pending::<()>()));
+    let api = ApiClient::new(&addr.to_string()).unwrap();
+    let mut devs = vec![];
+    for _ in 0..50 {
+        devs = api.devices().await.unwrap_or_default();
+        if !devs.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let v700 = client::find_device(&devs, "V700").unwrap().key.0.clone();
+    let mut s = api.settings(&v700).await.unwrap();
+    s.mode = Mode::AutoShare;
+    s.escl = true;
+    api.put_settings(&v700, &s).await.unwrap();
+
+    assert_eq!(api.scan_caps(&v700, "LAB-1").await.unwrap().resolutions, [100, 1200, 4800]);
+    // Le stesse capacità vanno in rete (eSCL), senza richiederle.
+    let xml = reqwest::get(format!("http://{addr}/eSCL/{}/ScannerCapabilities", lanusb::escl::escl_id(&v700))).await.unwrap().text().await.unwrap();
+    assert!(xml.contains("<scan:XResolution>4800</scan:XResolution>"), "{xml}");
+    assert_eq!(scanner.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    let set = ScanSettings { split: true, dpi: 100, color: ColorMode::Gray, format: ScanFormat::Jpeg, ..Default::default() };
+    let job = client::run_scan_job(&api, &v700, "LAB-1", &set, |_| Box::pin(async { true }), |_| {}).await.unwrap();
+    assert_eq!(job.files.len(), 2, "{job:?}");
+    assert!(job.result_name.as_deref().unwrap().ends_with(".zip"));
+    for n in [1, 2] {
+        let (b, name) = api.job_photo(job.id, "LAB-1", n).await.unwrap();
+        let (w, h, c) = lanusb_core::autoshare::pdf::jpeg_info(&b).unwrap();
+        assert!(name.ends_with(&format!("-{n}.jpg")), "{name}");
+        assert!((295..=302).contains(&w) && (395..=402).contains(&h) && c == 1, "{w}x{h}");
+    }
+    assert!(api.job_photo(job.id, "LAB-1", 3).await.is_err());
+    assert!(api.job_photo(job.id, "LAB-2", 1).await.is_err(), "le foto sono di chi le ha scansionate");
+    let (zip, _) = api.job_result(job.id, "LAB-1").await.unwrap();
+    assert!(zip.starts_with(b"PK"));
+    // La scansione intera non resta sul disco.
+    assert_eq!(std::fs::read_dir(dir.path().join("jobs")).unwrap().count(), 2);
+}

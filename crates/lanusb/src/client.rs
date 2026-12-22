@@ -637,9 +637,23 @@ impl ApiClient {
         Self::decode(self.send(self.http.delete(self.url(&format!("/jobs/{}", id.0))).query(&[("client", client)])).await?).await
     }
 
-    /// Scansione pronta: contenuto e nome del file.
+    /// Che cosa sa fare lo scanner (server dalla 0.4.3).
+    pub async fn scan_caps(&self, key: &str, client: &str) -> anyhow::Result<lanusb_core::autoshare::scan::ScanCaps> {
+        Self::decode(self.send(self.http.get(self.url(&format!("/devices/{}/scan-caps", enc(key)))).query(&[("client", client)]).timeout(Duration::from_secs(60))).await?).await
+    }
+
+    /// Scansione pronta: contenuto e nome del file (uno ZIP per più foto).
     pub async fn job_result(&self, id: lanusb_core::autoshare::jobs::JobId, client: &str) -> anyhow::Result<(Vec<u8>, String)> {
-        let r = self.send(self.http.get(self.url(&format!("/jobs/{}/result", id.0))).query(&[("client", client)]).timeout(Duration::from_secs(600))).await?;
+        self.fetch_result(id, client, String::new()).await
+    }
+
+    /// Una sola delle foto separate, dalla 1.
+    pub async fn job_photo(&self, id: lanusb_core::autoshare::jobs::JobId, client: &str, n: usize) -> anyhow::Result<(Vec<u8>, String)> {
+        self.fetch_result(id, client, format!("/{n}")).await
+    }
+
+    async fn fetch_result(&self, id: lanusb_core::autoshare::jobs::JobId, client: &str, which: String) -> anyhow::Result<(Vec<u8>, String)> {
+        let r = self.send(self.http.get(self.url(&format!("/jobs/{}/result{which}", id.0))).query(&[("client", client)]).timeout(Duration::from_secs(600))).await?;
         if !r.status().is_success() {
             let msg = r.json::<ApiError>().await.map(|e| e.error).unwrap_or_else(|_| lanusb_core::tr!("risultato non disponibile", "result not available").into());
             bail!("{msg}");
@@ -1105,9 +1119,22 @@ pub async fn run_scan(
     key: &str,
     client: &str,
     settings: &lanusb_core::autoshare::scan::ScanSettings,
+    confirm: impl FnMut(&crate::jobs::JobView) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send>>,
+    progress: impl FnMut(&crate::jobs::JobView),
+) -> anyhow::Result<(Vec<u8>, String)> {
+    let job = run_scan_job(api, key, client, settings, confirm, progress).await?;
+    api.job_result(job.id, client).await
+}
+
+/// Come [`run_scan`], ma si ferma alla scansione finita, senza scaricarla.
+pub async fn run_scan_job(
+    api: &ApiClient,
+    key: &str,
+    client: &str,
+    settings: &lanusb_core::autoshare::scan::ScanSettings,
     mut confirm: impl FnMut(&crate::jobs::JobView) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send>>,
     mut progress: impl FnMut(&crate::jobs::JobView),
-) -> anyhow::Result<(Vec<u8>, String)> {
+) -> anyhow::Result<crate::jobs::JobView> {
     use lanusb_core::autoshare::jobs::JobState;
     let mut job = api.scan(key, client, settings).await?;
     let id = job.id;
@@ -1129,7 +1156,7 @@ pub async fn run_scan(
                     tracing::debug!("conferma: {e}");
                 }
             }
-            JobState::Done => return api.job_result(id, client).await,
+            JobState::Done => return Ok(job),
             JobState::Failed { error } => lanusb_core::tr!(bail!("scansione non riuscita: {error}"), bail!("scan failed: {error}")),
             JobState::Cancelled => lanusb_core::tr!(bail!("scansione annullata"), bail!("scan cancelled")),
             JobState::Queued | JobState::Running => tokio::time::sleep(Duration::from_millis(400)).await,

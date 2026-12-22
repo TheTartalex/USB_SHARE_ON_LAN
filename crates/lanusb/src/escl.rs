@@ -21,19 +21,24 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::Router;
 use lanusb_core::autoshare::jobs::{JobId, JobState};
-use lanusb_core::autoshare::scan::{ColorMode, ScanArea, ScanFormat, ScanSettings, ScanSource};
+use lanusb_core::autoshare::scan::{ColorMode, ScanArea, ScanCaps, ScanFormat, ScanSettings, ScanSource};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const NS: &str = r#"xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03" xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm""#;
-/// Area massima: A4 e Letter, in trecentesimi di pollice.
-const MAX_W: u32 = 2550;
-const MAX_H: u32 = 3508;
-const RESOLUTIONS: &[u32] = &[75, 100, 150, 200, 300, 600];
 /// Quanto aspetta NextDocument prima di dire «ancora occupato» (503).
 const WAIT_DOC: Duration = Duration::from_secs(20);
+/// Ad alta risoluzione una passata dura minuti e alcuni programmi si
+/// arrendono dopo pochi «ancora occupato»: si risponde più di rado.
+const WAIT_DOC_SLOW: Duration = Duration::from_secs(90);
+
+/// Vetro in trecentesimi di pollice (l'unità di eSCL).
+fn bed(c: &ScanCaps) -> (u32, u32) {
+    let u = |mm: f64| (mm / 25.4 * 300.0).round() as u32;
+    (u(c.width_mm), u(c.height_mm))
+}
 
 /// Nome breve e stabile di un dispositivo nell'indirizzo eSCL.
 pub fn escl_id(key: &str) -> String {
@@ -45,6 +50,8 @@ struct EsclJob {
     device: String,
     client: String,
     served: bool,
+    /// Alta risoluzione: la passata può durare minuti.
+    slow: bool,
     at: Instant,
 }
 
@@ -84,28 +91,34 @@ fn esc(s: &str) -> String {
 
 /// Descrizione dello scanner: piano (e alimentatore, se c'è), colori,
 /// formati e risoluzioni che la coda AutoShare sa fare.
-pub fn capabilities_xml(name: &str, uuid: &str, feeder: bool) -> String {
+pub fn capabilities_xml(name: &str, uuid: &str, feeder: bool, c: &ScanCaps) -> String {
+    let (max_w, max_h) = bed(c);
+    let max_dpi = c.max_dpi();
+    // 16 bit per canale: solo se lo scanner li ha (arrivano in PNG o TIFF).
+    let deep = if c.deep { "<scan:ColorMode>RGB48</scan:ColorMode><scan:ColorMode>Grayscale16</scan:ColorMode>" } else { "" };
+    let tiff = if c.deep { ("<pwg:DocumentFormat>image/tiff</pwg:DocumentFormat>", "<scan:DocumentFormatExt>image/tiff</scan:DocumentFormatExt>") } else { ("", "") };
     let profile = {
-        let res: String = RESOLUTIONS.iter().map(|r| format!("<scan:DiscreteResolution><scan:XResolution>{r}</scan:XResolution><scan:YResolution>{r}</scan:YResolution></scan:DiscreteResolution>")).collect();
+        let res: String = c.resolutions.iter().map(|r| format!("<scan:DiscreteResolution><scan:XResolution>{r}</scan:XResolution><scan:YResolution>{r}</scan:YResolution></scan:DiscreteResolution>")).collect();
         format!(
             "<scan:SettingProfiles><scan:SettingProfile>\
-<scan:ColorModes><scan:ColorMode>RGB24</scan:ColorMode><scan:ColorMode>Grayscale8</scan:ColorMode><scan:ColorMode>BlackAndWhite1</scan:ColorMode></scan:ColorModes>\
+<scan:ColorModes><scan:ColorMode>RGB24</scan:ColorMode><scan:ColorMode>Grayscale8</scan:ColorMode><scan:ColorMode>BlackAndWhite1</scan:ColorMode>{deep}</scan:ColorModes>\
 <scan:ContentTypes><pwg:ContentType>Photo</pwg:ContentType><pwg:ContentType>Text</pwg:ContentType><pwg:ContentType>TextAndPhoto</pwg:ContentType></scan:ContentTypes>\
 <scan:DocumentFormats>\
-<pwg:DocumentFormat>image/jpeg</pwg:DocumentFormat><pwg:DocumentFormat>application/pdf</pwg:DocumentFormat><pwg:DocumentFormat>image/png</pwg:DocumentFormat>\
-<scan:DocumentFormatExt>image/jpeg</scan:DocumentFormatExt><scan:DocumentFormatExt>application/pdf</scan:DocumentFormatExt><scan:DocumentFormatExt>image/png</scan:DocumentFormatExt>\
+<pwg:DocumentFormat>image/jpeg</pwg:DocumentFormat><pwg:DocumentFormat>application/pdf</pwg:DocumentFormat><pwg:DocumentFormat>image/png</pwg:DocumentFormat>{}\
+<scan:DocumentFormatExt>image/jpeg</scan:DocumentFormatExt><scan:DocumentFormatExt>application/pdf</scan:DocumentFormatExt><scan:DocumentFormatExt>image/png</scan:DocumentFormatExt>{}\
 </scan:DocumentFormats>\
 <scan:SupportedResolutions><scan:DiscreteResolutions>{res}</scan:DiscreteResolutions></scan:SupportedResolutions>\
 <scan:ColorSpaces><scan:ColorSpace>sRGB</scan:ColorSpace></scan:ColorSpaces>\
-</scan:SettingProfile></scan:SettingProfiles>"
+</scan:SettingProfile></scan:SettingProfiles>",
+            tiff.0, tiff.1
         )
     };
     let caps = |tag: &str| {
         format!(
-            "<scan:{tag}><scan:MinWidth>16</scan:MinWidth><scan:MaxWidth>{MAX_W}</scan:MaxWidth><scan:MinHeight>16</scan:MinHeight><scan:MaxHeight>{MAX_H}</scan:MaxHeight>\
+            "<scan:{tag}><scan:MinWidth>16</scan:MinWidth><scan:MaxWidth>{max_w}</scan:MaxWidth><scan:MinHeight>16</scan:MinHeight><scan:MaxHeight>{max_h}</scan:MaxHeight>\
 <scan:MaxScanRegions>1</scan:MaxScanRegions>{profile}\
 <scan:SupportedIntents><scan:Intent>Document</scan:Intent><scan:Intent>TextAndGraphic</scan:Intent><scan:Intent>Photo</scan:Intent><scan:Intent>Preview</scan:Intent></scan:SupportedIntents>\
-<scan:MaxOpticalXResolution>600</scan:MaxOpticalXResolution><scan:MaxOpticalYResolution>600</scan:MaxOpticalYResolution></scan:{tag}>"
+<scan:MaxOpticalXResolution>{max_dpi}</scan:MaxOpticalXResolution><scan:MaxOpticalYResolution>{max_dpi}</scan:MaxOpticalYResolution></scan:{tag}>"
         )
     };
     let adf = if feeder { format!("<scan:Adf><scan:AdfSimplexInputCaps>{}</scan:AdfSimplexInputCaps></scan:Adf>", caps("AdfSimplexInputCaps").trim_start_matches("<scan:AdfSimplexInputCaps>").trim_end_matches("</scan:AdfSimplexInputCaps>")) } else { String::new() };
@@ -136,10 +149,11 @@ fn tag<'a>(x: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// Richiesta eSCL → impostazioni della coda AutoShare.
-pub fn settings_from(x: &str) -> ScanSettings {
+pub fn settings_from(x: &str, c: &ScanCaps) -> ScanSettings {
+    let (max_w, max_h) = bed(c);
     let num = |n: &str| tag(x, n).and_then(|v| v.parse::<u32>().ok());
     let dpi = num("XResolution").unwrap_or(300);
-    let dpi = *RESOLUTIONS.iter().min_by_key(|r| r.abs_diff(dpi)).unwrap_or(&300);
+    let dpi = c.nearest_dpi(dpi);
     let color = match tag(x, "ColorMode") {
         Some("Grayscale8") | Some("Grayscale16") => ColorMode::Gray,
         Some("BlackAndWhite1") => ColorMode::BlackWhite,
@@ -162,13 +176,20 @@ pub fn settings_from(x: &str) -> ScanSettings {
     // Trecentesimi di pollice → millimetri. Tutta l'area = nessun ritaglio.
     let mm = |v: u32| v as f64 * 25.4 / 300.0;
     let area = match (num("Width"), num("Height")) {
-        (Some(w), Some(h)) if w > 0 && h > 0 && (w < MAX_W || h < MAX_H || num("XOffset").unwrap_or(0) > 0 || num("YOffset").unwrap_or(0) > 0) => {
+        (Some(w), Some(h)) if w > 0 && h > 0 && (w < max_w || h < max_h || num("XOffset").unwrap_or(0) > 0 || num("YOffset").unwrap_or(0) > 0) => {
             Some(ScanArea { x_mm: mm(num("XOffset").unwrap_or(0)), y_mm: mm(num("YOffset").unwrap_or(0)), w_mm: mm(w), h_mm: mm(h) })
         }
         _ => None,
     };
     let preview = tag(x, "Intent") == Some("Preview");
-    ScanSettings { source, dpi, color, bit_depth: if color == ColorMode::BlackWhite { 1 } else { 8 }, area, format, preview }
+    // 16 bit solo se chiesti, se lo scanner li ha e se il formato li tiene.
+    let deep = c.deep && matches!(tag(x, "ColorMode"), Some("RGB48" | "Grayscale16")) && matches!(format, ScanFormat::Png | ScanFormat::Tiff);
+    let bit_depth = match color {
+        ColorMode::BlackWhite => 1,
+        _ if deep => 16,
+        _ => 8,
+    };
+    ScanSettings { source, dpi, color, bit_depth, area, format, preview, split: false }
 }
 
 async fn capabilities(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(dev): Path<String>) -> Response {
@@ -176,8 +197,24 @@ async fn capabilities(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectIn
         return r;
     }
     match s.escl_device(&dev) {
-        Some(d) => xml(capabilities_xml(&d.name, &uuid_for(&d.key), d.feeder)),
+        Some(d) => {
+            let c = caps_of(&s, &d.key).await;
+            let feeder = if c.sources.is_empty() { d.feeder } else { c.sources.contains(&ScanSource::Feeder) };
+            xml(capabilities_xml(&d.name, &uuid_for(&d.key), feeder, &c))
+        }
         None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Capacità dello scanner senza far aspettare troppo chi le chiede: se il
+/// driver è lento si risponde con valori prudenti e quelli veri arrivano alla
+/// domanda successiva.
+async fn caps_of(s: &Arc<Server>, key: &str) -> ScanCaps {
+    let (s, key) = (s.clone(), key.to_string());
+    let ask = tokio::task::spawn_blocking(move || s.escl_caps(&key));
+    match tokio::time::timeout(Duration::from_secs(8), ask).await {
+        Ok(Ok(c)) => c,
+        _ => ScanCaps::default(),
     }
 }
 
@@ -231,7 +268,8 @@ async fn create_job(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo
         return r;
     }
     let Some(d) = s.escl_device(&dev) else { return StatusCode::NOT_FOUND.into_response() };
-    let settings = settings_from(&body);
+    let settings = settings_from(&body, &caps_of(&s, &d.key).await);
+    let slow = settings.dpi > 600;
     let client = format!("eSCL {}", addr.ip().to_canonical());
     let job = match s.escl_submit(&d.key, &client, settings) {
         Ok(j) => j,
@@ -241,7 +279,7 @@ async fn create_job(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo
         }
     };
     tracing::info!("eSCL: {client} scansiona su {}", d.name);
-    jobs().lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(job, EsclJob { device: d.key.clone(), client: client.clone(), served: false, at: Instant::now() });
+    jobs().lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(job, EsclJob { device: d.key.clone(), client: client.clone(), served: false, slow, at: Instant::now() });
     // Sul piano l'originale c'è già: si conferma da soli quando tocca a noi.
     let s2 = s.clone();
     tokio::spawn(async move {
@@ -273,14 +311,14 @@ async fn next_document(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
         return r;
     }
     let Some(id) = job_id(&job) else { return StatusCode::NOT_FOUND.into_response() };
-    let Some((client, served)) = jobs().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id).map(|e| (e.client.clone(), e.served)) else {
+    let Some((client, served, slow)) = jobs().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id).map(|e| (e.client.clone(), e.served, e.slow)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     // Una pagina per lavoro: dopo la prima non ce ne sono altre.
     if served {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let end = Instant::now() + WAIT_DOC;
+    let end = Instant::now() + if slow { WAIT_DOC_SLOW } else { WAIT_DOC };
     loop {
         match s.escl_job(id).map(|v| v.state) {
             Some(JobState::Done) => break,
@@ -345,6 +383,10 @@ pub async fn announce(s: Arc<Server>, port: u16, stop: Arc<std::sync::atomic::At
             });
             let new: Vec<&Announce> = want.iter().filter(|a| !live.contains_key(&a.id)).collect();
             for a in new {
+                // Le capacità si leggono subito, così sono pronte quando un
+                // programma le chiede.
+                let (s2, k) = (s.clone(), a.key.clone());
+                tokio::task::spawn_blocking(move || s2.escl_caps(&k));
                 let props: Vec<(&str, String)> = vec![
                     ("txtvers", "1".into()),
                     ("ty", a.name.clone()),
@@ -411,7 +453,7 @@ mod tests {
 <pwg:ScanRegions><pwg:ScanRegion><pwg:Height>1500</pwg:Height><pwg:Width>1200</pwg:Width><pwg:XOffset>300</pwg:XOffset><pwg:YOffset>0</pwg:YOffset></pwg:ScanRegion></pwg:ScanRegions>
 <pwg:InputSource>Platen</pwg:InputSource><scan:ColorMode>Grayscale8</scan:ColorMode><scan:XResolution>290</scan:XResolution><scan:YResolution>300</scan:YResolution>
 <pwg:DocumentFormat>image/jpeg</pwg:DocumentFormat><scan:DocumentFormatExt>application/pdf</scan:DocumentFormatExt></scan:ScanSettings>"#;
-        let s = settings_from(x);
+        let s = settings_from(x, &ScanCaps::default());
         assert_eq!(s.dpi, 300);
         assert_eq!(s.color, ColorMode::Gray);
         assert_eq!(s.format, ScanFormat::Pdf);
@@ -419,7 +461,7 @@ mod tests {
         let a = s.area.unwrap();
         assert!((a.x_mm - 25.4).abs() < 0.01 && (a.w_mm - 101.6).abs() < 0.01 && (a.h_mm - 127.0).abs() < 0.01);
         // Alimentatore, bianco e nero (niente JPEG a 1 bit), tutta l'area.
-        let s = settings_from("<ScanSettings><InputSource>Feeder</InputSource><ColorMode>BlackAndWhite1</ColorMode><Width>2550</Width><Height>3508</Height><DocumentFormat>image/jpeg</DocumentFormat></ScanSettings>");
+        let s = settings_from("<ScanSettings><InputSource>Feeder</InputSource><ColorMode>BlackAndWhite1</ColorMode><Width>2550</Width><Height>3508</Height><DocumentFormat>image/jpeg</DocumentFormat></ScanSettings>", &ScanCaps::default());
         assert_eq!((s.source, s.color, s.format, s.area, s.bit_depth), (ScanSource::Feeder, ColorMode::BlackWhite, ScanFormat::Png, None, 1));
         s.validate().unwrap();
     }
@@ -432,14 +474,31 @@ mod tests {
 
     #[test]
     fn capabilities_are_well_formed() {
-        let x = capabilities_xml("EPSON ET-2850 & co", &uuid_for("k"), true);
+        let x = capabilities_xml("EPSON ET-2850 & co", &uuid_for("k"), true, &ScanCaps::default());
         assert!(x.contains("<pwg:MakeAndModel>EPSON ET-2850 &amp; co</pwg:MakeAndModel>"));
         assert!(x.contains("<scan:Adf><scan:AdfSimplexInputCaps><scan:MinWidth>"));
         assert_eq!(x.matches("<scan:SettingProfiles>").count(), 2);
         assert_eq!(x.matches('<').count(), x.matches('>').count());
-        assert!(!capabilities_xml("V700", "u", false).contains("Adf"));
+        assert!(!capabilities_xml("V700", "u", false, &ScanCaps::default()).contains("Adf"));
         assert_eq!(uuid_for("k").len(), 36);
         assert_eq!(escl_id("k").len(), 8);
+    }
+
+    /// Scanner fotografico: risoluzioni, vetro e 16 bit veri, non quelli di
+    /// una multifunzione qualsiasi.
+    #[test]
+    fn declares_and_uses_the_real_scanner() {
+        let c = ScanCaps { known: true, resolutions: vec![300, 1200, 6400], deep: true, width_mm: 215.9, height_mm: 297.18, sources: vec![ScanSource::Flatbed] };
+        let x = capabilities_xml("V700", "u", false, &c);
+        assert!(x.contains("<scan:XResolution>6400</scan:XResolution>") && x.contains("<scan:MaxOpticalXResolution>6400<"));
+        assert!(x.contains("RGB48") && x.contains("<scan:MaxHeight>3510</scan:MaxHeight>"));
+        let ask = |mode: &str, fmt: &str| settings_from(&format!("<s><ColorMode>{mode}</ColorMode><XResolution>1200</XResolution><Width>600</Width><Height>300</Height><DocumentFormat>{fmt}</DocumentFormat></s>"), &c);
+        let s = ask("RGB48", "image/png");
+        assert_eq!((s.dpi, s.bit_depth), (1200, 16));
+        s.validate().unwrap();
+        assert_eq!(ask("RGB48", "image/jpeg").bit_depth, 8);
+        assert_eq!(ask("RGB24", "image/png").bit_depth, 8);
+        assert!(!capabilities_xml("ET", "u", false, &ScanCaps::default()).contains("RGB48"));
     }
 
     #[test]

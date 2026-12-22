@@ -11,7 +11,7 @@
 
 use lanusb_core::autoshare::jobs::{JobBook, JobId, JobState};
 use lanusb_core::autoshare::print::{PrintSettings, PrintSink};
-use lanusb_core::autoshare::scan::{ScanBackend, ScanSettings, ScanSource, ScanTarget};
+use lanusb_core::autoshare::scan::{ScanBackend, ScanCaps, ScanFormat, ScanSettings, ScanSource, ScanTarget};
 use lanusb_core::model::{DeviceKey, Priority};
 use lanusb_core::time::Millis;
 use serde::{Deserialize, Serialize};
@@ -56,6 +56,9 @@ pub struct JobView {
     /// Scansione pronta da scaricare.
     pub has_result: bool,
     pub result_name: Option<String>,
+    /// Nomi dei file, quando sono più di uno (foto separate).
+    #[serde(default)]
+    pub files: Vec<String>,
     /// Perché il lavoro non va avanti (dalla coda di stampa del sistema).
     #[serde(default)]
     pub note: Option<String>,
@@ -88,6 +91,9 @@ struct Entry {
     name: String,
 }
 
+/// Capacità di uno scanner e quando sono state chieste.
+type CachedCaps = (std::time::Instant, ScanCaps);
+
 pub struct JobsService {
     dir: PathBuf,
     scanner: Arc<dyn ScanBackend>,
@@ -95,8 +101,12 @@ pub struct JobsService {
     /// Una coda per funzione: su una multifunzione stampa e scansione vanno
     /// avanti insieme, ognuna un lavoro alla volta.
     books: Mutex<HashMap<(DeviceKey, JobKind), Entry>>,
-    /// Lavoro → (dispositivo, file del risultato).
-    results: Mutex<HashMap<JobId, (DeviceKey, PathBuf)>>,
+    /// Lavoro → (dispositivo, file del risultato; più di uno per le foto separate).
+    results: Mutex<HashMap<JobId, (DeviceKey, Vec<PathBuf>)>>,
+    /// Capacità degli scanner: (dispositivo, scanner scelto) → quando e quali.
+    caps: Mutex<HashMap<(DeviceKey, Option<String>), CachedCaps>>,
+    /// Uno scanner alla volta viene interrogato (i driver non amano due domande insieme).
+    asking: Mutex<()>,
     /// Stampe in corso ferme nella coda di sistema: lavoro → motivo.
     notes: Mutex<HashMap<JobId, String>>,
     pub changed: tokio::sync::Notify,
@@ -120,16 +130,17 @@ impl JobsService {
         // File di lavori di una sessione precedente: non più raggiungibili.
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
-        Ok(Self { dir, scanner, sink, books: Mutex::new(HashMap::new()), results: Mutex::new(HashMap::new()), notes: Mutex::new(HashMap::new()), changed: tokio::sync::Notify::new() })
+        Ok(Self { dir, scanner, sink, books: Mutex::new(HashMap::new()), results: Mutex::new(HashMap::new()), notes: Mutex::new(HashMap::new()), caps: Mutex::new(HashMap::new()), asking: Mutex::new(()), changed: tokio::sync::Notify::new() })
     }
 
     fn view(&self, key: &DeviceKey, e: &Entry, id: JobId) -> Option<JobView> {
         let j = e.book.get(id)?;
         let (kind, title) = match &j.spec {
-            JobSpec::Scan(s) => (JobKind::Scan, if s.preview { "Anteprima".to_string() } else { lanusb_core::tr!(format!("Scansione {} dpi", s.effective().dpi), format!("Scan {} dpi", s.effective().dpi)) }),
+            JobSpec::Scan(s) => (JobKind::Scan, if s.preview { lanusb_core::tr!("Anteprima", "Preview").to_string() } else if s.split { lanusb_core::tr!(format!("Foto separate {} dpi", s.dpi), format!("Separate photos {} dpi", s.dpi)) } else { lanusb_core::tr!(format!("Scansione {} dpi", s.effective().dpi), format!("Scan {} dpi", s.effective().dpi)) }),
             JobSpec::Print { name, settings, .. } => (JobKind::Print, format!("{name} ×{}", settings.copies)),
         };
         let result = self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id).map(|(_, p)| p.clone());
+        let names: Vec<String> = result.iter().flatten().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
         let note = if j.state == JobState::Running { self.notes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id).cloned() } else { None };
         Some(JobView {
             id,
@@ -142,7 +153,8 @@ impl JobsService {
             position: e.book.position(id),
             needs_confirm: j.needs_confirm,
             has_result: result.is_some(),
-            result_name: result.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())),
+            result_name: if names.len() > 1 { Some(zip_name(id)) } else { names.first().cloned() },
+            files: if names.len() > 1 { names } else { vec![] },
             blocked: note.is_some(),
             note,
         })
@@ -245,19 +257,74 @@ impl JobsService {
 
     /// File del risultato, solo per chi ha mandato il lavoro (o l'operatore).
     pub fn result(&self, id: JobId, by: Option<&str>) -> Result<(PathBuf, &'static str), JobsError> {
+        self.results(id, by)?.into_iter().next().ok_or(JobsError::Unknown)
+    }
+
+    /// Tutti i file del risultato (più di uno per le foto separate).
+    pub fn results(&self, id: JobId, by: Option<&str>) -> Result<Vec<(PathBuf, &'static str)>, JobsError> {
         let owner = self.get(id).ok_or(JobsError::Unknown)?.client;
         if by.is_some_and(|c| c != owner) {
             return Err(JobsError::Job(lanusb_core::autoshare::jobs::JobError::NotOwner));
         }
-        let path = self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id).map(|(_, p)| p.clone()).ok_or(JobsError::Unknown)?;
-        let mime = match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        let paths = self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id).map(|(_, p)| p.clone()).ok_or(JobsError::Unknown)?;
+        let mime = |path: &Path| match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
             "png" => "image/png",
             "jpg" => "image/jpeg",
             "pdf" => "application/pdf",
             "tiff" => "image/tiff",
             _ => "application/octet-stream",
         };
-        Ok((path, mime))
+        Ok(paths.into_iter().map(|p| (p.clone(), mime(&p))).collect())
+    }
+
+    /// Che cosa sa fare davvero lo scanner. La prima volta si chiede al
+    /// driver (bloccante, anche qualche secondo), poi si ricorda; mentre
+    /// scansiona non lo si disturba e si danno valori prudenti.
+    pub fn scan_caps(&self, dev: &JobDevice) -> ScanCaps {
+        let key = (dev.key.clone(), dev.scanner_id.clone());
+        let cached = || {
+            let c = self.caps.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Un'interrogazione non riuscita si ripete dopo due minuti.
+            c.get(&key).filter(|(at, c)| at.elapsed() < Duration::from_secs(if c.known { 24 * 3600 } else { 120 })).map(|(_, c)| c.clone())
+        };
+        if let Some(c) = cached() {
+            return c;
+        }
+        let _one = self.asking.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(c) = cached() {
+            return c;
+        }
+        let running = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&(dev.key.clone(), JobKind::Scan)).is_some_and(|e| e.book.listing().iter().any(|j| j.state == JobState::Running));
+        if running || dev.paused {
+            return ScanCaps::default();
+        }
+        let target = ScanTarget { description: dev.name.clone(), busid: dev.busid.clone(), scanner_id: dev.scanner_id.clone() };
+        let c = self.scanner.capabilities(&target).unwrap_or_else(|e| {
+            tracing::info!("scanner {}: capacità non lette ({e}), valori prudenti", dev.name);
+            ScanCaps::default()
+        });
+        if c.known {
+            tracing::info!("scanner {}: fino a {} dpi, {:.0}×{:.0} mm{}", dev.name, c.max_dpi(), c.width_mm, c.height_mm, if c.deep { ", 16 bit" } else { "" });
+        }
+        self.caps.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key, (std::time::Instant::now(), c.clone()));
+        c
+    }
+
+    /// Scansione con più foto sul vetro: una sola passata in PNG, poi le foto
+    /// si trovano, si raddrizzano e si salvano una per una.
+    fn scan_photos(&self, target: &ScanTarget, eff: &ScanSettings, id: JobId) -> Result<Vec<PathBuf>, String> {
+        let whole = self.dir.join(format!("{}.png", id.0));
+        // PDF e JPEG sono a 8 bit: inutile leggerne 16.
+        let bits = if matches!(eff.format, ScanFormat::Jpeg | ScanFormat::Pdf) { 8 } else { eff.bit_depth };
+        let raw = ScanSettings { split: false, format: ScanFormat::Png, bit_depth: bits, ..eff.clone() };
+        let r = self.scanner.scan(target, &raw, &whole).map_err(|e| e.to_string()).and_then(|()| {
+            let stem = format!("{}-{}", lanusb_core::tr!("foto", "photo"), &id.0.simple().to_string()[..8]);
+            crate::photos::split(&whole, eff.dpi, eff.format, &self.dir, &stem).map_err(|e| lanusb_core::tr!(format!("foto non separate: {e}"), format!("photos not separated: {e}")))
+        });
+        let _ = std::fs::remove_file(&whole);
+        let (files, found) = r?;
+        tracing::info!("scansione {}: {found} foto trovate sul vetro", id.0);
+        Ok(files)
     }
 
     /// Un giro del lavoratore: per ogni dispositivo libero avvia il
@@ -281,17 +348,20 @@ impl JobsService {
     }
 
     /// Esegue un lavoro (bloccante: scanner e stampa sono lenti).
-    pub fn execute(&self, dev: &JobDevice, id: JobId, spec: &JobSpec) -> Result<Option<PathBuf>, String> {
+    pub fn execute(&self, dev: &JobDevice, id: JobId, spec: &JobSpec) -> Result<Vec<PathBuf>, String> {
         match spec {
             JobSpec::Scan(s) => {
                 let eff = s.effective();
                 let out = self.dir.join(format!("{}.{}", id.0, eff.format.ext()));
                 let target = ScanTarget { description: dev.name.clone(), busid: dev.busid.clone(), scanner_id: dev.scanner_id.clone() };
+                if eff.split {
+                    return self.scan_photos(&target, &eff, id);
+                }
                 self.scanner.scan(&target, &eff, &out).map_err(|e| e.to_string())?;
                 if !out.exists() {
                     return Err(lanusb_core::tr!("lo scanner non ha prodotto il file", "the scanner did not produce the file").into());
                 }
-                Ok(Some(out))
+                Ok(vec![out])
             }
             JobSpec::Print { file, name, settings } => {
                 let queue = dev.printer_queue.clone().ok_or(lanusb_core::tr!("coda di stampa non impostata", "print queue not set"))?;
@@ -301,7 +371,7 @@ impl JobsService {
                 let r = r.and_then(|job_ref| self.watch_print(id, &queue, &job_ref));
                 self.notes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
                 let _ = std::fs::remove_file(file);
-                r.map(|_| None)
+                r.map(|_| vec![])
             }
         }
     }
@@ -352,15 +422,15 @@ impl JobsService {
         }
     }
 
-    pub fn finish(&self, key: &DeviceKey, id: JobId, r: Result<Option<PathBuf>, String>, now: Millis) {
+    pub fn finish(&self, key: &DeviceKey, id: JobId, r: Result<Vec<PathBuf>, String>, now: Millis) {
         let mut g = self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(e) = g.iter_mut().find(|((k, _), e)| k == key && e.book.get(id).is_some()).map(|(_, e)| e) else { return };
         match r {
-            Ok(Some(p)) => {
+            Ok(p) if !p.is_empty() => {
                 self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id, (key.clone(), p));
                 e.book.finish(id, Ok(()), now);
             }
-            Ok(None) => e.book.finish(id, Ok(()), now),
+            Ok(_) => e.book.finish(id, Ok(()), now),
             Err(err) => {
                 tracing::warn!("lavoro {} su {}: {err}", id.0, e.name);
                 e.book.finish(id, Err(err), now);
@@ -371,7 +441,7 @@ impl JobsService {
         self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|id, (_, p)| {
             let keep = alive.contains(id);
             if !keep {
-                let _ = std::fs::remove_file(p);
+                p.iter().for_each(|p| drop(std::fs::remove_file(p)));
             }
             keep
         });
@@ -393,6 +463,11 @@ impl JobsService {
     pub fn busy(&self) -> bool {
         self.books.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().any(|e| e.book.active_count() > 0)
     }
+}
+
+/// Archivio con tutte le foto di una scansione.
+pub fn zip_name(id: JobId) -> String {
+    format!("{}-{}.zip", lanusb_core::tr!("foto", "photos"), &id.0.simple().to_string()[..8])
 }
 
 /// Nome di file innocuo (niente percorsi né caratteri strani).
