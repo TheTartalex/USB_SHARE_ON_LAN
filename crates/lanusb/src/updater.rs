@@ -27,7 +27,10 @@ pub struct Updater {
 impl Updater {
     pub fn new(data_dir: &Path, api_base: Option<String>) -> anyhow::Result<Arc<Self>> {
         let dir = data_dir.to_path_buf();
-        let settings: UpdateSettings = std::fs::read(dir.join(SETTINGS_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut settings: UpdateSettings = std::fs::read(dir.join(SETTINGS_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if settings.repo.trim().eq_ignore_ascii_case(update::OLD_REPO) {
+            settings.repo = update::DEFAULT_REPO.into();
+        }
         let status = UpdateStatus { current: Some(Version::current()), ..Default::default() };
         // `packages` si riempie sotto, dai file già scaricati.
         Ok(Arc::new(Self {

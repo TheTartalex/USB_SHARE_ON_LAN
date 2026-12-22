@@ -7,7 +7,7 @@ Server e client per Windows 10/11 e Debian 13, client per Mac, con passaggio
 automatico tra client e uso contemporaneo dove il tipo di dispositivo lo
 consente.
 
-**[Scarica l'ultima versione](https://github.com/TheTartalex/USB_SHARE_ON_LAN/releases/latest)**
+**[Scarica l'ultima versione](https://github.com/TheTartalex/LanUSB/releases/latest)**
 (installer per Windows, pacchetti Debian e Raspberry Pi, pacchetto Mac) ·
 [Come si installa](docs/INSTALLAZIONE.md)
 
@@ -18,7 +18,7 @@ consente.
 > used by several clients at once: DNP and Epson photo printers, network scanners, live webcams and
 > virtual webcam, cameras, USB drives. The program is in English on
 > non-Italian systems.
-> [Download the latest release](https://github.com/TheTartalex/USB_SHARE_ON_LAN/releases/latest).
+> [Download the latest release](https://github.com/TheTartalex/LanUSB/releases/latest).
 
 ## A cosa serve
 

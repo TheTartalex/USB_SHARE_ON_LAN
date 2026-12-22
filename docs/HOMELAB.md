@@ -3,7 +3,7 @@
 ## Installazione in una riga (Debian, Ubuntu, Raspberry Pi OS)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/TheTartalex/USB_SHARE_ON_LAN/main/scripts/install.sh | sudo sh
+curl -fsSL https://raw.githubusercontent.com/TheTartalex/LanUSB/main/scripts/install.sh | sudo sh
 ```
 
 Lo script:
@@ -32,8 +32,8 @@ Gli aggiornamenti arrivano poi da soli, come per le altre installazioni
 Nel repository c'è `docker/compose.yaml`:
 
 ```sh
-git clone https://github.com/TheTartalex/USB_SHARE_ON_LAN
-cd USB_SHARE_ON_LAN/docker
+git clone https://github.com/TheTartalex/LanUSB
+cd LanUSB/docker
 docker compose up -d --build
 ```
 

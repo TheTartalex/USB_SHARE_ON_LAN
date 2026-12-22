@@ -2,7 +2,7 @@
 # LanUSB: installazione con un comando su Debian 13, Raspberry Pi OS
 # (Trixie) e derivate con il pacchetto usbip (amd64, arm64, armhf).
 #
-#   curl -fsSL https://raw.githubusercontent.com/TheTartalex/USB_SHARE_ON_LAN/main/scripts/install.sh | sudo sh
+#   curl -fsSL https://raw.githubusercontent.com/TheTartalex/LanUSB/main/scripts/install.sh | sudo sh
 #   curl -fsSL .../install.sh | sudo sh -s -- --role client --server pc-lab
 #
 # Scarica l'ultima versione da GitHub, controlla l'impronta SHA-256 con
@@ -10,7 +10,7 @@
 # predefinito). Rimuovere: sudo apt remove lanusb (rimette il sistema com'era).
 set -eu
 
-REPO="TheTartalex/USB_SHARE_ON_LAN"
+REPO="TheTartalex/LanUSB"
 ROLE="server"
 SERVER=""
 WANT=""

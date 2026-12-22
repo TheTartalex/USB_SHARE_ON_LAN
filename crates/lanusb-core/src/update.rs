@@ -19,7 +19,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const DEFAULT_REPO: &str = "TheTartalex/USB_SHARE_ON_LAN";
+pub const DEFAULT_REPO: &str = "TheTartalex/LanUSB";
+/// Nome del repository fino alla 0.4.2. GitHub reindirizza al nuovo, ma chi
+/// ha salvato le impostazioni degli aggiornamenti ce l'ha ancora scritto.
+pub const OLD_REPO: &str = "TheTartalex/USB_SHARE_ON_LAN";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Version(pub u32, pub u32, pub u32);

@@ -1,6 +1,6 @@
 // Collegamenti diretti ai file dell'ultima versione. Senza risposta da
 // GitHub restano quelli alla pagina della release, che funzionano sempre.
-fetch('https://api.github.com/repos/TheTartalex/USB_SHARE_ON_LAN/releases/latest')
+fetch('https://api.github.com/repos/TheTartalex/LanUSB/releases/latest')
   .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
   .then((rel) => {
     for (const a of document.querySelectorAll('a[data-file]')) {

@@ -594,7 +594,7 @@ Section "LanUSB" SecMain
   WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\${UNINSTALLER}"'
   WriteRegStr HKLM "${UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\${UNINSTALLER}" /S'
-  WriteRegStr HKLM "${UNINST_KEY}" "URLInfoAbout" "https://github.com/TheTartalex/USB_SHARE_ON_LAN"
+  WriteRegStr HKLM "${UNINST_KEY}" "URLInfoAbout" "https://github.com/TheTartalex/LanUSB"
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
