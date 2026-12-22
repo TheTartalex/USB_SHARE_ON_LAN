@@ -219,7 +219,7 @@ pub fn find_photos(t: &Thumb) -> Vec<Photo> {
     }
     let mm = t.dpi / 25.4;
     let (bg, limit) = background(t);
-    let mask: Vec<bool> = t.rgb.chunks_exact(3).map(|p| (0..3).any(|c| (i32::from(p[c]) - bg[c]).abs() > limit)).collect();
+    let mask: Vec<bool> = t.rgb.chunks(3).map(|p| (0..3).any(|c| (i32::from(p[c]) - bg[c]).abs() > limit)).collect();
     // Chiude le zone chiare dentro le foto, poi toglie polvere, peli e i
     // ponti sottili tra foto vicine.
     let close = (mm * 0.8).round().max(1.0) as usize;
@@ -642,7 +642,7 @@ mod tests {
             for px in [&row[9..12], &row[i.w / 8 * 3..i.w / 8 * 3 + 3]] {
                 assert!(px[0] > 180 && px[1] < 60, "{px:?}");
             }
-            assert!(row.chunks_exact(3).all(|p| p[1] < 200), "resta del fondo in {}", file.display());
+            assert!(row.chunks(3).all(|p| p[1] < 200), "resta del fondo in {}", file.display());
         }
         let (f, _) = split(&src, 150, ScanFormat::Jpeg, d.path(), "j").unwrap();
         assert_eq!(pdf::jpeg_info(&std::fs::read(&f[2]).unwrap()).unwrap().2, 3);
