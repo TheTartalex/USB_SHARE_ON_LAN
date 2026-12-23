@@ -35,6 +35,8 @@ const APP_JS: &str = include_str!("../gui/app.js");
 /// Lettore del video (anche per la pagina di OBS, vedi `obs`).
 pub const PLAYER_JS: &str = include_str!("../gui/player.js");
 const STYLE: &str = include_str!("../gui/style.css");
+const MODELS_JS: &str = include_str!("../gui/models.js");
+const BOOT_JS: &str = include_str!("../gui/boot.js");
 const ICON: &str = include_str!("../../../assets/icon/lanusb-48.svg");
 const COOKIE: &str = "lanusb_gui";
 /// Senza segnali da nessuna finestra per tanto, si chiude. Lungo perché
@@ -54,6 +56,9 @@ struct Current {
     addr: String,
 }
 
+/// Riga con cui `lanusb use` dice alla finestra quanti dati passano.
+pub const FLOW_LINE: &str = "#flusso ";
+
 struct UseProc {
     name: String,
     child: tokio::process::Child,
@@ -61,6 +66,8 @@ struct UseProc {
     log: Arc<Mutex<Vec<String>>>,
     /// Il dispositivo è davvero attaccato a questo PC.
     attached: Arc<std::sync::atomic::AtomicBool>,
+    /// Byte al secondo che passano adesso (0 = fermo).
+    flow: Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub struct Gui {
@@ -284,6 +291,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/server/restart", post(restart_local_server))
         .route("/api/open-dir", post(open_dir))
         .route("/api/settings/autostart", post(set_autostart))
+        .route("/api/settings/theme", post(set_theme))
         .route("/api/use/{key}", post(start_use).delete(stop_use))
         .route("/api/uses/stop-all", post(stop_all_uses))
         .route("/api/disconnect-all", post(disconnect_all))
@@ -302,7 +310,9 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/", get(index))
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], APP_JS) }))
         .route("/player.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], PLAYER_JS) }))
-        .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STYLE) }))
+        .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], themed(STYLE, theme())) }))
+        .route("/models.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], MODELS_JS) }))
+        .route("/boot.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], BOOT_JS) }))
         .route("/icon.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], ICON) }))
         .merge(api)
         .layer(axum::middleware::from_fn(crate::guard::layer))
@@ -354,7 +364,7 @@ async fn index(State(g): State<Arc<Gui>>, headers: HeaderMap, axum::extract::Que
     if !allowed(&g, &headers) {
         return (StatusCode::FORBIDDEN, axum::response::Html(lanusb_core::tr!("<meta charset=utf-8><p style='font-family:sans-serif'>Apri LanUSB dal suo collegamento.</p>", "<meta charset=utf-8><p style='font-family:sans-serif'>Open LanUSB from its shortcut.</p>"))).into_response();
     }
-    let html = INDEX.replace("<html lang=\"it\">", &format!("<html lang=\"{}\">", lanusb_core::i18n::lang().code()));
+    let html = themed(INDEX, theme()).replace("<html lang=\"it\">", &format!("<html lang=\"{}\">", lanusb_core::i18n::lang().code()));
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, CSP)], html).into_response()
 }
 
@@ -784,8 +794,56 @@ async fn settings() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "installed": cfg.role.is_some(),
         "role": cfg.role,
+        "theme": theme(),
         "autostart": { "client": cfg.starts_client(), "server": cfg.starts_server() },
     }))
+}
+
+/// Tema scelto su questo PC da questo utente. Server e client hanno ciascuno
+/// il suo; di serie si segue Windows (o il sistema che c'è).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Theme {
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+fn theme_file() -> PathBuf {
+    user_dir().join("theme.json")
+}
+
+fn theme() -> Theme {
+    std::fs::read(theme_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// I colori scuri stanno nelle regole «prefers-color-scheme: dark», che il
+/// browser accende e spegne con il sistema: per un tema fisso la condizione
+/// diventa «sempre» o «mai», senza un secondo elenco di colori.
+fn themed(text: &str, t: Theme) -> String {
+    const DARK: &str = "(prefers-color-scheme: dark)";
+    match t {
+        Theme::Auto => text.to_string(),
+        Theme::Light => text.replace(DARK, "not all"),
+        Theme::Dark => text.replace(DARK, "all"),
+    }
+}
+
+#[derive(Deserialize)]
+struct ThemeReq {
+    theme: Theme,
+}
+
+async fn set_theme(Json(r): Json<ThemeReq>) -> Response {
+    let save = || -> std::io::Result<()> {
+        std::fs::create_dir_all(user_dir())?;
+        lanusb_core::fsutil::write_atomic(&theme_file(), &serde_json::to_vec(&r.theme)?)
+    };
+    match save() {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
 }
 
 #[derive(Deserialize)]
@@ -1169,13 +1227,18 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
     };
     let log: Arc<Mutex<Vec<String>>> = Arc::default();
     let attached: Arc<std::sync::atomic::AtomicBool> = Arc::default();
+    let flow: Arc<std::sync::atomic::AtomicU64> = Arc::default();
     for out in [child.stdout.take().map(|o| Box::new(o) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), child.stderr.take().map(|o| Box::new(o) as Box<dyn tokio::io::AsyncRead + Unpin + Send>)].into_iter().flatten() {
-        let (log, attached) = (log.clone(), attached.clone());
+        let (log, attached, flow) = (log.clone(), attached.clone(), flow.clone());
         tokio::spawn(async move {
             let mut lines = tokio::io::BufReader::new(out).lines();
             while let Ok(Some(l)) = lines.next_line().await {
                 let l = l.trim().to_string();
                 if l.is_empty() {
+                    continue;
+                }
+                if let Some(v) = l.strip_prefix(FLOW_LINE) {
+                    flow.store(v.parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
                     continue;
                 }
                 if says_attached(&l) {
@@ -1190,7 +1253,7 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
         });
     }
     let stdin = child.stdin.take();
-    uses.insert(key, UseProc { name: if r.name.is_empty() { "dispositivo".into() } else { r.name }, child, stdin, log, attached });
+    uses.insert(key, UseProc { name: if r.name.is_empty() { "dispositivo".into() } else { r.name }, child, stdin, log, attached, flow });
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -1378,7 +1441,7 @@ async fn list_uses(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
         .iter_mut()
         .map(|(k, u)| {
             let running = u.child.try_wait().ok().flatten().is_none();
-            serde_json::json!({ "key": k, "name": u.name, "running": running, "attached": u.attached.load(std::sync::atomic::Ordering::Relaxed), "log": u.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() })
+            serde_json::json!({ "key": k, "name": u.name, "running": running, "attached": u.attached.load(std::sync::atomic::Ordering::Relaxed), "flow": u.flow.load(std::sync::atomic::Ordering::Relaxed), "log": u.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() })
         })
         .collect();
     Json(serde_json::Value::Array(v))

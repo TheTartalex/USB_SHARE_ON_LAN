@@ -3,12 +3,14 @@
 //! * Server Windows: [`usbipd::UsbipdBackend`] (usbipd-win).
 //! * Server Linux / Debian 13: [`linux::LinuxHostBackend`] (modulo kernel
 //!   `usbip-host`, pacchetto Debian `usbip`).
+//! * Server Mac: [`macos::MacHostBackend`] (solo AutoShare).
 //! * Client Windows (usbip-win2) e Linux: [`client::UsbipClient`], stessa
 //!   riga di comando `usbip attach/port/detach`.
 //! * [`mock::MockBackend`]: dispositivi finti per prove e sviluppo GUI.
 
 pub mod client;
 pub mod linux;
+pub mod macos;
 pub mod mock;
 pub mod usbipd;
 
@@ -44,6 +46,10 @@ pub trait HostBackend: Send + Sync {
     fn unshare(&self, busid: &str) -> Result<()>;
     /// Scollega la postazione remota collegata al dispositivo, se c'è.
     fn disconnect(&self, busid: &str) -> Result<()>;
+    /// Il dispositivo si può dare intero a un client (USB fisico)?
+    fn physical(&self) -> bool {
+        true
+    }
     /// Spegne la sospensione automatica USB del dispositivo (controller,
     /// stampanti 3D e laser: niente pause a metà lavoro). `Ok(false)`: il
     /// sistema non ne ha bisogno o non lo permette da qui.

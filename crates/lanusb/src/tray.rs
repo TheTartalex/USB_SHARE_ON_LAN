@@ -1,20 +1,45 @@
 //! Icona di LanUSB nell'area di notifica (Windows): clic = apre la finestra
-//! di LanUSB; tasto destro = menu (Apri, Scollega tutto, Diagnostica,
-//! Impostazioni). «Scollega tutto» anche con una combinazione di tasti, da
+//! di LanUSB; tasto destro = menu (dispositivi con il loro stato, Apri,
+//! Scollega tutto, Diagnostica, Impostazioni). «Scollega tutto» anche con una combinazione di tasti, da
 //! qualunque programma, se scelta nelle Impostazioni (di default nessuna).
 //! Sugli altri sistemi non fa niente (Debian e macOS: collegamento
 //! «LanUSB» nel menu delle applicazioni).
 
 use std::path::PathBuf;
 
+/// Righe del menu con i dispositivi del server: nome e come sta.
+pub type Devices = std::sync::Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
+
+/// I dispositivi condivisi e il loro stato, per il menu dell'icona.
+pub fn lines(devices: &[lanusb_core::api::DeviceView], me: &str) -> Vec<(String, String)> {
+    use lanusb_core::tr;
+    let mut out: Vec<_> = devices
+        .iter()
+        .filter(|d| d.online && d.mode != lanusb_core::model::Mode::Disabled)
+        .map(|d| {
+            let place = d.state.queue.iter().position(|w| w.client.to_string().eq_ignore_ascii_case(me));
+            let how = match (&d.state.holder, place) {
+                (Some(h), _) if h.client.to_string().eq_ignore_ascii_case(me) => tr!("in uso qui", "in use here").to_string(),
+                (Some(_), Some(n)) => tr!(format!("sei {}° in coda", n + 1), format!("you are #{} in the queue", n + 1)),
+                (Some(h), None) => tr!(format!("in uso da {}", h.client), format!("in use by {}", h.client)),
+                (None, _) if d.state.shared_busy => tr!("al lavoro", "working").to_string(),
+                (None, _) => tr!("libero", "free").to_string(),
+            };
+            (d.name.clone(), how)
+        })
+        .collect();
+    out.truncate(12);
+    out
+}
+
 /// Avvia l'icona su un thread suo (resta finché il processo vive).
-pub fn spawn(launcher: PathBuf) {
+pub fn spawn(launcher: PathBuf, devices: Devices) {
     #[cfg(windows)]
     {
-        std::thread::Builder::new().name("tray".into()).spawn(move || imp::run(launcher)).ok();
+        std::thread::Builder::new().name("tray".into()).spawn(move || imp::run(launcher, devices)).ok();
     }
     #[cfg(not(windows))]
-    let _ = launcher;
+    let _ = (launcher, devices);
 }
 
 #[cfg(windows)]
@@ -34,6 +59,9 @@ mod imp {
     const HOTKEY_DISCONNECT_ALL: i32 = 1;
 
     static LAUNCHER: OnceLock<PathBuf> = OnceLock::new();
+    static DEVICES: OnceLock<super::Devices> = OnceLock::new();
+    /// Voci dei dispositivi nel menu: da qui in su.
+    const CMD_DEVICE: usize = 100;
     /// Combinazione registrata adesso (None = nessuna).
     static HOTKEY: std::sync::Mutex<Option<crate::client_shortcuts::Hotkey>> = std::sync::Mutex::new(None);
     const HOTKEY_TIMER: usize = 2;
@@ -121,6 +149,17 @@ mod imp {
         if let Some(h) = *HOTKEY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
             disconnect = format!("{disconnect}\t{}", h.label(lanusb_core::i18n::italian()));
         }
+        // I dispositivi del server, chiesti ora (mezzo secondo al massimo).
+        // Il tabulatore mette lo stato a destra.
+        let list = DEVICES.get().map(|f| f()).unwrap_or_default();
+        for (i, (name, how)) in list.iter().enumerate() {
+            // «&» nei menu sottolinea la lettera dopo: si raddoppia.
+            let t = w(&format!("{}\t{how}", name.replace('&', "&&")));
+            AppendMenuW(m, MF_STRING, CMD_DEVICE + i, t.as_ptr());
+        }
+        if !list.is_empty() {
+            AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+        }
         let items = [
             (CMD_OPEN, lanusb_core::tr!("Apri LanUSB", "Open LanUSB").to_string()),
             (CMD_DISCONNECT_ALL, disconnect),
@@ -140,6 +179,7 @@ mod imp {
         DestroyMenu(m);
         match cmd {
             CMD_OPEN => open("dispositivi"),
+            c if c >= CMD_DEVICE => open("dispositivi"),
             CMD_DOCTOR => open("diagnostica"),
             CMD_SETTINGS => open("impostazioni"),
             CMD_DISCONNECT_ALL => disconnect_all(),
@@ -186,7 +226,8 @@ mod imp {
         DefWindowProcW(hwnd, msg, wp, lp)
     }
 
-    pub fn run(launcher: PathBuf) {
+    pub fn run(launcher: PathBuf, devices: super::Devices) {
+        let _ = DEVICES.set(devices);
         let _ = LAUNCHER.set(launcher.clone());
         unsafe {
             let inst = GetModuleHandleW(std::ptr::null());
@@ -221,5 +262,27 @@ mod imp {
                 DispatchMessageW(&msg);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lanusb_core::api::DeviceView;
+
+    fn view(name: &str, state: serde_json::Value) -> DeviceView {
+        serde_json::from_value(serde_json::json!({ "key": name, "busid": "1-1", "name": name, "description": name, "kind": "printer", "kind_reason": "", "mode": "auto_share", "online": true,
+            "attached_client": null, "printer_queue": null, "state": state, "vid": 1, "pid": 1, "serial": null, "services": [], "functions": [], "special": null, "usage": "standard", "image": null }))
+        .unwrap()
+    }
+
+    #[test]
+    fn menu_says_how_devices_are() {
+        let free = serde_json::json!({ "mode": "auto_share", "holder": null, "queue": [], "shared_busy": false, "shared_paused": false });
+        let mut held = free.clone();
+        held["holder"] = serde_json::json!({ "client": "RITOCCO", "held_for": 5, "busy": null, "idle_for": 0, "handoff": null });
+        let l = super::lines(&[view("A", free), view("B", held.clone())], "RECEPTION");
+        assert_eq!(l[0].0, "A");
+        assert!(l[1].1.contains("RITOCCO"), "{l:?}");
+        assert!(!super::lines(&[view("B", held)], "ritocco")[0].1.contains("RITOCCO"));
     }
 }

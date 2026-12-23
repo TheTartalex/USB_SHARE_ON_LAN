@@ -1014,13 +1014,14 @@ fn default_data_dir() -> PathBuf {
 }
 
 fn host_backend(choice: BackendChoice) -> anyhow::Result<(Arc<dyn HostBackend>, bool)> {
-    use lanusb_core::backend::{linux::LinuxHostBackend, usbipd::UsbipdBackend};
+    use lanusb_core::backend::{linux::LinuxHostBackend, macos::MacHostBackend, usbipd::UsbipdBackend};
     Ok(match choice {
         BackendChoice::Usbipd => (Arc::new(UsbipdBackend::default()), true),
         BackendChoice::Linux => (Arc::new(LinuxHostBackend::default()), false),
         BackendChoice::Mock => (Arc::new(MockBackend::sample_lab()), true),
         BackendChoice::Auto if cfg!(windows) => (Arc::new(UsbipdBackend::default()), true),
         BackendChoice::Auto if cfg!(target_os = "linux") => (Arc::new(LinuxHostBackend::default()), false),
+        BackendChoice::Auto if cfg!(target_os = "macos") => (Arc::new(MacHostBackend::default()), true),
         BackendChoice::Auto => lanusb_core::tr!(bail!("su questo sistema LanUSB funziona solo come client (client)"), bail!("on this system LanUSB only works as a client (client)")),
     })
 }
@@ -1821,6 +1822,13 @@ async fn run() -> anyhow::Result<()> {
             };
             let mut notes = UseNotifier { device: d.name.clone(), server: api.host_port(), waited: false };
             let end = client::run_use(&api, &d, &opts, backend, probes, |e| {
+                // Solo per la finestra di LanUSB, che legge questo comando.
+                if let UseEvent::Flow { per_sec } = e {
+                    if release_on_stdin_close {
+                        println!("{}{per_sec}", lanusb::gui::FLOW_LINE);
+                    }
+                    return;
+                }
                 notes.on_event(&e);
                 print_event(e)
             }, stop).await?;
@@ -2236,7 +2244,13 @@ async fn run_agent() -> anyhow::Result<()> {
     // Icona nell'area di notifica (Windows): apre la finestra di LanUSB.
     if serve || work {
         let launcher = exe.with_file_name(if cfg!(windows) { "lanusbw.exe" } else { "lanusb" });
-        lanusb::tray::spawn(if launcher.exists() { launcher } else { exe.clone() });
+        let (rt, me) = (tokio::runtime::Handle::current(), name.clone());
+        let devices: lanusb::tray::Devices = Arc::new(move || {
+            let ask = async { lanusb::net::Connector::system().connect(None).await?.devices().await };
+            let r = rt.block_on(async { tokio::time::timeout(Duration::from_millis(600), ask).await });
+            r.ok().and_then(Result::ok).map(|d| lanusb::tray::lines(&d, &me)).unwrap_or_default()
+        });
+        lanusb::tray::spawn(if launcher.exists() { launcher } else { exe.clone() }, devices);
     }
     let places = default_places(platform);
 
@@ -2791,6 +2805,7 @@ fn print_event(e: UseEvent) {
             if can_extend { "" } else { ", cannot be extended" }
         )),
         UseEvent::HandoffCleared => lanusb_core::tr!(println!("Richiesta di passaggio ritirata."), println!("Hand-over request withdrawn.")),
+        UseEvent::Flow { .. } => {}
         UseEvent::SerialPorts { ports } => lanusb_core::tr!(
             println!("Porta seriale su questo PC: {} (sceglila nel programma: LightBurn, PrusaSlicer, Cura, OctoPrint...).", ports.join(", ")),
             println!("Serial port on this PC: {} (choose it in your program: LightBurn, PrusaSlicer, Cura, OctoPrint...).", ports.join(", "))

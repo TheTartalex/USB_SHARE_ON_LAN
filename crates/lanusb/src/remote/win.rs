@@ -203,7 +203,9 @@ fn wide_z(s: &str) -> Vec<u16> {
 fn monitors() -> Vec<(String, Rect, bool)> {
     use windows_sys::Win32::Graphics::Gdi::{EnumDisplayDevicesW, EnumDisplaySettingsW, DEVMODEW, DISPLAY_DEVICEW};
     let mut out = Vec::new();
-    for i in 0..16u32 {
+    // Con due schede video le uscite sono anche più di 16: quella virtuale,
+    // ultima arrivata, restava fuori dall'elenco.
+    for i in 0..128u32 {
         let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
         dd.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
         if unsafe { EnumDisplayDevicesW(std::ptr::null(), i, &mut dd, 0) } == 0 {
@@ -245,7 +247,9 @@ pub fn attach_virtual_display(extend: bool) -> bool {
     }
     let real: Vec<Rect> = monitors().iter().filter(|m| !m.2).map(|m| m.1).collect();
     let (ox, oy) = virtual_monitor_origin(&real);
-    for i in 0..16u32 {
+    // Con due schede video le uscite sono anche più di 16: quella virtuale,
+    // ultima arrivata, restava fuori dall'elenco.
+    for i in 0..128u32 {
         let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
         dd.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
         if unsafe { EnumDisplayDevicesW(std::ptr::null(), i, &mut dd, 0) } == 0 {
@@ -255,6 +259,13 @@ pub fn attach_virtual_display(extend: bool) -> bool {
             continue;
         }
         let wname = wide_z(&wide_str(&dd.DeviceName));
+        // Il driver ha più uscite, quasi tutte senza monitor: si usa solo
+        // quella che ce l'ha.
+        let mut mon: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
+        mon.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+        if unsafe { EnumDisplayDevicesW(wname.as_ptr(), 0, &mut mon, 0) } == 0 {
+            continue;
+        }
         let mut dm: DEVMODEW = unsafe { std::mem::zeroed() };
         dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
         unsafe {
@@ -275,6 +286,7 @@ pub fn attach_virtual_display(extend: bool) -> bool {
             tracing::info!("schermo virtuale: aggiunto al desktop ({}x{} in {ox},{oy}): risultato {r}", dm.dmPelsWidth, dm.dmPelsHeight);
             if r == 0 {
                 ChangeDisplaySettingsExW(std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), 0, std::ptr::null());
+                break;
             }
         }
     }
@@ -285,6 +297,27 @@ pub fn attach_virtual_display(extend: bool) -> bool {
         std::thread::sleep(std::time::Duration::from_millis(1500));
     }
     virtual_display_present()
+}
+
+/// Questa sessione è un Desktop remoto di Windows (vede solo i suoi schermi)?
+pub fn remote_desktop() -> bool {
+    // SM_REMOTESESSION
+    unsafe { GetSystemMetrics(0x1000) != 0 }
+}
+
+/// Uscite video viste da Windows, per il registro.
+pub fn describe_displays() -> String {
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplayDevicesW, DISPLAY_DEVICEW};
+    let mut out = Vec::new();
+    for i in 0..128u32 {
+        let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
+        dd.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+        if unsafe { EnumDisplayDevicesW(std::ptr::null(), i, &mut dd, 0) } == 0 {
+            break;
+        }
+        out.push(format!("{} «{}» stato {:#x}", wide_str(&dd.DeviceName), wide_str(&dd.DeviceString), dd.StateFlags));
+    }
+    out.join("; ")
 }
 
 /// Il monitor simulato dal driver dello schermo virtuale.

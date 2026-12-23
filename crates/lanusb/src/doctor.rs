@@ -264,7 +264,22 @@ pub fn apply_fix(id: &str) -> Result<String, String> {
             sc::install_virtual_display(&RealSys, &mut journal, &inf, &nefcon).map_err(|e| e.to_string())?;
             // Driver a posto: Windows deve anche usarlo (esteso, non duplicato).
             #[cfg(windows)]
-            if !crate::remote::win::attach_virtual_display(true) {
+            if crate::remote::win::remote_desktop() {
+                return Err(tr!(
+                    "driver installato. Sei collegato con Desktop remoto, che mostra solo i suoi schermi: ripeti «Installa» davanti al PC (o con AnyDesk/RustDesk)",
+                    "driver installed. You are on Remote Desktop, which only shows its own screens: repeat «Install» at the PC itself (or with AnyDesk/RustDesk)"
+                )
+                .into());
+            }
+            // Driver partito ma senza monitor: spento e riacceso, poi di nuovo.
+            #[cfg(windows)]
+            let shown = crate::remote::win::attach_virtual_display(true) || {
+                let _ = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", sc::RESTART_VIRTUAL_DISPLAY]);
+                crate::remote::win::attach_virtual_display(true)
+            };
+            #[cfg(windows)]
+            if !shown {
+                tracing::warn!("schermo virtuale non usato da Windows; schermi visti: {}", crate::remote::win::describe_displays());
                 return Err(tr!(
                     "driver installato, ma Windows non usa lo schermo virtuale: Impostazioni → Schermo → «Estendi questi schermi»",
                     "driver installed, but Windows does not use the virtual screen: Settings → Display → «Extend these displays»"

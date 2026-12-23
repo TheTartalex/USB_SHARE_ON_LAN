@@ -992,6 +992,11 @@ pub fn install_virtual_display(sys: &dyn Sys, journal: &mut Journal, inf: &Path,
     if let (Some(src), true) = (inf.parent().map(|d| d.join("vdd_settings.xml")).filter(|p| p.is_file()), cfg!(windows) && !cfg!(test)) {
         let dir = PathBuf::from(std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()) + "\\VirtualDisplayDriver");
         let dest = dir.join("vdd_settings.xml");
+        // Un file di un altro programma con zero schermi: il driver parte ma
+        // non compare niente. Si tiene il resto e se ne chiede uno.
+        if let Some(t) = std::fs::read_to_string(&dest).ok().and_then(|t| one_virtual_monitor(&t)) {
+            std::fs::write(&dest, t)?;
+        }
         if !dest.is_file() {
             std::fs::create_dir_all(&dir)?;
             std::fs::copy(&src, &dest)?;
@@ -1018,6 +1023,8 @@ pub fn install_virtual_display(sys: &dyn Sys, journal: &mut Journal, inf: &Path,
     // Driver già nell'archivio ma non legato: si riprova sul dispositivo.
     let _ = sys.run_limited("pnputil", &["/scan-devices"], 120);
     let _ = sys.run_limited(&nefcon.to_string_lossy(), &["--install-driver", "--inf-path", &inf.to_string_lossy()], 180);
+    // Disattivato o fermo dopo un errore: spento e riacceso.
+    let _ = sys.powershell(RESTART_VIRTUAL_DISPLAY);
     let state = sys.powershell(&virtual_display_state_script()).unwrap_or_default();
     if virtual_display_ok(&state) || cfg!(test) {
         return Ok(());
@@ -1026,6 +1033,18 @@ pub fn install_virtual_display(sys: &dyn Sys, journal: &mut Journal, inf: &Path,
         format!("il dispositivo dello schermo virtuale non funziona ({}): riavvia il PC e riprova; se resta così, in Gestione dispositivi → Schede video → «Virtual Display Driver» guarda il messaggio di errore", state.trim()),
         format!("the virtual screen device does not work ({}): restart the PC and try again; if it stays like this, see the error in Device Manager → Display adapters → «Virtual Display Driver»", state.trim())
     )))
+}
+
+/// Spegne e riaccende il dispositivo dello schermo virtuale: rilegge le
+/// impostazioni e ripresenta il monitor a Windows.
+pub const RESTART_VIRTUAL_DISPLAY: &str = "$d = @(Get-PnpDevice -PresentOnly | Where-Object { $_.HardwareID -contains 'Root\\MttVDD' }); \
+     $d | Disable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1; $d | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2";
+
+/// Impostazioni del driver con `<count>0</count>`: le stesse con uno schermo.
+fn one_virtual_monitor(xml: &str) -> Option<String> {
+    let (a, rest) = xml.split_once("<count>")?;
+    let (n, b) = rest.split_once("</count>")?;
+    (n.trim() == "0").then(|| format!("{a}<count>1</count>{b}"))
 }
 
 /// Stato del dispositivo dello schermo virtuale: «OK», «Error 28», «none».
@@ -1397,6 +1416,13 @@ pub fn shortcut_files_from_manifests(manifests: &[PathBuf]) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn virtual_display_gets_one_monitor() {
+        assert_eq!(one_virtual_monitor("<m><count> 0 </count></m>").as_deref(), Some("<m><count>1</count></m>"));
+        assert_eq!(one_virtual_monitor("<m><count>2</count></m>"), None);
+        assert_eq!(one_virtual_monitor("<m/>"), None);
+    }
+
     #[test]
     fn usbip_win2_is_recognised_in_programs_list() {
         let names = "usbipd-win\nUSBip version 0.9.8.1\nMicrosoft Edge";

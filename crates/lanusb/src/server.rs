@@ -119,6 +119,8 @@ struct DeviceEntry {
     online: bool,
     /// Gaming o maker (vedi [`lanusb_core::special`]).
     special: Option<Special>,
+    /// Questo server sa darlo in USB fisico (non su Mac).
+    physical: bool,
 }
 
 impl DeviceEntry {
@@ -138,7 +140,9 @@ impl DeviceEntry {
         effective_usage(self.settings.usage, self.special)
     }
     fn policy(&self) -> lanusb_core::policy::HandoffPolicy {
-        effective_policy(&self.settings.policy, self.usage())
+        let mut p = effective_policy(&self.settings.policy, self.usage());
+        p.allow_exclusive_borrow &= self.physical;
+        p
     }
 }
 
@@ -551,7 +555,7 @@ impl Server {
                         };
                         let special = detect_special(&info, kind);
                         tracing::info!("nuovo dispositivo {} ({}) {key}: {}{}, {}", info.description, info.busid, kind.label_it(), special.map(|s| format!(" · {}", s.label())).unwrap_or_default(), settings.mode.label_it());
-                        let mut e = DeviceEntry { info, kind, kind_reason, settings, arbiter: Arbiter::new(Mode::Disabled, Default::default()), online: true, special };
+                        let mut e = DeviceEntry { info, kind, kind_reason, settings, arbiter: Arbiter::new(Mode::Disabled, Default::default()), online: true, special, physical: self.cfg.backend.physical() };
                         e.arbiter = Arbiter::new(e.settings.mode, e.policy());
                         inner.devices.insert(key.clone(), e);
                     }
@@ -923,7 +927,7 @@ fn services(e: &DeviceEntry) -> Vec<String> {
         return Vec::new();
     }
     let mut v = Vec::new();
-    if e.settings.policy.allow_exclusive_borrow {
+    if e.policy().allow_exclusive_borrow {
         v.push("physical");
     }
     match e.kind {

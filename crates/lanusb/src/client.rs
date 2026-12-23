@@ -1259,6 +1259,10 @@ pub enum UseEvent {
     HandoffCleared,
     /// Stampanti 3D, laser, CNC: porte seriali comparse su questo PC.
     SerialPorts { ports: Vec<String> },
+    /// Dati che passano adesso verso il dispositivo (byte al secondo); zero
+    /// quando è fermo. Serve all'interfaccia: rilasciandolo a metà lavoro
+    /// avvisa, da fermo no.
+    Flow { per_sec: u64 },
 }
 
 /// Dati nel tunnel negli ultimi 60 secondi: il dispositivo è «in uso»; per
@@ -1310,6 +1314,44 @@ impl TrafficProbe {
 impl lanusb_core::probe::ActivityProbe for TrafficProbe {
     fn sample(&mut self) -> lanusb_core::probe::ProbeSample {
         self.sample_at(std::time::Instant::now())
+    }
+}
+
+/// Quanti dati passano adesso (media degli ultimi secondi), senza contare le
+/// domande che il driver fa di continuo a un dispositivo fermo.
+pub struct FlowMeter {
+    traffic: Arc<crate::tunnel::Traffic>,
+    /// Sotto questi byte al secondo il dispositivo è fermo; `None` = non si
+    /// può dire (volanti, controller e tastiere parlano sempre).
+    floor: Option<u64>,
+    samples: std::collections::VecDeque<(std::time::Instant, u64)>,
+    last: u64,
+}
+
+impl FlowMeter {
+    pub const WINDOW: Duration = Duration::from_secs(10);
+
+    pub fn new(traffic: Arc<crate::tunnel::Traffic>, usage: lanusb_core::special::Usage, kind: DeviceKind) -> Self {
+        use lanusb_core::special::Usage;
+        let floor = match (usage, kind) {
+            (Usage::Gaming, _) | (_, DeviceKind::Input) => None,
+            (Usage::LongJobs, _) => Some(1024),
+            _ => Some(16 * 1024),
+        };
+        Self { traffic, floor, samples: Default::default(), last: 0 }
+    }
+
+    /// Il valore nuovo, solo se è cambiato.
+    fn step(&mut self, now: std::time::Instant) -> Option<u64> {
+        let floor = self.floor?;
+        let total = self.traffic.total();
+        while self.samples.front().is_some_and(|(t, _)| now.duration_since(*t) > Self::WINDOW) {
+            self.samples.pop_front();
+        }
+        let v = self.samples.front().map_or(0, |(t, b)| ((total - b) as f64 / now.duration_since(*t).as_secs_f64().max(1.0)) as u64);
+        self.samples.push_back((now, total));
+        let v = if v < floor { 0 } else { v };
+        (v != std::mem::replace(&mut self.last, v)).then_some(v)
     }
 }
 
@@ -1422,6 +1464,7 @@ pub async fn run_use(
     if let Some(t) = &traffic {
         probes.push(TrafficProbe::new(t.clone(), device.usage, device.kind));
     }
+    let mut flow = traffic.as_ref().map(|t| FlowMeter::new(t.clone(), device.usage, device.kind));
     // Segni di vita per tutto il collegamento, a parte: su Windows il primo
     // collegamento di una stampante (installazione del driver) o un tunnel
     // lento possono durare più del limite del server (15 s). Senza, il server
@@ -1527,6 +1570,9 @@ pub async fn run_use(
     let mut handoff_shown = false;
     let end = loop {
         let report = probes.report();
+        if let Some(per_sec) = flow.as_mut().and_then(|f| f.step(std::time::Instant::now())) {
+            on_event(UseEvent::Flow { per_sec });
+        }
         match api.heartbeat(session, report).await {
             Ok(r) => match r.status {
                 HeartbeatStatus::Holding { handoff: Some(h), .. } => {
@@ -1677,6 +1723,30 @@ mod tests {
         // Più di un minuto fermo: di nuovo inattivo.
         job.sample_at(t0 + Duration::from_secs(50));
         assert_eq!(job.sample_at(t0 + Duration::from_secs(80)), Default::default());
+    }
+
+    #[test]
+    fn flow_tells_work_from_idle() {
+        use lanusb_core::special::Usage;
+        let t0 = std::time::Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        let traffic = Arc::new(crate::tunnel::Traffic::default());
+        let mut p = FlowMeter::new(traffic.clone(), Usage::Standard, DeviceKind::Printer);
+        assert_eq!(p.step(at(0)), None);
+        // Il driver chiede lo stato: ferma.
+        traffic.add(3000);
+        assert_eq!(p.step(at(2)), None);
+        // Arriva una foto.
+        traffic.add(8_000_000);
+        assert!(p.step(at(4)).is_some_and(|v| v > 1_000_000));
+        // Finita: dopo pochi secondi torna ferma, e lo dice una volta sola.
+        assert!((1..=8).filter_map(|i| p.step(at(4 + i * 2))).last() == Some(0));
+        assert_eq!(p.step(at(24)), None);
+        // Un volante parla sempre: non si può dire se lavora.
+        let mut w = FlowMeter::new(traffic.clone(), Usage::Gaming, DeviceKind::Input);
+        w.step(at(0));
+        traffic.add(8_000_000);
+        assert_eq!(w.step(at(2)), None);
     }
 
     #[test]
