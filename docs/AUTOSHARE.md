@@ -414,7 +414,7 @@ disattivato, con la spiegazione del perché.
 
 | Funzione | Server Windows | Server Debian 13 | Server macOS | Client Windows | Client Debian 13 | Client macOS |
 |---|---|---|---|---|---|---|
-| USB fisico | ✅ usbipd-win | ✅ kernel | ⚠️ sperimentale¹ | ✅ usbip-win2 | ✅ kernel (`vhci-hcd`) | ❌² |
+| USB fisico | ✅ usbipd-win | ✅ kernel | ❌¹ | ✅ usbip-win2 | ✅ kernel (`vhci-hcd`) | ❌² |
 | Scanner AutoShare | ✅ WIA | ✅ SANE | ✅ SANE / Image Capture | ✅ app + eSCL | ✅ app + eSCL | ✅ app + eSCL |
 | Stampa AutoShare | ✅ spooler | ✅ CUPS | ✅ CUPS³ | ✅ stampante / IPP | ✅ IPP | ✅ IPP (stampa di rete standard) |
 | Webcam AutoShare | ✅ Media Foundation | ✅ V4L2 | ✅ AVFoundation | ✅ webcam virtuale | ✅ v4l2loopback | ✅ Camera Extension⁴ |
@@ -422,9 +422,10 @@ disattivato, con la spiegazione del perché.
 | Fotocamere | ✅ WPD | ✅ libgphoto2 | ✅ libgphoto2 | ✅ app | ✅ app | ✅ app |
 | App LanUSB (Tauri) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
-1. Solo dispositivi che macOS non riserva a sé (molti scanner e stampanti
-   con interfaccia proprietaria); niente webcam, tastiere, mouse,
-   chiavette.
+1. macOS non lascia cedere un dispositivo ad altri PC. Dalla 0.4.3 il
+   server su Mac elenca i dispositivi collegati (`ioreg`) e li offre solo
+   in AutoShare; compilato e provato con dati d'esempio, non ancora su un
+   Mac vero.
 2. Apple non permette a terzi di creare un controller USB virtuale.
 3. Driver DNP/Epson per macOS da verificare.
 4. Richiede firma Apple (Apple Developer Program).

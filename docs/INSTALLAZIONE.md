@@ -153,7 +153,8 @@ system con quello di prima dell'installazione non mostra differenze.
 `LanUSB-<versione>-macos.pkg` installa `LanUSB.app`, il servizio e
 l'agente (launchd) e **"Disinstalla LanUSB.app"** in Applicazioni. Non ha
 dipendenze esterne: si installa anche senza Internet. Il Mac è
-un client: il server si indica dalla app o con
+un client (come server condivide solo in AutoShare: stampanti, scanner,
+webcam e dischi, senza USB fisico): il server si indica dalla app o con
 `sudo /Applications/LanUSB.app/Contents/MacOS/lanusb system setup --role client --server pc-lab`.
 Durante la condivisione (Mac come server): `caffeinate`.
 

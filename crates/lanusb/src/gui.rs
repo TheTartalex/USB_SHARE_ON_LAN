@@ -36,6 +36,18 @@ const APP_JS: &str = include_str!("../gui/app.js");
 pub const PLAYER_JS: &str = include_str!("../gui/player.js");
 const STYLE: &str = include_str!("../gui/style.css");
 const MODELS_JS: &str = include_str!("../gui/models.js");
+/// Modellini 3D: (nome, da fermo, giro completo). Vedi packaging/grafica.
+macro_rules! models {
+    ($($n:literal)*) => { &[$(($n, include_bytes!(concat!("../gui/m3/", $n, ".webp")), include_bytes!(concat!("../gui/m3/", $n, "-giro.webp")))),*] };
+}
+const MODELS: &[(&str, &[u8], &[u8])] = models!("dnp" "surelab" "photo_printer" "lab_printer" "printer" "scanner" "webcam" "medical_camera" "still_camera" "storage" "disk" "license_key" "audio" "microphone" "keyboard" "mouse" "controller" "sim_rig" "vr" "printer3d" "laser" "cnc" "bluetooth" "network" "serial" "phone" "other");
+
+/// `/m3/<nome>.webp` e `/m3/<nome>-giro.webp`.
+fn model_image(file: &str) -> Option<&'static [u8]> {
+    let name = file.strip_suffix(".webp")?;
+    let (name, turn) = name.strip_suffix("-giro").map_or((name, false), |n| (n, true));
+    MODELS.iter().find(|m| m.0 == name).map(|m| if turn { m.2 } else { m.1 })
+}
 const BOOT_JS: &str = include_str!("../gui/boot.js");
 const ICON: &str = include_str!("../../../assets/icon/lanusb-48.svg");
 const COOKIE: &str = "lanusb_gui";
@@ -312,6 +324,12 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/player.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], PLAYER_JS) }))
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], themed(STYLE, theme())) }))
         .route("/models.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], MODELS_JS) }))
+        .route("/m3/{file}", get(|Path(file): Path<String>| async move {
+            match model_image(&file) {
+                Some(b) => ([(header::CONTENT_TYPE, "image/webp"), (header::CACHE_CONTROL, "max-age=3600")], b).into_response(),
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
+        }))
         .route("/boot.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], BOOT_JS) }))
         .route("/icon.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], ICON) }))
         .merge(api)
@@ -1573,6 +1591,18 @@ pub fn open_browser_window_at(url: &str, size: (u32, u32), pos: Option<(i32, i32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_model_has_its_pictures() {
+        // Gli stessi nomi di models.js, e immagini WebP vere.
+        let names = MODELS_JS.split("const NAMES = '").nth(1).and_then(|t| t.split('\'').next()).unwrap();
+        assert_eq!(names.split(' ').collect::<Vec<_>>(), MODELS.iter().map(|m| m.0).collect::<Vec<_>>());
+        for (n, still, turn) in MODELS {
+            assert!(still.starts_with(b"RIFF") && turn.starts_with(b"RIFF") && turn.len() > still.len(), "{n}");
+        }
+        assert_eq!(model_image("webcam-giro.webp"), Some(MODELS[6].2));
+        assert!(model_image("../app.js").is_none());
+    }
 
     #[test]
     fn interface_stays_while_a_window_is_open() {

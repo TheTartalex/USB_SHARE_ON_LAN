@@ -3612,11 +3612,11 @@ async function shortcutsCard(box, alive) {
 
 async function pageDoctor(main, _arg, alive) {
   main.innerHTML = `<div class="head"><div><h1>${L('Diagnostica', 'Diagnostics')}</h1><p class="sub" id="doc-sub">${L('Quello che serve a LanUSB su questo PC, e cosa fare quando manca qualcosa.', 'What LanUSB needs on this PC, and what to do when something is missing.')}</p></div>
-    <button class="btn" type="button" id="doc-export" disabled>${L('Esporta pacchetto diagnostico', 'Export diagnostic package')}</button>
+    <div class="actions doc-bar"><button class="btn" type="button" id="doc-export" disabled>${L('Esporta pacchetto diagnostico', 'Export diagnostic package')}</button>
     <button class="btn" type="button" id="doc-log" title="${L('Operazioni eseguite ed errori comparsi su questo PC nelle ultime 72 ore', 'Operations and errors on this PC in the last 72 hours')}">${L('Registro del client', 'Client log')}</button>
     <button class="btn" type="button" id="doc-fixall" hidden></button>
     <button class="btn" type="button" id="doc-notify" title="${L('Mostra una notifica di prova e controlla che l\'agente (icona nell\'area di notifica) sia attivo', 'Shows a test notification and checks that the agent (notification area icon) is running')}">${L('Prova notifica', 'Test notification')}</button>
-    <button class="btn" type="button" id="doc-again">${L('Ripeti controlli', 'Run checks again')}</button></div><div id="doc"><p class="meta">${L('Controllo in corso (qualche secondo)…', 'Checking (a few seconds)…')}</p></div>`;
+    <button class="btn" type="button" id="doc-again">${L('Ripeti controlli', 'Run checks again')}</button></div></div><div id="doc"><p class="meta">${L('Controllo in corso (qualche secondo)…', 'Checking (a few seconds)…')}</p></div>`;
   $('#doc-again').onclick = () => { CACHE.delete('/api/doctor'); route(); };
   $('#doc-log').onclick = clientLog;
   $('#doc-notify').onclick = async () => {
@@ -3647,7 +3647,7 @@ function paintDoctor(list, secs, at = Date.now()) {
   const ok = list.length - bad - warn;
   const fixes = [...new Map(list.filter((c) => c.status !== 'ok' && c.fix && !c.fix.id.startsWith('page:')).map((c) => [c.fix.id, c.fix])).values()];
   const when = new Date(at).toLocaleTimeString(IT ? 'it-IT' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
-  $('#doc-sub').textContent = L(`Ultimo controllo: oggi ${when} · durata ${secs.toFixed(1).replace('.', ',')} s · ${S.me.name}`, `Last check: today ${when} · took ${secs.toFixed(1)} s · ${S.me.name}`);
+  $('#doc-sub').textContent = L(`Ultimo controllo: oggi ${when}${secs ? ` · durata ${secs.toFixed(1).replace('.', ',')} s` : ''} · ${S.me.name}`, `Last check: today ${when}${secs ? ` · took ${secs.toFixed(1)} s` : ''} · ${S.me.name}`);
   // Riepilogo come nel mockup: stato generale, rete verso il principale, versione.
   const server = list.find((c) => / · \d+ ms$/.test(c.detail || ''));
   const inst = list.find((c) => /^LanUSB \d/.test(c.detail || ''));
@@ -3656,6 +3656,7 @@ function paintDoctor(list, secs, at = Date.now()) {
     tile(L('Stato generale', 'Overall status'), bad ? L(`${bad} problemi`, `${bad} problems`) : warn ? L(`${warn} avvisi`, `${warn} warnings`) : L('Tutto a posto', 'All good'), L(`${ok} controlli ok, ${bad} errori, ${warn} avvisi`, `${ok} checks ok, ${bad} errors, ${warn} warnings`), bad ? 'bad' : warn ? 'warn' : 'ok'),
     server ? tile(L('Rete verso il server', 'Network to the server'), server.detail.split(' · ').pop(), server.name, server.status) : '',
     inst ? tile(L('Versione LanUSB', 'LanUSB version'), inst.detail.split(' · ')[0].replace('LanUSB ', ''), inst.detail.split(' · ').slice(1).join(' · '), '') : '',
+    '<div class="card tile" id="doc-day" hidden></div>',
   ].join('');
   const fixAll = $('#doc-fixall');
   fixAll.hidden = fixes.length < 2;
@@ -3665,17 +3666,31 @@ function paintDoctor(list, secs, at = Date.now()) {
   const exp = $('#doc-export');
   exp.disabled = false;
   exp.onclick = () => exportDoctor(list);
+  // Due colonne come nel mockup, riempite in modo equilibrato.
+  const h = [0, 0], side = areas.map((a) => { const n = list.filter((c) => c.area === a).length + 1.5, k = h[1] < h[0] ? 1 : 0; h[k] += n; return k; });
+  const sum = (a) => { const n = list.filter((c) => c.area === a && c.status !== 'ok').length, f = list.some((c) => c.area === a && c.status === 'fail'); return n ? `<span class="pill ${f ? 'bad' : 'warn'}">${n} ${L('da vedere', 'to check')}</span>` : `<span class="pill ok">${L('a posto', 'fine')}</span>`; };
   $('#doc').innerHTML = `<div class="tiles">${tiles}</div>` +
-    areas.map((a) => `<h2>${esc(a)}</h2><table><tbody>${list.filter((c) => c.area === a).map((c) => {
+    `<div class="doc-cols">${[0, 1].map((col) => `<section>${areas.filter((_, i) => side[i] === col).map((a) => `<h2 class="doc-t">${esc(a)} ${sum(a)}</h2><table><tbody>${list.filter((c) => c.area === a).map((c) => {
       const [m, cls] = MARK[c.status] || ['?', ''];
       const fx = c.status !== 'ok' && c.fix ? `<button class="btn" type="button" data-fix="${esc(c.fix.id)}" data-admin="${c.fix.admin ? 1 : ''}" title="${c.fix.admin ? esc(L('Chiede i permessi di amministratore', 'Asks for administrator rights')) : ''}">${c.fix.admin ? '🛡 ' : ''}${esc(c.fix.label)}</button>` : '';
       return `<tr><td style="width:2em"><span class="pill ${cls}">${m}</span></td><td><b>${esc(c.name)}</b><div class="meta">${esc(c.detail)}</div>${c.hint ? `<div class="hint">→ ${esc(c.hint)}</div>` : ''}</td><td class="fix-cell">${fx}</td></tr>`;
-    }).join('')}</tbody></table>`).join('');
+    }).join('')}</tbody></table>`).join('')}</section>`).join('')}</div>`;
+  dayTile();
   document.querySelectorAll('[data-fix]').forEach((b) => (b.onclick = () => {
     const id = b.dataset.fix;
     if (id.startsWith('page:')) { location.hash = '#/' + id.slice(5); return; }
     runFixes([id], !!b.dataset.admin);
   }));
+}
+
+// Ultime 24 ore: lavori e passaggi annotati dal server.
+async function dayTile() {
+  const p = S.current && S.current.connected !== false ? await srv('/events?since=0').catch(() => null) : null;
+  const box = $('#doc-day');
+  if (!p || !box) return;
+  const day = p.events.filter((e) => Date.now() - e.at < 86400000), n = (k) => day.filter((e) => e.event === k).length, failed = n('job_failed');
+  box.innerHTML = `<div class="meta">${L('Ultime 24 ore', 'Last 24 hours')}</div><div class="big ${failed ? 'warn' : ''}">${n('granted')} ${L('usi', 'uses')} · ${n('job_done')} ${L('lavori', 'jobs')}</div><div class="meta">${failed ? L(`${failed} lavori non riusciti`, `${failed} failed jobs`) : L('Nessun lavoro fallito', 'No failed jobs')}</div>`;
+  box.hidden = false;
 }
 
 async function runFixes(ids, admin) {
@@ -3836,13 +3851,12 @@ const WIN = Math.random().toString(36).slice(2) + Date.now().toString(36);
 const ping = () => fetch(`/api/ping?w=${WIN}`, { method: 'POST', credentials: 'same-origin' }).catch(() => {});
 setInterval(ping, 5000);
 ping();
-// Immagine del dispositivo che non arriva: torna il disegno del tipo.
+// Foto del dispositivo che non arriva: torna il modellino del tipo.
 document.addEventListener('error', (e) => {
   const t = e.target;
   if (t && t.tagName === 'IMG' && t.dataset.kind && t.parentNode) {
-    t.parentNode.classList.remove('photo');
-    t.parentNode.classList.add(t.dataset.kind);
-    t.outerHTML = icon(t.dataset.kind);
+    t.parentNode.classList.replace('photo', 'model');
+    t.outerHTML = M3.html({ kind: t.dataset.kind });
   }
 }, true);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) ping(); });

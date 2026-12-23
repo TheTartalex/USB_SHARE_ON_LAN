@@ -28,6 +28,13 @@ chmod 755 "$APP/Contents/MacOS/lanusb-app"
 cp "$HERE/local.lanusb.service.plist" "$HERE/local.lanusb.agent.plist" "$HERE/uninstall.sh" "$APP/Contents/Resources/"
 cp packaging/windows/license.txt "$APP/Contents/Resources/LICENZA.txt"
 cp packaging/windows/third-party.txt "$APP/Contents/Resources/LICENZE-TERZE-PARTI.txt"
+# Icona dell'app, dalle immagini già nel repository.
+SET="$WORK/LanUSB.iconset"; mkdir -p "$SET"
+for s in 16 32 128 256 512; do
+  sips -z $s $s "$HERE/img/icona.png" --out "$SET/icon_${s}x${s}.png" >/dev/null
+  sips -z $((s * 2)) $((s * 2)) "$HERE/img/icona.png" --out "$SET/icon_${s}x${s}@2x.png" >/dev/null
+done
+iconutil -c icns "$SET" -o "$APP/Contents/Resources/LanUSB.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -38,6 +45,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundleVersion</key><string>$VERSION</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>LanUSB</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
@@ -51,11 +59,23 @@ if [ -n "${SIGN_APP:-}" ]; then
 fi
 mkdir -p "$OUT"
 pkgbuild --root "$WORK/root" --identifier local.lanusb.pkg --version "$VERSION" --scripts "$HERE/scripts" --install-location / "$WORK/lanusb.pkg"
-if [ -n "${SIGN_PKG:-}" ]; then
-  productbuild --package "$WORK/lanusb.pkg" --sign "$SIGN_PKG" "$OUT/LanUSB-$VERSION-macos.pkg"
-else
-  productbuild --package "$WORK/lanusb.pkg" "$OUT/LanUSB-$VERSION-macos.pkg"
-fi
+# Finestra dell'installer con il nostro sfondo (chiaro e scuro).
+cat > "$WORK/distribution.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="1">
+  <title>LanUSB $VERSION</title>
+  <background file="sfondo.png" alignment="bottomleft" scaling="proportional" mime-type="image/png"/>
+  <background-darkAqua file="sfondo.png" alignment="bottomleft" scaling="proportional" mime-type="image/png"/>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+  <choices-outline><line choice="default"><line choice="lanusb"/></line></choices-outline>
+  <choice id="default"/>
+  <choice id="lanusb" visible="false"><pkg-ref id="local.lanusb.pkg"/></choice>
+  <pkg-ref id="local.lanusb.pkg" version="$VERSION" onConclusion="none">lanusb.pkg</pkg-ref>
+</installer-gui-script>
+XML
+set -- --distribution "$WORK/distribution.xml" --resources "$HERE/img" --package-path "$WORK"
+if [ -n "${SIGN_PKG:-}" ]; then set -- "$@" --sign "$SIGN_PKG"; fi
+productbuild "$@" "$OUT/LanUSB-$VERSION-macos.pkg"
 
 # Controllo: nel pacchetto c'è il programma vero (Apple Silicon + Intel) e parte.
 CHECK="$WORK/check"

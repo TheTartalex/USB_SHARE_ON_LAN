@@ -164,11 +164,23 @@ cerca una volta per dispositivo, in quest'ordine:
 4. **Debian**: l'icona data dalla stampante stessa in IPP (`printer-icons`)
    se è collegata con IPP-over-USB (ipp-usb).
 
-Senza nessuna di queste si vede il disegno del tipo. API:
+Senza nessuna di queste si vede il modellino 3D del tipo (sotto). API:
 `GET /api/v1/devices/{key}/image`; `PUT` (corpo: l'immagine) e `DELETE`
 dal PC del server e, dalla 0.4.3, dai client abbinati se il server lo
 permette. Nell'elenco dei dispositivi il campo `image` è un
 segno che cambia quando cambia l'immagine.
 
-Modelli 3D: i produttori non li pubblicano in un formato standard leggibile
-dai programmi, quindi LanUSB mostra le immagini.
+### Modellini 3D (dalla 0.4.3)
+
+I produttori non pubblicano modelli 3D in un formato leggibile dai
+programmi, quindi li abbiamo disegnati noi: 27, senza marchi dei produttori
+(il Bluetooth ha il suo simbolo). La scelta la fa `models.js` dal nome
+(DNP DS620/DS820, Epson SureLab D700/D800, stampante a sublimazione, minilab, telecamera a manipolo, microfono,
+mouse…), poi dalla categoria riconosciuta (volante, visore, stampante 3D,
+laser, chiave di licenza…), poi dal tipo.
+
+Sono immagini rese prima, non grafica 3D calcolata sul PC: funzionano anche
+sui server senza scheda video. Per ogni modello c'è l'immagine ferma e una
+striscia con il giro completo (30 fotogrammi), scaricata solo al primo
+passaggio del mouse. Si rifanno con `packaging/grafica/modelli.py`
+(Blender).

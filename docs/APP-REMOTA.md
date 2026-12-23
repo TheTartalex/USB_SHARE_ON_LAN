@@ -56,6 +56,14 @@ della SignPath Foundation). Lo installa l'installer di LanUSB solo se si
 attiva "Nascosto" su un dispositivo; si rimuove con LanUSB. Alternative
 valutate in `LICENZE.md`.
 
+**Se non compare** (Diagnostica → «Schermo virtuale» → Installa): LanUSB
+cerca l'uscita virtuale tra tutte quelle di Windows (con due schede video
+sono anche più di 16), la collega solo se ha il suo monitor, e se manca
+spegne e riaccende il driver e riprova. In **Desktop remoto di Windows** non
+può comparire, perché quella sessione vede solo i suoi schermi: va installato
+davanti al PC o con AnyDesk/RustDesk. Nel registro resta l'elenco delle
+uscite viste.
+
 **Come lavora**:
 
 * **Posizione**: lo schermo virtuale sta **in diagonale** rispetto ai

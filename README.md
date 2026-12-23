@@ -3,7 +3,8 @@
 **LanUSB** condivide i dispositivi USB di un PC con gli altri computer della
 rete locale: stampanti fotografiche (DNP, Epson SureLab SL-D800), scanner,
 webcam, fotocamere, chiavette e dischi USB, microfoni, chiavi di licenza.
-Server e client per Windows 10/11 e Debian 13, client per Mac, con passaggio
+Server e client per Windows 10/11 e Debian 13, client per Mac (server su
+Mac in prova: solo AutoShare), con passaggio
 automatico tra client e uso contemporaneo dove il tipo di dispositivo lo
 consente.
 
@@ -95,9 +96,18 @@ inviato da solo a un repository privato ([come](docs/LOG.md)); **Impostazioni
 dei dispositivi anche dai client**, che aprono e cambiano quelle del server
 ([regole](docs/RETE.md#impostazioni-dei-dispositivi-dai-client-dalla-043));
 scanner con **risoluzioni vere e più foto in una scansione**; stampanti in USB
-fisico che restano collegate finché non si rilasciano; pulsanti animati (la
-presa USB che si innesta, le onde del live) e niente più indirizzo in basso
-a sinistra passando sui collegamenti, su Windows.
+fisico che restano collegate finché non si rilasciano; niente più indirizzo in
+basso a sinistra passando sui collegamenti, su Windows. Grafica rifatta:
+**modellini 3D** dei dispositivi senza foto, che girano al passaggio del mouse;
+**tema chiaro, scuro o come Windows**, scelto PC per PC; pulsanti e avvio
+animati; impostazioni semplificate, con un pulsante «i» che spiega ogni voce;
+filtro e attività recente nella pagina Dispositivi, elenco dei dispositivi nel
+menu dell'icona, Diagnostica con le ultime 24 ore; installer e aggiornamenti
+con la nuova grafica. **Rilascia** è arancione e chiede conferma solo se in
+quel momento stanno passando dati. **Schermo virtuale** più affidabile su
+Windows con più schede video, e una spiegazione chiara se non compare. Il
+**server su Mac** elenca i dispositivi collegati e condivide stampanti,
+scanner, webcam e dischi (niente USB fisico: macOS non lo permette).
 
 **0.4.2** (code di stampa): in «Attività e code» si vede la coda di stampa
 del server per ogni stampante, con i documenti mandati da tutte le postazioni

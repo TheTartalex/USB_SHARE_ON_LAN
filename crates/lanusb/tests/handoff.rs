@@ -213,7 +213,7 @@ async fn slow_attach_keeps_the_device() {
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
     let (api2, dev) = (api.clone(), dnp.clone());
     let run = tokio::spawn(async move {
-        client::run_use(&api2, &dev, &fast_opts("STRYKERV2"), Arc::new(SlowClient::default()), ProbeSet::default(), move |e| ev.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(e), async move {
+        client::run_use(&api2, &dev, &fast_opts("BANCO-1"), Arc::new(SlowClient::default()), ProbeSet::default(), move |e| ev.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(e), async move {
             let _ = stop_rx.await;
         })
         .await
@@ -222,7 +222,7 @@ async fn slow_attach_keeps_the_device() {
     assert!(!run.is_finished(), "il dispositivo non doveva essere tolto durante il collegamento");
     assert!(events.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|e| matches!(e, UseEvent::Attached { .. })));
     let now = client::find_device(&api.devices().await.unwrap(), "DS620").unwrap().state.holder.clone().map(|h| h.client);
-    assert_eq!(now.as_deref(), Some("STRYKERV2"));
+    assert_eq!(now.as_deref(), Some("BANCO-1"));
     stop_tx.send(()).unwrap();
     assert_eq!(tokio::time::timeout(Duration::from_secs(5), run).await.unwrap().unwrap().unwrap(), UseEnd::Released);
 }
