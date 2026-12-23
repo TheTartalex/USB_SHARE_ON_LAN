@@ -59,6 +59,8 @@ struct UseProc {
     child: tokio::process::Child,
     stdin: Option<tokio::process::ChildStdin>,
     log: Arc<Mutex<Vec<String>>>,
+    /// Il dispositivo è davvero attaccato a questo PC.
+    attached: Arc<std::sync::atomic::AtomicBool>,
 }
 
 pub struct Gui {
@@ -1166,14 +1168,18 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
         Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let attached: Arc<std::sync::atomic::AtomicBool> = Arc::default();
     for out in [child.stdout.take().map(|o| Box::new(o) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), child.stderr.take().map(|o| Box::new(o) as Box<dyn tokio::io::AsyncRead + Unpin + Send>)].into_iter().flatten() {
-        let log = log.clone();
+        let (log, attached) = (log.clone(), attached.clone());
         tokio::spawn(async move {
             let mut lines = tokio::io::BufReader::new(out).lines();
             while let Ok(Some(l)) = lines.next_line().await {
                 let l = l.trim().to_string();
                 if l.is_empty() {
                     continue;
+                }
+                if says_attached(&l) {
+                    attached.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
                 let mut g = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 g.push(l);
@@ -1184,7 +1190,7 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
         });
     }
     let stdin = child.stdin.take();
-    uses.insert(key, UseProc { name: if r.name.is_empty() { "dispositivo".into() } else { r.name }, child, stdin, log });
+    uses.insert(key, UseProc { name: if r.name.is_empty() { "dispositivo".into() } else { r.name }, child, stdin, log, attached });
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -1360,13 +1366,19 @@ async fn set_hot_folder(State(g): State<Arc<Gui>>, Json(r): Json<HotReq>) -> Res
     }
 }
 
+/// La riga con cui `lanusb use` dice che il dispositivo è attaccato (vedi
+/// `UseEvent::Attached` e `UseEvent::Local` in `main.rs`).
+fn says_attached(l: &str) -> bool {
+    ["Collegato a questo PC", "Attached to this PC", "Il dispositivo è collegato a questo PC", "The device is plugged into this PC"].iter().any(|p| l.starts_with(p))
+}
+
 async fn list_uses(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
     let mut uses = g.uses.lock().await;
     let v: Vec<_> = uses
         .iter_mut()
         .map(|(k, u)| {
             let running = u.child.try_wait().ok().flatten().is_none();
-            serde_json::json!({ "key": k, "name": u.name, "running": running, "log": u.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() })
+            serde_json::json!({ "key": k, "name": u.name, "running": running, "attached": u.attached.load(std::sync::atomic::Ordering::Relaxed), "log": u.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() })
         })
         .collect();
     Json(serde_json::Value::Array(v))

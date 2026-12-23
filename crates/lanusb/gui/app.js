@@ -181,6 +181,7 @@ function dialog(html, { wide = false, cls = '', onOpen } = {}) {
     d.returnValue = '';
     d.showModal();
     onOpen && onOpen(d);
+    fxDialog(d);
   });
 }
 const closeDialog = (v = '') => { const d = $('#dlg'); if (d.open) d.close(v); };
@@ -362,11 +363,14 @@ async function pageDevices(main, _arg, alive) {
     const html = shown.map((d) => deviceCard(d, own, manage)).join('');
     if (html === painted) return;
     painted = html;
+    const move = fxPlaces($('#devs'));
     $('#devs').innerHTML = html;
-    fxResume($('#devs'));
+    move();
+    fxAttach();
     $('#devs').querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => fxAction(b).catch((e) => toast(e.message || String(e), true))));
     $('#devs').querySelectorAll('select[data-mode]').forEach((s) => (s.onchange = () => setMode(s.dataset.mode, s.value)));
   }
+  S.redraw = draw;
   await draw();
   every(2500, () => { if (!document.hidden && !$('#dlg').open) draw(); });
 }
@@ -427,67 +431,271 @@ function supplyPills(d) {
   return out;
 }
 
-// ------------------------------------------------------------ pulsanti animati
+// ------------------------------------------------------------ pulsanti che si trasformano
 
-// Disegni dei pulsanti dei dispositivi; il movimento è in style.css. La
-// stessa presa USB serve a «Usa» e «Rilascia»: staccata, in arrivo, innestata.
-const FX_USB = `<svg class="fx-ic fx-wide" viewBox="0 0 46 18" aria-hidden="true"><g class="fx-plug"><path class="fx-cable" d="M-400 9H9"/><path class="fx-flow" d="M-400 9H9"/><rect class="fx-solid" x="9" y="4" width="9" height="10" rx="2"/><path d="M18 6h6v6h-6z"/></g><g class="fx-sock"><path d="M44 3H34a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10"/><path class="fx-led" d="M39 9h.01"/></g><g class="fx-sparks"><path d="M28 1v-3M23 2l-2-2M33 2l2-2M28 17v3M23 16l-2 2M33 16l2 2"/></g></svg>`;
-const fxSvg = (cls, body) => `<svg class="fx-ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
-const FX_WAVE = fxSvg('fx-wave', '<path d="M4 9v6M8.5 6v12M13 9v6M17.5 4v16M22 9v6"/>');
-const FX_LIVE = fxSvg('fx-live', '<circle class="fx-ring" cx="12" cy="12" r="10"/><circle class="fx-ring r2" cx="12" cy="12" r="10"/><circle class="fx-dot" cx="12" cy="12" r="4"/>');
-const FX_ON = fxSvg('fx-live fx-run', '<circle class="fx-ring" cx="12" cy="12" r="10"/><circle class="fx-ring r2" cx="12" cy="12" r="10"/><rect class="fx-dot" x="8" y="8" width="8" height="8" rx="1.5"/>');
-const fxStar = (cls) => fxSvg(`fx-star ${cls}`, '<path d="M12 3l2.7 5.8 6.3.8-4.6 4.3 1.2 6.2L12 17l-5.6 3.1 1.2-6.2L3 9.6l6.3-.8z"/>');
-const FX_ICONS = {
-  use: FX_USB, release: FX_USB, watch: FX_LIVE, listen: FX_WAVE,
-  urgent: fxSvg('fx-bolt', '<path d="M13 2L5 14h6l-1 8 8-12h-6z"/>'),
-  fav: fxStar(''), unfav: fxStar('fx-full'),
-  scan: fxSvg('fx-scan', '<rect x="4" y="3" width="16" height="18" rx="2"/><path class="fx-beam" d="M6 6h12"/>'),
-  print: fxSvg('fx-print', '<path d="M7 8V3h10v5"/><rect x="3" y="8" width="18" height="8" rx="2"/><path class="fx-paper" d="M7 14h10v7H7z"/>'),
-  vcam: fxSvg('fx-cam', '<rect x="2" y="6" width="13" height="12" rx="2"/><path class="fx-lens" d="M15 11l6-4v10l-6-4z"/>'),
-  mic: fxSvg('fx-mic', '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
-  obs: fxSvg('fx-net', '<circle cx="12" cy="12" r="9"/><path class="fx-spin" d="M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/><path d="M3 12h18"/>'),
-  files: fxSvg('fx-folder', '<path d="M3 18V6h6l2 2h8v3"/><path class="fx-flap" d="M3 18l3-7h16l-3 7z"/>'),
-  camera: fxSvg('fx-shot', '<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle class="fx-iris" cx="12" cy="13" r="4"/>'),
-  settings: fxSvg('fx-gear', '<circle cx="12" cy="12" r="3.2"/><path class="fx-teeth" d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.300 5.300l2.800 2.800M15.900 15.900l2.800 2.800M5.300 18.700l2.800-2.800M15.900 8.100l2.800-2.800"/>'),
+// A riposo i pulsanti hanno solo il testo. Al clic il testo lascia il posto
+// a una piccola scena (la presa USB che si innesta, REC…), che alla fine
+// torna testo: quello nuovo. La scena è uno strato sopra il pulsante, mosso
+// con le animazioni del browser: quando la pagina si ridisegna lo strato
+// passa sul pulsante nuovo e il movimento non riparte.
+const FX = {};
+const fxCalm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const fxSleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const fxSvg = (body) => `<svg class="fx-ic" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+const FX_USB = `<svg class="fx-usb" viewBox="0 0 60 20" aria-hidden="true"><g class="fx-sock"><path d="M58 4H46a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12"/><path class="fx-led" d="M52 10h.01"/></g><g class="fx-plug"><path d="M-300 10H18"/><path class="fx-flow" d="M-300 10H18"/><rect class="fx-solid" x="18" y="4.5" width="10" height="11" rx="2"/><path d="M28 6.5h7v7h-7z"/></g><g class="fx-sparks"><path d="M42 1l-1-4M36 2l-3-3M48 1l3-3M42 19l-1 4M36 18l-3 3M48 19l3 3"/></g></svg>`;
+const FX_REC = '<span class="fx-rec"><i></i><i></i><b></b></span><span class="fx-live">LIVE</span>';
+const FX_SCENES = {
+  listen: fxSvg('<path class="fx-bar" d="M4 8v8"/><path class="fx-bar" d="M9 5v14"/><path class="fx-bar" d="M14 8v8"/><path class="fx-bar" d="M19 4v16"/>'),
+  scan: fxSvg('<rect x="4" y="3" width="16" height="18" rx="2"/><path class="fx-down" d="M7 6h10"/>'),
+  print: fxSvg('<path d="M7 8V3h10v5"/><rect x="3" y="8" width="18" height="8" rx="2"/><path class="fx-out" d="M7 13h10v7H7z"/>'),
+  vcam: fxSvg('<rect x="2" y="6" width="13" height="12" rx="2"/><path class="fx-beat" d="M15 11l6-4v10l-6-4z"/>'),
+  mic: fxSvg('<rect class="fx-beat" x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
+  obs: fxSvg('<circle cx="12" cy="12" r="9"/><path class="fx-turn" d="M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/><path d="M3 12h18"/>'),
+  drive: fxSvg('<rect x="3" y="7" width="18" height="10" rx="2"/><path class="fx-beat" d="M7 12h.01"/><path d="M11 12h6"/>'),
+  fav: fxSvg('<path class="fx-star" d="M12 3l2.7 5.8 6.3.8-4.6 4.3 1.2 6.2L12 17l-5.6 3.1 1.2-6.2L3 9.6l6.3-.8z"/>'),
+  camera: fxSvg('<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle class="fx-beat" cx="12" cy="13" r="4"/>'),
+  settings: fxSvg('<g class="fx-spin"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M5.3 18.7l2.8-2.8M15.9 8.1l2.8-2.8"/></g>'),
 };
-FX_ICONS.aobs = FX_ICONS.obs;
-FX_ICONS['fav-stream'] = FX_ICONS.fav;
-FX_ICONS.drive = FX_ICONS.files;
-for (const a of ['vcam-stop', 'mic-stop', 'obs-stop', 'aobs-stop', 'drive-stop']) FX_ICONS[a] = FX_ON;
+Object.assign(FX_SCENES, { hot: FX_SCENES.print, aobs: FX_SCENES.obs, unfav: FX_SCENES.fav, 'fav-stream': FX_SCENES.fav });
+// Pulsanti che occupano lo stesso posto prima e dopo il clic.
+const FX_SAME = { use: ['use', 'release'], fav: ['fav', 'unfav'], vcam: ['vcam', 'vcam-stop'], mic: ['mic', 'mic-stop'], obs: ['obs', 'obs-stop'], aobs: ['aobs', 'aobs-stop'], drive: ['drive', 'drive-stop'] };
+const fxPlace = (a) => (a === 'urgent' || a === 'release' ? 'use' : a === 'unfav' ? 'fav' : a.replace(/-stop$/, ''));
+const FX_DIALOGS = ['scan', 'print', 'hot', 'watch', 'listen', 'camera', 'settings'];
+const FX_OUT = 'cubic-bezier(.2,.8,.2,1)', FX_SPRING = 'cubic-bezier(.3,1.7,.5,1)';
 
-// Azione in corso per ogni dispositivo e ultimo passaggio visto: la pagina
-// si ridisegna spesso e il movimento deve riprendere da dov'era.
-const FX_BUSY = {}, FX_SEEN = {};
-const FX_ONCE = 1200;
-// Stato della presa: in arrivo, innestata, appena innestata, appena staccata.
-function fxState(key, using, mine) {
-  const was = FX_SEEN[key];
-  if (!was) FX_SEEN[key] = { mine, at: 0 };
-  else if (was.mine !== mine) FX_SEEN[key] = { mine, at: performance.now() };
-  const fresh = FX_SEEN[key].at && performance.now() - FX_SEEN[key].at < FX_ONCE;
-  const busy = FX_BUSY[key];
-  if (busy === 'release') return 'fx-out';
-  if (mine) return fresh ? 'fx-plugged fx-pop' : 'fx-plugged';
-  if (using || busy === 'use' || busy === 'urgent') return 'fx-in';
-  return fresh ? 'fx-left' : '';
+const fxButton = (f) => [...document.querySelectorAll('#devs [data-act]')].find((b) => b.dataset.key === f.key && (FX_SAME[f.place] || [f.place]).includes(b.dataset.act));
+// Rimette gli strati in corso sui pulsanti appena ridisegnati.
+function fxAttach() {
+  for (const f of Object.values(FX)) {
+    const b = fxButton(f);
+    if (b && f.el.parentNode !== b) { b.classList.add('fx-on'); b.appendChild(f.el); }
+  }
 }
-function fxButtons(html, key, usb) {
-  return html.replace(/<button class="(btn[^"]*)" type="button" data-act="([\w-]+)"([^>]*)>/g, (all, cls, a, rest) => {
-    if (!FX_ICONS[a]) return all;
-    const st = a === 'use' || a === 'release' ? usb : FX_BUSY[key] === a ? 'fx-busy' : '';
-    return `<button class="${cls} fx ${st}" type="button" data-act="${a}"${rest}>${FX_ICONS[a]}`;
-  });
+// Colori e testo veri di un pulsante (per arrivarci o partire da lì).
+function fxLook(b) {
+  const c = getComputedStyle(b);
+  return { background: c.backgroundColor, color: c.color, text: [...b.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data).join('').trim() };
 }
-// Dopo un ridisegno: i movimenti continui ripartono dallo stesso punto (tutti
-// i periodi dividono 2400 ms), quelli singoli da quanto manca.
-function fxResume(box) {
-  const now = performance.now();
-  box.querySelectorAll('.fx').forEach((b) => {
-    b.style.setProperty('--loop', `-${Math.round(now % 2400)}ms`);
-    const s = FX_SEEN[b.dataset.key];
-    if (s && s.at) b.style.setProperty('--once', `-${Math.min(FX_ONCE, Math.round(now - s.at))}ms`);
-  });
+class Fx {
+  constructor(b, scene) {
+    this.key = b.dataset.key;
+    this.place = fxPlace(b.dataset.act);
+    this.act = b.dataset.act;
+    this.at = performance.now();
+    const old = FX[this.id];
+    const look = old ? { ...fxLook(b), text: '' } : fxLook(b);
+    if (old) old.drop();
+    this.el = document.createElement('span');
+    this.el.className = 'fx';
+    this.el.innerHTML = `<span class="fx-t"></span><span class="fx-s">${scene}</span>`;
+    this.el.setAttribute('aria-hidden', 'true');
+    this.label = this.el.firstChild;
+    this.label.textContent = look.text;
+    this.scene = this.el.lastChild;
+    this.look = { background: look.background, color: look.color };
+    Object.assign(this.el.style, this.look);
+    this.loops = [];
+    FX[this.id] = this;
+    fxAttach();
+  }
+  get id() { return `${this.key}\n${this.place}`; }
+  get live() { return FX[this.id] === this; }
+  $(q) { return this.el.querySelector(q); }
+  // Movimento che finisce lì dove arriva.
+  async go(el, frames, o) {
+    if (!el) return;
+    const a = el.animate(frames, { duration: 300, easing: FX_OUT, fill: 'both', ...(typeof o === 'number' ? { duration: o } : o) });
+    await a.finished.catch(() => {});
+  }
+  loop(el, frames, duration, o = {}) {
+    if (!el) return null;
+    const a = el.animate(frames, { duration, iterations: Infinity, easing: 'ease-in-out', ...o });
+    this.loops.push(a);
+    return a;
+  }
+  paint(to, ms = 300) {
+    const from = this.look;
+    this.look = { ...from, ...to };
+    return this.go(this.el, [from, this.look], ms);
+  }
+  // Il testo si scioglie e compare la scena.
+  open(ms = 280) {
+    this.go(this.label, [{ opacity: 1, transform: 'none', filter: 'blur(0)' }, { opacity: 0, transform: 'scale(.8)', filter: 'blur(4px)' }], ms * 0.8);
+    return this.go(this.scene, [{ opacity: 0, transform: 'scale(.5)' }, { opacity: 1, transform: 'none' }], { duration: ms, delay: ms * 0.35, easing: FX_SPRING });
+  }
+  // La scena torna testo: quello che il pulsante vero ha adesso.
+  async close(ms = 320) {
+    if (!this.live) return;
+    const b = fxButton(this);
+    if (b) {
+      b.classList.remove('fx-on');
+      const look = fxLook(b);
+      b.classList.add('fx-on');
+      this.label.textContent = look.text;
+      this.paint({ background: look.background, color: look.color }, ms);
+      this.go(this.scene, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.6)' }], ms * 0.7);
+      await this.go(this.label, [{ opacity: 0, transform: 'scale(.8)', filter: 'blur(4px)' }, { opacity: 1, transform: 'none', filter: 'blur(0)' }], { duration: ms, delay: ms * 0.3, easing: FX_SPRING });
+    }
+    this.drop();
+  }
+  drop() {
+    this.loops.forEach((a) => a.cancel());
+    if (this.el.parentNode) this.el.parentNode.classList.remove('fx-on');
+    this.el.remove();
+    if (this.live) delete FX[this.id];
+  }
 }
+
+const FX_GREEN = { background: '#1E8E3E', color: '#FFFFFF' };
+// Dov'è arrivato il collegamento: on (attaccato), wait, queue, off.
+function fxUsbState(key) {
+  const u = S.uses.find((x) => x.key === key && x.running);
+  const d = S.devices.find((x) => x.key === key);
+  const h = d && d.state && d.state.holder && d.state.holder.client;
+  if (!u) return 'off';
+  if (u.attached) return 'on';
+  return h && h !== S.me.name ? 'queue' : 'wait';
+}
+async function fxConnect(b, run) {
+  const f = new Fx(b, FX_USB);
+  const plug = f.$('.fx-plug');
+  // La presa arriva da fuori e cerca l'attacco finché il server risponde.
+  f.go(plug, [{ transform: 'translateX(-46px)' }, { transform: 'translateX(-10px)' }], { duration: 520, delay: 120 });
+  f.loop(f.$('.fx-flow'), [{ strokeDashoffset: 14 }, { strokeDashoffset: 0 }], 500, { easing: 'linear' });
+  f.loop(f.$('.fx-led'), [{ opacity: 0.25 }, { opacity: 1 }, { opacity: 0.25 }], 700);
+  f.open();
+  const done = run();
+  await fxSleep(640);
+  const seek = f.live && f.loop(plug, [{ transform: 'translateX(-10px)' }, { transform: 'translateX(-2px)' }, { transform: 'translateX(-10px)' }], 900);
+  await done.catch(() => {});
+  const end = performance.now() + 60000;
+  let st;
+  while (f.live && (st = fxUsbState(f.key)) === 'wait' && performance.now() < end) {
+    await fxSleep(350);
+    if (f.live && S.redraw && $('#devs')) await S.redraw().catch(() => {});
+  }
+  if (!f.live) return;
+  if (st === 'on') {
+    const x = getComputedStyle(plug).transform;
+    if (seek) seek.cancel();
+    f.paint(FX_GREEN, { duration: 380, delay: 120 });
+    f.go(f.$('.fx-sparks'), [{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, offset: 0.35 }, { opacity: 0, transform: 'scale(1.5)' }], { duration: 560, delay: 140 });
+    f.go(f.el, [{ boxShadow: '0 0 0 0 rgba(30,142,62,.55)' }, { boxShadow: '0 0 0 9px rgba(30,142,62,0)' }], { duration: 700, delay: 140 });
+    await f.go(plug, [{ transform: x }, { transform: 'translateX(9px)' }], { duration: 340, easing: FX_SPRING });
+    await fxSleep(850);
+  }
+  await f.close();
+}
+async function fxRelease(b, run) {
+  const back = FX[`${b.dataset.key}\nuse`];
+  const f = new Fx(b, FX_USB);
+  const plug = f.$('.fx-plug');
+  const inside = 'translateX(9px)';
+  f.go(plug, [{ transform: inside }, { transform: inside }], 1);
+  f.paint(FX_GREEN, 260);
+  f.open(back ? 160 : 280);
+  await fxSleep(420);
+  const done = run();
+  // Tira finché il server non l'ha ripreso.
+  const pull = f.live && f.loop(plug, [{ transform: inside }, { transform: 'translateX(5px)' }, { transform: inside }], 460);
+  await done.catch(() => {});
+  await fxSleep(320);
+  const end = performance.now() + 15000;
+  while (f.live && fxUsbState(f.key) !== 'off' && performance.now() < end) {
+    await fxSleep(350);
+    if (f.live && S.redraw && $('#devs')) await S.redraw().catch(() => {});
+  }
+  if (!f.live) return;
+  if (pull) pull.cancel();
+  const b2 = fxButton(f);
+  if (b2) { b2.classList.remove('fx-on'); const l = fxLook(b2); b2.classList.add('fx-on'); f.paint({ background: l.background, color: l.color }, { duration: 420, delay: 100 }); }
+  f.go(f.$('.fx-sparks'), [{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, offset: 0.35 }, { opacity: 0, transform: 'scale(1.5)' }], 480);
+  await f.go(plug, [{ transform: inside }, { transform: 'translateX(-14px)', offset: 0.45 }, { transform: 'translateX(-70px)' }], { duration: 680, easing: 'cubic-bezier(.4,0,.6,1)' });
+  await f.close();
+}
+// «Guarda live»: il punto REC cresce e si accende, poi da lì si apre la
+// finestra; resta acceso finché la finestra è aperta.
+async function fxLive(b, run) {
+  const f = new Fx(b, FX_REC);
+  const dot = f.$('.fx-rec b');
+  f.open(240);
+  f.go(f.$('.fx-live'), [{ opacity: 0, transform: 'translateX(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 240, delay: 260 });
+  await f.go(dot, [{ transform: 'scale(.3)', background: '#9AA0A6' }, { transform: 'scale(1.5)', background: '#E5383B', offset: 0.6 }, { transform: 'scale(1)', background: '#E5383B' }], { duration: 460, delay: 60 });
+  f.$('.fx-rec').querySelectorAll('i').forEach((r, n) => f.loop(r, [{ transform: 'scale(.5)', opacity: 0.9 }, { transform: 'scale(2.3)', opacity: 0 }], 1500, { delay: n * 750, easing: 'ease-out' }));
+  f.loop(dot, [{ opacity: 1 }, { opacity: 0.45 }, { opacity: 1 }], 1500);
+  try { await run(); } finally { await fxSleep(160); await f.close(); }
+}
+// Tutti gli altri: il disegno dell'azione, finché è pronta.
+async function fxOther(b, run) {
+  const f = new Fx(b, FX_SCENES[fxPlace(b.dataset.act)]);
+  f.el.querySelectorAll('.fx-bar').forEach((x, n) => f.loop(x, [{ transform: 'scaleY(1)' }, { transform: 'scaleY(.35)' }, { transform: 'scaleY(1)' }], 560 + n * 90));
+  f.loop(f.$('.fx-down'), [{ transform: 'none' }, { transform: 'translateY(12px)' }, { transform: 'none' }], 1000);
+  f.loop(f.$('.fx-out'), [{ transform: 'translateY(-5px)', opacity: 0 }, { transform: 'none', opacity: 1, offset: 0.7 }, { transform: 'none', opacity: 1 }], 900);
+  f.loop(f.$('.fx-beat'), [{ transform: 'scale(1)' }, { transform: 'scale(1.25)' }, { transform: 'scale(1)' }], 600);
+  f.loop(f.$('.fx-turn'), [{ transform: 'scaleX(1)' }, { transform: 'scaleX(.2)' }, { transform: 'scaleX(1)' }], 900);
+  f.loop(f.$('.fx-spin'), [{ transform: 'rotate(0)' }, { transform: 'rotate(360deg)' }], 1400, { easing: 'linear' });
+  if (f.place === 'fav') f.go(f.$('.fx-star'), [{ transform: 'rotate(0) scale(.6)', fill: 'transparent' }, { transform: 'rotate(220deg) scale(1.35)', fill: '#F2B01E', stroke: '#F2B01E', offset: 0.6 }, { transform: 'rotate(360deg) scale(1)', fill: f.act === 'unfav' ? 'transparent' : '#F2B01E', stroke: '#F2B01E' }], { duration: 620, delay: 80 });
+  f.open(220);
+  if (FX_DIALOGS.includes(f.act)) {
+    // Fino all'apertura della finestra (può dover chiedere al server).
+    const p = run();
+    await Promise.race([p.catch(() => {}), new Promise((ok) => (S.fxOpened = ok))]);
+    await fxSleep(300);
+    f.close();
+    return p;
+  }
+  const p = run();
+  await Promise.all([p.catch(() => {}), fxSleep(700)]);
+  await f.close();
+  return p;
+}
+function fxAction(b) {
+  const { act: a, key } = b.dataset;
+  const now = FX[`${key}\n${fxPlace(a)}`];
+  // Doppio clic: il primo sta già facendo il suo lavoro.
+  if (now && (now.act === a || performance.now() - now.at < 900)) return Promise.resolve();
+  const run = () => deviceAction(a, key);
+  if (fxCalm()) return run();
+  // Gli errori si mostrano comunque, l'animazione non li nasconde.
+  let r = null;
+  const once = () => (r = run());
+  const f = a === 'use' || a === 'urgent' ? fxConnect(b, once) : a === 'release' ? fxRelease(b, once) : a === 'watch' ? fxLive(b, once) : FX_SCENES[fxPlace(a)] ? fxOther(b, once) : once();
+  return f.then(() => r);
+}
+// Le schede scivolano al posto nuovo invece di saltarci (il testo sopra i
+// pulsanti cambia altezza).
+function fxPlaces(box) {
+  if (fxCalm() || !Object.keys(FX).length) return () => {};
+  const at = () => Object.fromEntries([...box.querySelectorAll('[data-card]')].map((c) => [c.dataset.card, { c, y: c.getBoundingClientRect().top, h: c.offsetHeight, b: c.querySelector('.card-bottom').getBoundingClientRect().top }]));
+  const old = at();
+  return () => {
+    for (const [k, n] of Object.entries(at())) {
+      const o = old[k];
+      if (!o) continue;
+      const dy = o.y - n.y, db = o.b - n.b - dy;
+      if (dy) n.c.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 320, easing: FX_OUT });
+      if (!db) continue;
+      n.c.querySelector('.card-bottom').animate([{ transform: `translateY(${db}px)` }, { transform: 'none' }], { duration: 320, easing: FX_OUT });
+      const t = n.c.querySelector('.text');
+      if (t && n.h !== o.h) t.animate([{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }], 420);
+    }
+  };
+}
+// Le finestre nascono dal pulsante premuto e chiudendole ci rientrano.
+let fxFrom = null;
+document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('.btn'); if (b && !b.closest('#dlg')) fxFrom = { b, r: b.getBoundingClientRect(), t: performance.now() }; }, true);
+function fxDialog(d) {
+  if (S.fxOpened) { S.fxOpened(); S.fxOpened = null; }
+  const w = d.getBoundingClientRect();
+  const from = fxFrom && performance.now() - fxFrom.t < 8000 ? fxFrom.r : null;
+  const x = from ? from.left + from.width / 2 - (w.left + w.width / 2) : 0;
+  const y = from ? from.top + from.height / 2 - (w.top + w.height / 2) : 12;
+  const k = from ? Math.max(0.08, Math.min(0.5, from.width / w.width)) : 0.96;
+  d.style.setProperty('--from', `translate(${x}px, ${y}px) scale(${k})`);
+  if (fxCalm()) return;
+  d.animate([{ transform: `translate(${x}px, ${y}px) scale(${k})`, opacity: 0 }, { opacity: 1, offset: 0.35 }, { transform: 'none', opacity: 1 }], { duration: 380, easing: 'cubic-bezier(.2,.9,.25,1)' });
+}
+
 // Edge e Chrome scrivono in basso l'indirizzo del collegamento sotto il
 // puntatore («127.0.0.1:…/#/dispositivi»), e non si può spegnere. Mentre ci
 // si passa sopra, quelli interni restano senza indirizzo; torna al clic.
@@ -513,20 +721,6 @@ document.addEventListener('click', (e) => {
   showHref(a);
   setTimeout(() => { if (a.isConnected && a.matches(':hover')) hideHref(a); }, 0);
 }, true);
-
-// Onda dal punto in cui si preme, su tutti i pulsanti.
-document.addEventListener('pointerdown', (e) => {
-  const b = e.target.closest && e.target.closest('.btn');
-  if (!b || b.disabled || e.button > 0 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const q = b.getBoundingClientRect();
-  const w = document.createElement('i');
-  w.className = 'fx-ripple';
-  w.style.left = `${e.clientX - q.left}px`;
-  w.style.top = `${e.clientY - q.top}px`;
-  w.style.setProperty('--r', `${2 * Math.hypot(q.width, q.height)}px`);
-  w.onanimationend = () => w.remove();
-  b.appendChild(w);
-});
 
 function deviceCard(d, own, manage = own) {
   const st = d.state || {};
@@ -574,8 +768,8 @@ function deviceCard(d, own, manage = own) {
         btn.push(`<button class="btn p" type="button" data-act="use" data-key="${k}" title="${L('Il dispositivo intero passa a questo PC, come se fosse collegato qui', 'The whole device passes to this PC, as if it were plugged in here')}">${L('Usa in USB fisico', 'Use as physical USB')}</button>`);
         if (holder && !mine) btn.push(`<button class="btn" type="button" data-act="urgent" data-key="${k}">${L('Urgente', 'Urgent')}</button>`);
       }
-      btn.push(`<button class="btn" type="button" data-act="${fav ? 'unfav' : 'fav'}" data-key="${k}" title="${L('Preferito: questo PC lo collega in USB fisico a ogni accesso e lo ricollega se cade', 'Favorite: this PC connects it as physical USB at every sign-in and reconnects it if it drops')}">${fav ? L('Togli dai preferiti', 'Remove from favorites') : L('Preferito', 'Favorite')}</button>`);
-      if (!fav && d.usage === 'gaming') btn.push(`<button class="btn" type="button" data-act="fav-stream" data-key="${k}" title="${L('Si collega da solo quando inizia lo streaming (Sunshine, Apollo, Parsec con «lanusb stream on») e torna libero quando finisce', 'Connects by itself when streaming starts (Sunshine, Apollo, Parsec with «lanusb stream on») and is freed when it ends')}">${L('Solo in streaming', 'Only while streaming')}</button>`);
+      btn.push(`<button class="btn" type="button" data-act="${fav ? 'unfav' : 'fav'}" data-key="${k}" title="${L('Preferito: questo PC lo collega in USB fisico a ogni accesso e lo ricollega se cade', 'Favorite: this PC connects it as physical USB at every sign-in and reconnects it if it drops')}">${fav ? L('★ Togli dai preferiti', '★ Remove from favorites') : L('☆ Preferito', '☆ Favorite')}</button>`);
+      if (!fav && d.usage === 'gaming') btn.push(`<button class="btn" type="button" data-act="fav-stream" data-key="${k}" title="${L('Si collega da solo quando inizia lo streaming (Sunshine, Apollo, Parsec con «lanusb stream on») e torna libero quando finisce', 'Connects by itself when streaming starts (Sunshine, Apollo, Parsec with «lanusb stream on») and is freed when it ends')}">${L('☆ Solo in streaming', '☆ Only while streaming')}</button>`);
       if (d.usage === 'long_jobs' && mine) text += `<br><span class="meta">${L('Lavoro lungo: finché passano dati non viene tolto a questo PC. Nel programma (LightBurn, PrusaSlicer, OctoPrint) scegli la porta seriale indicata sotto.', 'Long job: while data flows it is not taken from this PC. In your program (LightBurn, PrusaSlicer, OctoPrint) choose the serial port shown below.')}</span>`;
     }
     // AutoShare: il server tiene il dispositivo e lo usano tutti insieme.
@@ -652,8 +846,7 @@ function deviceCard(d, own, manage = own) {
     : manage && !phone
       ? `<div class="btns foot"><button class="btn" type="button" data-act="settings" data-key="${k}" title="${L('Le impostazioni del dispositivo sul server, valide per tutti', 'The device settings on the server, valid for everyone')}">${L('Impostazioni…', 'Settings…')}</button></div>`
       : '';
-  const usb = fxState(d.key, !!using, !!mine);
-  return fxButtons(`<div class="card ${using || mine ? 'hl' : ''} ${!isShared(d) || !d.online ? 'off' : ''}">
+  return `<div class="card ${using || mine ? 'hl' : ''} ${!isShared(d) || !d.online ? 'off' : ''}" data-card="${k}">
     <div class="row">${deviceIcon(d)}
       <div style="flex:1;min-width:0"><div class="name" title="${esc(d.name)}">${esc(d.name)}</div><div class="meta">${esc(kindText(d))} · ${phone ? L('📱 telefono o tablet', '📱 phone or tablet') : 'USB ' + esc(d.busid)}</div></div></div>
     <div class="pills">${pills.join('')}</div>
@@ -662,7 +855,7 @@ function deviceCard(d, own, manage = own) {
       ${shared.length ? `<div class="btns">${shared.join('')}</div>` : ''}
       ${btn.length ? `<div class="btns">${btn.join('')}</div>` : ''}
       ${modeSel}
-    </div></div>`, d.key, usb);
+    </div></div>`;
 }
 
 async function setMode(key, mode) {
@@ -671,18 +864,6 @@ async function setMode(key, mode) {
     s.mode = mode;
     await srv(`/devices/${enc(key)}/settings`, { method: 'PUT', json: s });
   }, mode === 'disabled' ? L('Bloccato: i client non possono usarlo', 'Blocked: clients cannot use it') : L('Sbloccato e condiviso', 'Unblocked and shared'));
-}
-
-// Il pulsante si muove da subito, finché il server non ha risposto.
-async function fxAction(b) {
-  const { act: a, key } = b.dataset;
-  const dialogs = ['scan', 'print', 'hot', 'watch', 'listen', 'camera', 'settings'].includes(a);
-  if (!dialogs) {
-    FX_BUSY[key] = a;
-    b.classList.remove('fx-plugged', 'fx-pop', 'fx-left');
-    b.classList.add(a === 'release' ? 'fx-out' : a === 'use' ? 'fx-in' : 'fx-busy');
-  }
-  try { return await deviceAction(a, key); } finally { delete FX_BUSY[key]; }
 }
 
 async function deviceAction(a, key) {
@@ -715,6 +896,9 @@ async function deviceAction(a, key) {
   else if (a === 'obs') await act(() => call(`/api/use/${enc('obs:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: webserver attivo (indirizzi nella scheda del dispositivo)`, `${d.name}: web server on (addresses on the device card)`));
   else if (a === 'obs-stop') await act(() => call(`/api/use/${enc('obs:' + key)}`, { method: 'DELETE' }), L('Webserver fermato', 'Web server stopped'));
   else if (a === 'vcam-stop') await act(() => call(`/api/use/${enc('vcam:' + key)}`, { method: 'DELETE' }), L('Webcam virtuale fermata', 'Virtual webcam stopped'));
+  // Nella pagina dei dispositivi si ridisegnano solo le schede: il pulsante
+  // premuto continua a muoversi.
+  if ($('#devs') && S.redraw) return S.redraw();
   route();
 }
 
