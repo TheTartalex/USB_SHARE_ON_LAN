@@ -38,7 +38,7 @@ l'accesso subito.
   «Fotocamera – nome del telefono» e li usa come webcam e microfono virtuali
   (Teams, Zoom, OBS), con gli stessi comandi delle webcam USB.
 
-![Fotocamera e microfono del telefono tra i dispositivi del server](img/pc-dispositivi.png)
+![Fotocamera e microfono del telefono tra i dispositivi del server](img/pc-telefono-dispositivi.png)
 
 ![Pagina «Condivisi» sul PC](img/pc-condivisi.png)
 

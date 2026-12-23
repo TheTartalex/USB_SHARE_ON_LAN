@@ -165,6 +165,8 @@ pacchetto.
 
 ## Aggiornamenti automatici
 
+![Pagina «Aggiornamenti»](img/pc-aggiornamenti.png)
+
 * Le versioni nascono dal ramo **`main`** del repository GitHub: quando
   cambia il numero di versione in `Cargo.toml`, GitHub Actions crea i
   pacchetti dei tre sistemi, l'elenco delle impronte `SHA256SUMS.txt` e la

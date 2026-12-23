@@ -3892,9 +3892,9 @@ function splashEnd(ready) {
   const k = Math.min(v.width / W, v.height / H);
   // Angolo della pagina rimpicciolita e punto fermo dello zoom.
   const x = v.left + (v.width - W * k) / 2, y = v.top + (v.height - H * k) / 2, fx = x / (1 - k), fy = y / (1 - k);
-  const scene = [], page = [], N = 30, SCENE = 900, ZOOM = 620;
+  const scene = [], page = [], N = 48, SCENE = 900, ZOOM = 1120;
   for (let i = 0; i <= N; i++) {
-    const t = i / N, e = t < .5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2, z = k ** -e;
+    const t = i / N, e = (1 - Math.cos(Math.PI * t)) / 2, z = k ** -e;
     scene.push({ transform: `scale(${z})` });
     page.push({ transform: `translate(${fx + z * (x - fx)}px, ${fy + z * (y - fy)}px) scale(${z * k})` });
   }

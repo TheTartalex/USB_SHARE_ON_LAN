@@ -51,6 +51,8 @@ sinonimi di `shared`.
 
 ## Scanner (Epson Perfection V700 e altri)
 
+![Finestra «Scansione»](img/pc-scansione.png)
+
 **Come funziona**
 
 1. Nella app LanUSB il client apre lo scanner: le opzioni arrivano dal
@@ -129,6 +131,8 @@ SureLab) non diventano scanner anche se hanno l'interfaccia del produttore.
 
 ## Stampanti (DNP DS620, Epson SureLab SL-D800 e altre)
 
+![Finestra «Stampa automatica»](img/pc-stampa-automatica.png)
+
 **Stampante in USB fisico (dalla 0.4.3).** Resta collegata al PC che l'ha
 presa finché non la rilascia o la chiede un altro: non si stacca più da sola
 dopo 10 minuti, e mentre passa una stampa non viene tolta. Durante il
@@ -196,6 +200,8 @@ CUPS. Da verificare in Fase 0: driver DNP ed Epson per Debian e per macOS.
 ---
 
 ## Webcam (Futudent e altre)
+
+![Guarda live](img/pc-live.png)
 
 * **Video a tutti i client insieme**: il server cattura una sola
   volta; la distribuzione la decide la valutazione automatica del carico

@@ -1,5 +1,7 @@
 # App remota: aprire dal client il programma del produttore
 
+![Pagina «Programmi» sul client](img/pc-programmi.png)
+
 Esempio: dal client si apre **Epson Scan**, ma il programma gira sul
 Server, accanto al V700, e sul client compare solo la sua
 finestra. Così funzionano i programmi proprietari che parlano solo con il

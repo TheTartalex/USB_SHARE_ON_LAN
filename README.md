@@ -1,5 +1,7 @@
 # LanUSB: condivisione di dispositivi USB in rete locale (USB over LAN)
 
+![LanUSB: webcam, scanner, stampante e chiavetta collegati a un server e usati da tre PC della rete](docs/img/copertina.png)
+
 **LanUSB** condivide i dispositivi USB di un PC con gli altri computer della
 rete locale: stampanti fotografiche (DNP, Epson SureLab SL-D800), scanner,
 webcam, fotocamere, chiavette e dischi USB, microfoni, chiavi di licenza.
@@ -99,8 +101,10 @@ scanner con **risoluzioni vere e più foto in una scansione**; stampanti in USB
 fisico che restano collegate finché non si rilasciano; niente più indirizzo in
 basso a sinistra passando sui collegamenti, su Windows. Grafica rifatta:
 **modellini 3D** dei dispositivi senza foto, che girano al passaggio del mouse;
-**tema chiaro, scuro o come Windows**, scelto PC per PC; pulsanti e avvio
-animati; impostazioni semplificate, con un pulsante «i» che spiega ogni voce;
+**tema chiaro, scuro o come Windows**, scelto PC per PC; pulsanti
+animati; un'**apertura** che mostra i dispositivi collegarsi al server ed entra
+nella finestra vera (solo alla prima apertura dopo l'accensione del PC o dopo
+«Esci», non quando si richiama la finestra); impostazioni semplificate, con un pulsante «i» che spiega ogni voce;
 filtro e attività recente nella pagina Dispositivi, elenco dei dispositivi nel
 menu dell'icona, Diagnostica con le ultime 24 ore; installer e aggiornamenti
 con la nuova grafica. **Rilascia** è arancione e chiede conferma solo se in
@@ -175,13 +179,25 @@ diagnostica propone di installare Gutenprint.
 
 ## Schermate
 
-| Dispositivi | Telefoni e tablet nella pagina «Client» |
+Con dispositivi, PC e reti di esempio.
+
+| Dispositivi | Tema scuro |
 |---|---|
-| ![Dispositivi](docs/img/pc-dispositivi.png) | ![Telefoni e tablet](docs/img/pc-telefoni.png) |
-| **File condivisi** | **Impostazioni del server** |
-| ![Condivisi](docs/img/pc-condivisi.png) | ![Server](docs/img/pc-server.png) |
-| **Tema scuro** | |
-| ![Tema scuro](docs/img/pc-notte.png) | |
+| ![Dispositivi](docs/img/pc-dispositivi.png) | ![Tema scuro](docs/img/pc-notte.png) |
+| **Guarda live** | **Impostazioni di un dispositivo, con la «i» che spiega ogni voce** |
+| ![Guarda live](docs/img/pc-live.png) | ![Impostazioni di un dispositivo, con la «i» che spiega ogni voce](docs/img/pc-impostazioni-dispositivo.png) |
+| **Scansione** | **Stampa automatica da una cartella** |
+| ![Scansione](docs/img/pc-scansione.png) | ![Stampa automatica da una cartella](docs/img/pc-stampa-automatica.png) |
+| **Programmi del server** | **Attività e code** |
+| ![Programmi del server](docs/img/pc-programmi.png) | ![Attività e code](docs/img/pc-attivita.png) |
+| **Internet e Wi‑Fi del server** | **File condivisi** |
+| ![Internet e Wi‑Fi del server](docs/img/pc-internet.png) | ![File condivisi](docs/img/pc-condivisi.png) |
+| **Client, telefoni e tablet** | **Fotocamera e microfono di un telefono tra i dispositivi** |
+| ![Client, telefoni e tablet](docs/img/pc-telefoni.png) | ![Fotocamera e microfono di un telefono tra i dispositivi](docs/img/pc-telefono-dispositivi.png) |
+| **Impostazioni del server** | **Diagnostica** |
+| ![Impostazioni del server](docs/img/pc-server.png) | ![Diagnostica](docs/img/pc-diagnostica.png) |
+| **Aggiornamenti** | **Impostazioni e tema** |
+| ![Aggiornamenti](docs/img/pc-aggiornamenti.png) | ![Impostazioni e tema](docs/img/pc-impostazioni.png) |
 
 Lingua: italiano se il sistema è in italiano, inglese per tutte le altre
 lingue (programma, interfaccia, aiuto della riga di comando, installer).

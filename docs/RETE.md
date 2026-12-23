@@ -144,6 +144,8 @@ laboratorio:
 
 ## Impostazioni dei dispositivi dai client (dalla 0.4.3)
 
+![Impostazioni di un dispositivo aperte da un client](img/pc-impostazioni-dispositivo.png)
+
 «Impostazioni…» c'è su ogni dispositivo anche nei client. Non è una
 configurazione del client: apre quella **del server** e manda lì le
 modifiche, che valgono per tutti.

@@ -172,6 +172,8 @@ segno che cambia quando cambia l'immagine.
 
 ### Modellini 3D (dalla 0.4.3)
 
+![Modellini nella pagina Dispositivi](img/pc-dispositivi.png)
+
 I produttori non pubblicano modelli 3D in un formato leggibile dai
 programmi, quindi li abbiamo disegnati noi: 27, senza marchi dei produttori
 (il Bluetooth ha il suo simbolo). La scelta la fa `models.js` dal nome
