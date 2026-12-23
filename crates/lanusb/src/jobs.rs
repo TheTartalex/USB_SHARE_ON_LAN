@@ -105,6 +105,8 @@ pub struct JobsService {
     results: Mutex<HashMap<JobId, (DeviceKey, Vec<PathBuf>)>>,
     /// Capacità degli scanner: (dispositivo, scanner scelto) → quando e quali.
     caps: Mutex<HashMap<(DeviceKey, Option<String>), CachedCaps>>,
+    /// Formati di carta: coda → quando e quali.
+    papers: Mutex<HashMap<String, (std::time::Instant, lanusb_core::autoshare::print::PrintCaps)>>,
     /// Uno scanner alla volta viene interrogato (i driver non amano due domande insieme).
     asking: Mutex<()>,
     /// Stampe in corso ferme nella coda di sistema: lavoro → motivo.
@@ -130,7 +132,7 @@ impl JobsService {
         // File di lavori di una sessione precedente: non più raggiungibili.
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
-        Ok(Self { dir, scanner, sink, books: Mutex::new(HashMap::new()), results: Mutex::new(HashMap::new()), notes: Mutex::new(HashMap::new()), caps: Mutex::new(HashMap::new()), asking: Mutex::new(()), changed: tokio::sync::Notify::new() })
+        Ok(Self { dir, scanner, sink, books: Mutex::new(HashMap::new()), results: Mutex::new(HashMap::new()), notes: Mutex::new(HashMap::new()), caps: Mutex::new(HashMap::new()), papers: Mutex::new(HashMap::new()), asking: Mutex::new(()), changed: tokio::sync::Notify::new() })
     }
 
     fn view(&self, key: &DeviceKey, e: &Entry, id: JobId) -> Option<JobView> {
@@ -310,6 +312,22 @@ impl JobsService {
         c
     }
 
+    /// Formati di carta della stampante, chiesti al driver (in memoria per
+    /// dieci minuti: la carta si cambia di rado).
+    pub fn print_caps(&self, queue: &str) -> lanusb_core::autoshare::print::PrintCaps {
+        if let Some((at, c)) = self.papers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(queue) {
+            if at.elapsed() < Duration::from_secs(if c.known { 600 } else { 30 }) {
+                return c.clone();
+            }
+        }
+        let c = self.sink.capabilities(queue).unwrap_or_else(|e| {
+            tracing::info!("stampante «{queue}»: formati non letti ({e})");
+            Default::default()
+        });
+        self.papers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(queue.to_string(), (std::time::Instant::now(), c.clone()));
+        c
+    }
+
     /// Scansione con più foto sul vetro: una sola passata in PNG, poi le foto
     /// si trovano, si raddrizzano e si salvano una per una.
     fn scan_photos(&self, target: &ScanTarget, eff: &ScanSettings, id: JobId) -> Result<Vec<PathBuf>, String> {
@@ -325,6 +343,42 @@ impl JobsService {
         let (files, found) = r?;
         tracing::info!("scansione {}: {found} foto trovate sul vetro", id.0);
         Ok(files)
+    }
+
+    /// Tutti i fogli dell'alimentatore. Un solo PDF, oppure un file per
+    /// facciata; le pagine bianche si scartano se chiesto.
+    fn scan_feeder(&self, target: &ScanTarget, eff: &ScanSettings, id: JobId) -> Result<Vec<PathBuf>, String> {
+        let stem = format!("{}-{}", lanusb_core::tr!("pagina", "page"), &id.0.simple().to_string()[..8]);
+        let pdf = eff.format == ScanFormat::Pdf;
+        let raw = if pdf { ScanSettings { format: ScanFormat::Jpeg, bit_depth: eff.bit_depth.min(8), ..eff.clone() } } else { eff.clone() };
+        let mut pages = self.scanner.scan_all(target, &raw, &self.dir, &stem).map_err(|e| e.to_string())?;
+        let all = pages.len();
+        if eff.skip_blank && all > 1 {
+            pages.retain(|p| {
+                let blank = std::fs::read(p).ok().and_then(|b| blank_page(&b)).unwrap_or(false);
+                if blank {
+                    let _ = std::fs::remove_file(p);
+                }
+                !blank
+            });
+            if pages.is_empty() {
+                return Err(lanusb_core::tr!("tutte le pagine sono bianche", "all the pages are blank").into());
+            }
+        }
+        tracing::info!("scansione {}: {all} pagine dall'alimentatore, {} tenute", id.0, pages.len());
+        if !pdf {
+            return Ok(pages);
+        }
+        let out = self.dir.join(format!("{}.pdf", id.0));
+        let r = std::fs::File::create(&out).and_then(|f| {
+            let mut f = std::io::BufWriter::new(f);
+            lanusb_core::autoshare::pdf::write_jpegs(&mut f, pages.len(), eff.dpi, |n| std::fs::read(&pages[n]))?;
+            std::io::Write::flush(&mut f)
+        });
+        for p in &pages {
+            let _ = std::fs::remove_file(p);
+        }
+        r.map(|()| vec![out]).map_err(|e| lanusb_core::tr!(format!("PDF non creato: {e}"), format!("PDF not created: {e}")))
     }
 
     /// Un giro del lavoratore: per ogni dispositivo libero avvia il
@@ -356,6 +410,9 @@ impl JobsService {
                 let target = ScanTarget { description: dev.name.clone(), busid: dev.busid.clone(), scanner_id: dev.scanner_id.clone() };
                 if eff.split {
                     return self.scan_photos(&target, &eff, id);
+                }
+                if eff.source == ScanSource::Feeder && !eff.preview {
+                    return self.scan_feeder(&target, &eff, id);
                 }
                 self.scanner.scan(&target, &eff, &out).map_err(|e| e.to_string())?;
                 if !out.exists() {
@@ -466,6 +523,39 @@ impl JobsService {
 }
 
 /// Archivio con tutte le foto di una scansione.
+/// Una pagina bianca: quasi nessun punto più scuro della carta. Si guarda un
+/// punto ogni otto e si salta il bordo (ombre e fori). `None` se non si legge.
+pub fn blank_page(jpg: &[u8]) -> Option<bool> {
+    let mut d = jpeg_decoder::Decoder::new(jpg);
+    // Un ottavo della misura: basta e costa poco.
+    let (w, h, _) = lanusb_core::autoshare::pdf::jpeg_info(jpg)?;
+    d.read_info().ok()?;
+    d.scale((w / 8).max(1) as u16, (h / 8).max(1) as u16).ok()?;
+    let px = d.decode().ok()?;
+    let i = d.info()?;
+    let n = match i.pixel_format {
+        jpeg_decoder::PixelFormat::L8 => 1,
+        jpeg_decoder::PixelFormat::RGB24 => 3,
+        _ => return None,
+    };
+    let (w, h) = (usize::from(i.width), usize::from(i.height));
+    let (mx, my) = (w / 25, h / 25);
+    let mut hist = [0usize; 256];
+    for y in my..h - my {
+        for x in mx..w - mx {
+            // Il canale più scuro: vede anche il testo colorato.
+            let p = &px[(y * w + x) * n..][..n];
+            hist[usize::from(*p.iter().min()?)] += 1;
+        }
+    }
+    let total: usize = hist.iter().sum();
+    // Tono della carta: la mediana. Scuro: 45 livelli sotto.
+    let mut c = 0;
+    let paper = hist.iter().position(|v| { c += v; c * 2 >= total })?;
+    let dark: usize = hist[..paper.saturating_sub(45)].iter().sum();
+    Some(paper > 120 && dark * 2000 < total)
+}
+
 pub fn zip_name(id: JobId) -> String {
     format!("{}-{}.zip", lanusb_core::tr!("foto", "photos"), &id.0.simple().to_string()[..8])
 }

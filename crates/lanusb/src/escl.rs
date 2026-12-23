@@ -49,7 +49,7 @@ pub fn escl_id(key: &str) -> String {
 struct EsclJob {
     device: String,
     client: String,
-    served: bool,
+    served: usize,
     /// Alta risoluzione: la passata può durare minuti.
     slow: bool,
     at: Instant,
@@ -121,7 +121,8 @@ pub fn capabilities_xml(name: &str, uuid: &str, feeder: bool, c: &ScanCaps) -> S
 <scan:MaxOpticalXResolution>{max_dpi}</scan:MaxOpticalXResolution><scan:MaxOpticalYResolution>{max_dpi}</scan:MaxOpticalYResolution></scan:{tag}>"
         )
     };
-    let adf = if feeder { format!("<scan:Adf><scan:AdfSimplexInputCaps>{}</scan:AdfSimplexInputCaps></scan:Adf>", caps("AdfSimplexInputCaps").trim_start_matches("<scan:AdfSimplexInputCaps>").trim_end_matches("</scan:AdfSimplexInputCaps>")) } else { String::new() };
+    let two = if c.duplex { caps("AdfDuplexInputCaps") } else { String::new() };
+    let adf = if feeder { format!("<scan:Adf><scan:AdfSimplexInputCaps>{}</scan:AdfSimplexInputCaps></scan:Adf>", caps("AdfSimplexInputCaps").trim_start_matches("<scan:AdfSimplexInputCaps>").trim_end_matches("</scan:AdfSimplexInputCaps>")).replace("</scan:Adf>", &format!("{two}</scan:Adf>")) } else { String::new() };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><scan:ScannerCapabilities {NS}><pwg:Version>2.63</pwg:Version><pwg:MakeAndModel>{}</pwg:MakeAndModel><pwg:SerialNumber>{uuid}</pwg:SerialNumber><scan:UUID>{uuid}</scan:UUID><scan:Platen>{}</scan:Platen>{adf}</scan:ScannerCapabilities>"#,
         esc(name),
@@ -189,7 +190,7 @@ pub fn settings_from(x: &str, c: &ScanCaps) -> ScanSettings {
         _ if deep => 16,
         _ => 8,
     };
-    ScanSettings { source, dpi, color, bit_depth, area, format, preview, split: false }
+    ScanSettings { source, dpi, color, bit_depth, area, format, preview, split: false, duplex: tag(x, "Duplex") == Some("true") && source == ScanSource::Feeder, skip_blank: false }
 }
 
 async fn capabilities(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(dev): Path<String>) -> Response {
@@ -249,7 +250,7 @@ async fn status(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<Soc
                     ("Processing", "JobScanning")
                 }
             };
-            let done = u8::from(st == JobState::Done && !e.served);
+            let done = u8::from(st == JobState::Done && e.served == 0);
             list.push_str(&format!(
                 "<scan:JobInfo><pwg:JobUri>/eSCL/{dev}/ScanJobs/{}</pwg:JobUri><pwg:JobUuid>{}</pwg:JobUuid><scan:Age>{}</scan:Age><pwg:ImagesCompleted>{}</pwg:ImagesCompleted><pwg:ImagesToTransfer>{done}</pwg:ImagesToTransfer><pwg:JobState>{state}</pwg:JobState><pwg:JobStateReasons><pwg:JobStateReason>{reason}</pwg:JobStateReason></pwg:JobStateReasons></scan:JobInfo>",
                 id.0,
@@ -279,7 +280,7 @@ async fn create_job(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo
         }
     };
     tracing::info!("eSCL: {client} scansiona su {}", d.name);
-    jobs().lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(job, EsclJob { device: d.key.clone(), client: client.clone(), served: false, slow, at: Instant::now() });
+    jobs().lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(job, EsclJob { device: d.key.clone(), client: client.clone(), served: 0, slow, at: Instant::now() });
     // Sul piano l'originale c'è già: si conferma da soli quando tocca a noi.
     let s2 = s.clone();
     tokio::spawn(async move {
@@ -314,10 +315,6 @@ async fn next_document(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
     let Some((client, served, slow)) = jobs().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id).map(|e| (e.client.clone(), e.served, e.slow)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    // Una pagina per lavoro: dopo la prima non ce ne sono altre.
-    if served {
-        return StatusCode::NOT_FOUND.into_response();
-    }
     let end = Instant::now() + if slow { WAIT_DOC_SLOW } else { WAIT_DOC };
     loop {
         match s.escl_job(id).map(|v| v.state) {
@@ -327,9 +324,10 @@ async fn next_document(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
             _ => return StatusCode::NOT_FOUND.into_response(),
         }
     }
-    let Some((path, mime)) = s.escl_result(id, &client) else { return StatusCode::NOT_FOUND.into_response() };
+    // Dall'alimentatore una pagina per richiesta; finite le pagine, 404.
+    let Some((path, mime)) = s.escl_result(id, &client, served) else { return StatusCode::NOT_FOUND.into_response() };
     if let Some(e) = jobs().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(&id) {
-        e.served = true;
+        e.served += 1;
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     crate::transfer::serve_file(&path, &name, Some(mime), &headers, false).await
@@ -342,7 +340,7 @@ async fn delete_job(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo
     let Some(id) = job_id(&job) else { return StatusCode::NOT_FOUND.into_response() };
     let Some(e) = jobs().lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id) else { return StatusCode::NOT_FOUND.into_response() };
     // Ancora in corso: si annulla; già fatto: si dimentica soltanto.
-    if !e.served {
+    if e.served == 0 {
         s.escl_cancel(id, &e.client);
     }
     StatusCode::OK.into_response()

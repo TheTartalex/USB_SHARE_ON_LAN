@@ -36,6 +36,9 @@ const APP_JS: &str = include_str!("../gui/app.js");
 pub const PLAYER_JS: &str = include_str!("../gui/player.js");
 const STYLE: &str = include_str!("../gui/style.css");
 const MODELS_JS: &str = include_str!("../gui/models.js");
+const LIVE_JS: &str = include_str!("../gui/live.js");
+const SCAN_JS: &str = include_str!("../gui/scan.js");
+const STUDIO_JS: &str = include_str!("../gui/studio.js");
 /// Modellini 3D: (nome, da fermo, giro completo). Vedi packaging/grafica.
 macro_rules! models {
     ($($n:literal)*) => { &[$(($n, include_bytes!(concat!("../gui/m3/", $n, ".webp")), include_bytes!(concat!("../gui/m3/", $n, "-giro.webp")))),*] };
@@ -324,6 +327,9 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/player.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], PLAYER_JS) }))
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], themed(STYLE, theme())) }))
         .route("/models.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], MODELS_JS) }))
+        .route("/live.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], LIVE_JS) }))
+        .route("/scan.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], SCAN_JS) }))
+        .route("/studio.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STUDIO_JS) }))
         .route("/m3/{file}", get(|Path(file): Path<String>| async move {
             match model_image(&file) {
                 Some(b) => ([(header::CONTENT_TYPE, "image/webp"), (header::CACHE_CONTROL, "max-age=3600")], b).into_response(),

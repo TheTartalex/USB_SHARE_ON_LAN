@@ -261,7 +261,7 @@ function needServer(main) {
 
 // ------------------------------------------------------------ navigazione
 
-const PAGES = { condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork };
+const PAGES = { condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -328,7 +328,7 @@ const hotOf = (d) => (S.hot && S.current ? S.hot.find((h) => h.key === d.key && 
 
 async function pageDevices(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
-  main.innerHTML = `<div class="head"><div><h1>${L('Dispositivi', 'Devices')}</h1><p class="sub" id="dev-sub"></p></div><div class="actions"><span id="dev-fav"></span><select id="dev-filter" aria-label="${L('Filtra', 'Filter')}">${[['', L('Tutti', 'All')], ['free', L('Liberi', 'Free')], ['mine', L('In uso qui', 'In use here')], ['printer', L('Stampanti', 'Printers')], ['scanner', L('Scanner', 'Scanners')], ['webcam', L('Webcam', 'Webcams')], ['storage', L('Dischi', 'Disks')], ['fav', L('Preferiti', 'Favorites')]].map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select><button class="btn" type="button" id="dev-disc" title="${L('Rilascia i dispositivi presi da questo PC e mette in pausa i preferiti (combinazione di tasti nelle Impostazioni)', 'Releases the devices taken by this PC and pauses favorites (key combination in Settings)')}">${L('Scollega tutto', 'Disconnect all')}</button><button class="btn" type="button" id="dev-refresh">${L('Aggiorna', 'Refresh')}</button></div></div><div class="grid" id="devs"></div><div class="recent" id="dev-recent" hidden></div>`;
+  main.innerHTML = `<div class="head"><div><h1>${L('Dispositivi', 'Devices')}</h1><p class="sub" id="dev-sub"></p></div><div class="actions"><span id="dev-fav"></span><a class="btn" id="dev-regia" href="#/regia" hidden title="${L('Tutte le webcam insieme', 'All the webcams together')}">${L('Regia', 'Control room')}</a><select id="dev-filter" aria-label="${L('Filtra', 'Filter')}">${[['', L('Tutti', 'All')], ['free', L('Liberi', 'Free')], ['mine', L('In uso qui', 'In use here')], ['printer', L('Stampanti', 'Printers')], ['scanner', L('Scanner', 'Scanners')], ['webcam', L('Webcam', 'Webcams')], ['storage', L('Dischi', 'Disks')], ['fav', L('Preferiti', 'Favorites')]].map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select><button class="btn" type="button" id="dev-disc" title="${L('Rilascia i dispositivi presi da questo PC e mette in pausa i preferiti (combinazione di tasti nelle Impostazioni)', 'Releases the devices taken by this PC and pauses favorites (key combination in Settings)')}">${L('Scollega tutto', 'Disconnect all')}</button><button class="btn" type="button" id="dev-refresh">${L('Aggiorna', 'Refresh')}</button></div></div><div class="grid" id="devs"></div><div class="recent" id="dev-recent" hidden></div>`;
   $('#dev-filter').value = S.filter || '';
   $('#dev-filter').onchange = (e) => { S.filter = e.target.value; draw(); };
   $('#dev-refresh').onclick = () => draw();
@@ -352,6 +352,7 @@ async function pageDevices(main, _arg, alive) {
     if (!alive()) return;
     S.devices = devs;
     refreshSupplies(devs);
+    $('#dev-regia').hidden = devs.filter((d) => d.online && isShared(d) && servicesOf(d).includes('video')).length < 2;
     const holderOf = (d) => (d.state && d.state.holder && d.state.holder.client) || '';
     // Appena rilasciato da qui: il server se ne accorge un attimo dopo.
     for (const d of devs) if (holderOf(d) === S.me.name && Date.now() - ((S.released || {})[d.key] || 0) < 20000 && !S.uses.some((u) => u.key === d.key && u.running)) d.state.holder = null;
@@ -1098,7 +1099,7 @@ async function deviceAction(a, key) {
     (S.released = S.released || {})[key] = Date.now();
     await act(() => call(`/api/use/${enc(key)}`, { method: 'DELETE' }), L(`${d.name} rilasciato`, `${d.name} released`));
   } else if (a === 'scan') return scanDialog(d);
-  else if (a === 'print') return printDialog(d);
+  else if (a === 'print') return printStudio(d);
   else if (a === 'hot') return hotDialog(d);
   else if (a === 'watch') return webcamDialog(d);
   else if (a === 'listen') return audioDialog(d);
@@ -1121,84 +1122,6 @@ async function deviceAction(a, key) {
   // premuto continua a muoversi.
   if ($('#devs') && S.redraw) return S.redraw();
   route();
-}
-
-async function scanDialog(d) {
-  const opt = (name, list, sel) => `<select name="${esc(name)}">${list.map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-  const feats = await features();
-  const canSplit = feats.includes('scan-split');
-  // Risoluzioni e originali veri, chiesti allo scanner: può metterci qualche
-  // secondo, quindi la finestra si apre subito e si aggiorna quando arrivano.
-  const caps = canSplit ? srv(`/devices/${enc(d.key)}/scan-caps?client=${enc(S.me.name)}`, { fresh: true }).catch(() => null) : null;
-  const shown = dialog(`<h3>${L('Scansione', 'Scan')} · ${esc(d.name)}</h3>
-    <div class="fields">
-      <label class="field">${L('Originale', 'Original')} ${opt('source', [['flatbed', L('Piano (foto, documenti)', 'Flatbed (photos, documents)')], ['transparency', L('Pellicola / diapositive', 'Film / slides')], ['feeder', L('Alimentatore', 'Feeder')]], 'flatbed')}</label>
-      <label class="field">${L('Risoluzione', 'Resolution')} ${opt('dpi', [['150', '150 dpi'], ['300', '300 dpi'], ['600', '600 dpi'], ['1200', '1200 dpi'], ['2400', '2400 dpi']], '300')}</label>
-      <label class="field">${L('Colore', 'Colour')} ${opt('color', [['color', L('Colori', 'Colour')], ['gray', L('Grigi', 'Greyscale')], ['black_white', L('Bianco e nero', 'Black and white')]], 'color')}</label>
-      <label class="field">${L('Formato', 'Format')} ${opt('format', [['jpeg', 'JPEG'], ['tiff', 'TIFF'], ['png', 'PNG'], ['pdf', 'PDF']], 'jpeg')}</label>
-    </div>
-    <label class="check"><input type="checkbox" name="preview"> ${L('Anteprima veloce (bassa risoluzione, passa davanti)', 'Quick preview (low resolution, jumps the queue)')}</label>
-    ${canSplit ? `<label class="check" id="sc-split"><input type="checkbox" name="split"> ${L('Più foto sul vetro: salvale separate e raddrizzate', 'Several photos on the glass: save them separately, straightened')}</label>
-    <p class="meta" id="sc-tip" hidden>${L('Lascia almeno mezzo centimetro tra una foto e l’altra. Se hanno il bordo bianco, appoggia sopra un foglio scuro.', 'Leave at least half a centimetre between photos. If they have a white border, lay a dark sheet on top.')}</p>
-    <label class="check" id="sc-deep" hidden><input type="checkbox" name="deep"> ${L('16 bit per colore (TIFF e PNG, file più grandi)', '16 bits per colour (TIFF and PNG, larger files)')}</label>
-    <p class="meta" id="sc-caps">${L('Chiedo allo scanner le sue risoluzioni…', 'Asking the scanner for its resolutions…')}</p>` : ''}
-    <p class="meta">${L("Quando tocca a te LanUSB chiede di posizionare l'originale; poi trovi il file in «Attività e code».", 'When it is your turn LanUSB asks you to place the original; then you find the file in “Activity and queues”.')}</p>
-    <div class="dlg-actions"><button class="btn" value="">${L('Annulla', 'Cancel')}</button><button class="btn p" value="ok">${L('Metti in coda', 'Add to queue')}</button></div>`);
-  const form = $('#dlg-form');
-  if (canSplit) {
-    let deep = false;
-    const sync = () => {
-      const e = form.elements;
-      const can = e.source.value === 'flatbed' && e.color.value !== 'black_white' && !e.preview.checked;
-      e.split.disabled = !can;
-      if (!can) e.split.checked = false;
-      $('#sc-tip').hidden = !e.split.checked;
-      const canDeep = deep && ['tiff', 'png'].includes(e.format.value) && e.color.value !== 'black_white' && !e.preview.checked;
-      $('#sc-deep').hidden = !canDeep;
-      if (!canDeep) e.deep.checked = false;
-    };
-    form.addEventListener('change', sync);
-    caps.then((c) => {
-      const note = $('#sc-caps');
-      // Finestra già chiusa (o riaperta per un altro scanner).
-      if (!note || !form.contains(note) || !form.elements.dpi) return;
-      if (!c || !c.known) {
-        note.textContent = L('Lo scanner non ha detto che cosa sa fare: risoluzioni solite.', 'The scanner did not say what it can do: usual resolutions.');
-        return;
-      }
-      const sel = form.elements.dpi;
-      const was = +sel.value;
-      const best = c.resolutions.reduce((a, b) => (Math.abs(b - was) < Math.abs(a - was) ? b : a));
-      sel.innerHTML = c.resolutions.map((r) => `<option value="${r}" ${r === best ? 'selected' : ''}>${r} dpi</option>`).join('');
-      if (c.sources.length) {
-        const so = form.elements.source;
-        [...so.options].forEach((o) => { if (!c.sources.includes(o.value)) o.remove(); });
-      }
-      deep = c.deep;
-      note.textContent = L(`Scanner: fino a ${c.resolutions[c.resolutions.length - 1]} dpi, vetro ${Math.round(c.width_mm / 10)} × ${Math.round(c.height_mm / 10)} cm.`, `Scanner: up to ${c.resolutions[c.resolutions.length - 1]} dpi, glass ${Math.round(c.width_mm / 10)} × ${Math.round(c.height_mm / 10)} cm.`);
-      sync();
-    });
-  }
-  const v = await shown;
-  if (v !== 'ok') return;
-  const f = formData();
-  const settings = { source: f.source, dpi: +f.dpi, color: f.color, bit_depth: f.color === 'black_white' ? 1 : f.deep ? 16 : 8, area: null, format: f.format, preview: !!f.preview, split: !!f.split };
-  const r = await act(() => srv(`/devices/${enc(d.key)}/scan`, { method: 'POST', json: { client: S.me.name, settings } }), L('Scansione in coda', 'Scan queued'));
-  if (r) location.hash = '#/attivita';
-}
-
-async function printDialog(d) {
-  const v = await dialog(`<h3>${L('Stampa', 'Print')} · ${esc(d.name)}</h3>
-    <label class="field">${L('Foto', 'Photo')} (JPEG, PNG, TIFF) <input type="file" name="file" accept="image/*" required></label>
-    <div class="fields"><label class="field">${L('Copie', 'Copies')} <input type="number" name="copies" min="1" max="99" value="1"></label></div>
-    <div class="dlg-actions"><button class="btn" value="" formnovalidate>${L('Annulla', 'Cancel')}</button><button class="btn p" value="ok">${L('Stampa', 'Print')}</button></div>`);
-  if (v !== 'ok') return;
-  const file = $('#dlg-form').file.files[0];
-  if (!file) return;
-  const copies = Math.max(1, +$('#dlg-form').copies.value || 1);
-  const q = `?client=${enc(S.me.name)}&name=${enc(file.name)}&settings=${enc(JSON.stringify({ copies }))}`;
-  const r = await act(() => srv(`/devices/${enc(d.key)}/print${q}`, { method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' } }), L(`${file.name} in coda di stampa`, `${file.name} queued for printing`));
-  if (r) location.hash = '#/attivita';
 }
 
 // Stampa automatica: una cartella di questo PC per stampante.
@@ -1718,7 +1641,7 @@ async function localRecorder(canvas, baseName) {
 const LOCAL_ADJ = [['brightness', L('Luminosità', 'Brightness')], ['contrast', L('Contrasto', 'Contrast')], ['saturate', L('Saturazione', 'Saturation')]];
 
 async function webcamDialog(d) {
-  let stop = null;
+  let stop = null; let tools = null;
   const base = `/api/p/s/devices/${enc(d.key)}`;
   const q = `client=${enc(S.me.name)}`;
   const adjKey = `lanusb-adj:${d.key}`;
@@ -1730,11 +1653,13 @@ async function webcamDialog(d) {
   const fileBase = () => `${d.name} ${new Date().toLocaleString(IT ? 'it-IT' : 'en-GB').replace(/[/:]/g, '-').replace(',', '')}`.replace(/[\\/:*?"<>|]/g, '_');
   await dialog(`<h3>${esc(d.name)}</h3>
     <div class="camwrap" id="camwrap">
-      <canvas class="cam" id="cam" aria-label="${L('Video della webcam', 'Webcam video')}" title="${L('Doppio clic: schermo intero', 'Double-click: full screen')}"></canvas>
+      <div class="camview" id="camview"><div class="camstage" id="camstage"><canvas class="cam" id="cam" aria-label="${L('Video della webcam', 'Webcam video')}"></canvas></div></div>
       <div class="camhud"><span class="rec-dot" id="cam-hud-rec" hidden>● REC</span><span id="cam-hud"></span>
         <button class="btn" type="button" id="cam-hud-rec-stop" hidden>■ ${L('Ferma registrazione', 'Stop recording')}</button>
         <button class="btn" type="button" id="cam-hud-exit">${L('Esci dallo schermo intero', 'Exit full screen')}</button></div>
     </div>
+    ${liveToolbar()}
+    <div id="cam-photos"></div>
     <p class="meta" id="cam-msg">${L('Collegamento al video…', 'Connecting to the video…')}</p>
     <p class="meta" id="cam-stats"></p>
     <div class="cam-bar">
@@ -1742,7 +1667,7 @@ async function webcamDialog(d) {
       <button class="btn" type="button" id="cam-rec">● ${L('Registra', 'Record')}</button>
       <label class="cam-q">${L('Qualità', 'Quality')} <select id="cam-quality"><option value="">${L('Automatica (la più alta possibile)', 'Automatic (highest possible)')}</option></select></label>
       <button class="btn" type="button" id="cam-adj-btn" aria-expanded="false">${L('Immagine…', 'Picture…')}</button>
-      <a class="btn" href="${base}/snapshot?${q}" download="${esc(d.name)}.jpg">${L('Scatta foto', 'Take photo')}</a>
+      <a class="btn" href="${base}/snapshot?${q}" download="${esc(d.name)}.jpg" title="${L('Presa dal server alla risoluzione della webcam, senza note né ingrandimento', 'Taken by the server at the webcam resolution, without notes or zoom')}">${L('Foto originale', 'Original photo')}</a>
     </div>
     <div class="cam-where" id="cam-where" hidden>
       <p><b>${L('Dove registrare?', 'Where to record?')}</b></p>
@@ -1788,7 +1713,8 @@ async function webcamDialog(d) {
       // Esc a schermo intero esce dallo schermo intero, non chiude la finestra.
       $('#dlg').oncancel = (e) => { if (document.fullscreenElement) e.preventDefault(); };
       $('#cam-full').onclick = full;
-      canvas.ondblclick = full;
+      $('#camview').ondblclick = (e) => { if (!e.target.closest('button')) full(); };
+      tools = liveTools({ view: $('#camview'), stage: $('#camstage'), canvas, name: d.name, key: d.key, msg, full });
       $('#cam-hud-exit').onclick = () => document.exitFullscreen().catch(() => {});
 
       $('#cam-quality').onchange = (e) => {
@@ -1952,6 +1878,7 @@ async function webcamDialog(d) {
   else if (rec) toast(L('La registrazione sul server continua: la fermi riaprendo «Guarda live».', 'The recording on the server goes on: stop it by reopening «Watch live».'));
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   // Chiudendo si smette di guardare (il principale ferma la cattura).
+  if (tools) tools.close();
   if (stop) stop();
 }
 

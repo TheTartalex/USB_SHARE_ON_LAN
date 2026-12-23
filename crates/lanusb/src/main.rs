@@ -275,6 +275,12 @@ enum Cmd {
         /// (con --out: la cartella dove metterle).
         #[arg(long, conflicts_with = "preview")]
         photos: bool,
+        /// Alimentatore (--source feeder): fronte e retro.
+        #[arg(long)]
+        duplex: bool,
+        /// Alimentatore: scarta le pagine bianche.
+        #[arg(long)]
+        skip_blank: bool,
         /// Non chiedere di posizionare l'originale (è già sul vetro).
         #[arg(long)]
         ready: bool,
@@ -1268,7 +1274,7 @@ async fn run() -> anyhow::Result<()> {
             }
         }
 
-        Cmd::Scan { device, server, out, dpi, color, format, source, deep, preview, photos, ready, name } => {
+        Cmd::Scan { device, server, out, dpi, color, format, source, deep, preview, photos, duplex, skip_blank, ready, name } => {
             use lanusb_core::autoshare::scan::{ColorMode, ScanFormat, ScanSettings, ScanSource};
             let name = name.unwrap_or_else(client::default_client_name);
             let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
@@ -1296,6 +1302,8 @@ async fn run() -> anyhow::Result<()> {
                 },
                 preview,
                 split: photos,
+                duplex,
+                skip_blank,
             };
             if photos && !api.info().await?.features.iter().any(|f| f == "scan-split") {
                 lanusb_core::tr!(bail!("per separare le foto il server va aggiornato a LanUSB 0.4.3"), bail!("to separate the photos the server needs LanUSB 0.4.3"));
@@ -1326,7 +1334,8 @@ async fn run() -> anyhow::Result<()> {
                 },
             )
             .await?;
-            if photos {
+            // Più file: foto separate o fogli dell'alimentatore.
+            if photos || job.files.len() > 1 {
                 let dir = out.unwrap_or_else(|| PathBuf::from("."));
                 std::fs::create_dir_all(&dir).with_context(|| lanusb_core::tr!(format!("non riesco a creare {}", dir.display()), format!("cannot create {}", dir.display())))?;
                 for n in 1..=job.files.len().max(1) {

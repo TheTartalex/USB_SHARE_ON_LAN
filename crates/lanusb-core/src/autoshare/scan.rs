@@ -80,11 +80,15 @@ pub struct ScanSettings {
     /// Più foto sul vetro: ognuna trovata, raddrizzata e salvata a parte
     /// (dalla 0.4.3; i server precedenti lo ignorano).
     pub split: bool,
+    /// Alimentatore: fronte e retro (dalla 0.4.4).
+    pub duplex: bool,
+    /// Alimentatore: scarta le pagine bianche (dalla 0.4.4).
+    pub skip_blank: bool,
 }
 
 impl Default for ScanSettings {
     fn default() -> Self {
-        Self { source: ScanSource::Flatbed, dpi: 300, color: ColorMode::Color, bit_depth: 8, area: None, format: ScanFormat::Tiff, preview: false, split: false }
+        Self { source: ScanSource::Flatbed, dpi: 300, color: ColorMode::Color, bit_depth: 8, area: None, format: ScanFormat::Tiff, preview: false, split: false, duplex: false, skip_blank: false }
     }
 }
 
@@ -155,11 +159,14 @@ pub struct ScanCaps {
     pub height_mm: f64,
     /// Originali possibili (vuoto = non dichiarati).
     pub sources: Vec<ScanSource>,
+    /// L'alimentatore legge fronte e retro.
+    #[serde(default)]
+    pub duplex: bool,
 }
 
 impl Default for ScanCaps {
     fn default() -> Self {
-        Self { known: false, resolutions: vec![75, 100, 150, 200, 300, 600], deep: false, width_mm: 215.9, height_mm: 297.0, sources: vec![] }
+        Self { known: false, resolutions: vec![75, 100, 150, 200, 300, 600], deep: false, width_mm: 215.9, height_mm: 297.0, sources: vec![], duplex: false }
     }
 }
 
@@ -209,6 +216,34 @@ pub trait ScanBackend: Send + Sync {
         Ok(ScanCaps::default())
     }
     fn scan(&self, target: &ScanTarget, settings: &ScanSettings, out: &Path) -> Result<()>;
+    /// Tutti i fogli dell'alimentatore, un file per facciata
+    /// (`<stem>-001.<ext>`…). Chi non lo sa fare ne prende uno solo.
+    fn scan_all(&self, target: &ScanTarget, settings: &ScanSettings, dir: &Path, stem: &str) -> Result<Vec<PathBuf>> {
+        let out = page_file(dir, stem, 1, settings.effective().format);
+        self.scan(target, settings, &out)?;
+        Ok(vec![out])
+    }
+}
+
+/// Fogli al massimo in una scansione dall'alimentatore.
+pub const MAX_PAGES: usize = 500;
+
+fn page_file(dir: &Path, stem: &str, n: usize, f: ScanFormat) -> PathBuf {
+    dir.join(format!("{stem}-{n:03}.{}", f.ext()))
+}
+
+/// Le pagine già scritte, in ordine. Un file vuoto (foglio non arrivato) si toglie.
+fn pages_written(dir: &Path, stem: &str, f: ScanFormat) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    for n in 1..=MAX_PAGES {
+        let p = page_file(dir, stem, n, f);
+        match std::fs::metadata(&p) {
+            Ok(m) if m.len() > 0 => v.push(p),
+            Ok(_) => drop(std::fs::remove_file(&p)),
+            Err(_) => break,
+        }
+    }
+    v
 }
 
 pub fn system_scanner() -> Box<dyn ScanBackend> {
@@ -307,11 +342,13 @@ pub fn parse_sane_caps(out: &str) -> ScanCaps {
     if let Some(v) = sane_option(out, "--source") {
         for s in v.split('|') {
             let k = source_kind(s);
+            c.duplex |= k == ScanSource::Feeder && s.to_lowercase().contains("duplex");
             if !c.sources.contains(&k) {
                 c.sources.push(k);
             }
         }
     }
+    c.duplex |= out.contains("--duplex") || sane_option(out, "--adf-mode").is_some_and(|v| v.to_lowercase().contains("duplex"));
     c
 }
 
@@ -347,7 +384,13 @@ pub fn fit_sane_args(mut args: Vec<String>, options: &str) -> Vec<String> {
             continue;
         }
         let other = match name {
-            "--source" => values.iter().find(|v| source_kind(v) == source_kind(&want)),
+            // Fronte e retro ha un nome suo («ADF Duplex»); chi non lo vuole
+            // prende l'alimentatore semplice, se c'è.
+            "--source" => {
+                let two = |v: &str| v.to_lowercase().contains("duplex");
+                let same = |v: &&&str| source_kind(v) == source_kind(&want);
+                values.iter().filter(same).find(|v| two(v) == two(&want)).or_else(|| values.iter().find(same))
+            }
             // «Color» e «Lineart» hanno nomi propri in alcuni driver
             // («24bit Color[Fast]», «Black & White»).
             _ => values.iter().find(|v| {
@@ -372,6 +415,7 @@ pub fn sane_args(device: &str, s: &ScanSettings, out: &Path) -> Vec<String> {
     let source = match s.source {
         ScanSource::Flatbed => "Flatbed",
         ScanSource::Transparency => "Transparency Unit",
+        ScanSource::Feeder if s.duplex => "ADF Duplex",
         ScanSource::Feeder => "Automatic Document Feeder",
     };
     let format = match s.format {
@@ -449,6 +493,45 @@ impl ScanBackend for SaneScanner {
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         run(&self.exe, &refs).map(drop)
     }
+
+    fn scan_all(&self, target: &ScanTarget, settings: &ScanSettings, dir: &Path, stem: &str) -> Result<Vec<PathBuf>> {
+        let dev = self.device(target)?;
+        let options = self.options(&dev).unwrap_or_default();
+        let f = settings.effective().format;
+        let args = sane_batch_args(fit_sane_args(sane_args(&dev, settings, Path::new("-")), &options), &options, settings.duplex, &dir.join(format!("{stem}-%03d.{}", f.ext())));
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        // `scanimage` finisce con «alimentatore vuoto»: conta quello che ha scritto.
+        let r = run(&self.exe, &refs);
+        let pages = pages_written(dir, stem, f);
+        match r {
+            Err(e) if pages.is_empty() => Err(e),
+            Err(e) => {
+                if !e.to_string().to_lowercase().contains("out of documents") {
+                    tracing::warn!("alimentatore: fermo dopo {} pagine ({e})", pages.len());
+                }
+                Ok(pages)
+            }
+            Ok(_) => Ok(pages),
+        }
+    }
+}
+
+/// Dagli argomenti di una scansione a quelli di tutto l'alimentatore. Alcuni
+/// driver hanno il fronte e retro come opzione a parte (`--duplex`,
+/// `--adf-mode`).
+pub fn sane_batch_args(mut a: Vec<String>, options: &str, duplex: bool, pattern: &Path) -> Vec<String> {
+    if let Some(i) = a.iter().position(|x| x == "-o") {
+        a.drain(i..i + 2);
+    }
+    if let Some(v) = sane_option(options, "--adf-mode") {
+        if let Some(m) = v.split('|').map(str::trim).find(|m| m.to_lowercase().contains(if duplex { "duplex" } else { "simplex" })) {
+            a.extend(["--adf-mode".into(), m.into()]);
+        }
+    } else if options.contains("--duplex") {
+        a.push(format!("--duplex={}", if duplex { "yes" } else { "no" }));
+    }
+    a.extend([format!("--batch={}", pattern.display()), "--batch-start=1".into(), format!("--batch-count={MAX_PAGES}")]);
+    a
 }
 
 // ------------------------------------------------------------------- WIA
@@ -538,6 +621,7 @@ pub fn parse_wia_caps(out: &str) -> ScanCaps {
     }
     if handling & 0x01 != 0 || has(&["feeder", "adf", "alimentatore"]) {
         c.sources.push(ScanSource::Feeder);
+        c.duplex = handling & 0x04 != 0;
     }
     c
 }
@@ -598,6 +682,36 @@ $img.SaveFile({out})
     )
 }
 
+/// Script per tutti i fogli dell'alimentatore: un file per facciata. Si ferma
+/// quando lo scanner dice «carta finita» (0x80210003).
+pub fn wia_feeder_script(target: &ScanTarget, s: &ScanSettings, dir: &Path, stem: &str) -> String {
+    let one = wia_script(target, s, Path::new("PAGINA"));
+    // Stessa preparazione di una scansione sola, poi il ciclo.
+    let (head, tail) = one.split_once("$img = $item.Transfer").expect("nello script");
+    let tail = tail.replace(&ps_quote("PAGINA"), "$file");
+    // 3088: alimentatore (1) e fronte/retro (4); 3096: tutte le pagine.
+    let feed = format!("SetP $dev 3088 {}\ntry {{ SetP $dev 3096 0 }} catch {{}}\n", if s.duplex { 5 } else { 1 });
+    let head = head.replacen("$items = @($dev.Items)", &format!("{feed}$items = @($dev.Items)"), 1);
+    format!(
+        r#"{head}$n = 0
+while ($n -lt {MAX_PAGES}) {{
+  $file = Join-Path {dir} ('{stem}-{{0:000}}.{ext}' -f ($n + 1))
+  try {{
+$img = $item.Transfer{tail}  }} catch {{
+    $code = $_.Exception.HResult
+    if ($_.Exception.InnerException) {{ $code = $_.Exception.InnerException.HResult }}
+    if ($n -gt 0 -or $code -eq -2145320957) {{ if ($code -ne -2145320957) {{ "fermo: $($_.Exception.Message)" }}; break }}
+    throw
+  }}
+  $n++
+}}
+"pagine=$n"
+"#,
+        dir = ps_quote(&dir.to_string_lossy()),
+        ext = s.effective().format.ext(),
+    )
+}
+
 impl ScanBackend for WiaScanner {
     fn name(&self) -> &'static str {
         "WIA"
@@ -629,6 +743,16 @@ impl ScanBackend for WiaScanner {
         }
         Ok(())
     }
+
+    fn scan_all(&self, target: &ScanTarget, settings: &ScanSettings, dir: &Path, stem: &str) -> Result<Vec<PathBuf>> {
+        let script = wia_feeder_script(target, settings, dir, stem);
+        let r = run("powershell.exe", &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script]);
+        let pages = pages_written(dir, stem, settings.effective().format);
+        if pages.is_empty() {
+            r?;
+        }
+        Ok(pages)
+    }
 }
 
 // ------------------------------------------------------------------ prove
@@ -649,6 +773,16 @@ impl ScanBackend for MockScanner {
         let s = settings.effective();
         std::fs::write(out, format!("LANUSB-MOCK-SCAN {} {} dpi {:?} {:?}", target.description, s.dpi, s.color, s.source))?;
         Ok(())
+    }
+
+    /// Tre fogli (sei facciate in fronte e retro).
+    fn scan_all(&self, target: &ScanTarget, settings: &ScanSettings, dir: &Path, stem: &str) -> Result<Vec<PathBuf>> {
+        (1..=if settings.duplex { 6 } else { 3 })
+            .map(|n| {
+                let p = page_file(dir, stem, n, settings.effective().format);
+                self.scan(target, settings, &p).map(|()| p)
+            })
+            .collect()
     }
 }
 
@@ -757,6 +891,26 @@ mod tests {
         assert!(!ScanSettings { preview: true, ..s }.effective().split);
         // Un client vecchio non manda il campo.
         assert!(!serde_json::from_str::<ScanSettings>("{}").unwrap().split);
+    }
+
+    #[test]
+    fn whole_feeder() {
+        let s = ScanSettings { source: ScanSource::Feeder, duplex: true, format: ScanFormat::Jpeg, ..Default::default() };
+        let opts = "    --resolution 75|300dpi [75]\n    --source Flatbed|ADF Front|ADF Duplex [Flatbed]\n";
+        let a = sane_batch_args(fit_sane_args(sane_args("x", &s, Path::new("-")), opts), opts, true, Path::new("/tmp/p-%03d.jpg")).join(" ");
+        assert!(a.contains("--source ADF Duplex") && a.contains("--batch=/tmp/p-%03d.jpg") && !a.contains("-o -"), "{a}");
+        let one = ScanSettings { duplex: false, ..s.clone() };
+        assert!(fit_sane_args(sane_args("x", &one, Path::new("-")), opts).join(" ").contains("--source ADF Front"));
+        let opts = "    --resolution 75|300dpi [75]\n    --source Flatbed|ADF [Flatbed]\n    --adf-mode Simplex|Duplex [Simplex]\n";
+        assert!(sane_batch_args(vec![], opts, true, Path::new("p")).join(" ").contains("--adf-mode Duplex"));
+        assert!(parse_sane_caps(opts).duplex);
+        let w = wia_feeder_script(&target(None), &s, Path::new(r"C:\ProgramData\LanUSB\jobs"), "ab");
+        assert!(w.contains("SetP $dev 3088 5") && w.contains("'ab-{0:000}.jpg' -f") && w.contains("$img.SaveFile($file)") && w.contains("-2145320957"), "{w}");
+        // Le graffe restano in pari: lo script è composto da due pezzi.
+        assert_eq!(w.matches('{').count(), w.matches('}').count());
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(MockScanner::default().scan_all(&target(None), &s, d.path(), "k").unwrap().len(), 6);
+        assert_eq!(pages_written(d.path(), "k", ScanFormat::Jpeg).len(), 6);
     }
 
     /// Con lo scanner finto di SANE (`sane-utils` installato):

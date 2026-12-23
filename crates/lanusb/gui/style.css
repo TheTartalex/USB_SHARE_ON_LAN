@@ -151,7 +151,7 @@ td .actions { margin: 0; }
 .camwrap { position: relative; }
 .camhud { display: none; }
 .camwrap:fullscreen { background: #000; display: flex; align-items: center; justify-content: center; }
-.camwrap:fullscreen .cam { width: 100vw; height: 100vh; max-height: none; border-radius: 0; }
+.camwrap:fullscreen .camview { width: 100vw; height: 100vh; border-radius: 0; }
 .camwrap:fullscreen .camhud { display: flex; gap: 10px; align-items: center; position: fixed; left: 0; right: 0; bottom: 0; padding: 8px 12px; background: linear-gradient(transparent, rgba(0,0,0,.7)); color: #fff; font-size: 12.5px; opacity: 0; transition: opacity .2s; }
 .camwrap:fullscreen:hover .camhud, .camwrap:fullscreen .camhud:focus-within { opacity: 1; }
 .camhud #cam-hud { flex: 1; text-shadow: 0 0 3px #000; }
@@ -527,3 +527,74 @@ details.set::details-content { display: flex; flex-direction: column; gap: 10px;
 .recent-t { font-weight: 600; } .recent time { color: var(--muted); font-variant-numeric: tabular-nums; } .recent a { margin-left: auto; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { transition: none !important; animation: none !important; } }
+
+/* Guarda live: vista con livelli e strumenti */
+.camview { position: relative; overflow: hidden; background: #111; border-radius: 8px; min-height: 200px; touch-action: none; }
+.camview.zoomed { cursor: grab; } .camview.zoomed:active { cursor: grabbing; } .camview.drawing { cursor: crosshair; }
+.camstage { position: absolute; left: 50%; top: 50%; transform-origin: 50% 50%; will-change: transform; }
+.camstage.smooth { transition: transform .22s ease-out; }
+.camstage > canvas { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; min-height: 0; border-radius: 0; background: none; }
+.camview::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; border: 0 solid #ff9500; transition: border-width .15s; }
+.camview.moved::after { border-width: 4px; }
+.camview.frozen::after { border: 2px solid var(--accent); }
+.camview.flash::before { content: ""; position: absolute; inset: 0; z-index: 3; background: #fff; pointer-events: none; animation: flash .35s ease-out forwards; }
+@keyframes flash { from { opacity: .85; } to { opacity: 0; } }
+.focusbox { position: absolute; left: 12px; bottom: 12px; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; background: rgba(0,0,0,.6); color: #fff; font-size: 12.5px; pointer-events: none; }
+.focusbox i { width: 110px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #ffcc00 var(--v, 0%), rgba(255,255,255,.25) 0); }
+.focusbox i[data-good="1"] { background: #34c759; }
+.focusbox small { opacity: .8; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.tgroup { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
+.tool { width: 38px; height: 34px; border: 0; background: none; color: var(--text); display: grid; place-items: center; cursor: pointer; transition: background .12s; }
+.tool svg { width: 19px; height: 19px; transition: transform .16s; }
+.tool:hover { background: var(--accent-soft); } .tool:active svg { transform: scale(.84); }
+.tool.on { background: var(--accent); color: #fff; }
+.tool:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tval { min-width: 46px; text-align: center; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.tpanel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; font-size: 13px; animation: panel-in .16s ease-out; }
+.tpanel[hidden] { display: none; }
+.tpanel .btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tpanel .inl { display: inline-flex; align-items: center; gap: 6px; }
+@keyframes panel-in { from { opacity: 0; transform: translateY(-4px); } }
+.colors { display: inline-flex; gap: 5px; } .dotc { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); background: var(--c); cursor: pointer; padding: 0; } .dotc.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+.shots { display: flex; gap: 8px; overflow-x: auto; padding: 6px 0; }
+.shot { margin: 0; flex: none; animation: shot-in .25s ease-out; } .shot img { height: 72px; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; display: block; }
+.shot figcaption { display: flex; justify-content: center; gap: 10px; font-size: 12px; } .lnk { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 2px; font: inherit; }
+@keyframes shot-in { from { opacity: 0; transform: scale(.8); } }
+/* Regia: tutte le webcam */
+.regia { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); align-content: center; }
+.regia:fullscreen { background: #000; padding: 10px; }
+.tile { position: relative; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #111; cursor: pointer; aspect-ratio: 16 / 9; animation: tile-in .3s ease-out backwards; animation-delay: calc(var(--i) * 50ms); }
+.tile canvas { width: 100%; height: 100%; object-fit: contain; display: block; transition: transform .25s ease-out; }
+.tile:hover canvas { transform: scale(1.02); } .tile:focus-visible { outline: 3px solid var(--accent); }
+.tname, .tinfo { position: absolute; left: 0; right: 0; padding: 6px 10px; color: #fff; font-size: 13px; text-align: left; text-shadow: 0 0 4px #000; pointer-events: none; }
+.tname { top: 0; font-weight: 600; background: linear-gradient(rgba(0,0,0,.55), transparent); display: flex; align-items: center; gap: 7px; }
+.tname i { width: 8px; height: 8px; border-radius: 50%; background: #8e8e93; } .tile.live .tname i { background: #ff3b30; box-shadow: 0 0 6px #ff3b30; }
+.tinfo { bottom: 0; font-size: 12px; background: linear-gradient(transparent, rgba(0,0,0,.55)); }
+@keyframes tile-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { .tile, .shot, .tpanel, .camview.flash::before { animation: none; } .camstage.smooth { transition: none; } }
+
+/* Stampa foto: impaginazione */
+dialog.dlg-studio { width: min(1080px, 96vw); max-width: none; }
+.studio { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(300px, 1.2fr); gap: 18px; }
+@media (max-width: 760px) { .studio { grid-template-columns: 1fr; } }
+.st-left { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.drop { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 16px; border: 2px dashed var(--line); border-radius: 10px; cursor: pointer; text-align: center; transition: border-color .15s, background .15s; }
+.drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); background: var(--accent-soft); } .drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.st-photos { display: flex; flex-wrap: wrap; gap: 8px; max-height: 236px; overflow-y: auto; } .st-photos:empty { display: none; }
+.st-ph { margin: 0; width: 116px; padding: 2px; border: 2px solid transparent; border-radius: 8px; cursor: pointer; animation: shot-in .2s ease-out; } .st-ph.on { border-color: var(--accent); }
+.st-ph canvas, .st-raw { width: 100%; height: 80px; border-radius: 5px; background: var(--bg); display: grid; place-items: center; } .st-ph figcaption { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-n { display: flex; align-items: center; gap: 3px; font-size: 12.5px; } .st-n b { min-width: 16px; text-align: center; } .st-n button { width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--text); cursor: pointer; padding: 0; } .st-n button:hover { background: var(--accent-soft); }
+.st-right { min-width: 0; } .st-paper { min-height: 454px; display: grid; place-items: center; background: var(--bg); border-radius: 10px; padding: 12px; }
+.st-paper canvas { box-shadow: 0 2px 14px rgba(0,0,0,.25); cursor: grab; touch-action: none; } .st-paper canvas:active { cursor: grabbing; }
+.st-nav { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 8px; } .dlg-actions .grow { flex: 1; }
+@media (prefers-reduced-motion: reduce) { .st-ph { animation: none; } }
+
+/* Scansione: profili, vetro e pagine */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; } .chip { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12.5px; cursor: pointer; transition: background .12s, border-color .12s; } .chip:hover { background: var(--accent-soft); } .chip.on { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; } .chip i { font-style: normal; margin-left: 7px; opacity: .6; } .chip i:hover { opacity: 1; }
+.glass { position: relative; min-height: 424px; display: grid; place-items: center; background: var(--bg); border-radius: 10px; padding: 10px; overflow: hidden; } .glass canvas { box-shadow: 0 1px 10px rgba(0,0,0,.2); cursor: crosshair; touch-action: none; border-radius: 2px; } .glass > p { position: absolute; max-width: 200px; text-align: center; color: #555; pointer-events: none; }
+.beam { position: absolute; left: 8%; right: 8%; top: 0; height: 3px; border-radius: 2px; background: #7fd4ff; box-shadow: 0 0 14px 5px rgba(80,190,255,.6); will-change: transform; animation: beam 2.6s ease-in-out infinite alternate; } .beam[hidden] { display: none; }
+@keyframes beam { from { transform: translateY(12px); } to { transform: translateY(410px); } }
+.pg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; } .pg-head .grow { flex: 1; }
+.pg { cursor: grab; } .pg img { height: 104px; transition: transform .2s; } .pg .st-raw { width: 74px; height: 104px; border: 1px solid var(--line); font-size: 12px; } .pg.into { outline: 2px dashed var(--accent); outline-offset: 2px; border-radius: 6px; }
+@media (prefers-reduced-motion: reduce) { .beam { animation-duration: 8s; } }

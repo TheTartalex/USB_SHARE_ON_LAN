@@ -420,6 +420,7 @@ impl Server {
             .route("/api/v1/jobs/{id}/result", get(job_result))
             .route("/api/v1/jobs/{id}/result/{n}", get(job_result_one))
             .route("/api/v1/devices/{key}/scan-caps", get(scan_caps))
+        .route("/api/v1/devices/{key}/print-caps", get(print_caps))
             .route("/api/v1/hello", get(hello))
             .route("/api/v1/pair", post(pair))
             .route("/api/v1/auth", post(auth))
@@ -1100,7 +1101,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -2390,6 +2391,14 @@ async fn job_result_one(State(s): State<Arc<Server>>, who: Option<axum::Extensio
 }
 
 /// Risoluzioni, area e originali dello scanner, come li dichiara il driver.
+/// Formati di carta della stampante (dalla 0.4.4), per impaginare le foto.
+async fn print_caps(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<JobClientQuery>) -> ApiResult<lanusb_core::autoshare::print::PrintCaps> {
+    let client = requester(&who, q.client.as_deref()).unwrap_or_default();
+    let (dev, _) = s.job_target(&key, &client, JobKind::Print)?;
+    let Some(queue) = dev.printer_queue else { return Ok(Json(Default::default())) };
+    Ok(Json(tokio::task::spawn_blocking(move || s.jobs.print_caps(&queue)).await.unwrap_or_default()))
+}
+
 async fn scan_caps(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<JobClientQuery>) -> ApiResult<lanusb_core::autoshare::scan::ScanCaps> {
     let client = requester(&who, q.client.as_deref()).unwrap_or_default();
     let (dev, _) = s.job_target(&key, &client, JobKind::Scan)?;
@@ -3747,8 +3756,9 @@ impl Server {
         let _ = self.jobs.cancel(id, Some(client), self.now());
     }
 
-    pub(crate) fn escl_result(&self, id: JobId, client: &str) -> Option<(PathBuf, &'static str)> {
-        self.jobs.result(id, Some(client)).ok().filter(|(p, _)| p.is_file())
+    /// La pagina `n` (da 0) di una scansione.
+    pub(crate) fn escl_result(&self, id: JobId, client: &str, n: usize) -> Option<(PathBuf, &'static str)> {
+        self.jobs.results(id, Some(client)).ok()?.into_iter().nth(n).filter(|(p, _)| p.is_file())
     }
 
     pub fn identity(&self) -> &Identity {
