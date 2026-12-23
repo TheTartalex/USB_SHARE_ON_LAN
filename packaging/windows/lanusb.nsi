@@ -80,6 +80,14 @@ ${StrStr}
 !define MUI_ICON "..\..\assets\icon\lanusb.ico"
 !define MUI_UNICON "..\..\assets\icon\lanusb.ico"
 !define MUI_ABORTWARNING
+; Grafica (packaging/grafica): colonna della prima e dell'ultima pagina,
+; testata delle altre. Disegnate al doppio, così restano nitide a 150-200%.
+!define MUI_WELCOMEFINISHPAGE_BITMAP "img\lato.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "img\lato.bmp"
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "img\testata.bmp"
+!define MUI_HEADERIMAGE_UNBITMAP "img\testata.bmp"
 !define MUI_WELCOMEPAGE_TITLE "$(WelcomeTitle)"
 !define MUI_WELCOMEPAGE_TEXT "$(WelcomeText)"
 
@@ -91,6 +99,13 @@ Var RadioServer
 Var RadioClient
 Var RadioBoth
 Var AwakeBox
+Var RoleFont
+Var Card1
+Var Card2
+Var Card3
+Var Pic1
+Var Pic2
+Var Pic3
 Var ScFlags       ; scelte salvate (righe chiave=0/1 da «lanusb shortcuts --show-flags»)
 Var ScAppMenu
 Var ScAppDesk
@@ -104,6 +119,7 @@ Page custom RolePage RolePageLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 Page custom ShortcutsPage ShortcutsPageLeave
+!define MUI_PAGE_CUSTOMFUNCTION_PRE FinishPicture
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -129,16 +145,22 @@ LangString WrongArch ${LANG_ENGLISH} "Removed (program for another processor):"
 LangString WrongArch ${LANG_ITALIAN} "Tolto (programma per un altro processore):"
 LangString NeedWin10 ${LANG_ENGLISH} "LanUSB needs Windows 10 or Windows 11."
 LangString NeedWin10 ${LANG_ITALIAN} "LanUSB richiede Windows 10 o Windows 11."
-LangString RoleTitle ${LANG_ENGLISH} "Role of this PC"
-LangString RoleTitle ${LANG_ITALIAN} "Ruolo di questo PC"
-LangString RoleSub ${LANG_ENGLISH} "What does this PC do with LanUSB?"
-LangString RoleSub ${LANG_ITALIAN} "Che cosa fa questo PC con LanUSB?"
-LangString RoleClient ${LANG_ENGLISH} "Client: uses the devices plugged into the server"
-LangString RoleClient ${LANG_ITALIAN} "Client: usa i dispositivi collegati al server"
-LangString RoleServer ${LANG_ENGLISH} "Server: the devices are plugged into this PC"
-LangString RoleServer ${LANG_ITALIAN} "Server: i dispositivi sono collegati a questo PC"
+LangString RoleTitle ${LANG_ENGLISH} "How will you use this PC?"
+LangString RoleTitle ${LANG_ITALIAN} "Come userai questo PC?"
+LangString RoleSub ${LANG_ENGLISH} "You can change it later by running the installer again."
+LangString RoleSub ${LANG_ITALIAN} "Puoi cambiarlo dopo, rilanciando l'installer."
+LangString RoleClient ${LANG_ENGLISH} "Client"
+LangString RoleClient ${LANG_ITALIAN} "Client"
+LangString RoleServer ${LANG_ENGLISH} "Server"
+LangString RoleServer ${LANG_ITALIAN} "Server"
 LangString RoleBoth ${LANG_ENGLISH} "Both"
 LangString RoleBoth ${LANG_ITALIAN} "Entrambi"
+LangString RoleClientD ${LANG_ENGLISH} "Uses the devices plugged into the server."
+LangString RoleClientD ${LANG_ITALIAN} "Usa i dispositivi collegati al server."
+LangString RoleServerD ${LANG_ENGLISH} "The USB devices are plugged into this PC."
+LangString RoleServerD ${LANG_ITALIAN} "I dispositivi USB sono collegati a questo PC."
+LangString RoleBothD ${LANG_ENGLISH} "Shares its own devices and uses those of others."
+LangString RoleBothD ${LANG_ITALIAN} "Condivide i suoi dispositivi e usa quelli degli altri."
 LangString AwakeLabel ${LANG_ENGLISH} "Server: do not go to sleep while on mains power"
 LangString AwakeLabel ${LANG_ITALIAN} "Server: non andare in sospensione quando è collegato alla corrente"
 LangString UpdateKeeps ${LANG_ENGLISH} "Update: role and settings stay as they were."
@@ -237,22 +259,65 @@ LangString ScAppsDeskL ${LANG_ITALIAN} "Programmi remoti del server sul desktop"
 LangString ScSaved ${LANG_ENGLISH} "Your choices are saved and proposed again at the next update."
 LangString ScSaved ${LANG_ITALIAN} "Le scelte vengono salvate e riproposte al prossimo aggiornamento."
 
+; Scheda di un ruolo: disegno, pulsante di scelta e una riga di spiegazione.
+!macro RoleCard X IMG CARD PIC RADIO NAME TEXT PICK
+  File "/oname=$PLUGINSDIR\${IMG}" "img\${IMG}"
+  ${NSD_CreateBitmap} ${X}% 0 32% 66u ""
+  Pop ${CARD}
+  ${NSD_SetStretchedBitmap} ${CARD} "$PLUGINSDIR\${IMG}" ${PIC}
+  ${NSD_OnClick} ${CARD} ${PICK}
+  ${NSD_CreateRadioButton} ${X}% 70u 32% 12u "${NAME}"
+  Pop ${RADIO}
+  SendMessage ${RADIO} ${WM_SETFONT} $RoleFont 1
+  ${NSD_OnClick} ${RADIO} AwakeOnlyServer
+  ${NSD_CreateLabel} ${X}% 84u 31% 34u "${TEXT}"
+  Pop $0
+!macroend
+
+; La sospensione riguarda solo chi ha i dispositivi collegati.
+Function AwakeOnlyServer
+  ${NSD_GetState} $RadioClient $1
+  ${If} $1 == ${BST_CHECKED}
+    EnableWindow $AwakeBox 0
+  ${Else}
+    EnableWindow $AwakeBox 1
+  ${EndIf}
+FunctionEnd
+
+!macro Pick NAME ON
+Function ${NAME}
+  Pop $0
+  ${NSD_Uncheck} $RadioClient
+  ${NSD_Uncheck} $RadioServer
+  ${NSD_Uncheck} $RadioBoth
+  ${NSD_Check} ${ON}
+  Call AwakeOnlyServer
+FunctionEnd
+!macroend
+!insertmacro Pick PickClient $RadioClient
+!insertmacro Pick PickServer $RadioServer
+!insertmacro Pick PickBoth $RadioBoth
+
+; Ultima pagina: la stessa colonna, con il segno di spunta.
+Function FinishPicture
+  File "/oname=$PLUGINSDIR\modern-wizard.bmp" "img\fine.bmp"
+FunctionEnd
+
 Function RolePage
   ${If} $IsUpdate == "1"
     Abort ; aggiornamento: niente domande
   ${EndIf}
   !insertmacro MUI_HEADER_TEXT "$(RoleTitle)" "$(RoleSub)"
+  CreateFont $RoleFont "$(^Font)" "$(^FontSize)" "700"
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateRadioButton} 0 0 100% 12u "$(RoleClient)"
-  Pop $RadioClient
-  ${NSD_CreateRadioButton} 0 16u 100% 12u "$(RoleServer)"
-  Pop $RadioServer
-  ${NSD_CreateRadioButton} 0 32u 100% 12u "$(RoleBoth)"
-  Pop $RadioBoth
+  ; Tre schede: si può premere anche il disegno.
+  !insertmacro RoleCard 0 client.bmp $Card1 $Pic1 $RadioClient "$(RoleClient)" "$(RoleClientD)" PickClient
+  !insertmacro RoleCard 34 server.bmp $Card2 $Pic2 $RadioServer "$(RoleServer)" "$(RoleServerD)" PickServer
+  !insertmacro RoleCard 68 entrambi.bmp $Card3 $Pic3 $RadioBoth "$(RoleBoth)" "$(RoleBothD)" PickBoth
   ; Il server si sceglie dopo, nella pagina di ricerca della finestra di
   ; LanUSB (o con /SERVER= nelle installazioni senza finestre).
-  ${NSD_CreateCheckBox} 0 56u 100% 12u "$(AwakeLabel)"
+  ${NSD_CreateCheckBox} 0 124u 100% 12u "$(AwakeLabel)"
   Pop $AwakeBox
   ${NSD_Check} $AwakeBox
   ${If} $Role == "server"
@@ -262,7 +327,11 @@ Function RolePage
   ${Else}
     ${NSD_Check} $RadioClient
   ${EndIf}
+  Call AwakeOnlyServer
   nsDialogs::Show
+  ${NSD_FreeBitmap} $Pic1
+  ${NSD_FreeBitmap} $Pic2
+  ${NSD_FreeBitmap} $Pic3
 FunctionEnd
 
 Function RolePageLeave
