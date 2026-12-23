@@ -4,6 +4,7 @@
 
 pub mod input;
 pub mod jobs;
+pub mod pdf;
 pub mod print;
 pub mod remoteapp;
 pub mod scan;

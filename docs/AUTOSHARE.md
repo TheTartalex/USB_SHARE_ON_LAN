@@ -74,6 +74,26 @@ ferma su quel lavoro finché chi l'ha chiesto (o l'operatore accanto allo
 scanner) non conferma. Lavori in serie (striscia di pellicola, più
 fotogrammi) = un solo lavoro con più file.
 
+**Risoluzioni e formati veri (dalla 0.4.3).** Il server chiede al driver
+(WIA o SANE) che cosa sa fare lo scanner: risoluzioni fino a quella ottica,
+grandezza del vetro, 16 bit per colore, piano, pellicole, alimentatore. La
+finestra «Scansiona…» propone solo quelle, e le stesse vanno in rete con
+eSCL: prima si dichiaravano sempre 600 dpi e 8 bit. Se il driver non
+risponde restano le risoluzioni solite.
+
+**Più foto sul vetro (dalla 0.4.3).** Con «Più foto sul vetro: salvale
+separate e raddrizzate» basta una scansione: il server trova le foto, le
+raddrizza e ne fa un file ciascuna (in PDF: un documento, una foto per
+pagina). Si scaricano tutte insieme in uno ZIP o una alla volta. Da riga di
+comando: `lanusb scan V700 --photos --dpi 600 --format jpg --out cartella`.
+
+* Lasciare almeno mezzo centimetro tra una foto e l'altra: se si toccano
+  escono insieme.
+* Foto con il **bordo bianco** su coperchio bianco: il bordo si confonde con
+  il fondo e può essere tagliato. Appoggiare sopra un foglio scuro.
+* Solo dal piano, a colori o in grigi. Se non si trova nessuna foto arriva la
+  scansione intera.
+
 **Scanner di rete senza driver (eSCL, dalla 0.3.9).** Nelle impostazioni
 del dispositivo si attiva «Anche come scanner di rete senza driver»: il
 server annuncia lo scanner nella rete locale (mDNS, `_uscan._tcp`) e lo

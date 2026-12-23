@@ -271,6 +271,10 @@ enum Cmd {
         /// Anteprima veloce (75 dpi, passa davanti).
         #[arg(long)]
         preview: bool,
+        /// Più foto sul vetro: ognuna trovata, raddrizzata e salvata a parte
+        /// (con --out: la cartella dove metterle).
+        #[arg(long, conflicts_with = "preview")]
+        photos: bool,
         /// Non chiedere di posizionare l'originale (è già sul vetro).
         #[arg(long)]
         ready: bool,
@@ -1231,7 +1235,7 @@ async fn run() -> anyhow::Result<()> {
             }
         }
 
-        Cmd::Scan { device, server, out, dpi, color, format, source, deep, preview, ready, name } => {
+        Cmd::Scan { device, server, out, dpi, color, format, source, deep, preview, photos, ready, name } => {
             use lanusb_core::autoshare::scan::{ColorMode, ScanFormat, ScanSettings, ScanSource};
             let name = name.unwrap_or_else(client::default_client_name);
             let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
@@ -1258,8 +1262,12 @@ async fn run() -> anyhow::Result<()> {
                     FormatArg::Pdf => ScanFormat::Pdf,
                 },
                 preview,
+                split: photos,
             };
-            let (bytes, remote_name) = client::run_scan(
+            if photos && !api.info().await?.features.iter().any(|f| f == "scan-split") {
+                lanusb_core::tr!(bail!("per separare le foto il server va aggiornato a LanUSB 0.4.3"), bail!("to separate the photos the server needs LanUSB 0.4.3"));
+            }
+            let job = client::run_scan_job(
                 &api,
                 &d.key.0,
                 &name,
@@ -1285,6 +1293,18 @@ async fn run() -> anyhow::Result<()> {
                 },
             )
             .await?;
+            if photos {
+                let dir = out.unwrap_or_else(|| PathBuf::from("."));
+                std::fs::create_dir_all(&dir).with_context(|| lanusb_core::tr!(format!("non riesco a creare {}", dir.display()), format!("cannot create {}", dir.display())))?;
+                for n in 1..=job.files.len().max(1) {
+                    let (bytes, file) = api.job_photo(job.id, &name, n).await?;
+                    let path = dir.join(lanusb::jobs::safe_name(&file));
+                    std::fs::write(&path, &bytes).with_context(|| lanusb_core::tr!(format!("non riesco a salvare {}", path.display()), format!("cannot save {}", path.display())))?;
+                    println!("{} ({} KB)", path.display(), bytes.len() / 1024);
+                }
+                return Ok(());
+            }
+            let (bytes, remote_name) = api.job_result(job.id, &name).await?;
             let path = out.unwrap_or_else(|| PathBuf::from(format!("{}-{}", lanusb_core::tr!("scansione", "scan"), remote_name)));
             std::fs::write(&path, &bytes).with_context(|| lanusb_core::tr!(format!("non riesco a salvare {}", path.display()), format!("cannot save {}", path.display())))?;
             lanusb_core::tr!(println!("Scansione salvata in {} ({} KB).", path.display(), bytes.len() / 1024), println!("Scan saved to {} ({} KB).", path.display(), bytes.len() / 1024));

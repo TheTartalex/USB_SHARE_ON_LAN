@@ -409,6 +409,8 @@ impl Server {
             .route("/api/v1/jobs/{id}", get(get_job).delete(cancel_job))
             .route("/api/v1/jobs/{id}/confirm", post(confirm_job))
             .route("/api/v1/jobs/{id}/result", get(job_result))
+            .route("/api/v1/jobs/{id}/result/{n}", get(job_result_one))
+            .route("/api/v1/devices/{key}/scan-caps", get(scan_caps))
             .route("/api/v1/hello", get(hello))
             .route("/api/v1/pair", post(pair))
             .route("/api/v1/auth", post(auth))
@@ -1045,7 +1047,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 }
 
 /// Vedi [`ServerInfo::features`].
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -2275,16 +2277,42 @@ async fn cancel_job(State(s): State<Arc<Server>>, who: Option<axum::Extension<Au
 
 async fn job_result(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<uuid::Uuid>, Query(q): Query<JobClientQuery>, headers: axum::http::HeaderMap) -> axum::response::Response {
     let by = requester(&who, q.client.as_deref());
-    let (path, mime) = match s.jobs.result(JobId(id), by.as_deref()) {
+    let files = match s.jobs.results(JobId(id), by.as_deref()) {
         Ok(x) => x,
         Err(e) => return jobs_err::<()>(e).unwrap_err().into_response(),
     };
+    // Più foto: tutte insieme in uno ZIP (anche per i client più vecchi).
+    if files.len() > 1 {
+        let entries = files.into_iter().filter_map(|(path, _)| Some(crate::transfer::ZipEntry { name: path.file_name()?.to_string_lossy().into_owned(), path })).collect();
+        return crate::transfer::zip_response(entries, &crate::jobs::zip_name(JobId(id)));
+    }
+    send_result(files.into_iter().next(), &headers).await
+}
+
+/// Una sola delle foto separate (la prima è la 1).
+async fn job_result_one(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((id, n)): Path<(uuid::Uuid, usize)>, Query(q): Query<JobClientQuery>, headers: axum::http::HeaderMap) -> axum::response::Response {
+    let by = requester(&who, q.client.as_deref());
+    match s.jobs.results(JobId(id), by.as_deref()) {
+        Ok(f) => send_result(n.checked_sub(1).and_then(|n| f.into_iter().nth(n)), &headers).await,
+        Err(e) => jobs_err::<()>(e).unwrap_err().into_response(),
+    }
+}
+
+/// Risoluzioni, area e originali dello scanner, come li dichiara il driver.
+async fn scan_caps(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<JobClientQuery>) -> ApiResult<lanusb_core::autoshare::scan::ScanCaps> {
+    let client = requester(&who, q.client.as_deref()).unwrap_or_default();
+    let (dev, _) = s.job_target(&key, &client, JobKind::Scan)?;
+    Ok(Json(tokio::task::spawn_blocking(move || s.jobs.scan_caps(&dev)).await.unwrap_or_default()))
+}
+
+async fn send_result(file: Option<(PathBuf, &'static str)>, headers: &axum::http::HeaderMap) -> axum::response::Response {
+    let Some((path, mime)) = file else { return (StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!("file non trovato", "file not found").into() })).into_response() };
     if !path.is_file() {
         return (StatusCode::GONE, Json(ApiError { error: lanusb_core::tr!("file non più disponibile", "file no longer available").into() })).into_response();
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // Le scansioni TIFF viaggiano compresse (vedi transfer::Compressible).
-    crate::transfer::serve_file(&path, &name, Some(mime), &headers, false).await
+    crate::transfer::serve_file(&path, &name, Some(mime), headers, false).await
 }
 
 // ------------------------------------------------------------ cartelle di scambio
@@ -3603,6 +3631,17 @@ impl Server {
             (Self::job_device(&k, e), e.settings.priority_of(client))
         };
         self.jobs.scan(&dev, client, prio, settings, self.now()).map(|v| v.id).map_err(|e| e.to_string())
+    }
+
+    /// Capacità vere dello scanner, per dichiararle in rete (bloccante la
+    /// prima volta).
+    pub(crate) fn escl_caps(&self, key: &str) -> lanusb_core::autoshare::scan::ScanCaps {
+        let dev = {
+            let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let k = DeviceKey(key.to_string());
+            g.devices.get(&k).map(|e| Self::job_device(&k, e))
+        };
+        dev.map(|d| self.jobs.scan_caps(&d)).unwrap_or_default()
     }
 
     pub(crate) fn escl_job(&self, id: JobId) -> Option<JobView> {

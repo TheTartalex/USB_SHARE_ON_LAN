@@ -4,7 +4,7 @@
 //! * Windows: WIA (driver del produttore installato sul principale).
 //! * Debian 13 / macOS: SANE (`scanimage`).
 
-use crate::backend::{run, BackendError, Result};
+use crate::backend::{run, run_limited, BackendError, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -77,11 +77,14 @@ pub struct ScanSettings {
     pub format: ScanFormat,
     /// Anteprima veloce: bassa risoluzione, JPEG, passa davanti in coda.
     pub preview: bool,
+    /// Più foto sul vetro: ognuna trovata, raddrizzata e salvata a parte
+    /// (dalla 0.4.3; i server precedenti lo ignorano).
+    pub split: bool,
 }
 
 impl Default for ScanSettings {
     fn default() -> Self {
-        Self { source: ScanSource::Flatbed, dpi: 300, color: ColorMode::Color, bit_depth: 8, area: None, format: ScanFormat::Tiff, preview: false }
+        Self { source: ScanSource::Flatbed, dpi: 300, color: ColorMode::Color, bit_depth: 8, area: None, format: ScanFormat::Tiff, preview: false, split: false }
     }
 }
 
@@ -93,6 +96,7 @@ impl ScanSettings {
             s.dpi = s.dpi.min(75);
             s.format = ScanFormat::Jpeg;
             s.bit_depth = 8;
+            s.split = false;
         }
         if s.color == ColorMode::BlackWhite {
             s.bit_depth = 1;
@@ -109,6 +113,14 @@ impl ScanSettings {
         }
         if self.bit_depth == 16 && matches!(self.format, ScanFormat::Jpeg) {
             return Err(crate::tr!("il JPEG non supporta 16 bit: usa TIFF o PNG", "JPEG does not support 16 bit: use TIFF or PNG").into());
+        }
+        if self.split && !self.preview {
+            if self.source != ScanSource::Flatbed {
+                return Err(crate::tr!("le foto separate si fanno solo dal piano", "separate photos only work from the flatbed").into());
+            }
+            if self.color == ColorMode::BlackWhite {
+                return Err(crate::tr!("per separare le foto scegli colori o grigi", "to separate the photos choose colour or greyscale").into());
+            }
         }
         if let Some(a) = self.area {
             if a.w_mm <= 0.0 || a.h_mm <= 0.0 || a.x_mm < 0.0 || a.y_mm < 0.0 {
@@ -128,8 +140,74 @@ pub struct ScanTarget {
     pub scanner_id: Option<String>,
 }
 
+/// Che cosa sa fare davvero uno scanner, come lo dichiara il suo driver.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScanCaps {
+    /// false: valori prudenti, lo scanner non ha (ancora) risposto.
+    pub known: bool,
+    /// Risoluzioni offerte, in ordine crescente.
+    pub resolutions: Vec<u32>,
+    /// 16 bit per canale.
+    pub deep: bool,
+    /// Vetro, in millimetri.
+    pub width_mm: f64,
+    pub height_mm: f64,
+    /// Originali possibili (vuoto = non dichiarati).
+    pub sources: Vec<ScanSource>,
+}
+
+impl Default for ScanCaps {
+    fn default() -> Self {
+        Self { known: false, resolutions: vec![75, 100, 150, 200, 300, 600], deep: false, width_mm: 215.9, height_mm: 297.0, sources: vec![] }
+    }
+}
+
+/// Risoluzioni proposte quando lo scanner dichiara un intervallo.
+const USUAL_DPI: &[u32] = &[75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400, 3200, 4800, 6400, 9600, 12800];
+
+impl ScanCaps {
+    pub fn max_dpi(&self) -> u32 {
+        self.resolutions.last().copied().unwrap_or(600)
+    }
+
+    /// La risoluzione più vicina tra quelle vere (a pari distanza la più alta).
+    pub fn nearest_dpi(&self, dpi: u32) -> u32 {
+        self.resolutions.iter().copied().min_by_key(|r| (r.abs_diff(dpi), std::cmp::Reverse(*r))).unwrap_or(dpi)
+    }
+
+    /// Imposta le risoluzioni da un elenco o da un intervallo, senza superare
+    /// quella ottica (oltre, il driver inventa i punti). false = non valide.
+    fn set_resolutions(&mut self, list: &[u32], range: Option<(u32, u32, u32)>, optical: Option<u32>) -> bool {
+        let top = optical.filter(|o| *o >= 100).unwrap_or(12800).min(12800);
+        let mut v: Vec<u32> = match range {
+            Some((lo, hi, step)) => USUAL_DPI.iter().copied().chain([hi.min(top)]).filter(|d| (lo..=hi).contains(d) && (step <= 1 || (d - lo) % step == 0)).collect(),
+            None => list.to_vec(),
+        };
+        v.retain(|d| (50..=top).contains(d));
+        v.sort_unstable();
+        v.dedup();
+        if v.is_empty() {
+            return false;
+        }
+        self.resolutions = v;
+        true
+    }
+
+    fn set_size(&mut self, w_mm: f64, h_mm: f64) {
+        if (20.0..=1000.0).contains(&w_mm) && (20.0..=2000.0).contains(&h_mm) {
+            self.width_mm = w_mm;
+            self.height_mm = h_mm;
+        }
+    }
+}
+
 pub trait ScanBackend: Send + Sync {
     fn name(&self) -> &'static str;
+    /// Che cosa sa fare lo scanner (può metterci qualche secondo).
+    fn capabilities(&self, _target: &ScanTarget) -> Result<ScanCaps> {
+        Ok(ScanCaps::default())
+    }
     fn scan(&self, target: &ScanTarget, settings: &ScanSettings, out: &Path) -> Result<()>;
 }
 
@@ -188,6 +266,102 @@ pub fn pick_sane_device(list: &[(String, String)], target: &ScanTarget, usb_addr
     }
 }
 
+/// Un'opzione di `scanimage -A`: nome e valori possibili (il testo tra il
+/// nome e il valore attuale). Le opzioni «[inactive]» non si possono usare.
+fn sane_option<'a>(out: &'a str, name: &str) -> Option<&'a str> {
+    out.lines().find_map(|l| {
+        let l = l.trim();
+        let rest = l.strip_prefix(name)?;
+        if !rest.starts_with([' ', '[', '=']) || l.ends_with("[inactive]") {
+            return None;
+        }
+        Some(rest.rsplit_once('[').map_or(rest, |(v, _)| v).trim())
+    })
+}
+
+/// `50..6400dpi (in steps of 1)` → (50, 6400, 1).
+fn sane_range(v: &str) -> Option<(f64, f64, f64)> {
+    let num = |t: &str| {
+        let t = t.trim();
+        let end = t.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(t.len());
+        t[..end].parse::<f64>().ok()
+    };
+    let (lo, hi) = v.split_once("..")?;
+    let step = v.split_once("in steps of ").and_then(|(_, t)| num(t)).unwrap_or(0.0);
+    Some((num(lo)?, num(hi)?, step))
+}
+
+/// Capacità da `scanimage -A`.
+pub fn parse_sane_caps(out: &str) -> ScanCaps {
+    let mut c = ScanCaps::default();
+    if let Some(v) = sane_option(out, "--resolution") {
+        let range = sane_range(v).map(|(a, b, s)| (a.max(0.0).ceil() as u32, b.max(0.0) as u32, s.max(0.0) as u32));
+        let list: Vec<u32> = v.split('|').filter_map(|t| t.trim().trim_end_matches("dpi").parse().ok()).collect();
+        c.known = c.set_resolutions(&list, range, None);
+    }
+    c.deep = sane_option(out, "--depth").is_some_and(|v| v.split('|').any(|t| t.trim().trim_end_matches("bit").trim() == "16"));
+    let size = |n: &str| sane_option(out, n).and_then(sane_range).map(|r| r.1);
+    if let (Some(w), Some(h)) = (size("-x"), size("-y")) {
+        c.set_size(w, h);
+    }
+    if let Some(v) = sane_option(out, "--source") {
+        for s in v.split('|') {
+            let k = source_kind(s);
+            if !c.sources.contains(&k) {
+                c.sources.push(k);
+            }
+        }
+    }
+    c
+}
+
+/// Tipo di originale dal nome che gli dà il driver SANE.
+fn source_kind(name: &str) -> ScanSource {
+    let n = name.to_lowercase();
+    if ["transp", "tpu", "film", "negative", "positive", "slide"].iter().any(|w| n.contains(w)) {
+        ScanSource::Transparency
+    } else if ["adf", "feeder"].iter().any(|w| n.contains(w)) {
+        ScanSource::Feeder
+    } else {
+        ScanSource::Flatbed
+    }
+}
+
+/// Adatta gli argomenti alle opzioni che il driver ha davvero: molti scanner
+/// non hanno `--source` o `--depth`, o li chiamano in un altro modo, e
+/// `scanimage` si ferma alla prima opzione che non conosce.
+pub fn fit_sane_args(mut args: Vec<String>, options: &str) -> Vec<String> {
+    if !options.contains("--resolution") {
+        // Elenco delle opzioni non letto: si prova con i nomi soliti.
+        return args;
+    }
+    for name in ["--source", "--mode", "--depth"] {
+        let Some(i) = args.iter().position(|a| a == name) else { continue };
+        let Some(values) = sane_option(options, name) else {
+            args.drain(i..i + 2);
+            continue;
+        };
+        let values: Vec<&str> = values.split('|').map(str::trim).collect();
+        let want = args[i + 1].clone();
+        if name == "--depth" || values.iter().any(|v| v.eq_ignore_ascii_case(&want)) {
+            continue;
+        }
+        let other = match name {
+            "--source" => values.iter().find(|v| source_kind(v) == source_kind(&want)),
+            // «Color» e «Lineart» hanno nomi propri in alcuni driver
+            // («24bit Color[Fast]», «Black & White»).
+            _ => values.iter().find(|v| {
+                let (v, w) = (v.to_lowercase(), want.to_lowercase());
+                v.contains(&w) || (w == "lineart" && (v.contains("black & white") || v.contains("binary"))) || (w == "gray" && v.contains("grey"))
+            }),
+        };
+        if let Some(v) = other {
+            args[i + 1] = v.to_string();
+        }
+    }
+    args
+}
+
 pub fn sane_args(device: &str, s: &ScanSettings, out: &Path) -> Vec<String> {
     let s = s.effective();
     let mode = match s.color {
@@ -235,6 +409,19 @@ impl SaneScanner {
         let read = |f: &str| std::fs::read_to_string(self.sysfs_devices.join(busid).join(f)).ok()?.trim().parse().ok();
         Some((read("busnum")?, read("devnum")?))
     }
+
+    fn device(&self, target: &ScanTarget) -> Result<String> {
+        if let Some(id) = &target.scanner_id {
+            return Ok(id.clone());
+        }
+        let list = parse_sane_list(&run(&self.exe, &["-L"])?);
+        pick_sane_device(&list, target, self.usb_addr(&target.busid)).ok_or_else(|| BackendError::NotFound(crate::tr!(format!("scanner SANE per {}", target.description), format!("SANE scanner for {}", target.description))))
+    }
+
+    /// Opzioni del driver (`scanimage -A`).
+    fn options(&self, dev: &str) -> Result<String> {
+        run_limited(&self.exe, &["-d", dev, "-A"], 45)
+    }
 }
 
 impl ScanBackend for SaneScanner {
@@ -242,10 +429,23 @@ impl ScanBackend for SaneScanner {
         "SANE"
     }
 
+    fn capabilities(&self, target: &ScanTarget) -> Result<ScanCaps> {
+        let dev = self.device(target)?;
+        Ok(parse_sane_caps(&self.options(&dev)?))
+    }
+
     fn scan(&self, target: &ScanTarget, settings: &ScanSettings, out: &Path) -> Result<()> {
-        let list = parse_sane_list(&run(&self.exe, &["-L"])?);
-        let dev = pick_sane_device(&list, target, self.usb_addr(&target.busid)).ok_or_else(|| BackendError::NotFound(crate::tr!(format!("scanner SANE per {}", target.description), format!("SANE scanner for {}", target.description))))?;
-        let args = sane_args(&dev, settings, out);
+        let dev = self.device(target)?;
+        let options = self.options(&dev).unwrap_or_default();
+        let mut args = fit_sane_args(sane_args(&dev, settings, out), &options);
+        // Tutto il vetro: alcuni driver partono da un'area più piccola.
+        if settings.area.is_none() && settings.source == ScanSource::Flatbed {
+            for flag in ["-x", "-y"] {
+                if let Some((_, max, _)) = sane_option(&options, flag).and_then(sane_range) {
+                    args.extend([flag.to_string(), format!("{:.1}", (max * 10.0).floor() / 10.0)]);
+                }
+            }
+        }
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         run(&self.exe, &refs).map(drop)
     }
@@ -260,13 +460,86 @@ fn wia_format(f: ScanFormat) -> &'static str {
     match f {
         ScanFormat::Png => "{B96B3CAF-0728-11D3-9D7B-0000F81EF32E}",
         ScanFormat::Jpeg => "{B96B3CAE-0728-11D3-9D7B-0000F81EF32E}",
-        // WIA non produce PDF: si scansiona in TIFF.
+        // WIA non produce PDF: ci pensa `scan`, partendo da un JPEG.
         ScanFormat::Tiff | ScanFormat::Pdf => "{B96B3CB1-0728-11D3-9D7B-0000F81EF32E}",
     }
 }
 
 fn ps_quote(s: &str) -> String {
     crate::text::ps_quote(s)
+}
+
+/// Condizione PowerShell che riconosce lo scanner tra quelli WIA.
+fn wia_selector(target: &ScanTarget) -> String {
+    let model = target.description.split_whitespace().find(|w| w.chars().any(|c| c.is_ascii_digit())).unwrap_or(&target.description);
+    match &target.scanner_id {
+        Some(id) => format!("$_.DeviceID -eq {}", ps_quote(id)),
+        None => format!("$_.Properties.Item('Name').Value -like {}", ps_quote(&format!("*{model}*"))),
+    }
+}
+
+/// Script che stampa le capacità dello scanner, una per riga
+/// (`res.list=…`, `res.range=min,max,passo`, `optical=…`, `bed=…`).
+pub fn wia_caps_script(target: &ScanTarget) -> String {
+    // Proprietà WIA: 6147 risoluzione e 4104 bit per pixel (dell'elemento),
+    // 3074/3075 vetro in millesimi di pollice, 3090 risoluzione ottica, 3086
+    // alimentatore e trasparenti (dell'apparecchio). SubType 1 = intervallo,
+    // 2 = elenco.
+    format!(
+        r#"$ErrorActionPreference = 'Stop'
+function GetP($o, $id) {{ foreach ($p in $o.Properties) {{ if ($p.PropertyID -eq $id) {{ return $p }} }} }}
+function Vals($p) {{ $v = @(); try {{ foreach ($x in $p.SubTypeValues) {{ $v += [string]$x }} }} catch {{}}; $v -join ',' }}
+$dm = New-Object -ComObject WIA.DeviceManager
+$info = @($dm.DeviceInfos) | Where-Object {{ $_.Type -eq 1 -and ({selector}) }} | Select-Object -First 1
+if (-not $info) {{ throw 'Scanner WIA non trovato' }}
+$dev = $info.Connect()
+$items = @($dev.Items)
+$item = $items | Where-Object {{ $_.Properties.Item('Item Name').Value -match 'flatbed|piano|top' }} | Select-Object -First 1
+if (-not $item) {{ $item = $items[0] }}
+$p = GetP $item 6147
+if ($p) {{ if ($p.SubType -eq 1) {{ "res.range=$($p.SubTypeMin),$($p.SubTypeMax),$($p.SubTypeStep)" }} elseif ($p.SubType -eq 2) {{ "res.list=$(Vals $p)" }} }}
+$p = GetP $item 4104
+if ($p -and $p.SubType -eq 2) {{ "depth=$(Vals $p)" }}
+$o = GetP $dev 3090; if (-not $o) {{ $o = GetP $item 3090 }}
+if ($o) {{ "optical=$($o.Value)" }}
+$w = GetP $dev 3074; $h = GetP $dev 3075
+if ($w -and $h) {{ "bed=$($w.Value),$($h.Value)" }}
+$c = GetP $dev 3086
+if ($c) {{ "handling=$($c.Value)" }}
+foreach ($i in $items) {{ "item=$($i.Properties.Item('Item Name').Value)" }}
+"#,
+        selector = wia_selector(target),
+    )
+}
+
+pub fn parse_wia_caps(out: &str) -> ScanCaps {
+    let mut c = ScanCaps::default();
+    let get = |k: &str| out.lines().find_map(|l| l.trim().strip_prefix(k)?.strip_prefix('=')).map(str::trim);
+    let nums = |v: &str| v.split(',').filter_map(|t| t.trim().parse::<u32>().ok()).collect::<Vec<_>>();
+    let optical = get("optical").and_then(|v| v.parse().ok());
+    let range = get("res.range").map(nums).and_then(|v| match v[..] {
+        [lo, hi, step] => Some((lo, hi, step)),
+        _ => None,
+    });
+    let list = get("res.list").map(nums).unwrap_or_default();
+    c.known = c.set_resolutions(&list, range, optical);
+    c.deep = get("depth").map(nums).unwrap_or_default().contains(&48);
+    if let Some([w, h]) = get("bed").map(nums).as_deref() {
+        c.set_size(f64::from(*w) * 0.0254, f64::from(*h) * 0.0254);
+    }
+    let handling: u32 = get("handling").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let items: String = out.lines().filter_map(|l| l.trim().strip_prefix("item=")).collect::<Vec<_>>().join(" ").to_lowercase();
+    let has = |w: &[&str]| w.iter().any(|w| items.contains(w));
+    if handling & 0x02 != 0 || has(&["flatbed", "piano", "top"]) {
+        c.sources.push(ScanSource::Flatbed);
+    }
+    if handling & 0x200 != 0 || has(&["film", "transpar", "pellicol"]) {
+        c.sources.push(ScanSource::Transparency);
+    }
+    if handling & 0x01 != 0 || has(&["feeder", "adf", "alimentatore"]) {
+        c.sources.push(ScanSource::Feeder);
+    }
+    c
 }
 
 /// Script PowerShell (WIA Automation) per una scansione.
@@ -279,16 +552,7 @@ pub fn wia_script(target: &ScanTarget, s: &ScanSettings, out: &Path) -> String {
         ColorMode::Gray => (2, if s.bit_depth == 16 { 16 } else { 8 }),
         ColorMode::BlackWhite => (4, 1),
     };
-    let model = target
-        .description
-        .split_whitespace()
-        .find(|w| w.chars().any(|c| c.is_ascii_digit()))
-        .unwrap_or(&target.description)
-        .to_string();
-    let selector = match &target.scanner_id {
-        Some(id) => format!("$_.DeviceID -eq {}", ps_quote(id)),
-        None => format!("$_.Properties.Item('Name').Value -like {}", ps_quote(&format!("*{model}*"))),
-    };
+    let selector = wia_selector(target);
     let item_pick = match s.source {
         ScanSource::Transparency => "$items | Where-Object { $_.Properties.Item('Item Name').Value -match 'film|transpar|pellicol|dia' } | Select-Object -First 1",
         ScanSource::Feeder => "$items | Where-Object { $_.Properties.Item('Item Name').Value -match 'feeder|adf|alimentatore' } | Select-Object -First 1",
@@ -315,11 +579,21 @@ SetP $item 6147 {dpi}
 SetP $item 6148 {dpi}
 {area}
 $img = $item.Transfer('{fmt}')
+if ($img.FormatID -ne '{fmt}') {{
+  $ip = New-Object -ComObject WIA.ImageProcess
+  $ip.Filters.Add($ip.FilterInfos.Item('Convert').FilterID)
+  $ip.Filters.Item(1).Properties.Item('FormatID').Value = '{fmt}'
+  if ('{fmt}' -eq '{jpeg}') {{ $ip.Filters.Item(1).Properties.Item('Quality').Value = 95 }}
+  $img = $ip.Apply($img)
+}}
 if (Test-Path {out}) {{ Remove-Item {out} }}
 $img.SaveFile({out})
 "#,
         dpi = s.dpi,
+        // Molti driver consegnano sempre un BMP, qualunque formato si chieda:
+        // si converte, altrimenti il file avrebbe il nome sbagliato.
         fmt = wia_format(s.format),
+        jpeg = wia_format(ScanFormat::Jpeg),
         out = ps_quote(&out.to_string_lossy()),
     )
 }
@@ -329,9 +603,31 @@ impl ScanBackend for WiaScanner {
         "WIA"
     }
 
+    fn capabilities(&self, target: &ScanTarget) -> Result<ScanCaps> {
+        let script = wia_caps_script(target);
+        Ok(parse_wia_caps(&run_limited("powershell.exe", &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script], 45)?))
+    }
+
     fn scan(&self, target: &ScanTarget, settings: &ScanSettings, out: &Path) -> Result<()> {
-        let script = wia_script(target, settings, out);
-        run("powershell.exe", &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script]).map(drop)
+        let mut s = settings.effective();
+        // WIA non produce PDF: si scansiona in JPEG e lo si mette in un PDF.
+        let pdf = s.format == ScanFormat::Pdf;
+        let file = if pdf {
+            s.format = ScanFormat::Jpeg;
+            s.bit_depth = s.bit_depth.min(8);
+            out.with_extension("jpg")
+        } else {
+            out.to_path_buf()
+        };
+        let script = wia_script(target, &s, &file);
+        run("powershell.exe", &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])?;
+        if pdf {
+            let jpg = std::fs::read(&file)?;
+            let _ = std::fs::remove_file(&file);
+            let doc = super::pdf::from_jpegs(&[jpg], s.dpi).ok_or_else(|| std::io::Error::other(crate::tr!("la scansione non si può mettere in PDF", "the scan cannot be put in a PDF")))?;
+            std::fs::write(out, doc)?;
+        }
+        Ok(())
     }
 }
 
@@ -408,5 +704,81 @@ mod tests {
         assert!(sc.contains("SetP $item 6146 2"));
         assert!(sc.contains("SetP $item 6149 600; SetP $item 6150 0; SetP $item 6151 1200; SetP $item 6152 600"));
         assert!(sc.contains("{B96B3CB1-0728-11D3-9D7B-0000F81EF32E}"));
+    }
+
+    #[test]
+    fn real_capabilities_from_sane() {
+        let out = "  Scan Mode:\n    --mode Lineart|Gray|Color [Gray]\n    --depth 8|16bit [8]\n    --resolution 50..6400dpi (in steps of 1) [300]\n        Sets the resolution.\n    --source Flatbed|Transparency Unit [Flatbed]\n  Geometry:\n    -l 0..215.9mm [0]\n    -x 0..215.9mm [215.9]\n    -y 0..297.18mm [297.18]\n";
+        let c = parse_sane_caps(out);
+        assert!(c.known && c.deep);
+        assert_eq!((c.resolutions.first(), c.max_dpi()), (Some(&75), 6400));
+        assert_eq!((c.width_mm, c.height_mm), (215.9, 297.18));
+        assert_eq!(c.sources, [ScanSource::Flatbed, ScanSource::Transparency]);
+        assert_eq!((c.nearest_dpi(1000), c.nearest_dpi(10000), c.nearest_dpi(1210)), (1200, 6400, 1200));
+        // Elenco preciso; niente profondità né sorgente.
+        let c = parse_sane_caps("    --resolution 75|150|300|1200dpi [75]\n    --depth 8|16 [inactive]\n");
+        assert_eq!(c.resolutions, [75, 150, 300, 1200]);
+        assert!(!c.deep && c.sources.is_empty());
+        assert!(!parse_sane_caps("errore").known);
+    }
+
+    #[test]
+    fn sane_arguments_follow_the_driver() {
+        let s = ScanSettings { source: ScanSource::Feeder, ..Default::default() };
+        let base = sane_args("x", &s, Path::new("/tmp/x.tiff"));
+        assert_eq!(fit_sane_args(base.clone(), ""), base);
+        let a = fit_sane_args(base.clone(), "    --resolution 75|300dpi [75]\n    --mode Black & White|24bit Color[Fast] [24bit Color[Fast]]\n    --source FlatBed|ADF [FlatBed]\n").join(" ");
+        assert!(a.contains("--source ADF") && a.contains("--mode 24bit Color[Fast]") && !a.contains("--depth"), "{a}");
+        let a = fit_sane_args(base, "    --resolution 75|300dpi [75]\n    --mode Color|Gray [Color]\n").join(" ");
+        assert!(!a.contains("--source") && a.contains("--mode Color"), "{a}");
+    }
+
+    #[test]
+    fn real_capabilities_from_wia() {
+        let c = parse_wia_caps("res.range=50,12800,1\r\ndepth=1,8,24,48\r\noptical=6400\r\nbed=8500,11700\r\nhandling=514\r\nitem=Flatbed\r\n");
+        assert!(c.known && c.deep);
+        // Mai oltre la risoluzione ottica.
+        assert_eq!(c.max_dpi(), 6400);
+        assert!((c.width_mm - 215.9).abs() < 0.01 && (c.height_mm - 297.18).abs() < 0.01);
+        assert_eq!(c.sources, [ScanSource::Flatbed, ScanSource::Transparency]);
+        let c = parse_wia_caps("res.list=100,200,300,600\nhandling=3\n");
+        assert_eq!((c.max_dpi(), c.deep), (600, false));
+        assert_eq!(c.sources, [ScanSource::Flatbed, ScanSource::Feeder]);
+        assert!(!parse_wia_caps("").known);
+        assert!(wia_caps_script(&target(None)).contains("-like '*V700*'"));
+    }
+
+    #[test]
+    fn separate_photos_need_the_flatbed() {
+        let s = ScanSettings { split: true, ..Default::default() };
+        s.validate().unwrap();
+        assert!(ScanSettings { source: ScanSource::Feeder, ..s.clone() }.validate().is_err());
+        assert!(ScanSettings { color: ColorMode::BlackWhite, ..s.clone() }.validate().is_err());
+        assert!(!ScanSettings { preview: true, ..s }.effective().split);
+        // Un client vecchio non manda il campo.
+        assert!(!serde_json::from_str::<ScanSettings>("{}").unwrap().split);
+    }
+
+    /// Con lo scanner finto di SANE (`sane-utils` installato):
+    /// `cargo test -p lanusb-core real_sane -- --ignored`.
+    #[test]
+    #[ignore]
+    #[cfg(target_os = "linux")]
+    fn real_sane_test_scanner() {
+        let b = SaneScanner::default();
+        let t = target(Some("test:0"));
+        let c = b.capabilities(&t).unwrap();
+        assert!(c.known && c.deep && c.max_dpi() >= 1200, "{c:?}");
+        let d = tempfile::tempdir().unwrap();
+        for (color, bit_depth, ty) in [(ColorMode::Gray, 8, 0u8), (ColorMode::Color, 8, 2), (ColorMode::Color, 16, 2)] {
+            let out = d.path().join(format!("{ty}-{bit_depth}.png"));
+            let s = ScanSettings { dpi: 100, color, bit_depth, format: ScanFormat::Png, ..Default::default() };
+            b.scan(&t, &s, &out).unwrap();
+            let f = std::fs::read(&out).unwrap();
+            let n = |i: usize| u32::from_be_bytes(f[i..i + 4].try_into().unwrap());
+            // Tutto il vetro (200 mm), non solo la zona predefinita del driver (80 × 100 mm).
+            assert!((780..=790).contains(&n(16)) && (780..=790).contains(&n(20)), "{}x{}", n(16), n(20));
+            assert_eq!((f[24], f[25]), (bit_depth, ty));
+        }
     }
 }

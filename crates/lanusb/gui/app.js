@@ -586,7 +586,12 @@ async function deviceAction(a, key) {
 
 async function scanDialog(d) {
   const opt = (name, list, sel) => `<select name="${esc(name)}">${list.map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-  const v = await dialog(`<h3>${L('Scansione', 'Scan')} · ${esc(d.name)}</h3>
+  const feats = await features();
+  const canSplit = feats.includes('scan-split');
+  // Risoluzioni e originali veri, chiesti allo scanner: può metterci qualche
+  // secondo, quindi la finestra si apre subito e si aggiorna quando arrivano.
+  const caps = canSplit ? srv(`/devices/${enc(d.key)}/scan-caps?client=${enc(S.me.name)}`, { fresh: true }).catch(() => null) : null;
+  const shown = dialog(`<h3>${L('Scansione', 'Scan')} · ${esc(d.name)}</h3>
     <div class="fields">
       <label class="field">${L('Originale', 'Original')} ${opt('source', [['flatbed', L('Piano (foto, documenti)', 'Flatbed (photos, documents)')], ['transparency', L('Pellicola / diapositive', 'Film / slides')], ['feeder', L('Alimentatore', 'Feeder')]], 'flatbed')}</label>
       <label class="field">${L('Risoluzione', 'Resolution')} ${opt('dpi', [['150', '150 dpi'], ['300', '300 dpi'], ['600', '600 dpi'], ['1200', '1200 dpi'], ['2400', '2400 dpi']], '300')}</label>
@@ -594,11 +599,51 @@ async function scanDialog(d) {
       <label class="field">${L('Formato', 'Format')} ${opt('format', [['jpeg', 'JPEG'], ['tiff', 'TIFF'], ['png', 'PNG'], ['pdf', 'PDF']], 'jpeg')}</label>
     </div>
     <label class="check"><input type="checkbox" name="preview"> ${L('Anteprima veloce (bassa risoluzione, passa davanti)', 'Quick preview (low resolution, jumps the queue)')}</label>
+    ${canSplit ? `<label class="check" id="sc-split"><input type="checkbox" name="split"> ${L('Più foto sul vetro: salvale separate e raddrizzate', 'Several photos on the glass: save them separately, straightened')}</label>
+    <p class="meta" id="sc-tip" hidden>${L('Lascia almeno mezzo centimetro tra una foto e l’altra. Se hanno il bordo bianco, appoggia sopra un foglio scuro.', 'Leave at least half a centimetre between photos. If they have a white border, lay a dark sheet on top.')}</p>
+    <label class="check" id="sc-deep" hidden><input type="checkbox" name="deep"> ${L('16 bit per colore (TIFF e PNG, file più grandi)', '16 bits per colour (TIFF and PNG, larger files)')}</label>
+    <p class="meta" id="sc-caps">${L('Chiedo allo scanner le sue risoluzioni…', 'Asking the scanner for its resolutions…')}</p>` : ''}
     <p class="meta">${L("Quando tocca a te LanUSB chiede di posizionare l'originale; poi trovi il file in «Attività e code».", 'When it is your turn LanUSB asks you to place the original; then you find the file in “Activity and queues”.')}</p>
     <div class="dlg-actions"><button class="btn" value="">${L('Annulla', 'Cancel')}</button><button class="btn p" value="ok">${L('Metti in coda', 'Add to queue')}</button></div>`);
+  const form = $('#dlg-form');
+  if (canSplit) {
+    let deep = false;
+    const sync = () => {
+      const e = form.elements;
+      const can = e.source.value === 'flatbed' && e.color.value !== 'black_white' && !e.preview.checked;
+      e.split.disabled = !can;
+      if (!can) e.split.checked = false;
+      $('#sc-tip').hidden = !e.split.checked;
+      const canDeep = deep && ['tiff', 'png'].includes(e.format.value) && e.color.value !== 'black_white' && !e.preview.checked;
+      $('#sc-deep').hidden = !canDeep;
+      if (!canDeep) e.deep.checked = false;
+    };
+    form.addEventListener('change', sync);
+    caps.then((c) => {
+      const note = $('#sc-caps');
+      // Finestra già chiusa (o riaperta per un altro scanner).
+      if (!note || !form.contains(note) || !form.elements.dpi) return;
+      if (!c || !c.known) {
+        note.textContent = L('Lo scanner non ha detto che cosa sa fare: risoluzioni solite.', 'The scanner did not say what it can do: usual resolutions.');
+        return;
+      }
+      const sel = form.elements.dpi;
+      const was = +sel.value;
+      const best = c.resolutions.reduce((a, b) => (Math.abs(b - was) < Math.abs(a - was) ? b : a));
+      sel.innerHTML = c.resolutions.map((r) => `<option value="${r}" ${r === best ? 'selected' : ''}>${r} dpi</option>`).join('');
+      if (c.sources.length) {
+        const so = form.elements.source;
+        [...so.options].forEach((o) => { if (!c.sources.includes(o.value)) o.remove(); });
+      }
+      deep = c.deep;
+      note.textContent = L(`Scanner: fino a ${c.resolutions[c.resolutions.length - 1]} dpi, vetro ${Math.round(c.width_mm / 10)} × ${Math.round(c.height_mm / 10)} cm.`, `Scanner: up to ${c.resolutions[c.resolutions.length - 1]} dpi, glass ${Math.round(c.width_mm / 10)} × ${Math.round(c.height_mm / 10)} cm.`);
+      sync();
+    });
+  }
+  const v = await shown;
   if (v !== 'ok') return;
   const f = formData();
-  const settings = { source: f.source, dpi: +f.dpi, color: f.color, bit_depth: f.color === 'black_white' ? 1 : 8, area: null, format: f.format, preview: !!f.preview };
+  const settings = { source: f.source, dpi: +f.dpi, color: f.color, bit_depth: f.color === 'black_white' ? 1 : f.deep ? 16 : 8, area: null, format: f.format, preview: !!f.preview, split: !!f.split };
   const r = await act(() => srv(`/devices/${enc(d.key)}/scan`, { method: 'POST', json: { client: S.me.name, settings } }), L('Scansione in coda', 'Scan queued'));
   if (r) location.hash = '#/attivita';
 }
@@ -2464,11 +2509,13 @@ async function pageActivity(main, _arg, alive) {
         const pos = j.state === 'queued' && j.position ? ` · ${L(`${nth(j.position)} in coda`, `${nth(j.position)} in the queue`)}` : '';
         const a = [];
         if (mine && j.needs_confirm) a.push(`<button class="btn p" type="button" data-confirm="${esc(j.id)}">${L('Originale posizionato', 'Original placed')}</button>`);
-        if (j.has_result) a.push(`<a class="btn p" href="/api/p/s/jobs/${enc(j.id)}/result" download="${esc(j.result_name || L('scansione', 'scan'))}">${L('Scarica', 'Download')}</a>`);
+        const files = j.files || [];
+        if (j.has_result) a.push(`<a class="btn p" href="/api/p/s/jobs/${enc(j.id)}/result" download="${esc(j.result_name || L('scansione', 'scan'))}">${files.length ? L(`Scarica ${files.length} foto (ZIP)`, `Download ${files.length} photos (ZIP)`) : L('Scarica', 'Download')}</a>`);
+        const each = files.length ? `<div class="meta">${L('Una alla volta', 'One at a time')}: ${files.map((n, i) => `<a href="/api/p/s/jobs/${enc(j.id)}/result/${i + 1}" download="${esc(n)}">${i + 1}</a>`).join(' · ')}</div>` : '';
         // Una stampa ferma per un problema la può togliere chiunque, anche
         // se l'ha mandata un'altra postazione: altrimenti blocca la coda.
         if ((mine || j.blocked) && !['done', 'failed', 'cancelled'].includes(j.state)) a.push(`<button class="btn danger" type="button" data-cancel="${esc(j.id)}" data-other="${mine ? '' : esc(j.client)}">${L('Annulla', 'Cancel')}</button>`);
-        return `<tr><td><b>${esc(j.title)}</b>${j.error ? `<div class="meta">${esc(j.error)}</div>` : ''}${j.note ? `<div class="meta warn">⚠ ${esc(j.note)}</div>` : ''}</td><td>${esc(j.device_name)}</td><td>${esc(j.client)}${mine ? L(' (tu)', ' (you)') : ''}</td>
+        return `<tr><td><b>${esc(j.title)}</b>${each}${j.error ? `<div class="meta">${esc(j.error)}</div>` : ''}${j.note ? `<div class="meta warn">⚠ ${esc(j.note)}</div>` : ''}</td><td>${esc(j.device_name)}</td><td>${esc(j.client)}${mine ? L(' (tu)', ' (you)') : ''}</td>
           <td><span class="pill ${c}">${esc(l)}</span><span class="meta">${pos}</span></td><td><div class="actions">${a.join('')}</div></td></tr>`;
       })
       .join('')}</tbody></table>`;

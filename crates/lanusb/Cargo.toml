@@ -27,6 +27,8 @@ bytes = "1"
 tokio-tungstenite = "0.29"
 jpeg-decoder = { version = "0.3", default-features = false }
 jpeg-encoder = "0.6"
+# Foto separate dalla scansione: PNG letto e scritto a righe (MIT/Apache-2.0).
+png = "0.18"
 tower-http = { version = "0.6", default-features = false, features = ["compression-gzip", "compression-zstd", "decompression-gzip", "decompression-zstd"] }
 zstd = { version = "0.14", default-features = false }
 # Backup cifrati delle impostazioni del server (PBKDF2 + ChaCha20-Poly1305).
