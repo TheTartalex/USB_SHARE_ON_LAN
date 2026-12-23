@@ -1,5 +1,7 @@
 # App remota: aprire dal client il programma del produttore
 
+![Pagina «Programmi» sul client](img/pc-programmi.png)
+
 Esempio: dal client si apre **Epson Scan**, ma il programma gira sul
 Server, accanto al V700, e sul client compare solo la sua
 finestra. Così funzionano i programmi proprietari che parlano solo con il
@@ -55,6 +57,14 @@ client.
 della SignPath Foundation). Lo installa l'installer di LanUSB solo se si
 attiva "Nascosto" su un dispositivo; si rimuove con LanUSB. Alternative
 valutate in `LICENZE.md`.
+
+**Se non compare** (Diagnostica → «Schermo virtuale» → Installa): LanUSB
+cerca l'uscita virtuale tra tutte quelle di Windows (con due schede video
+sono anche più di 16), la collega solo se ha il suo monitor, e se manca
+spegne e riaccende il driver e riprova. In **Desktop remoto di Windows** non
+può comparire, perché quella sessione vede solo i suoi schermi: va installato
+davanti al PC o con AnyDesk/RustDesk. Nel registro resta l'elenco delle
+uscite viste.
 
 **Come lavora**:
 

@@ -35,6 +35,20 @@ const APP_JS: &str = include_str!("../gui/app.js");
 /// Lettore del video (anche per la pagina di OBS, vedi `obs`).
 pub const PLAYER_JS: &str = include_str!("../gui/player.js");
 const STYLE: &str = include_str!("../gui/style.css");
+const MODELS_JS: &str = include_str!("../gui/models.js");
+/// Modellini 3D: (nome, da fermo, giro completo). Vedi packaging/grafica.
+macro_rules! models {
+    ($($n:literal)*) => { &[$(($n, include_bytes!(concat!("../gui/m3/", $n, ".webp")), include_bytes!(concat!("../gui/m3/", $n, "-giro.webp")))),*] };
+}
+const MODELS: &[(&str, &[u8], &[u8])] = models!("dnp" "surelab" "photo_printer" "lab_printer" "printer" "scanner" "webcam" "medical_camera" "still_camera" "storage" "disk" "license_key" "audio" "microphone" "keyboard" "mouse" "controller" "sim_rig" "vr" "printer3d" "laser" "cnc" "bluetooth" "network" "serial" "phone" "other");
+
+/// `/m3/<nome>.webp` e `/m3/<nome>-giro.webp`.
+fn model_image(file: &str) -> Option<&'static [u8]> {
+    let name = file.strip_suffix(".webp")?;
+    let (name, turn) = name.strip_suffix("-giro").map_or((name, false), |n| (n, true));
+    MODELS.iter().find(|m| m.0 == name).map(|m| if turn { m.2 } else { m.1 })
+}
+const BOOT_JS: &str = include_str!("../gui/boot.js");
 const ICON: &str = include_str!("../../../assets/icon/lanusb-48.svg");
 const COOKIE: &str = "lanusb_gui";
 /// Senza segnali da nessuna finestra per tanto, si chiude. Lungo perché
@@ -54,11 +68,18 @@ struct Current {
     addr: String,
 }
 
+/// Riga con cui `lanusb use` dice alla finestra quanti dati passano.
+pub const FLOW_LINE: &str = "#flusso ";
+
 struct UseProc {
     name: String,
     child: tokio::process::Child,
     stdin: Option<tokio::process::ChildStdin>,
     log: Arc<Mutex<Vec<String>>>,
+    /// Il dispositivo è davvero attaccato a questo PC.
+    attached: Arc<std::sync::atomic::AtomicBool>,
+    /// Byte al secondo che passano adesso (0 = fermo).
+    flow: Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub struct Gui {
@@ -282,6 +303,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/server/restart", post(restart_local_server))
         .route("/api/open-dir", post(open_dir))
         .route("/api/settings/autostart", post(set_autostart))
+        .route("/api/settings/theme", post(set_theme))
         .route("/api/use/{key}", post(start_use).delete(stop_use))
         .route("/api/uses/stop-all", post(stop_all_uses))
         .route("/api/disconnect-all", post(disconnect_all))
@@ -300,7 +322,15 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/", get(index))
         .route("/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], APP_JS) }))
         .route("/player.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], PLAYER_JS) }))
-        .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STYLE) }))
+        .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], themed(STYLE, theme())) }))
+        .route("/models.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], MODELS_JS) }))
+        .route("/m3/{file}", get(|Path(file): Path<String>| async move {
+            match model_image(&file) {
+                Some(b) => ([(header::CONTENT_TYPE, "image/webp"), (header::CACHE_CONTROL, "max-age=3600")], b).into_response(),
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
+        }))
+        .route("/boot.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], BOOT_JS) }))
         .route("/icon.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], ICON) }))
         .merge(api)
         .layer(axum::middleware::from_fn(crate::guard::layer))
@@ -352,8 +382,50 @@ async fn index(State(g): State<Arc<Gui>>, headers: HeaderMap, axum::extract::Que
     if !allowed(&g, &headers) {
         return (StatusCode::FORBIDDEN, axum::response::Html(lanusb_core::tr!("<meta charset=utf-8><p style='font-family:sans-serif'>Apri LanUSB dal suo collegamento.</p>", "<meta charset=utf-8><p style='font-family:sans-serif'>Open LanUSB from its shortcut.</p>"))).into_response();
     }
-    let html = INDEX.replace("<html lang=\"it\">", &format!("<html lang=\"{}\">", lanusb_core::i18n::lang().code()));
+    let html = themed(INDEX, theme()).replace("<html lang=\"it\">", &format!("<html lang=\"{}\"{}>", lanusb_core::i18n::lang().code(), if first_opening() { " data-first=\"1\"" } else { "" }));
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, CSP)], html).into_response()
+}
+
+/// Avvio dell'agente in corso (un numero diverso ogni volta) e ultimo per cui
+/// si è vista l'apertura animata.
+const AGENT_RUN: &str = "agente.avvio";
+const OPENED_RUN: &str = "apertura.vista";
+
+/// Da chiamare quando parte l'agente (accensione del PC o programma riaperto
+/// dopo «Esci»): la prossima finestra mostra l'apertura animata.
+pub fn mark_agent_run() {
+    let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+    let dir = user_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join(AGENT_RUN), format!("{id}-{}", std::process::id()));
+}
+
+/// La finestra si apre da zero? No se l'icona nell'area di notifica è rimasta
+/// lì e questa finestra è solo richiamata. Senza agente ogni apertura è nuova.
+fn first_opening() -> bool {
+    fn read(name: &str) -> Option<String> {
+        std::fs::read_to_string(user_dir().join(name)).ok()
+    }
+    if !is_first(crate::single::running("agente"), read(AGENT_RUN).as_deref(), read(OPENED_RUN).as_deref()) {
+        return false;
+    }
+    // L'agente può partire insieme alla finestra: si segna quando c'è.
+    std::thread::spawn(|| {
+        for _ in 0..40 {
+            if crate::single::running("agente") {
+                if let Some(run) = read(AGENT_RUN) {
+                    let _ = std::fs::write(user_dir().join(OPENED_RUN), run);
+                    return;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+    true
+}
+
+fn is_first(agent: bool, run: Option<&str>, seen: Option<&str>) -> bool {
+    !agent || run.is_none() || run != seen
 }
 
 /// Finestre aperte sull'interfaccia, ciascuna con il suo ultimo segnale.
@@ -782,8 +854,56 @@ async fn settings() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "installed": cfg.role.is_some(),
         "role": cfg.role,
+        "theme": theme(),
         "autostart": { "client": cfg.starts_client(), "server": cfg.starts_server() },
     }))
+}
+
+/// Tema scelto su questo PC da questo utente. Server e client hanno ciascuno
+/// il suo; di serie si segue Windows (o il sistema che c'è).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Theme {
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+fn theme_file() -> PathBuf {
+    user_dir().join("theme.json")
+}
+
+fn theme() -> Theme {
+    std::fs::read(theme_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// I colori scuri stanno nelle regole «prefers-color-scheme: dark», che il
+/// browser accende e spegne con il sistema: per un tema fisso la condizione
+/// diventa «sempre» o «mai», senza un secondo elenco di colori.
+fn themed(text: &str, t: Theme) -> String {
+    const DARK: &str = "(prefers-color-scheme: dark)";
+    match t {
+        Theme::Auto => text.to_string(),
+        Theme::Light => text.replace(DARK, "not all"),
+        Theme::Dark => text.replace(DARK, "all"),
+    }
+}
+
+#[derive(Deserialize)]
+struct ThemeReq {
+    theme: Theme,
+}
+
+async fn set_theme(Json(r): Json<ThemeReq>) -> Response {
+    let save = || -> std::io::Result<()> {
+        std::fs::create_dir_all(user_dir())?;
+        lanusb_core::fsutil::write_atomic(&theme_file(), &serde_json::to_vec(&r.theme)?)
+    };
+    match save() {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
 }
 
 #[derive(Deserialize)]
@@ -1166,14 +1286,23 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
         Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
     let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let attached: Arc<std::sync::atomic::AtomicBool> = Arc::default();
+    let flow: Arc<std::sync::atomic::AtomicU64> = Arc::default();
     for out in [child.stdout.take().map(|o| Box::new(o) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), child.stderr.take().map(|o| Box::new(o) as Box<dyn tokio::io::AsyncRead + Unpin + Send>)].into_iter().flatten() {
-        let log = log.clone();
+        let (log, attached, flow) = (log.clone(), attached.clone(), flow.clone());
         tokio::spawn(async move {
             let mut lines = tokio::io::BufReader::new(out).lines();
             while let Ok(Some(l)) = lines.next_line().await {
                 let l = l.trim().to_string();
                 if l.is_empty() {
                     continue;
+                }
+                if let Some(v) = l.strip_prefix(FLOW_LINE) {
+                    flow.store(v.parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+                    continue;
+                }
+                if says_attached(&l) {
+                    attached.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
                 let mut g = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 g.push(l);
@@ -1184,7 +1313,7 @@ async fn start_use(State(g): State<Arc<Gui>>, Path(key): Path<String>, body: Opt
         });
     }
     let stdin = child.stdin.take();
-    uses.insert(key, UseProc { name: if r.name.is_empty() { "dispositivo".into() } else { r.name }, child, stdin, log });
+    uses.insert(key, UseProc { name: if r.name.is_empty() { "dispositivo".into() } else { r.name }, child, stdin, log, attached, flow });
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -1360,13 +1489,19 @@ async fn set_hot_folder(State(g): State<Arc<Gui>>, Json(r): Json<HotReq>) -> Res
     }
 }
 
+/// La riga con cui `lanusb use` dice che il dispositivo è attaccato (vedi
+/// `UseEvent::Attached` e `UseEvent::Local` in `main.rs`).
+fn says_attached(l: &str) -> bool {
+    ["Collegato a questo PC", "Attached to this PC", "Il dispositivo è collegato a questo PC", "The device is plugged into this PC"].iter().any(|p| l.starts_with(p))
+}
+
 async fn list_uses(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
     let mut uses = g.uses.lock().await;
     let v: Vec<_> = uses
         .iter_mut()
         .map(|(k, u)| {
             let running = u.child.try_wait().ok().flatten().is_none();
-            serde_json::json!({ "key": k, "name": u.name, "running": running, "log": u.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() })
+            serde_json::json!({ "key": k, "name": u.name, "running": running, "attached": u.attached.load(std::sync::atomic::Ordering::Relaxed), "flow": u.flow.load(std::sync::atomic::Ordering::Relaxed), "log": u.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() })
         })
         .collect();
     Json(serde_json::Value::Array(v))
@@ -1498,6 +1633,26 @@ pub fn open_browser_window_at(url: &str, size: (u32, u32), pos: Option<(i32, i32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_is_shown_once_per_agent_run() {
+        assert!(is_first(false, None, None), "programma chiuso del tutto");
+        assert!(is_first(false, Some("1"), Some("1")), "chiuso con «Esci», l'agente non c'è più");
+        assert!(is_first(true, Some("2"), Some("1")), "PC riacceso");
+        assert!(!is_first(true, Some("2"), Some("2")), "finestra solo richiamata");
+    }
+
+    #[test]
+    fn every_model_has_its_pictures() {
+        // Gli stessi nomi di models.js, e immagini WebP vere.
+        let names = MODELS_JS.split("const NAMES = '").nth(1).and_then(|t| t.split('\'').next()).unwrap();
+        assert_eq!(names.split(' ').collect::<Vec<_>>(), MODELS.iter().map(|m| m.0).collect::<Vec<_>>());
+        for (n, still, turn) in MODELS {
+            assert!(still.starts_with(b"RIFF") && turn.starts_with(b"RIFF") && turn.len() > still.len(), "{n}");
+        }
+        assert_eq!(model_image("webcam-giro.webp"), Some(MODELS[6].2));
+        assert!(model_image("../app.js").is_none());
+    }
 
     #[test]
     fn interface_stays_while_a_window_is_open() {

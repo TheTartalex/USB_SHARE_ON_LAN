@@ -184,6 +184,10 @@ I Mac sono **client per classe**: stampa (IPP), scanner (eSCL), webcam
 è realizzabile in modo supportato su macOS (nessuna API pubblica per un
 controller USB virtuale).
 
+Come **server** (dalla 0.4.3, da provare su un Mac vero) il Mac elenca i
+dispositivi con `ioreg` (`backend/macos.rs`) e li offre solo in AutoShare:
+`HostBackend::physical()` è falso, quindi «Usa in USB fisico» non compare.
+
 ## 5. Sicurezza
 
 USB/IP non ha autenticazione: chiunque in LAN raggiunga la porta 3240 può

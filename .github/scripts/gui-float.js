@@ -14,8 +14,8 @@ const srv = http.createServer((req, res) => {
   req.on('data', (d) => (body += d));
   req.on('end', () => {
     const json = (o) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
-    if (u.pathname === '/api/state') return json({ me: { name: 'STRYKERV2' }, local_server: false, current: { name: 'DELL', addr: '10.0.0.1' }, known: [], version: '0.3.5', os: 'windows' });
-    if (u.pathname === '/api/connect') return json({ name: 'DELL', addr: '10.0.0.1' });
+    if (u.pathname === '/api/state') return json({ me: { name: 'BANCO-1' }, local_server: false, current: { name: 'PC-SERVER', addr: '10.0.0.1' }, known: [], version: '0.3.5', os: 'windows' });
+    if (u.pathname === '/api/connect') return json({ name: 'PC-SERVER', addr: '10.0.0.1' });
     if (u.pathname === '/api/float') { floats.push(JSON.parse(body)); return json({ ok: true }); }
     if (u.pathname.startsWith('/api/')) return json({});
     const f = path.join(GUI, u.pathname === '/' ? 'index.html' : u.pathname);
@@ -36,7 +36,7 @@ const W = (extra) => [
 ];
 const dlg = { id: DLG, x: 50, y: 40, w: 200, h: 150, title: 'Salva' };
 const menu = { id: MENU, x: 10, y: 20, w: 80, h: 60, overlay: true, parent: MAIN };
-const state = (windows) => JSON.stringify({ t: 'state', windows, you: true, controller: 'STRYKERV2', viewers: ['STRYKERV2'], host: { state: 'running' }, title: 'Blocco note', w: 400, h: 300 });
+const state = (windows) => JSON.stringify({ t: 'state', windows, you: true, controller: 'BANCO-1', viewers: ['BANCO-1'], host: { state: 'running' }, title: 'Blocco note', w: 400, h: 300 });
 
 (async () => {
   await new Promise((r) => srv.listen(0, r));
@@ -159,7 +159,7 @@ const state = (windows) => JSON.stringify({ t: 'state', windows, you: true, cont
     ws.onMessage((m) => in2.push(JSON.parse(m)));
     // Come un server vero: stato e immagini dopo che la pagina è pronta, e
     // l'immagine ripetuta (il server la rimanda a ogni cambiamento).
-    const st = JSON.stringify({ t: 'state', you: true, controller: 'STRYKERV2', viewers: ['STRYKERV2'], host: { state: 'running' }, title: 'Vecchio', w: 320, h: 200 });
+    const st = JSON.stringify({ t: 'state', you: true, controller: 'BANCO-1', viewers: ['BANCO-1'], host: { state: 'running' }, title: 'Vecchio', w: 320, h: 200 });
     let n = 0;
     const tick = setInterval(() => { try { if (n === 0) ws.send(st); ws.send(jpg('dlg')); } catch (_) { clearInterval(tick); } if (++n > 15) clearInterval(tick); }, 300);
   });
