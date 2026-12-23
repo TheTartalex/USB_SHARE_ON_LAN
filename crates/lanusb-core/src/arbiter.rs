@@ -415,6 +415,10 @@ impl Arbiter {
                     h.handoff = None;
                     if p.idle_release_alone.is_some_and(idle_for) {
                         revoke = Some(RevokeReason::IdleAlone);
+                    } else if self.shared_busy && idle_for(crate::policy::SHARED_JOBS_WAIT) {
+                        // Nessuno chiede l'USB, ma nella coda AutoShare (in
+                        // pausa per il prestito) ci sono stampe che aspettano.
+                        revoke = Some(RevokeReason::IdleWithQueue);
                     }
                 }
             }
@@ -771,6 +775,26 @@ mod tests {
         assert_eq!(sim.revoked(), None);
         sim.run(61, Some((sa, ActivityReport::default())), &[]);
         assert_eq!(sim.revoked(), Some(RevokeReason::IdleAlone));
+    }
+
+    #[test]
+    fn printer_stays_attached_until_someone_needs_it() {
+        let mut a = Arbiter::new(Mode::AutoShare, HandoffPolicy::for_kind(crate::model::DeviceKind::Printer));
+        let ida = queued(a.request("A", Priority::Normal, false, t(0)).unwrap());
+        a.tick(t(0));
+        let sa = session_of(&mut a, ida, t(0));
+        let mut sim = Sim::new(a);
+        // Ore senza stampare: resta collegata.
+        sim.run(3 * 3600, Some((sa, ActivityReport::default())), &[]);
+        assert_eq!(sim.revoked(), None);
+        // Stampa in corso: non si interrompe anche se altri hanno stampe ferme.
+        sim.a.set_shared_busy(true, t(3 * 3600));
+        sim.run(5, Some((sa, ActivityReport { active: true, busy: Some("stampa".into()) })), &[]);
+        assert_eq!(sim.revoked(), None);
+        sim.run(9 * 60, Some((sa, ActivityReport::default())), &[]);
+        assert_eq!(sim.revoked(), None);
+        sim.run(90, Some((sa, ActivityReport::default())), &[]);
+        assert_eq!(sim.revoked(), Some(RevokeReason::IdleWithQueue));
     }
 
     #[test]

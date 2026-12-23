@@ -129,6 +129,15 @@ SureLab) non diventano scanner anche se hanno l'interfaccia del produttore.
 
 ## Stampanti (DNP DS620, Epson SureLab SL-D800 e altre)
 
+**Stampante in USB fisico (dalla 0.4.3).** Resta collegata al PC che l'ha
+presa finché non la rilascia o la chiede un altro: non si stacca più da sola
+dopo 10 minuti, e mentre passa una stampa non viene tolta. Durante il
+prestito la coda AutoShare del server è in pausa: se lì aspettano stampe di
+altri e la stampante è ferma da 10 minuti, torna al server. Il tempo si
+cambia in Impostazioni del dispositivo → «Rilascio se fermo e nessuno
+aspetta» (0 = mai). Se il server si riavvia durante il prestito, la coda
+riparte da sola.
+
 Tre modi di mandare lavori, **una sola coda** sul server:
 
 | Ingresso | Per chi | Impostazioni |

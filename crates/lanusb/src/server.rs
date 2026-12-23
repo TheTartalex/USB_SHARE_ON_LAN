@@ -200,6 +200,8 @@ pub struct Server {
     queue_probe: Mutex<HashMap<DeviceKey, std::time::Instant>>,
     /// Code di stampa del sistema: lavori fermi, ripartenze, «Stampa immagini».
     print_watch: Mutex<crate::printq::Watch>,
+    /// Code messe in pausa da noi per un prestito USB (anche su disco).
+    paused: Mutex<crate::printq::PausedQueues>,
     /// Client che girano su questo stesso PC (chiedono da 127.0.0.1): per
     /// loro «Usa su questo PC» ridà il dispositivo a Windows, senza USB/IP.
     local_clients: Mutex<std::collections::HashSet<String>>,
@@ -310,6 +312,7 @@ impl Server {
             tunnel_port: std::sync::atomic::AtomicU16::new(0),
             queue_probe: Mutex::new(HashMap::new()),
             print_watch: Mutex::new(Default::default()),
+            paused: Mutex::new(crate::printq::PausedQueues::open(&cfg.data_dir)),
             local_clients: Mutex::new(Default::default()),
             launch_ready: tokio::sync::Notify::new(),
             settings: {
@@ -459,6 +462,7 @@ impl Server {
                         if me.cfg.gather_facts {
                             me.detect_print_queues();
                         }
+                        me.resume_leftover_queues();
                         me.refresh_shared_status();
                         // Dispositivi condivisi: niente sospensione del PC né
                         // spegnimento dei dispositivi USB (solo con dispositivi veri).
@@ -626,6 +630,33 @@ impl Server {
         }
     }
 
+    /// Code lasciate in pausa da un prestito che il servizio non ha visto
+    /// finire (PC riavviato o spento): Windows e CUPS ricordano la pausa, e
+    /// senza riprenderle le stampe restavano ferme.
+    fn resume_leftover_queues(&self) {
+        let left = self.paused.lock().unwrap_or_else(std::sync::PoisonError::into_inner).leftover();
+        for q in left {
+            // Insieme agli altri effetti, uno alla volta: così non si riprende
+            // una coda che un prestito nuovo sta mettendo in pausa.
+            let _turn = self.apply_turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !self.paused.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_leftover(&q) {
+                continue;
+            }
+            match self.cfg.spooler.resume(&q) {
+                Ok(()) => {
+                    self.paused.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&q);
+                    tracing::info!("coda «{q}» ripresa: era in pausa per un prestito USB interrotto dal riavvio");
+                }
+                Err(e) => {
+                    let gone = self.paused.lock().unwrap_or_else(std::sync::PoisonError::into_inner).failed(&q);
+                    if gone {
+                        tracing::warn!("coda «{q}» rimasta in pausa e non ripresa: {e}");
+                    }
+                }
+            }
+        }
+    }
+
     /// AutoShare: stato delle code di stampa → arbitro.
     fn refresh_shared_status(&self) {
         let queues: Vec<(DeviceKey, String)> = {
@@ -698,8 +729,17 @@ impl Server {
                 Effect::Share(busid) => b.share(busid),
                 Effect::Unshare(busid) => b.unshare(busid),
                 Effect::Disconnect(busid) => b.disconnect(busid),
-                Effect::PauseQueue(q) => self.cfg.spooler.pause(q),
-                Effect::ResumeQueue(q) => self.cfg.spooler.resume(q),
+                Effect::PauseQueue(q) => {
+                    self.paused.lock().unwrap_or_else(std::sync::PoisonError::into_inner).add(q);
+                    self.cfg.spooler.pause(q)
+                }
+                Effect::ResumeQueue(q) => {
+                    let r = self.cfg.spooler.resume(q);
+                    if r.is_ok() {
+                        self.paused.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(q);
+                    }
+                    r
+                }
             };
             match res {
                 Ok(()) => tracing::info!("dispositivo: {eff:?} eseguito"),

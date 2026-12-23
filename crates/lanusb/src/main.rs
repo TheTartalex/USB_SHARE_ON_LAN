@@ -1434,8 +1434,7 @@ async fn run() -> anyhow::Result<()> {
             }
             let stop = async move {
                 if stop_on_stdin_close {
-                    let mut sink = Vec::new();
-                    let _ = tokio::io::AsyncReadExt::read_to_end(&mut tokio::io::stdin(), &mut sink).await;
+                    stdin_closed().await;
                 } else {
                     let _ = tokio::signal::ctrl_c().await;
                 }
@@ -1455,14 +1454,9 @@ async fn run() -> anyhow::Result<()> {
             let d = client::find_device(&devs, &device)?.clone();
             let stop = async move {
                 if release_on_stdin_close {
-                    let closed = tokio::task::spawn_blocking(|| {
-                        use std::io::Read;
-                        let mut b = [0u8; 64];
-                        while matches!(std::io::stdin().read(&mut b), Ok(n) if n > 0) {}
-                    });
                     tokio::select! {
                         _ = ctrl_c() => {}
-                        _ = closed => {}
+                        _ = stdin_closed() => {}
                     }
                 } else {
                     let _ = ctrl_c().await;
@@ -1725,14 +1719,9 @@ async fn run() -> anyhow::Result<()> {
             lanusb_core::tr!(println!("Richiedo {} come «{}»…", d.name, opts.client_name), println!("Requesting {} as «{}»…", d.name, opts.client_name));
             let stop = async move {
                 if release_on_stdin_close {
-                    let closed = tokio::task::spawn_blocking(|| {
-                        use std::io::Read;
-                        let mut b = [0u8; 64];
-                        while matches!(std::io::stdin().read(&mut b), Ok(n) if n > 0) {}
-                    });
                     tokio::select! {
                         _ = ctrl_c() => {}
-                        _ = closed => {}
+                        _ = stdin_closed() => {}
                     }
                 } else {
                     ctrl_c().await
@@ -1746,6 +1735,7 @@ async fn run() -> anyhow::Result<()> {
             notes.on_end(&end);
             match end {
                 UseEnd::Released => lanusb_core::tr!(println!("{} rilasciato.", d.name), println!("{} released.", d.name)),
+                UseEnd::Revoked(r @ lanusb_core::arbiter::RevokeReason::IdleAlone) => lanusb_core::tr!(println!("{} scollegato da questo PC: {}. Si può ricollegare.", d.name, r.label_it()), println!("{} detached from this PC: {}. You can attach it again.", d.name, r.label_it())),
                 UseEnd::Revoked(r) => lanusb_core::tr!(println!("{} passato ad altri: {}.", d.name, r.label_it()), println!("{} handed over to others: {}.", d.name, r.label_it())),
                 UseEnd::Lost => lanusb_core::tr!(println!("Il server non riconosce più questa sessione (riavviato?)."), println!("The server no longer recognises this session (restarted?).")),
             }
@@ -2584,6 +2574,27 @@ async fn open_app(app: &str, server: Option<&str>, client_name: &str, on_server:
     Ok(())
 }
 
+/// Finisce quando chi ha lanciato il comando chiude il suo ingresso.
+///
+/// In un thread a parte e non con `spawn_blocking` (o `tokio::io::stdin`): alla
+/// fine del programma tokio aspetta i suoi thread, e con l'ingresso ancora
+/// aperto il comando restava appeso anche quando il server aveva già ripreso
+/// il dispositivo. Per la finestra era ancora «in uso»: c'era «Rilascia»
+/// invece di «Usa in USB fisico», e i preferiti non si ricollegavano.
+async fn stdin_closed() {
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let started = std::thread::Builder::new().name("lanusb-ingresso".into()).spawn(move || {
+        use std::io::Read;
+        let mut b = [0u8; 64];
+        while matches!(std::io::stdin().read(&mut b), Ok(n) if n > 0) {}
+        let _ = tx.send(());
+    });
+    if started.is_err() {
+        std::future::pending::<()>().await;
+    }
+    let _ = rx.await;
+}
+
 /// Notifiche di sistema durante l'uso di un dispositivo.
 struct UseNotifier {
     device: String,
@@ -2638,6 +2649,11 @@ impl UseNotifier {
         let d = &self.device;
         match end {
             UseEnd::Released | UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::Released) => {}
+            UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::IdleAlone) => show_now(Note {
+                title: tr!(format!("{d} è stato scollegato da questo PC"), format!("{d} was detached from this PC")),
+                body: tr!("Era fermo da tempo. Per usarlo ancora apri LanUSB e premi «Usa in USB fisico».", "It had been idle for a long time. To use it again open LanUSB and press «Use as physical USB».").into(),
+                actions: vec![],
+            }),
             UseEnd::Revoked(r) => show_now(Note {
                 title: tr!(format!("{d} è passato a un altro client"), format!("{d} went to another client")),
                 body: tr!(format!("Motivo: {}. Puoi richiederlo da LanUSB.", r.label_it()), format!("Reason: {}. You can request it again from LanUSB.", r.label_it())),
