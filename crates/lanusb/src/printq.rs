@@ -35,6 +35,71 @@ pub const RESTART_TRIES: u32 = 3;
 /// Per quanto si ricorda chi ha aperto «Stampa immagini» per un file.
 const WIZARD_MEMORY: Duration = Duration::from_secs(6 * 3600);
 
+/// Code che LanUSB ha messo in pausa per un prestito in USB fisico, scritte
+/// anche su disco: se il PC si riavvia durante il prestito, al nuovo avvio si
+/// riprendono.
+pub struct PausedQueues {
+    path: std::path::PathBuf,
+    now: std::collections::BTreeSet<String>,
+    /// Rimaste dall'avvio precedente, con i tentativi falliti.
+    left: std::collections::BTreeMap<String, u32>,
+}
+
+impl PausedQueues {
+    /// All'avvio del PC la coda di stampa può non essere ancora pronta.
+    const TRIES: u32 = 60;
+
+    pub fn open(dir: &std::path::Path) -> Self {
+        let path = dir.join("code-in-pausa.json");
+        let now: std::collections::BTreeSet<String> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Self { path, left: now.iter().map(|q| (q.clone(), 0)).collect(), now }
+    }
+
+    pub fn leftover(&self) -> Vec<String> {
+        self.left.keys().cloned().collect()
+    }
+
+    pub fn is_leftover(&self, q: &str) -> bool {
+        self.left.contains_key(q)
+    }
+
+    /// In pausa per un prestito di adesso: la ripresa arriva alla sua fine.
+    pub fn add(&mut self, q: &str) {
+        self.left.remove(q);
+        self.now.insert(q.to_string());
+        self.save();
+    }
+
+    pub fn remove(&mut self, q: &str) {
+        self.left.remove(q);
+        self.now.remove(q);
+        self.save();
+    }
+
+    /// Ripresa non riuscita: `true` quando si smette di provare fino al
+    /// prossimo avvio.
+    pub fn failed(&mut self, q: &str) -> bool {
+        let Some(n) = self.left.get_mut(q) else { return false };
+        *n += 1;
+        let stop = *n >= Self::TRIES;
+        if stop {
+            self.left.remove(q);
+        }
+        stop
+    }
+
+    fn save(&self) {
+        let r = serde_json::to_vec(&self.now).map_err(std::io::Error::other).and_then(|b| {
+            let tmp = self.path.with_extension("tmp");
+            std::fs::write(&tmp, b)?;
+            std::fs::rename(&tmp, &self.path)
+        });
+        if let Err(e) = r {
+            tracing::warn!("elenco delle code in pausa non salvato: {e}");
+        }
+    }
+}
+
 /// Memoria del server sulle code: da quando un lavoro è fermo, tentativi di
 /// ripartenza, chi ha aperto «Stampa immagini» per quale file.
 #[derive(Default)]

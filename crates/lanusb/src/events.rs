@@ -47,6 +47,9 @@ pub enum EventKind {
     /// La stampante segnala un problema (carta finita, consumabile...).
     /// `client`: chi ha stampato per ultimo, se si sa.
     PrinterAlert { client: String, reason: String, text: String },
+    /// Il server raccoglie i log di tutti i PC (dalla 0.4.3): l'agente
+    /// risponde con i suoi (vedi [`crate::logpack`]).
+    LogRequest { pack: String },
     /// Avvenimento di un principale più nuovo: si ignora (le postazioni non
     /// smettono di leggere gli altri).
     #[serde(other)]
@@ -64,7 +67,7 @@ impl EventKind {
             | EventKind::JobDone { client, .. }
             | EventKind::JobFailed { client, .. }
             | EventKind::PrinterAlert { client, .. } => client,
-            EventKind::Other => "",
+            EventKind::LogRequest { .. } | EventKind::Other => "",
         }
     }
 }
@@ -155,6 +158,7 @@ pub fn describe(e: &Event) -> String {
         EventKind::JobDone { client, title, .. } => tr!(format!("{d}: «{title}» di {client} completato"), format!("{d}: «{title}» from {client} done")),
         EventKind::JobFailed { client, title, error, .. } => tr!(format!("{d}: «{title}» di {client} non riuscito: {error}"), format!("{d}: «{title}» from {client} failed: {error}")),
         EventKind::PrinterAlert { text, .. } => format!("{d}: {text}"),
+        EventKind::LogRequest { .. } => tr!("raccolta dei log", "log collection").into(),
         EventKind::Other => d.clone(),
     }
 }

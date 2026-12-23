@@ -73,7 +73,14 @@ pub struct DeviceSettings {
     /// (eSCL, scansione di rete standard) per Windows, macOS, Linux e telefoni (dalla 0.3.9).
     #[serde(default)]
     pub escl: bool,
+    /// Versione delle regole predefinite con cui è stato salvato (0 = prima
+    /// della 0.4.3), per aggiornare solo i valori mai scelti a mano.
+    #[serde(default)]
+    pub policy_rev: u8,
 }
+
+/// 1 = le stampanti non si rilasciano più da sole dopo 10 minuti.
+const POLICY_REV: u8 = 1;
 
 /// Programma aggiunto a mano a un dispositivo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +132,7 @@ impl DeviceSettings {
             programs: Vec::new(),
             hidden_programs: Vec::new(),
             escl: false,
+            policy_rev: POLICY_REV,
         }
     }
 
@@ -178,7 +186,15 @@ impl SettingsStore {
     /// tipo e le salva.
     pub fn get_or_create(&mut self, key: &DeviceKey, kind: DeviceKind) -> io::Result<DeviceSettings> {
         if let Some(s) = self.devices.get(key) {
-            return Ok(s.clone());
+            let mut s = s.clone();
+            if s.policy_rev < POLICY_REV {
+                if s.kind_override.unwrap_or(kind) == DeviceKind::Printer && s.policy.idle_release_alone == Some(crate::time::Dur::mins(10)) {
+                    s.policy.idle_release_alone = None;
+                }
+                s.policy_rev = POLICY_REV;
+                self.set(key.clone(), s.clone())?;
+            }
+            return Ok(s);
         }
         let s = DeviceSettings::for_kind(kind);
         self.set(key.clone(), s.clone())?;
@@ -187,6 +203,7 @@ impl SettingsStore {
 
     pub fn set(&mut self, key: DeviceKey, mut settings: DeviceSettings) -> io::Result<()> {
         settings.mode = settings.mode.normalized();
+        settings.policy_rev = POLICY_REV;
         self.devices.insert(key, settings);
         self.save()
     }
@@ -227,6 +244,37 @@ mod tests {
         assert_eq!(s.mode, Mode::AutoShare);
         assert_eq!(s.policy.request_grace, Dur::secs(90));
         assert_eq!(s.busy_processes, vec!["EpsonScan2.exe".to_string()]);
+    }
+
+    #[test]
+    fn old_printers_stop_being_released_after_ten_minutes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (dnp, epson) = (DeviceKey("dnp".into()), DeviceKey("epson".into()));
+        {
+            let mut st = SettingsStore::open(dir.path()).unwrap();
+            let mut s = DeviceSettings::for_kind(DeviceKind::Printer);
+            s.policy.idle_release_alone = Some(Dur::mins(10));
+            st.set(dnp.clone(), s.clone()).unwrap();
+            s.policy.idle_release_alone = Some(Dur::mins(3));
+            st.set(epson.clone(), s).unwrap();
+            // Come lo scriveva la 0.4.2: senza la versione.
+            let p = st.path().to_path_buf();
+            let t = std::fs::read_to_string(&p).unwrap();
+            let mut v: serde_json::Value = serde_json::from_str(&t).unwrap();
+            for d in v["devices"].as_object_mut().unwrap().values_mut() {
+                d.as_object_mut().unwrap().remove("policy_rev");
+            }
+            std::fs::write(&p, serde_json::to_vec(&v).unwrap()).unwrap();
+        }
+        let mut st = SettingsStore::open(dir.path()).unwrap();
+        assert_eq!(st.get_or_create(&dnp, DeviceKind::Printer).unwrap().policy.idle_release_alone, None);
+        assert_eq!(st.get_or_create(&epson, DeviceKind::Printer).unwrap().policy.idle_release_alone, Some(Dur::mins(3)), "scelto a mano: resta");
+        // Chi rimette 10 minuti dopo l'aggiornamento li tiene.
+        let mut s = st.get(&dnp).unwrap().clone();
+        s.policy.idle_release_alone = Some(Dur::mins(10));
+        st.set(dnp.clone(), s).unwrap();
+        let mut st = SettingsStore::open(dir.path()).unwrap();
+        assert_eq!(st.get_or_create(&dnp, DeviceKind::Printer).unwrap().policy.idle_release_alone, Some(Dur::mins(10)));
     }
 
     #[test]

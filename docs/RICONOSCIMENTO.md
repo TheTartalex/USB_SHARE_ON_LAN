@@ -166,7 +166,8 @@ cerca una volta per dispositivo, in quest'ordine:
 
 Senza nessuna di queste si vede il disegno del tipo. API:
 `GET /api/v1/devices/{key}/image`; `PUT` (corpo: l'immagine) e `DELETE`
-solo dal PC del server. Nell'elenco dei dispositivi il campo `image` è un
+dal PC del server e, dalla 0.4.3, dai client abbinati se il server lo
+permette. Nell'elenco dei dispositivi il campo `image` è un
 segno che cambia quando cambia l'immagine.
 
 Modelli 3D: i produttori non li pubblicano in un formato standard leggibile

@@ -200,10 +200,13 @@ pub struct Server {
     queue_probe: Mutex<HashMap<DeviceKey, std::time::Instant>>,
     /// Code di stampa del sistema: lavori fermi, ripartenze, «Stampa immagini».
     print_watch: Mutex<crate::printq::Watch>,
+    /// Code messe in pausa da noi per un prestito USB (anche su disco).
+    paused: Mutex<crate::printq::PausedQueues>,
     /// Client che girano su questo stesso PC (chiedono da 127.0.0.1): per
     /// loro «Usa su questo PC» ridà il dispositivo a Windows, senza USB/IP.
     local_clients: Mutex<std::collections::HashSet<String>>,
     /// Impostazioni della pagina «Server» lette all'avvio.
+    logs: Arc<crate::logpack::LogPacks>,
     settings: crate::server_admin::ServerSettings,
     started: std::time::Instant,
     /// Pagina per telefoni e tablet (dalla 0.4).
@@ -310,6 +313,7 @@ impl Server {
             tunnel_port: std::sync::atomic::AtomicU16::new(0),
             queue_probe: Mutex::new(HashMap::new()),
             print_watch: Mutex::new(Default::default()),
+            paused: Mutex::new(crate::printq::PausedQueues::open(&cfg.data_dir)),
             local_clients: Mutex::new(Default::default()),
             launch_ready: tokio::sync::Notify::new(),
             settings: {
@@ -319,6 +323,7 @@ impl Server {
             },
             started: std::time::Instant::now(),
             portal: crate::portal::Portal::new(&cfg.data_dir),
+            logs: crate::logpack::LogPacks::new(&cfg.data_dir),
             recordings: Arc::new(crate::record::Recordings::new(cfg.data_dir.join("registrazioni"))),
             cam_controls: crate::camctl::Saved::new(&cfg.data_dir),
             cfg,
@@ -424,6 +429,12 @@ impl Server {
             .route("/api/v1/admin/backup", post(admin_backup))
             .route("/api/v1/admin/restore", post(admin_restore).layer(axum::extract::DefaultBodyLimit::max(crate::server_admin::MAX_BACKUP)))
             .route("/api/v1/admin/restart", post(admin_restart))
+            .route("/api/v1/admin/logs", get(log_dest_get).put(log_dest_put))
+            // Pacchetto dei log di tutti i PC.
+            .route("/api/v1/logs", get(log_status).post(log_start))
+            .route("/api/v1/logs/{id}", post(log_put).layer(axum::extract::DefaultBodyLimit::max(crate::logpack::MAX_UPLOAD)))
+            .route("/api/v1/logs/{id}/file", get(log_file))
+            .route("/api/v1/clients/names", get(client_names))
             .merge(crate::portal::api_routes())
             .layer(axum::middleware::from_fn_with_state(self.clone(), require_auth))
             // Pagina per telefoni e tablet: aperta, chiede poi l'accesso.
@@ -459,6 +470,7 @@ impl Server {
                         if me.cfg.gather_facts {
                             me.detect_print_queues();
                         }
+                        me.resume_leftover_queues();
                         me.refresh_shared_status();
                         // Dispositivi condivisi: niente sospensione del PC né
                         // spegnimento dei dispositivi USB (solo con dispositivi veri).
@@ -626,6 +638,33 @@ impl Server {
         }
     }
 
+    /// Code lasciate in pausa da un prestito che il servizio non ha visto
+    /// finire (PC riavviato o spento): Windows e CUPS ricordano la pausa, e
+    /// senza riprenderle le stampe restavano ferme.
+    fn resume_leftover_queues(&self) {
+        let left = self.paused.lock().unwrap_or_else(std::sync::PoisonError::into_inner).leftover();
+        for q in left {
+            // Insieme agli altri effetti, uno alla volta: così non si riprende
+            // una coda che un prestito nuovo sta mettendo in pausa.
+            let _turn = self.apply_turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !self.paused.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_leftover(&q) {
+                continue;
+            }
+            match self.cfg.spooler.resume(&q) {
+                Ok(()) => {
+                    self.paused.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&q);
+                    tracing::info!("coda «{q}» ripresa: era in pausa per un prestito USB interrotto dal riavvio");
+                }
+                Err(e) => {
+                    let gone = self.paused.lock().unwrap_or_else(std::sync::PoisonError::into_inner).failed(&q);
+                    if gone {
+                        tracing::warn!("coda «{q}» rimasta in pausa e non ripresa: {e}");
+                    }
+                }
+            }
+        }
+    }
+
     /// AutoShare: stato delle code di stampa → arbitro.
     fn refresh_shared_status(&self) {
         let queues: Vec<(DeviceKey, String)> = {
@@ -698,8 +737,17 @@ impl Server {
                 Effect::Share(busid) => b.share(busid),
                 Effect::Unshare(busid) => b.unshare(busid),
                 Effect::Disconnect(busid) => b.disconnect(busid),
-                Effect::PauseQueue(q) => self.cfg.spooler.pause(q),
-                Effect::ResumeQueue(q) => self.cfg.spooler.resume(q),
+                Effect::PauseQueue(q) => {
+                    self.paused.lock().unwrap_or_else(std::sync::PoisonError::into_inner).add(q);
+                    self.cfg.spooler.pause(q)
+                }
+                Effect::ResumeQueue(q) => {
+                    let r = self.cfg.spooler.resume(q);
+                    if r.is_ok() {
+                        self.paused.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(q);
+                    }
+                    r
+                }
             };
             match res {
                 Ok(()) => tracing::info!("dispositivo: {eff:?} eseguito"),
@@ -1042,11 +1090,12 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
         version: env!("CARGO_PKG_VERSION").into(),
         backend: s.cfg.backend.name().into(),
         os: std::env::consts::OS.into(),
-        features: FEATURES.iter().map(|f| f.to_string()).collect(),
+        features: FEATURES.iter().copied().chain(clients_manage(&s).then_some("manage")).map(str::to_string).collect(),
     })
 }
 
-/// Vedi [`ServerInfo::features`].
+/// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
+/// impostazioni dei dispositivi e creano il pacchetto dei log.
 pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
@@ -1084,7 +1133,40 @@ async fn get_settings(State(s): State<Arc<Server>>, Path(key): Path<String>) -> 
     }
 }
 
-/// Le impostazioni si cambiano solo dal PC a cui il dispositivo è collegato.
+/// Il server lascia ai client le impostazioni dei dispositivi? (Riletto ogni
+/// volta: vale subito.)
+fn clients_manage(s: &Server) -> bool {
+    crate::server_admin::ServerSettings::load(&s.cfg.data_dir).clients_manage
+}
+
+/// Chi può gestire i dispositivi: chi è davanti al server (`None`) e, se il
+/// server lo permette, i client abbinati (`Some(nome)`). I telefoni non
+/// arrivano a questi percorsi.
+fn may_manage(s: &Server, addr: &SocketAddr, who: &Option<axum::Extension<AuthClient>>) -> Result<Option<String>, ApiErr> {
+    match who {
+        None if addr.ip().is_loopback() => Ok(None),
+        Some(w) if clients_manage(s) => Ok(Some(w.0.name.clone())),
+        _ => Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("il server permette queste modifiche solo dal suo PC", "the server only allows these changes from its own PC"))),
+    }
+}
+
+/// Un client cambia le impostazioni di un dispositivo: non può far aprire
+/// al server programmi che nessuno ha scelto lì, né usare i nomi dei
+/// dispositivi per passare opzioni ai programmi.
+fn remote_change_allowed(old: &DeviceSettings, new: &DeviceSettings, client: &str) -> Result<(), String> {
+    if !old.is_allowed(client) {
+        return Err(lanusb_core::tr!("questo client non può usare il dispositivo, quindi nemmeno cambiarne le impostazioni", "this client may not use the device, so it cannot change its settings either").into());
+    }
+    if let Some(a) = new.remote_apps.iter().find(|a| !old.remote_apps.iter().any(|o| o.exe == a.exe && o.args == a.args)) {
+        return Err(lanusb_core::tr!(format!("«{}»: i programmi remoti si aggiungono solo dal server", a.name), format!("“{}”: remote programs can only be added on the server", a.name)));
+    }
+    let ids = [(&old.printer_queue, &new.printer_queue), (&old.scanner_id, &new.scanner_id), (&old.camera_id, &new.camera_id), (&old.audio_id, &new.audio_id), (&old.video_mode, &new.video_mode), (&old.video_codec, &new.video_codec)];
+    if let Some(v) = ids.iter().filter(|(o, n)| o != n).filter_map(|(_, n)| n.as_deref()).find(|v| v.starts_with('-') || v.chars().any(char::is_control)) {
+        return Err(lanusb_core::tr!(format!("valore non valido: {}", v.escape_debug()), format!("invalid value: {}", v.escape_debug())));
+    }
+    Ok(())
+}
+
 /// Immagine vera del dispositivo (vedi [`crate::device_image`]).
 async fn device_image(State(s): State<Arc<Server>>, Path(key): Path<String>) -> axum::response::Response {
     let img = match s.images.get(&key) {
@@ -1106,11 +1188,9 @@ async fn device_image(State(s): State<Arc<Server>>, Path(key): Path<String>) -> 
     }
 }
 
-/// Foto scelta per il dispositivo (solo dal PC a cui è collegato).
-async fn put_device_image(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(key): Path<String>, body: axum::body::Bytes) -> ApiResult<serde_json::Value> {
-    if !addr.ip().is_loopback() {
-        return err(StatusCode::FORBIDDEN, lanusb_core::tr!("l'immagine si cambia solo dal PC a cui il dispositivo è collegato", "the image can only be changed from the PC the device is plugged into"));
-    }
+/// Foto scelta per il dispositivo.
+async fn put_device_image(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, body: axum::body::Bytes) -> ApiResult<serde_json::Value> {
+    may_manage(&s, &addr, &who)?;
     if !s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).devices.contains_key(&DeviceKey(key.clone())) {
         return err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device"));
     }
@@ -1120,23 +1200,20 @@ async fn put_device_image(State(s): State<Arc<Server>>, ConnectInfo(addr): Conne
     }
 }
 
-async fn delete_device_image(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(key): Path<String>) -> StatusCode {
-    if !addr.ip().is_loopback() {
-        return StatusCode::FORBIDDEN;
-    }
+async fn delete_device_image(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>) -> Result<StatusCode, ApiErr> {
+    may_manage(&s, &addr, &who)?;
     s.images.remove_custom(&key);
-    StatusCode::NO_CONTENT
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn put_settings(
     State(s): State<Arc<Server>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    who: Option<axum::Extension<AuthClient>>,
     Path(key): Path<String>,
     Json(new): Json<DeviceSettings>,
 ) -> ApiResult<DeviceView> {
-    if !addr.ip().is_loopback() {
-        return err(StatusCode::FORBIDDEN, lanusb_core::tr!("le impostazioni si modificano solo dal PC a cui il dispositivo è collegato", "settings can only be changed from the PC the device is plugged into"));
-    }
+    let remote = may_manage(&s, &addr, &who)?;
     let key = DeviceKey(key);
     let now = s.now();
     let mut effects = Vec::new();
@@ -1146,6 +1223,11 @@ async fn put_settings(
         let Some(e) = inner.devices.get_mut(&key) else {
             return err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device"));
         };
+        if let Some(c) = &remote {
+            if let Err(m) = remote_change_allowed(&e.settings, &new, c) {
+                return err(StatusCode::FORBIDDEN, m);
+            }
+        }
         if let Err(io) = inner.store.set(key.clone(), new.clone()) {
             return err(StatusCode::INTERNAL_SERVER_ERROR, lanusb_core::tr!(format!("salvataggio non riuscito: {io}"), format!("saving failed: {io}")));
         }
@@ -1173,7 +1255,7 @@ async fn put_settings(
         let acts = e.arbiter.set_mode(e.settings.mode, now);
         log_actions(e, &acts, &s.events);
         collect_effects(e, &acts, s.cfg.share_keeps_local_access, &s.locals(), &mut effects);
-        tracing::info!("impostazioni di {} aggiornate: {}", e.info.description, e.settings.mode.label_it());
+        tracing::info!("impostazioni di {} aggiornate da {}: {}", e.info.description, remote.as_deref().unwrap_or("questo PC"), e.settings.mode.label_it());
         s.device_view(&key, e, now)
     };
     let s2 = s.clone();
@@ -1308,10 +1390,8 @@ async fn release(State(s): State<Arc<Server>>, Path(id): Path<uuid::Uuid>) -> St
     StatusCode::NO_CONTENT
 }
 
-async fn print_queues(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> ApiResult<Vec<String>> {
-    if !addr.ip().is_loopback() {
-        return err(StatusCode::FORBIDDEN, lanusb_core::tr!("disponibile solo sul PC server", "only available on the server PC"));
-    }
+async fn print_queues(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>) -> ApiResult<Vec<String>> {
+    may_manage(&s, &addr, &who)?;
     let s2 = s.clone();
     match tokio::task::spawn_blocking(move || s2.cfg.spooler.queues()).await {
         Ok(Ok(q)) => Ok(Json(q)),
@@ -2005,16 +2085,23 @@ struct EventsQuery {
     client: Option<String>,
     /// Livello degli avvenimenti che la postazione conosce: 0 fino alla
     /// 0.3.8 (non sa scartare quelli nuovi), 1 dalla 0.3.9 (avvisi delle
-    /// stampanti e tipi futuri ignorati).
+    /// stampanti e tipi futuri ignorati), 2 dalla 0.4.3 (l'agente risponde
+    /// alla raccolta dei log).
     #[serde(default)]
     ext: u32,
 }
 
 async fn list_events(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Query(q): Query<EventsQuery>) -> Json<crate::events::EventPage> {
     let me = requester(&who, q.client.as_deref());
+    if let Some(c) = me.as_deref().filter(|_| q.ext >= 2) {
+        s.logs.listening(c);
+    }
     let mut page = s.events.since(q.since, Duration::from_secs(q.wait.min(30)), me.as_deref()).await;
     if q.ext < 1 {
         page.events.retain(|e| !matches!(e.kind, crate::events::EventKind::PrinterAlert { .. }));
+    }
+    if q.ext < 2 {
+        page.events.retain(|e| !matches!(e.kind, crate::events::EventKind::LogRequest { .. }));
     }
     Json(page)
 }
@@ -3811,6 +3898,94 @@ async fn auth(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<Socke
     }
 }
 
+/// Nomi dei client approvati, per le regole di un dispositivo.
+async fn client_names(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>) -> ApiResult<Vec<String>> {
+    may_manage(&s, &addr, &who)?;
+    Ok(Json(s.clients().into_iter().filter(|c| c.status == lanusb_core::identity::ClientStatus::Approved).map(|c| c.name).collect()))
+}
+
+// ------------------------------------------------------------ pacchetto dei log
+
+#[derive(serde::Deserialize)]
+struct LogStart {
+    #[serde(default)]
+    client: String,
+    /// Chi lo chiede manda anche i log della sua finestra.
+    #[serde(default)]
+    uploads: bool,
+    #[serde(default)]
+    send: bool,
+}
+
+async fn log_start(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Json(r): Json<LogStart>) -> ApiResult<serde_json::Value> {
+    may_manage(&s, &addr, &who)?;
+    let by = requester(&who, Some(&r.client)).unwrap_or_else(|| s.cfg.name.clone());
+    match s.start_log_pack(&by, r.uploads, r.send) {
+        Ok(id) => Ok(Json(serde_json::json!({ "id": id }))),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn log_status(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>) -> ApiResult<serde_json::Value> {
+    may_manage(&s, &addr, &who)?;
+    let d = s.logs.dest();
+    Ok(Json(serde_json::json!({ "pack": s.logs.current(), "dest": d.ready().then_some(&d.repo), "last_sent": d.last_sent })))
+}
+
+#[derive(serde::Deserialize)]
+struct LogFrom {
+    client: Option<String>,
+}
+
+/// Log di un PC: li manda chiunque sia abbinato, se il server li ha chiesti.
+async fn log_put(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<String>, Query(q): Query<LogFrom>, Json(logs): Json<crate::logpack::PcLogs>) -> ApiResult<serde_json::Value> {
+    let from = requester(&who, q.client.as_deref()).unwrap_or_else(|| s.cfg.name.clone());
+    let s2 = s.clone();
+    match tokio::task::spawn_blocking(move || s2.logs.put(&id, &from, &logs)).await.unwrap_or_else(|e| Err(e.to_string())) {
+        Ok(true) => Ok(Json(serde_json::json!({ "ok": true }))),
+        Ok(false) => err(StatusCode::GONE, lanusb_core::tr!("raccolta dei log già finita", "log collection already finished")),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn log_file(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<String>, headers: axum::http::HeaderMap) -> axum::response::Response {
+    if let Err(e) = may_manage(&s, &addr, &who) {
+        return e.into_response();
+    }
+    let Some(p) = s.logs.file(&id) else {
+        return api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("pacchetto non più disponibile", "package no longer available")).into_response();
+    };
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    crate::transfer::serve_file(&p, &name, Some("application/zip"), &headers, false).await
+}
+
+fn log_dest_json(s: &Server) -> serde_json::Value {
+    let d = s.logs.dest();
+    serde_json::json!({ "repo": d.repo, "token_set": !d.token.is_empty(), "auto": d.auto, "last_sent": d.last_sent })
+}
+
+async fn log_dest_get(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin_only(&addr, &who)?;
+    Ok(Json(log_dest_json(&s)))
+}
+
+#[derive(serde::Deserialize)]
+struct LogDestPut {
+    repo: String,
+    /// Vuoto: resta quello salvato.
+    #[serde(default)]
+    token: String,
+    #[serde(default)]
+    auto: crate::logpack::Auto,
+}
+
+async fn log_dest_put(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Json(r): Json<LogDestPut>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin_only(&addr, &who)?;
+    s.logs.set_dest(&r.repo, &r.token, r.auto).await.map_err(|e| api_err(StatusCode::BAD_REQUEST, e))?;
+    tracing::info!("invio dei log: {}", if r.repo.trim().is_empty() { "spento" } else { "impostato" });
+    Ok(Json(log_dest_json(&s)))
+}
+
 async fn list_clients(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> ApiResult<Vec<ClientRecord>> {
     loopback_only(&addr)?;
     Ok(Json(s.clients()))
@@ -3979,6 +4154,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     let escl_task = tokio::spawn(crate::escl::announce(server.clone(), listener.local_addr()?.port(), stop.clone()));
     if server.cfg.gather_facts {
         server.spawn_auto_backup(stop.clone());
+        server.spawn_auto_logs(stop.clone());
     }
     // Pagina per telefoni e tablet in HTTPS (fotocamera e microfono del
     // browser). Con i dispositivi finti solo se chiesta (prove).
@@ -4360,6 +4536,37 @@ impl Server {
         }
     }
 
+    /// Comincia il pacchetto dei log (vedi [`crate::logpack`]).
+    pub fn start_log_pack(self: &Arc<Self>, by: &str, by_uploads: bool, send: bool) -> Result<String, String> {
+        let known = self.clients().into_iter().filter(|c| c.status == lanusb_core::identity::ClientStatus::Approved).map(|c| (c.name, c.last_seen)).collect();
+        self.logs.start(&self.cfg.name, crate::logpack::Ask { by, by_uploads, send, known }, crate::logpack::collect_here(self.cfg.gather_facts), &self.events)
+    }
+
+    pub fn log_packs(&self) -> &Arc<crate::logpack::LogPacks> {
+        &self.logs
+    }
+
+    /// Invio automatico dei log (ogni giorno o settimana, se scelto).
+    fn spawn_auto_logs(self: &Arc<Self>, stop: Arc<std::sync::atomic::AtomicBool>) {
+        let s = self.clone();
+        tokio::spawn(async move {
+            // Il tempo ai client di ricollegarsi dopo l'accensione.
+            tokio::time::sleep(Duration::from_secs(600)).await;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let now = unix_now().max(0) as u64;
+                if s.logs.auto_due(now) {
+                    if let Ok(id) = s.start_log_pack(&s.cfg.name, false, true) {
+                        // Non riuscito (es. senza internet): si riprova fra un'ora.
+                        if s.logs.finished(&id).await {
+                            s.logs.auto_done(now);
+                        }
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+            }
+        });
+    }
+
     /// Backup automatico (ogni giorno o settimana, se scelto).
     fn spawn_auto_backup(self: &Arc<Self>, stop: Arc<std::sync::atomic::AtomicBool>) {
         let s = self.clone();
@@ -4401,6 +4608,7 @@ async fn admin_get(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<
         "also_client": cfg.role.as_ref().is_some_and(|r| r.client()),
         "supervised": crate::supervise::is_worker(),
         "restart_pending": st.needs_restart(&s.settings),
+        "clients_manage": st.clients_manage,
         "ports": { "control": st.ports.control, "tunnel": st.ports.tunnel, "internet": st.ports.internet, "discovery": st.ports.discovery, "portal": st.ports.portal, "usbip": lanusb_core::USBIP_PORT },
         "listen": st.listen,
         "services": st.services,

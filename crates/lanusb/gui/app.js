@@ -325,6 +325,11 @@ async function pageDevices(main, _arg, alive) {
   $('#dev-refresh').onclick = () => draw();
   $('#dev-disc').onclick = async () => { const r = await act(() => call('/api/disconnect-all', { method: 'POST' })); if (r) toast(L(`Scollegati ${r.stopped} dispositivi; preferiti in pausa`, `Disconnected ${r.stopped} devices; favorites paused`)); draw(); };
   const own = S.current && S.current.id === S.me.id;
+  // Client: le impostazioni dei dispositivi sono quelle del server, aperte a
+  // distanza (dalla 0.4.3, se il server lo permette).
+  S.featuresAt = null;
+  const manage = own || (await features()).includes('manage');
+  let blocked = false, painted = '';
   async function draw() {
     let devs;
     try {
@@ -332,21 +337,34 @@ async function pageDevices(main, _arg, alive) {
     } catch (e) {
       if (!alive()) return;
       $('#devs').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+      painted = '';
       return;
     }
     if (!alive()) return;
     S.devices = devs;
     refreshSupplies(devs);
-    const shown = devs.filter((d) => own || d.mode !== 'disabled');
+    const shown = devs.filter((d) => own || blocked || d.mode !== 'disabled');
     $('#dev-sub').textContent = L(`${shown.length} dispositivi su ${S.current.name}`, `${shown.length} devices on ${S.current.name}`) + (own ? L(' (questo PC)', ' (this PC)') : '');
+    // Bloccati: un client li rivede solo per sbloccarli dalle impostazioni.
+    const nb = own || !manage ? 0 : devs.filter((d) => d.mode === 'disabled').length;
+    if (nb) {
+      $('#dev-sub').insertAdjacentHTML('beforeend', ` · <button class="link" type="button" id="dev-blocked">${blocked ? L('nascondi i bloccati', 'hide the blocked ones') : L(`mostra i bloccati (${nb})`, `show the blocked ones (${nb})`)}</button>`);
+      $('#dev-blocked').onclick = () => { blocked = !blocked; draw(); };
+    }
     if (!shown.length) {
       $('#devs').innerHTML = `<div class="empty">${L('Nessun dispositivo condiviso su questo server.', 'No shared devices on this server.')}</div>`;
+      painted = '';
       return;
     }
     $('#dev-fav').innerHTML = S.fav && S.fav.paused && S.fav.favorites.length ? `<button class="btn p" type="button" id="dev-resume">${L('Riprendi i preferiti', 'Resume favorites')}</button>` : '';
     if ($('#dev-resume')) $('#dev-resume').onclick = async () => { await act(() => call('/api/favorites', { method: 'POST', json: { key: '', on: false, resume: true } }), L('Preferiti ripresi', 'Favorites resumed')); draw(); };
-    $('#devs').innerHTML = shown.map((d) => deviceCard(d, own)).join('');
-    $('#devs').querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => deviceAction(b.dataset.act, b.dataset.key).catch((e) => toast(e.message || String(e), true))));
+    // Uguale a prima: non si tocca, così i movimenti non ripartono.
+    const html = shown.map((d) => deviceCard(d, own, manage)).join('');
+    if (html === painted) return;
+    painted = html;
+    $('#devs').innerHTML = html;
+    fxResume($('#devs'));
+    $('#devs').querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => fxAction(b).catch((e) => toast(e.message || String(e), true))));
     $('#devs').querySelectorAll('select[data-mode]').forEach((s) => (s.onchange = () => setMode(s.dataset.mode, s.value)));
   }
   await draw();
@@ -409,7 +427,108 @@ function supplyPills(d) {
   return out;
 }
 
-function deviceCard(d, own) {
+// ------------------------------------------------------------ pulsanti animati
+
+// Disegni dei pulsanti dei dispositivi; il movimento è in style.css. La
+// stessa presa USB serve a «Usa» e «Rilascia»: staccata, in arrivo, innestata.
+const FX_USB = `<svg class="fx-ic fx-wide" viewBox="0 0 46 18" aria-hidden="true"><g class="fx-plug"><path class="fx-cable" d="M-400 9H9"/><path class="fx-flow" d="M-400 9H9"/><rect class="fx-solid" x="9" y="4" width="9" height="10" rx="2"/><path d="M18 6h6v6h-6z"/></g><g class="fx-sock"><path d="M44 3H34a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10"/><path class="fx-led" d="M39 9h.01"/></g><g class="fx-sparks"><path d="M28 1v-3M23 2l-2-2M33 2l2-2M28 17v3M23 16l-2 2M33 16l2 2"/></g></svg>`;
+const fxSvg = (cls, body) => `<svg class="fx-ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+const FX_WAVE = fxSvg('fx-wave', '<path d="M4 9v6M8.5 6v12M13 9v6M17.5 4v16M22 9v6"/>');
+const FX_LIVE = fxSvg('fx-live', '<circle class="fx-ring" cx="12" cy="12" r="10"/><circle class="fx-ring r2" cx="12" cy="12" r="10"/><circle class="fx-dot" cx="12" cy="12" r="4"/>');
+const FX_ON = fxSvg('fx-live fx-run', '<circle class="fx-ring" cx="12" cy="12" r="10"/><circle class="fx-ring r2" cx="12" cy="12" r="10"/><rect class="fx-dot" x="8" y="8" width="8" height="8" rx="1.5"/>');
+const fxStar = (cls) => fxSvg(`fx-star ${cls}`, '<path d="M12 3l2.7 5.8 6.3.8-4.6 4.3 1.2 6.2L12 17l-5.6 3.1 1.2-6.2L3 9.6l6.3-.8z"/>');
+const FX_ICONS = {
+  use: FX_USB, release: FX_USB, watch: FX_LIVE, listen: FX_WAVE,
+  urgent: fxSvg('fx-bolt', '<path d="M13 2L5 14h6l-1 8 8-12h-6z"/>'),
+  fav: fxStar(''), unfav: fxStar('fx-full'),
+  scan: fxSvg('fx-scan', '<rect x="4" y="3" width="16" height="18" rx="2"/><path class="fx-beam" d="M6 6h12"/>'),
+  print: fxSvg('fx-print', '<path d="M7 8V3h10v5"/><rect x="3" y="8" width="18" height="8" rx="2"/><path class="fx-paper" d="M7 14h10v7H7z"/>'),
+  vcam: fxSvg('fx-cam', '<rect x="2" y="6" width="13" height="12" rx="2"/><path class="fx-lens" d="M15 11l6-4v10l-6-4z"/>'),
+  mic: fxSvg('fx-mic', '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
+  obs: fxSvg('fx-net', '<circle cx="12" cy="12" r="9"/><path class="fx-spin" d="M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/><path d="M3 12h18"/>'),
+  files: fxSvg('fx-folder', '<path d="M3 18V6h6l2 2h8v3"/><path class="fx-flap" d="M3 18l3-7h16l-3 7z"/>'),
+  camera: fxSvg('fx-shot', '<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle class="fx-iris" cx="12" cy="13" r="4"/>'),
+  settings: fxSvg('fx-gear', '<circle cx="12" cy="12" r="3.2"/><path class="fx-teeth" d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.300 5.300l2.800 2.800M15.900 15.900l2.800 2.800M5.300 18.700l2.800-2.800M15.900 8.100l2.800-2.800"/>'),
+};
+FX_ICONS.aobs = FX_ICONS.obs;
+FX_ICONS['fav-stream'] = FX_ICONS.fav;
+FX_ICONS.drive = FX_ICONS.files;
+for (const a of ['vcam-stop', 'mic-stop', 'obs-stop', 'aobs-stop', 'drive-stop']) FX_ICONS[a] = FX_ON;
+
+// Azione in corso per ogni dispositivo e ultimo passaggio visto: la pagina
+// si ridisegna spesso e il movimento deve riprendere da dov'era.
+const FX_BUSY = {}, FX_SEEN = {};
+const FX_ONCE = 1200;
+// Stato della presa: in arrivo, innestata, appena innestata, appena staccata.
+function fxState(key, using, mine) {
+  const was = FX_SEEN[key];
+  if (!was) FX_SEEN[key] = { mine, at: 0 };
+  else if (was.mine !== mine) FX_SEEN[key] = { mine, at: performance.now() };
+  const fresh = FX_SEEN[key].at && performance.now() - FX_SEEN[key].at < FX_ONCE;
+  const busy = FX_BUSY[key];
+  if (busy === 'release') return 'fx-out';
+  if (mine) return fresh ? 'fx-plugged fx-pop' : 'fx-plugged';
+  if (using || busy === 'use' || busy === 'urgent') return 'fx-in';
+  return fresh ? 'fx-left' : '';
+}
+function fxButtons(html, key, usb) {
+  return html.replace(/<button class="(btn[^"]*)" type="button" data-act="([\w-]+)"([^>]*)>/g, (all, cls, a, rest) => {
+    if (!FX_ICONS[a]) return all;
+    const st = a === 'use' || a === 'release' ? usb : FX_BUSY[key] === a ? 'fx-busy' : '';
+    return `<button class="${cls} fx ${st}" type="button" data-act="${a}"${rest}>${FX_ICONS[a]}`;
+  });
+}
+// Dopo un ridisegno: i movimenti continui ripartono dallo stesso punto (tutti
+// i periodi dividono 2400 ms), quelli singoli da quanto manca.
+function fxResume(box) {
+  const now = performance.now();
+  box.querySelectorAll('.fx').forEach((b) => {
+    b.style.setProperty('--loop', `-${Math.round(now % 2400)}ms`);
+    const s = FX_SEEN[b.dataset.key];
+    if (s && s.at) b.style.setProperty('--once', `-${Math.min(FX_ONCE, Math.round(now - s.at))}ms`);
+  });
+}
+// Edge e Chrome scrivono in basso l'indirizzo del collegamento sotto il
+// puntatore («127.0.0.1:…/#/dispositivi»), e non si può spegnere. Mentre ci
+// si passa sopra, quelli interni restano senza indirizzo; torna al clic.
+const hideHref = (a) => {
+  if (!a.hasAttribute('href') || a.origin !== location.origin) return;
+  a.dataset.href = a.getAttribute('href');
+  if (!a.hasAttribute('tabindex')) { a.tabIndex = 0; a.dataset.tab = '1'; }
+  a.removeAttribute('href');
+};
+const showHref = (a) => {
+  if (a.dataset.href === undefined) return;
+  if (!a.hasAttribute('href')) a.setAttribute('href', a.dataset.href);
+  delete a.dataset.href;
+  if (a.dataset.tab) { a.removeAttribute('tabindex'); delete a.dataset.tab; }
+};
+const linkOf = (e) => e.target.closest && e.target.closest('a');
+document.addEventListener('pointerover', (e) => { const a = linkOf(e); if (a) hideHref(a); }, true);
+document.addEventListener('pointerout', (e) => { const a = linkOf(e); if (a && !a.contains(e.relatedTarget)) showHref(a); }, true);
+document.addEventListener('keydown', (e) => { const a = linkOf(e); if (a) showHref(a); }, true);
+document.addEventListener('click', (e) => {
+  const a = linkOf(e);
+  if (!a || a.dataset.href === undefined) return;
+  showHref(a);
+  setTimeout(() => { if (a.isConnected && a.matches(':hover')) hideHref(a); }, 0);
+}, true);
+
+// Onda dal punto in cui si preme, su tutti i pulsanti.
+document.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest && e.target.closest('.btn');
+  if (!b || b.disabled || e.button > 0 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const q = b.getBoundingClientRect();
+  const w = document.createElement('i');
+  w.className = 'fx-ripple';
+  w.style.left = `${e.clientX - q.left}px`;
+  w.style.top = `${e.clientY - q.top}px`;
+  w.style.setProperty('--r', `${2 * Math.hypot(q.width, q.height)}px`);
+  w.onanimationend = () => w.remove();
+  b.appendChild(w);
+});
+
+function deviceCard(d, own, manage = own) {
   const st = d.state || {};
   const holder = st.holder && st.holder.client;
   const mine = holder && holder === S.me.name;
@@ -455,8 +574,8 @@ function deviceCard(d, own) {
         btn.push(`<button class="btn p" type="button" data-act="use" data-key="${k}" title="${L('Il dispositivo intero passa a questo PC, come se fosse collegato qui', 'The whole device passes to this PC, as if it were plugged in here')}">${L('Usa in USB fisico', 'Use as physical USB')}</button>`);
         if (holder && !mine) btn.push(`<button class="btn" type="button" data-act="urgent" data-key="${k}">${L('Urgente', 'Urgent')}</button>`);
       }
-      btn.push(`<button class="btn" type="button" data-act="${fav ? 'unfav' : 'fav'}" data-key="${k}" title="${L('Preferito: questo PC lo collega in USB fisico a ogni accesso e lo ricollega se cade', 'Favorite: this PC connects it as physical USB at every sign-in and reconnects it if it drops')}">${fav ? L('★ Togli dai preferiti', '★ Remove from favorites') : L('☆ Preferito', '☆ Favorite')}</button>`);
-      if (!fav && d.usage === 'gaming') btn.push(`<button class="btn" type="button" data-act="fav-stream" data-key="${k}" title="${L('Si collega da solo quando inizia lo streaming (Sunshine, Apollo, Parsec con «lanusb stream on») e torna libero quando finisce', 'Connects by itself when streaming starts (Sunshine, Apollo, Parsec with «lanusb stream on») and is freed when it ends')}">${L('☆ Solo in streaming', '☆ Only while streaming')}</button>`);
+      btn.push(`<button class="btn" type="button" data-act="${fav ? 'unfav' : 'fav'}" data-key="${k}" title="${L('Preferito: questo PC lo collega in USB fisico a ogni accesso e lo ricollega se cade', 'Favorite: this PC connects it as physical USB at every sign-in and reconnects it if it drops')}">${fav ? L('Togli dai preferiti', 'Remove from favorites') : L('Preferito', 'Favorite')}</button>`);
+      if (!fav && d.usage === 'gaming') btn.push(`<button class="btn" type="button" data-act="fav-stream" data-key="${k}" title="${L('Si collega da solo quando inizia lo streaming (Sunshine, Apollo, Parsec con «lanusb stream on») e torna libero quando finisce', 'Connects by itself when streaming starts (Sunshine, Apollo, Parsec with «lanusb stream on») and is freed when it ends')}">${L('Solo in streaming', 'Only while streaming')}</button>`);
       if (d.usage === 'long_jobs' && mine) text += `<br><span class="meta">${L('Lavoro lungo: finché passano dati non viene tolto a questo PC. Nel programma (LightBurn, PrusaSlicer, OctoPrint) scegli la porta seriale indicata sotto.', 'Long job: while data flows it is not taken from this PC. In your program (LightBurn, PrusaSlicer, OctoPrint) choose the serial port shown below.')}</span>`;
     }
     // AutoShare: il server tiene il dispositivo e lo usano tutti insieme.
@@ -519,7 +638,7 @@ function deviceCard(d, own) {
       if (holder) text += `<div class="meta as-note">${L(`AutoShare: riprende quando ${esc(holder)} lo rilascia`, `AutoShare: resumes when ${esc(holder)} releases it`)}</div>`;
       shared.push(...as);
     } else if (d.kind === 'printer') {
-      text += `<div class="meta">${L('AutoShare: sul server non c’è ancora una coda di stampa per questa stampante (installa il driver sul server o sceglila in «Impostazioni…» sul PC server); intanto si usa in USB fisico.', 'AutoShare: the server has no print queue for this printer yet (install the driver on the server or pick it in “Settings…” on the server PC); meanwhile use it as physical USB.')}</div>`;
+      text += `<div class="meta">${L('AutoShare: sul server non c’è ancora una coda di stampa per questa stampante (installa il driver sul server o sceglila in «Impostazioni…»); intanto si usa in USB fisico.', 'AutoShare: the server has no print queue for this printer yet (install the driver on the server or pick it in “Settings…”); meanwhile use it as physical USB.')}</div>`;
     }
   }
   if (use && use.log && use.log.length) text += `<div class="log">${esc(use.log.slice(-2).join('\n'))}</div>`;
@@ -530,8 +649,11 @@ function deviceCard(d, own) {
   const modeSel = own && !phone
     ? `<div class="btns foot"><label class="meta">${L('Sul server', 'On the server')} <select data-mode="${k}">${SHARE_OPTS().map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
        <button class="btn" type="button" data-act="settings" data-key="${k}">${L('Impostazioni…', 'Settings…')}</button></div>`
-    : '';
-  return `<div class="card ${using || mine ? 'hl' : ''} ${!isShared(d) || !d.online ? 'off' : ''}">
+    : manage && !phone
+      ? `<div class="btns foot"><button class="btn" type="button" data-act="settings" data-key="${k}" title="${L('Le impostazioni del dispositivo sul server, valide per tutti', 'The device settings on the server, valid for everyone')}">${L('Impostazioni…', 'Settings…')}</button></div>`
+      : '';
+  const usb = fxState(d.key, !!using, !!mine);
+  return fxButtons(`<div class="card ${using || mine ? 'hl' : ''} ${!isShared(d) || !d.online ? 'off' : ''}">
     <div class="row">${deviceIcon(d)}
       <div style="flex:1;min-width:0"><div class="name" title="${esc(d.name)}">${esc(d.name)}</div><div class="meta">${esc(kindText(d))} · ${phone ? L('📱 telefono o tablet', '📱 phone or tablet') : 'USB ' + esc(d.busid)}</div></div></div>
     <div class="pills">${pills.join('')}</div>
@@ -540,7 +662,7 @@ function deviceCard(d, own) {
       ${shared.length ? `<div class="btns">${shared.join('')}</div>` : ''}
       ${btn.length ? `<div class="btns">${btn.join('')}</div>` : ''}
       ${modeSel}
-    </div></div>`;
+    </div></div>`, d.key, usb);
 }
 
 async function setMode(key, mode) {
@@ -549,6 +671,18 @@ async function setMode(key, mode) {
     s.mode = mode;
     await srv(`/devices/${enc(key)}/settings`, { method: 'PUT', json: s });
   }, mode === 'disabled' ? L('Bloccato: i client non possono usarlo', 'Blocked: clients cannot use it') : L('Sbloccato e condiviso', 'Unblocked and shared'));
+}
+
+// Il pulsante si muove da subito, finché il server non ha risposto.
+async function fxAction(b) {
+  const { act: a, key } = b.dataset;
+  const dialogs = ['scan', 'print', 'hot', 'watch', 'listen', 'camera', 'settings'].includes(a);
+  if (!dialogs) {
+    FX_BUSY[key] = a;
+    b.classList.remove('fx-plugged', 'fx-pop', 'fx-left');
+    b.classList.add(a === 'release' ? 'fx-out' : a === 'use' ? 'fx-in' : 'fx-busy');
+  }
+  try { return await deviceAction(a, key); } finally { delete FX_BUSY[key]; }
 }
 
 async function deviceAction(a, key) {
@@ -714,16 +848,19 @@ async function pagePrint(main, id) {
   }
 }
 
-// Impostazioni complete di un dispositivo (solo sul principale a cui è collegato).
+// Impostazioni complete di un dispositivo. Stanno sul server: da un client
+// si aprono e si salvano a distanza le stesse, non una copia di quel client.
 async function settingsDialog(d) {
   const path = `/devices/${enc(d.key)}/settings`;
+  const own = S.current && S.current.id === S.me.id;
+  const pc = own ? L('di questo PC', 'of this PC') : L('del server', 'of the server');
   let st, queues = [], clients = [], vmodes = null, ainfo = null;
   // Le letture accessorie (code di stampa, modalità della webcam, ingressi
   // audio) possono metterci: dopo 4 secondi si apre senza.
   const soft = (p, empty) => Promise.race([p.catch(() => empty), new Promise((r) => setTimeout(() => r(empty), 4000))]);
   toast(L('Apro le impostazioni…', 'Opening settings…'));
   try {
-    [st, queues, clients, vmodes, ainfo] = await Promise.all([srv(path), d.kind === 'printer' ? soft(srv('/print-queues'), []) : [], S.local ? soft(loc('/clients'), []) : [], d.kind === 'webcam' ? soft(srv(`/devices/${enc(d.key)}/video/modes`), null) : null, hasAudio(d) ? soft(srv(`/devices/${enc(d.key)}/audio/info`), null) : null]);
+    [st, queues, clients, vmodes, ainfo] = await Promise.all([srv(path), d.kind === 'printer' ? soft(srv('/print-queues'), []) : [], own ? soft(loc('/clients'), []) : soft(srv('/clients/names').then((v) => v.map((name) => ({ name, status: 'approved' }))), []), d.kind === 'webcam' ? soft(srv(`/devices/${enc(d.key)}/video/modes`), null) : null, hasAudio(d) ? soft(srv(`/devices/${enc(d.key)}/audio/info`), null) : null]);
   } catch (e) { return toast(e.message, true); }
   queues = Array.isArray(queues) ? queues : [];
   clients = Array.isArray(clients) ? clients : [];
@@ -736,8 +873,8 @@ async function settingsDialog(d) {
   const hidden = [...(st.hidden_programs || [])];
   const appRow = (a = {}) => `<div class="ra-row">
       ${setRow(L('Nome', 'Name'), `<input name="ra-name" value="${esc(a.name || '')}" placeholder="Epson Scan">`)}
-      ${setRow(L('Programma', 'Program'), `<input name="ra-exe" value="${esc(a.exe || '')}" placeholder="C:\\Program Files\\…\\app.exe">`)}
-      ${setRow(L('Argomenti', 'Arguments'), `<input name="ra-args" value="${esc((a.args || []).join(' '))}">`)}
+      ${setRow(L('Programma', 'Program'), `<input name="ra-exe" ${own ? '' : 'readonly'} value="${esc(a.exe || '')}" placeholder="C:\\Program Files\\…\\app.exe">`)}
+      ${setRow(L('Argomenti', 'Arguments'), `<input name="ra-args" ${own ? '' : 'readonly'} value="${esc((a.args || []).join(' '))}">`)}
       ${setRow(L('Finestra', 'Window'), sel('ra-mode', [['mirror', L('Specchio (visibile sul server)', 'Mirror (visible on the server)')], ['hidden', L('Nascosto (schermo virtuale)', 'Hidden (virtual screen)')]], a.mode || 'mirror'))}
       ${setRow(L('Mouse e tastiera', 'Mouse and keyboard'), sel('ra-input', [['auto', L('Automatico', 'Automatic')], ['messages', L('Messaggi alla finestra', 'Window messages')], ['real_input', L('Input vero', 'Real input')]], a.input || 'auto'))}
       ${setRow(L('Solo per i client', 'Only for clients'), `<input name="ra-allowed" value="${esc((a.allowed_clients || []).join(', '))}" placeholder="${L('vuoto = tutti', 'empty = all')}">`)}
@@ -761,6 +898,7 @@ async function settingsDialog(d) {
       ${setRow(L('Solo lettura', 'Read only'), `<label class="check"><input type="checkbox" name="read_only" ${st.read_only ? 'checked' : ''}> ${L('Attivo', 'On')}</label>`, L('in AutoShare i client possono solo leggere e scaricare', 'in AutoShare clients can only read and download'))}</section>`);
   const nApps = progs.length + (st.remote_apps || []).length + (st.busy_processes || []).length;
   const v = await dialog(`<h3>${L('Impostazioni', 'Settings')} · ${esc(d.name)}</h3>
+    ${own ? '' : `<div class="notice">${L(`Impostazioni su <b>${esc(S.current.name)}</b>: valgono per tutti i client, non solo per questo.`, `Settings on <b>${esc(S.current.name)}</b>: they apply to every client, not only this one.`)}</div>`}
     <section class="set"><h4>${L('Generale', 'General')}</h4>
       ${setRow(L('Nome mostrato', 'Display name'), `<input name="display_name" value="${esc(st.display_name || '')}" placeholder="${esc(d.name)}">`)}
       ${setRow(L('Tipo', 'Type'), sel('kind', kinds, st.kind_override || ''))}
@@ -779,15 +917,15 @@ async function settingsDialog(d) {
     ${clients.length ? `<section class="set"><h4>${L('Client', 'Clients')}</h4><p class="meta">${L('Nessuno spuntato = tutti i client abbinati possono usarlo.', 'None ticked = every paired client can use it.')}</p>
       ${clients.map((c) => setRow(`<label class="check"><input type="checkbox" name="allow" value="${esc(c.name)}" ${(st.allowed_clients || []).includes(c.name) ? 'checked' : ''}> ${esc(c.name)}</label>`, sel('prio:' + c.name, PRIO.map(([v2, l]) => [v2, L('Priorità ', 'Priority ') + l.toLowerCase()]), (st.client_priorities || {})[c.name] || 'normal'))).join('')}</section>` : ''}
     <details class="set" ${nApps ? 'open' : ''}><summary><h4>${L('Programmi', 'Programs')}${nApps ? ` (${nApps})` : ''}</h4></summary>
-      <p class="meta">${L('Programmi di questo PC che usano il dispositivo: quando sono aperti il dispositivo risulta in uso e non passa ad altri.', 'Programs of this PC that use the device: while they are open the device is in use and is not handed over.')}</p>
+      <p class="meta">${L(`Programmi ${pc} che usano il dispositivo: quando sono aperti il dispositivo risulta in uso e non passa ad altri.`, `Programs ${pc} that use the device: while they are open the device is in use and is not handed over.`)}</p>
       <div id="pg-list"><p class="meta">${L('Lettura…', 'Reading…')}</p></div>
       <div class="pg-add"><input id="pg-name" placeholder="${L('Nome (es. Epson Scan 2)', 'Name (e.g. Epson Scan 2)')}"><input id="pg-exe" placeholder="${L('Programma: percorso o processo', 'Program: path or process')}"><button class="btn" type="button" id="pg-add">${L('Aggiungi', 'Add')}</button></div>
       <div class="actions"><button class="btn" type="button" id="pg-rescan">${L('Cerca di nuovo', 'Search again')}</button><span class="meta" id="pg-status"></span></div>
       ${setRow(L('Altri processi', 'Other processes'), `<textarea name="busy" rows="2" placeholder="${L('uno per riga', 'one per line')}">${esc((st.busy_processes || []).join('\n'))}</textarea>`, L('se uno di questi è aperto, il dispositivo risulta in uso', 'if one of these is open, the device counts as in use'))}
       <h5>${L('Programmi remoti', 'Remote programs')}</h5>
-      <p class="meta">${L('Programmi di questo PC che i client aprono a distanza per usare il dispositivo.', 'Programs of this PC that the clients open remotely to use the device.')}</p>
+      <p class="meta">${L(`Programmi ${pc} che i client aprono a distanza per usare il dispositivo.`, `Programs ${pc} that the clients open remotely to use the device.`)}</p>
       <div id="ra-list">${(st.remote_apps || []).map(appRow).join('')}</div>
-      <div class="actions"><button class="btn" type="button" id="ra-add">${L('Aggiungi programma remoto', 'Add remote program')}</button></div>
+      ${own ? `<div class="actions"><button class="btn" type="button" id="ra-add">${L('Aggiungi programma remoto', 'Add remote program')}</button></div>` : `<p class="meta">${L('Per sicurezza i programmi remoti nuovi si aggiungono solo dal PC server.', 'For safety, new remote programs can only be added on the server PC.')}</p>`}
     </details>
     <details class="set"><summary><h4>${L('Immagine', 'Image')}</h4></summary>
       <div class="img-row">
@@ -800,7 +938,7 @@ async function settingsDialog(d) {
     cls: 'settings',
     onOpen: (dlg) => {
       const bindDel = () => dlg.querySelectorAll('[data-ra-del]').forEach((b) => (b.onclick = () => b.closest('.ra-row').remove()));
-      $('#ra-add').onclick = () => { $('#ra-list').insertAdjacentHTML('beforeend', appRow()); bindDel(); };
+      if ($('#ra-add')) $('#ra-add').onclick = () => { $('#ra-list').insertAdjacentHTML('beforeend', appRow()); bindDel(); };
       bindDel();
       programsSection(d, progs, hidden);
       const imgPath = `/devices/${enc(d.key)}/image`;
@@ -855,11 +993,11 @@ async function settingsDialog(d) {
   st.remote_apps = [...f.querySelectorAll('.ra-row')].map((r, i) => {
     const q = (n) => r.querySelector(`[name=${n}]`);
     const base = old[i] && old[i].exe === q('ra-exe').value.trim() ? old[i] : {};
-    return { ...base, name: q('ra-name').value.trim(), exe: q('ra-exe').value.trim(), args: q('ra-args').value.trim() ? q('ra-args').value.trim().split(/\s+/) : [], mode: q('ra-mode').value, input: q('ra-input').value,
+    return { ...base, name: q('ra-name').value.trim(), exe: q('ra-exe').value.trim(), args: base.args && base.args.join(' ') === q('ra-args').value ? base.args : q('ra-args').value.trim() ? q('ra-args').value.trim().split(/\s+/) : [], mode: q('ra-mode').value, input: q('ra-input').value,
       attach_if_running: q('ra-attach').checked, desktop_shortcut: q('ra-desktop').checked, allowed_clients: q('ra-allowed').value.split(',').map((x) => x.trim()).filter(Boolean) };
   }).filter((a) => a.exe);
   for (const a of st.remote_apps) if (!a.name) a.name = a.exe.split(/[\\/]/).pop().replace(/\.exe$/i, '');
-  await act(() => srv(path, { method: 'PUT', json: st }), L('Impostazioni salvate', 'Settings saved'));
+  await act(() => srv(path, { method: 'PUT', json: st }), own ? L('Impostazioni salvate', 'Settings saved') : L(`Impostazioni salvate su ${S.current.name}`, `Settings saved on ${S.current.name}`));
   route();
 }
 
@@ -2658,6 +2796,7 @@ async function pageServerAdmin(main, alive) {
         ${setRow(L('Nome mostrato ai client', 'Name shown to clients'), `<input name="name" value="${esc(a.name)}" placeholder="${esc(a.host)}">`, L('vuoto = nome del PC', 'empty = PC name'))}
         ${(a.addresses || []).length ? setRow(L('Indirizzi in rete', 'Network addresses'), `<span>${a.addresses.map((x) => `<code>${esc(x)}</code>`).join(' ')}</span>`, L(`i client lo trovano da soli con «Cerca in rete»; altrimenti scrivi uno di questi indirizzi (porta ${P.control})`, `clients find it by themselves with “Search the network”; otherwise enter one of these addresses (port ${P.control})`)) : ''}
         ${setRow(L('Stato del servizio', 'Service status'), `<span><span class="pill ok">${L('In funzione', 'Running')}</span> <span class="meta">${L('da', 'for')} ${esc(a.uptime)} · ${a.clients} ${L('client collegati', 'clients connected')}</span></span>`)}
+        ${setRow(L('Impostazioni dei dispositivi dai client', 'Device settings from the clients'), chk('clients_manage', a.clients_manage !== false, L('Permesse', 'Allowed')), L('i client approvati aprono e cambiano le impostazioni dei dispositivi e creano il pacchetto dei log', 'approved clients open and change the device settings and create the log package'))}
       </section>
       <section class="set"><h4>${L('Porte di comunicazione', 'Communication ports')}</h4>
         ${setRow(L('Controllo e interfaccia', 'Control and interface'), port('control', P.control, 'TCP'), L('i client e la GUI parlano con il server qui', 'clients and the GUI talk to the server here'))}
@@ -2694,6 +2833,7 @@ async function pageServerAdmin(main, alive) {
         ${setRow(L('Conserva i log per', 'Keep logs for'), `<div class="dur"><input type="number" name="log_days" min="1" max="365" value="${a.logs.days}"><span class="unit">${L('giorni', 'days')}</span></div>`, L(`file nuovo ogni ${a.logs.max_mb} MB`, `new file every ${a.logs.max_mb} MB`))}
         ${setRow(L('Dettaglio dei log', 'Log detail'), selectHtml('log_level', [['info', L('Normale', 'Normal')], ['debug', L('Dettagliato (per i problemi)', 'Detailed (for problems)')]], a.logs.level))}
       </section>
+      <section class="set" id="sa-logs"></section>
       <section class="set"><h4>${L('Backup e ripristino', 'Backup and restore')}</h4>
         <div class="bk-list">${bk.map(([k, t]) => `<label class="check"><input type="checkbox" name="bk_${k}" checked> ${t}</label>`).join('')}</div>
         <div class="notice">${L('Il backup contiene le chiavi di accoppiamento: chi lo ha può presentarsi come questo server. Conservalo al sicuro; con la password viene cifrato.', 'The backup contains the pairing keys: whoever has it can pose as this server. Keep it safe; with a password it is encrypted.')}</div>
@@ -2720,6 +2860,7 @@ async function pageServerAdmin(main, alive) {
   $('#sa-restart').onclick = () => restart();
   if ($('#sa-restart2')) $('#sa-restart2').onclick = () => restart(false);
   if (a.also_client) serverList($('#sa-client'), alive);
+  logDest($('#sa-logs'));
   $('#bk-make').onclick = async () => {
     const include = bk.map(([k]) => k).filter((k) => f['bk_' + k].checked);
     if (!include.length) return toast(L('Scegli cosa salvare', 'Choose what to save'), true);
@@ -2746,7 +2887,7 @@ async function pageServerAdmin(main, alive) {
       ports: { control: n('control'), tunnel: n('tunnel'), internet: n('internet'), discovery: n('discovery'), portal: n('portal') },
       services: Object.fromEntries(['discovery_on', 'tunnel_on', 'direct_usbip', 'escl', 'webdav', 'compression', 'portal_on'].map((k) => [k.replace(/_on$/, ''), f[k].checked])),
       vpn_networks: f.vpn_networks.value.split(/[\s,;]+/).filter(Boolean), share_internet: f.share_internet.checked,
-      upstream: f.upstream.value, upstream_addr: f.upstream_addr.value.trim(), log_days: n('log_days'), log_level: f.log_level.value, auto_backup: f.auto_backup.value };
+      upstream: f.upstream.value, upstream_addr: f.upstream_addr.value.trim(), log_days: n('log_days'), log_level: f.log_level.value, auto_backup: f.auto_backup.value, clients_manage: f.clients_manage.checked };
     const r = await act(() => loc('/admin', { method: 'PUT', json: body }), L('Impostazioni del server salvate', 'Server settings saved'));
     if (!r || !r.restart) return;
     if (r.supervised && confirm(L('Alcune modifiche valgono dopo il riavvio del servizio. Riavviarlo adesso?', 'Some changes apply after the service restarts. Restart it now?'))) return restart(false);
@@ -2931,7 +3072,11 @@ async function pageSettings(main, _arg, alive) {
       : `<p class="meta">${L("LanUSB non è installato su questo PC (avviato dalla riga di comando): l'avvio automatico si sceglie dopo l'installazione.", 'LanUSB is not installed on this PC (started from the command line): automatic start can be chosen after installation.')}</p>`}
     </div>
     <div class="card" id="sc-card"><div class="name">${L('Scorciatoie', 'Shortcuts')}</div><p class="meta">${L('Lettura…', 'Reading…')}</p></div>
+    <div class="card"><div class="name">${L('Pacchetto dei log', 'Log package')}</div>
+      <p class="meta">${L('Un solo file ZIP con i log del server e di tutti i client accesi, per capire un problema. Lo raccoglie il server; se sul server è impostata una destinazione, parte anche l\'invio.', 'A single ZIP file with the logs of the server and of every client that is on, to understand a problem. The server collects it; if a destination is set on the server, it is sent too.')}</p>
+      <div class="actions"><button class="btn p" type="button" id="lp-make">${L('Crea pacchetto dei log…', 'Create log package…')}</button>${S.local ? `<a class="btn" href="#/principali">${L('Destinazione: pagina Server', 'Destination: Server page')}</a>` : ''}</div></div>
     <div class="card"><div class="name">${L('Lingua', 'Language')}</div><p class="meta">${L('Italiano, come il sistema. Con il sistema in un\'altra lingua LanUSB usa l\'inglese.', 'English. LanUSB uses Italian when the system is in Italian, English for every other language.')}</p></div>`;
+  $('#lp-make').onclick = logPack;
   shortcutsCard($('#sc-card'), alive);
   if (!st.installed) return;
   const radios = [...main.querySelectorAll('input[name=as]')];
@@ -3092,6 +3237,76 @@ async function runFixes(ids, admin) {
   } finally {
     document.querySelectorAll('[data-fix], #doc-fixall, #doc-again').forEach((b) => (b.disabled = false));
   }
+}
+
+// Pacchetto dei log di tutti i PC: lo prepara il server, qui se ne segue
+// la raccolta e si scarica.
+async function logPack() {
+  const r = await act(() => call('/api/logpack', { method: 'POST', json: { send: true } }));
+  if (!r) return;
+  const base = `/api/p/${r.target}/logs`;
+  let open = true;
+  const done = dialog(`<h3>${L('Pacchetto dei log', 'Log package')}</h3>
+    <p id="lp-state">${L('Raccolta dei log dai PC accesi… (al massimo mezzo minuto)', 'Collecting the logs of the PCs that are on… (half a minute at most)')}</p>
+    <div id="lp-list"></div><p id="lp-send"></p>
+    <p class="meta">${L('Contiene nomi dei PC, indirizzi della rete locale e nomi dei lavori di stampa: non pubblicarlo. Nomi utente nei percorsi, e-mail e token vengono tolti.', 'It contains PC names, local network addresses and print job names: do not publish it. User names in paths, e-mails and tokens are removed.')}</p>
+    <div class="dlg-actions"><button class="btn" value="">${L('Chiudi', 'Close')}</button><a class="btn p" id="lp-get" hidden>${L('Scarica lo ZIP', 'Download the ZIP')}</a></div>`).then(() => (open = false));
+  let bad = 0;
+  while (open) {
+    let s = null;
+    try { s = await call(base, { fresh: true }); bad = 0; } catch (e) { if (++bad > 5) { if ($('#lp-state')) $('#lp-state').textContent = e.message; break; } }
+    const p = s && s.pack;
+    if (!open || !$('#lp-state')) break;
+    if (p && p.id !== r.id) { $('#lp-state').textContent = L('È stato chiesto un altro pacchetto: riprova.', 'Another package was requested: try again.'); break; }
+    if (p) {
+      const row = (n, cls, t) => `<tr><td><b>${esc(n)}</b></td><td><span class="pill ${cls}">${t}</span></td></tr>`;
+      $('#lp-list').innerHTML = `<table><tbody>${row(L('Server', 'Server'), 'ok', L('raccolti', 'collected'))}${p.got.map((n) => row(n, 'ok', L('raccolti', 'collected'))).join('')}${p.waiting.map((n) => row(n, '', L('in attesa…', 'waiting…'))).join('')}${p.missing.map(([n]) => row(n, 'warn', L('non ha risposto (spento o da aggiornare)', 'no answer (off or to be updated)'))).join('')}</tbody></table>`;
+      if (p.state === 'failed') { $('#lp-state').textContent = L('Pacchetto non riuscito: ', 'Package failed: ') + p.error; break; }
+      if (p.state === 'ready') {
+        $('#lp-state').innerHTML = `<b>${L('Pronto', 'Ready')}</b>: ${esc(p.file)} (${size(p.size)})`;
+        const a = $('#lp-get');
+        a.hidden = false;
+        a.href = `${base}/${p.id}/file`;
+        a.download = p.file;
+        const t = $('#lp-send');
+        if (p.send === 'sending') t.textContent = L('Invio in corso…', 'Sending…');
+        else {
+          if (p.send === 'sent') t.innerHTML = `<span class="pill ok">${L('Inviato', 'Sent')}</span> ${esc(s.dest || '')}`;
+          else if (p.send === 'failed') t.innerHTML = `<span class="pill bad">${L('Non inviato', 'Not sent')}</span> ${esc(p.error || '')}`;
+          else t.innerHTML = `<span class="meta">${L('Nessuna destinazione impostata sul server: scaricalo e mandalo tu.', 'No destination set on the server: download it and send it yourself.')}</span>`;
+          break;
+        }
+      }
+    }
+    await new Promise((x) => setTimeout(x, 800));
+  }
+  await done;
+}
+
+// Destinazione dei pacchetti dei log: solo sul server, dove resta il token.
+async function logDest(box) {
+  let d;
+  try { d = await loc('/admin/logs', { fresh: true }); } catch (_) { box.hidden = true; return; }
+  const link = (u, t) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`;
+  box.innerHTML = `<h4>${L('Invio dei log', 'Sending the logs')}</h4>
+    <p class="meta">${L('I log di tutti i PC in un solo pacchetto, caricato in un repository <b>privato</b> di GitHub. Il token resta su questo server: i client non lo vedono e non finisce nei backup.', 'The logs of every PC in one package, uploaded to a <b>private</b> GitHub repository. The token stays on this server: clients never see it and it is not in the backups.')}</p>
+    <ol class="meta">
+      <li>${link('https://github.com/new?name=LanUSB-log&visibility=private', L('Crea un repository privato', 'Create a private repository'))} ${L('(es. LanUSB-log).', '(e.g. LanUSB-log).')}</li>
+      <li>${link('https://github.com/settings/personal-access-tokens/new', L('Crea un token', 'Create a token'))}: ${L('«Only select repositories» → quel repository; permesso «Contents» → «Read and write».', '“Only select repositories” → that repository; permission “Contents” → “Read and write”.')}</li>
+      <li>${L('Scrivili qui e premi «Prova e salva».', 'Enter them here and press “Test and save”.')}</li></ol>
+    ${setRow('Repository', `<input id="ld-repo" value="${esc(d.repo)}" placeholder="${L('nome-utente/LanUSB-log', 'user-name/LanUSB-log')}">`, L('vuoto = non inviare', 'empty = do not send'))}
+    ${setRow('Token', `<input type="password" id="ld-token" autocomplete="new-password" placeholder="${d.token_set ? L('già salvato', 'already saved') : 'github_pat_…'}">`)}
+    ${setRow(L('Invio automatico', 'Automatic sending'), selectHtml('ld-auto', [['off', L('Solo quando creo un pacchetto', 'Only when I create a package')], ['daily', L('Ogni giorno', 'Every day')], ['weekly', L('Ogni settimana', 'Every week')]], d.auto), d.last_sent ? L(`ultimo invio: ${esc(d.last_sent)}`, `last sent: ${esc(d.last_sent)}`) : '')}
+    <div class="actions"><button class="btn" type="button" id="ld-save">${L('Prova e salva', 'Test and save')}</button><button class="btn" type="button" id="ld-make">${L('Crea pacchetto adesso…', 'Create a package now…')}</button></div>`;
+  $('#ld-make').onclick = logPack;
+  $('#ld-save').onclick = async () => {
+    const b = $('#ld-save');
+    b.disabled = true;
+    const body = { repo: $('#ld-repo').value.trim(), token: $('#ld-token').value.trim(), auto: box.querySelector('[name=ld-auto]').value };
+    const ok = await act(() => loc('/admin/logs', { method: 'PUT', json: body }), body.repo ? L('Provato e salvato', 'Tested and saved') : L('Invio dei log spento', 'Log sending off'));
+    b.disabled = false;
+    if (ok) logDest(box);
+  };
 }
 
 // Registro del client: ultime 72 ore, le righe più recenti in alto.

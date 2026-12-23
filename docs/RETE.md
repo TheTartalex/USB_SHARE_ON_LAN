@@ -142,6 +142,21 @@ laboratorio:
   e mette in pausa i preferiti fino al prossimo accesso o a «Riprendi i
   preferiti».
 
+## Impostazioni dei dispositivi dai client (dalla 0.4.3)
+
+«Impostazioni…» c'è su ogni dispositivo anche nei client. Non è una
+configurazione del client: apre quella **del server** e manda lì le
+modifiche, che valgono per tutti.
+
+- Solo client abbinati e approvati, mai i telefoni; nel log del server
+  resta scritto quale client ha cambiato cosa.
+- Un client escluso da un dispositivo non può cambiarne le impostazioni.
+- I **programmi remoti** nuovi (o un altro eseguibile) si aggiungono solo
+  dal PC server: un client non può far aprire al server un programma a sua
+  scelta.
+- Si spegne dal server, con effetto immediato: pagina «Server» → «Impostazioni
+  dei dispositivi dai client».
+
 ## Limiti da sapere
 
 - **Il traffico di controllo (porta 7340) non è cifrato:** l'abbinamento

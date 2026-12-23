@@ -61,15 +61,19 @@ impl Default for HandoffPolicy {
     }
 }
 
+/// Stampanti: con stampe di altri ferme nella coda AutoShare del server, chi
+/// tiene la stampante in USB fisico senza usarla la lascia dopo questo tempo.
+pub const SHARED_JOBS_WAIT: Dur = Dur::mins(10);
+
 impl HandoffPolicy {
     /// Regole predefinite per tipo di dispositivo.
     pub fn for_kind(kind: DeviceKind) -> Self {
         let base = Self::default();
         match kind {
-            DeviceKind::Printer => Self {
-                idle_release_alone: Some(Dur::mins(10)),
-                ..base
-            },
+            // Resta collegata finché non serve ad altri: tra una stampa e
+            // l'altra passano anche ore, e tolta a metà giornata le stampe
+            // dopo restavano ferme nella coda della postazione.
+            DeviceKind::Printer => Self { idle_release_alone: None, ..base },
             DeviceKind::Scanner => base,
             DeviceKind::Webcam => Self {
                 idle_handoff_with_queue: Dur::secs(20),

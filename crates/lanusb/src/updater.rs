@@ -269,7 +269,7 @@ pub fn spawn_installer(target: PackageTarget, package: &Path) -> anyhow::Result<
 }
 
 /// File con dati riservati (token): solo amministratori e sistema.
-fn save_secret(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn save_secret(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }

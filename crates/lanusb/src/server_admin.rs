@@ -99,6 +99,9 @@ pub struct ServerSettings {
     /// "info" o "debug".
     pub log_level: String,
     pub auto_backup: AutoBackup,
+    /// I client abbinati aprono le impostazioni dei dispositivi e creano il
+    /// pacchetto dei log (dalla 0.4.3). Vale subito.
+    pub clients_manage: bool,
     /// Ultimo backup automatico (data locale).
     pub last_backup: Option<String>,
 }
@@ -115,6 +118,7 @@ impl Default for ServerSettings {
             log_days: 10,
             log_level: "info".into(),
             auto_backup: AutoBackup::Off,
+            clients_manage: true,
             last_backup: None,
         }
     }

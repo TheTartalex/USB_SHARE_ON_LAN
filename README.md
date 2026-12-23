@@ -45,6 +45,7 @@ consente.
 - [Stampanti 3D, laser e CNC](docs/STAMPANTI_3D_LASER.md)
 - [Homelab: installazione in una riga, Docker, API di automazione e MCP](docs/HOMELAB.md)
 - [Telefoni e tablet: pagina web con file condivisi, webcam e microfono del telefono](docs/TELEFONI.md)
+- [Pacchetto dei log di tutti i PC e invio automatico](docs/LOG.md)
 - [Licenze dei componenti e permessi](docs/LICENZE.md)
 
 Il server sceglie solo se un dispositivo è **condiviso**; ogni client
@@ -87,6 +88,16 @@ controllate ma vanno provate su un PC Windows. Cosa manca: vedi
 di Windows 11, con l'icona di LanUSB; le finestre dei programmi remoti e di
 «Stampa immagini» non restano più ferme su «Collegamento al server…»: se il
 server non si raggiunge mostrano il motivo e riprovano da sole.
+
+**Prossima versione** (0.4.3, già nel codice): **pacchetto dei log** di
+tutti i PC in un solo ZIP, creato dal server o da un client e, se si vuole,
+inviato da solo a un repository privato ([come](docs/LOG.md)); **Impostazioni
+dei dispositivi anche dai client**, che aprono e cambiano quelle del server
+([regole](docs/RETE.md#impostazioni-dei-dispositivi-dai-client-dalla-043));
+scanner con **risoluzioni vere e più foto in una scansione**; stampanti in USB
+fisico che restano collegate finché non si rilasciano; pulsanti animati (la
+presa USB che si innesta, le onde del live) e niente più indirizzo in basso
+a sinistra passando sui collegamenti, su Windows.
 
 **0.4.2** (code di stampa): in «Attività e code» si vede la coda di stampa
 del server per ogni stampante, con i documenti mandati da tutte le postazioni

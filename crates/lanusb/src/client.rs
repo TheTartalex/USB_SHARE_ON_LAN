@@ -1092,8 +1092,41 @@ impl ApiClient {
 
     /// Avvenimenti dopo `since` (attesa lunga fino a `wait` secondi).
     pub async fn events(&self, since: u64, wait: u64) -> anyhow::Result<crate::events::EventPage> {
-        let req = self.http.get(self.url(&format!("/events?since={since}&wait={wait}&ext=1"))).timeout(Duration::from_secs(wait + 15));
+        let req = self.http.get(self.url(&format!("/events?since={since}&wait={wait}&ext=2"))).timeout(Duration::from_secs(wait + 15));
         Self::decode(self.send(req).await?).await
+    }
+
+    /// Chiede il pacchetto dei log di tutti i PC. `uploads`: questo PC manda
+    /// anche i suoi con [`Self::log_pack_put`].
+    pub async fn log_pack_start(&self, client: &str, uploads: bool, send: bool) -> anyhow::Result<String> {
+        let r = self.send(self.http.post(self.url("/logs")).json(&serde_json::json!({ "client": client, "uploads": uploads, "send": send }))).await?;
+        if matches!(r.status().as_u16(), 404 | 405) {
+            lanusb_core::tr!(anyhow::bail!("il server ha una versione precedente alla 0.4.3: aggiornalo"), anyhow::bail!("the server has a version before 0.4.3: update it"));
+        }
+        let v: serde_json::Value = Self::decode(r).await?;
+        Ok(v["id"].as_str().unwrap_or_default().to_string())
+    }
+
+    /// Log di questo PC per il pacchetto `id`.
+    pub async fn log_pack_put(&self, id: &str, client: &str, logs: &crate::logpack::PcLogs) -> anyhow::Result<()> {
+        let req = self.http.post(self.url(&format!("/logs/{id}"))).query(&[("client", client)]).json(logs).timeout(Duration::from_secs(60));
+        Self::decode::<serde_json::Value>(self.send(req).await?).await.map(|_| ())
+    }
+
+    /// Stato del pacchetto più recente e destinazione degli invii.
+    pub async fn log_pack(&self) -> anyhow::Result<serde_json::Value> {
+        Self::decode(self.send(self.http.get(self.url("/logs"))).await?).await
+    }
+
+    pub async fn log_pack_file(&self, id: &str) -> anyhow::Result<Vec<u8>> {
+        let r = self.send(self.http.get(self.url(&format!("/logs/{id}/file")))).await?.error_for_status()?;
+        Ok(r.bytes().await?.to_vec())
+    }
+
+    /// Destinazione dei pacchetti (solo dal server). Token vuoto: quello che c'è.
+    pub async fn log_dest_set(&self, repo: &str, token: &str, auto: crate::logpack::Auto) -> anyhow::Result<serde_json::Value> {
+        let body = serde_json::json!({ "repo": repo, "token": token, "auto": auto });
+        Self::decode(self.send(self.http.put(self.url("/admin/logs")).json(&body).timeout(Duration::from_secs(60))).await?).await
     }
 
     pub async fn extend(&self, s: SessionId) -> anyhow::Result<bool> {
@@ -1228,12 +1261,13 @@ pub enum UseEvent {
     SerialPorts { ports: Vec<String> },
 }
 
-/// Dati nel tunnel negli ultimi 60 secondi: per i dispositivi gaming il
-/// dispositivo è «in uso», per i lavori lunghi c'è un «lavoro in corso»
-/// (G-code verso la stampante o il laser) da non interrompere.
+/// Dati nel tunnel negli ultimi 60 secondi: il dispositivo è «in uso»; per
+/// stampanti, scanner e lavori lunghi (G-code verso la stampante 3D o il
+/// laser) c'è un «lavoro in corso» da non interrompere.
 pub struct TrafficProbe {
     traffic: Arc<crate::tunnel::Traffic>,
     usage: lanusb_core::special::Usage,
+    kind: DeviceKind,
     samples: std::collections::VecDeque<(std::time::Instant, u64)>,
 }
 
@@ -1242,8 +1276,20 @@ impl TrafficProbe {
     /// Sotto questa soglia è solo rumore di fondo (richieste in attesa).
     pub const MIN_BYTES: u64 = 512;
 
-    pub fn new(traffic: Arc<crate::tunnel::Traffic>, usage: lanusb_core::special::Usage) -> Self {
-        Self { traffic, usage, samples: Default::default() }
+    /// Stampanti, dischi e simili: il driver chiede lo stato di continuo anche
+    /// da fermo (qualche decina di kB al minuto); un lavoro vero ne muove molti di più.
+    pub const MIN_BYTES_POLLED: u64 = 128 * 1024;
+
+    pub fn new(traffic: Arc<crate::tunnel::Traffic>, usage: lanusb_core::special::Usage, kind: DeviceKind) -> Self {
+        Self { traffic, usage, kind, samples: Default::default() }
+    }
+
+    fn min_bytes(&self) -> u64 {
+        if self.usage != lanusb_core::special::Usage::Standard || self.kind == DeviceKind::Input {
+            Self::MIN_BYTES
+        } else {
+            Self::MIN_BYTES_POLLED
+        }
     }
 
     fn sample_at(&mut self, now: std::time::Instant) -> lanusb_core::probe::ProbeSample {
@@ -1253,10 +1299,10 @@ impl TrafficProbe {
             self.samples.pop_front();
         }
         let moved = total - self.samples.front().map(|(_, b)| *b).unwrap_or(total);
-        if moved < Self::MIN_BYTES {
+        if moved < self.min_bytes() {
             return Default::default();
         }
-        let busy = self.usage.traffic_is_job().then(|| lanusb_core::tr!("lavoro in corso (passano dati)", "job in progress (data flowing)").to_string());
+        let busy = (self.usage.traffic_is_job() || matches!(self.kind, DeviceKind::Printer | DeviceKind::Scanner)).then(|| lanusb_core::tr!("lavoro in corso (passano dati)", "job in progress (data flowing)").to_string());
         lanusb_core::probe::ProbeSample { busy, active: true }
     }
 }
@@ -1369,10 +1415,12 @@ pub async fn run_use(
     //    cifrato: `usbip` si collega a una porta locale.
     let peer = tunnel_port.and_then(|_| api.tunnel_peer());
     let mut endpoint: Option<crate::tunnel::LocalEndpoint> = None;
-    // Gaming e lavori lunghi: il traffico nel tunnel dice se si sta lavorando.
-    let traffic = (peer.is_some() && device.usage != lanusb_core::special::Usage::Standard).then(|| Arc::new(crate::tunnel::Traffic::default()));
+    // Il traffico nel tunnel dice se si sta lavorando. Fino alla 0.4.2 si
+    // guardava solo per gaming e lavori lunghi: una stampante in USB fisico
+    // risultava ferma anche mentre stampava e veniva tolta dopo 10 minuti.
+    let traffic = peer.is_some().then(|| Arc::new(crate::tunnel::Traffic::default()));
     if let Some(t) = &traffic {
-        probes.push(TrafficProbe::new(t.clone(), device.usage));
+        probes.push(TrafficProbe::new(t.clone(), device.usage, device.kind));
     }
     // Segni di vita per tutto il collegamento, a parte: su Windows il primo
     // collegamento di una stampante (installazione del driver) o un tunnel
@@ -1613,8 +1661,8 @@ mod tests {
         use lanusb_core::special::Usage;
         let t0 = std::time::Instant::now();
         let traffic = Arc::new(crate::tunnel::Traffic::default());
-        let mut job = TrafficProbe::new(traffic.clone(), Usage::LongJobs);
-        let mut pad = TrafficProbe::new(traffic.clone(), Usage::Gaming);
+        let mut job = TrafficProbe::new(traffic.clone(), Usage::LongJobs, DeviceKind::Other);
+        let mut pad = TrafficProbe::new(traffic.clone(), Usage::Gaming, DeviceKind::Input);
         assert_eq!(job.sample_at(t0), Default::default());
         pad.sample_at(t0);
         // Poco traffico: solo rumore.
@@ -1629,6 +1677,21 @@ mod tests {
         // Più di un minuto fermo: di nuovo inattivo.
         job.sample_at(t0 + Duration::from_secs(50));
         assert_eq!(job.sample_at(t0 + Duration::from_secs(80)), Default::default());
+    }
+
+    #[test]
+    fn printing_over_usb_is_a_job() {
+        let t0 = std::time::Instant::now();
+        let traffic = Arc::new(crate::tunnel::Traffic::default());
+        let mut p = TrafficProbe::new(traffic.clone(), lanusb_core::special::Usage::Standard, DeviceKind::Printer);
+        p.sample_at(t0);
+        // Il driver che chiede lo stato ogni secondo non è una stampa.
+        traffic.add(30_000);
+        assert_eq!(p.sample_at(t0 + Duration::from_secs(50)), Default::default());
+        // Una foto sì.
+        traffic.add(8_000_000);
+        let s = p.sample_at(t0 + Duration::from_secs(52));
+        assert!(s.active && s.busy.is_some());
     }
 
     #[test]

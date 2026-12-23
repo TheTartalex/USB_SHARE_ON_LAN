@@ -30,12 +30,15 @@ impl PrintSpooler for NoSpooler {
 }
 
 async fn start_server() -> (ApiClient, tokio::sync::oneshot::Sender<()>, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
+    start_server_in(tempfile::tempdir().unwrap(), Arc::new(NoSpooler)).await
+}
+
+async fn start_server_in(dir: tempfile::TempDir, spooler: Arc<dyn PrintSpooler>) -> (ApiClient, tokio::sync::oneshot::Sender<()>, tempfile::TempDir) {
     let srv = Server::new(ServerConfig {
         name: "PC-Stampa".into(),
         data_dir: dir.path().to_path_buf(),
         backend: Arc::new(MockBackend::sample_lab()),
-        spooler: Arc::new(NoSpooler),
+        spooler,
         share_keeps_local_access: true,
         tick: Duration::from_millis(50),
         refresh: Duration::from_millis(100),
@@ -166,9 +169,8 @@ async fn busy_scan_is_respected_then_device_passes_to_waiting_workstation() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn settings_cannot_be_changed_remotely_is_enforced_by_loopback_check() {
-    // Le prove girano su 127.0.0.1, quindi qui si verifica solo il caso
-    // ammesso; il rifiuto da indirizzo remoto è nel codice del server.
+async fn settings_can_be_changed_from_the_server_pc() {
+    // Da un client abbinato: vedi `tests/logpack.rs`.
     let (api, _stop, _dir) = start_server().await;
     let devs = api.devices().await.unwrap();
     let cam = client::find_device(&devs, "Futudent").unwrap();
@@ -223,4 +225,101 @@ async fn slow_attach_keeps_the_device() {
     assert_eq!(now.as_deref(), Some("STRYKERV2"));
     stop_tx.send(()).unwrap();
     assert_eq!(tokio::time::timeout(Duration::from_secs(5), run).await.unwrap().unwrap().unwrap(), UseEnd::Released);
+}
+
+/// Tolto dal server perché fermo: il comando si chiude anche se la finestra
+/// tiene aperto il suo ingresso. Restava appeso, e nella scheda c'era ancora
+/// «Rilascia» al posto di «Usa in USB fisico» (e i preferiti non tornavano).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn use_command_ends_when_the_server_takes_the_device_back() {
+    let (api, _stop, _dir) = start_server().await;
+    let devs = api.devices().await.unwrap();
+    let dnp = client::find_device(&devs, "DS620").unwrap().clone();
+    let mut s = api.settings(&dnp.key.0).await.unwrap();
+    assert_eq!(s.policy.idle_release_alone, None, "le stampanti restano collegate");
+    s.policy.startup_grace = Dur::secs(0);
+    s.policy.idle_release_alone = Some(Dur::secs(1));
+    api.put_settings(&dnp.key.0, &s).await.unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_lanusb"))
+        .args(["use", &dnp.key.0, "--server", &api.host_port(), "--name", "PC-A", "--mock-client", "--release-on-stdin-close"])
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path())
+        .env("XDG_DATA_HOME", home.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let _open = child.stdin.take().unwrap();
+    let status = tokio::time::timeout(Duration::from_secs(15), child.wait()).await.expect("il comando è rimasto appeso");
+    assert!(status.unwrap().success());
+    let mut out = String::new();
+    tokio::io::AsyncReadExt::read_to_string(&mut child.stdout.take().unwrap(), &mut out).await.unwrap();
+    assert!(out.contains("DS620"), "{out}");
+}
+
+/// Coda finta che ricorda la pausa, come Windows e CUPS dopo un riavvio.
+#[derive(Default)]
+struct StickySpooler(std::sync::Mutex<std::collections::BTreeSet<String>>);
+impl PrintSpooler for StickySpooler {
+    fn job_count(&self, _: &str) -> lanusb_core::backend::Result<usize> {
+        Ok(0)
+    }
+    fn pause(&self, q: &str) -> lanusb_core::backend::Result<()> {
+        self.0.lock().unwrap().insert(q.into());
+        Ok(())
+    }
+    fn resume(&self, q: &str) -> lanusb_core::backend::Result<()> {
+        self.0.lock().unwrap().remove(q);
+        Ok(())
+    }
+    fn queues(&self) -> lanusb_core::backend::Result<Vec<String>> {
+        Ok(vec!["EPSON SL-D800 Series".into(), "Ufficio".into()])
+    }
+}
+
+/// Server riavviato durante un prestito: la coda che avevamo messo in pausa
+/// riparte da sola; quella fermata da qualcun altro resta com'è.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn queue_paused_for_a_loan_resumes_after_a_server_restart() {
+    let q = "EPSON SL-D800 Series";
+    let spooler = Arc::new(StickySpooler::default());
+    let has = |n: &str| spooler.0.lock().unwrap().contains(n);
+    let (api, stop, dir) = start_server_in(tempfile::tempdir().unwrap(), spooler.clone()).await;
+    let devs = api.devices().await.unwrap();
+    let dnp = client::find_device(&devs, "DS620").unwrap().clone();
+    let mut s = api.settings(&dnp.key.0).await.unwrap();
+    s.printer_queue = Some(q.into());
+    s.policy.shared_quiet_before_borrow = Dur::secs(0);
+    api.put_settings(&dnp.key.0, &s).await.unwrap();
+    let (a, d) = (api.clone(), dnp.clone());
+    let using = tokio::spawn(async move { client::run_use(&a, &d, &fast_opts("PC-A"), Arc::new(MockClient::default()), Default::default(), |_| {}, std::future::pending::<()>()).await });
+    for _ in 0..100 {
+        if has(q) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(has(q), "in pausa durante il prestito");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(has(q), "e ci resta finché dura");
+    spooler.0.lock().unwrap().insert("Ufficio".into());
+    // Il PC si riavvia: niente rilascio, la pausa resta in Windows.
+    using.abort();
+    drop(stop);
+    let copy = tempfile::tempdir().unwrap();
+    for e in std::fs::read_dir(dir.path()).unwrap().flatten().filter(|e| e.path().is_file()) {
+        std::fs::copy(e.path(), copy.path().join(e.file_name())).unwrap();
+    }
+    spooler.0.lock().unwrap().insert(q.into());
+    let (_api, _stop, _dir) = start_server_in(copy, spooler.clone()).await;
+    for _ in 0..60 {
+        if !has(q) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!has(q), "ripresa da sola");
+    assert!(has("Ufficio"), "le code fermate da altri non si toccano");
 }

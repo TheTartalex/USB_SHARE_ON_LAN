@@ -21,6 +21,7 @@
 html, body { margin: 0; height: 100%; }
 body { font-size: 14px; }
 a { color: var(--accent); }
+:where(a[data-href]) { cursor: pointer; text-decoration: underline; }
 button, select, input { font: inherit; color: inherit; }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
@@ -87,6 +88,8 @@ h2 { margin: 8px 0 0; font-size: 16px; font-weight: 600; }
 .btns.foot select { width: 100%; }
 
 .btn { font-size: 13px; font-weight: 600; min-height: 34px; padding: 0 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: var(--text); }
+.btn { position: relative; overflow: hidden; transition: transform .12s ease, background-color .15s ease, box-shadow .2s ease; }
+.btn:active:not(:disabled) { transform: scale(.96); }
 .btn:hover { background: color-mix(in srgb, var(--panel) 85%, var(--text)); }
 .btn.p { background: var(--accent); border-color: var(--accent); color: #fff; }
 @media (prefers-color-scheme: dark) { .btn.p { color: #000; } }
@@ -178,6 +181,7 @@ dialog h3 { margin: 0; font-size: 20px; font-weight: 600; }
 .choice.off { opacity: .45; cursor: default; }
 .choice > span { display: flex; flex-direction: column; gap: 2px; }
 .choice input { margin-top: 3px; }
+button.link { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 .notice { margin: 8px 0; padding: 8px 12px; border-radius: 6px; background: #FFF4CE; color: #3b2f00; }
 @media (prefers-color-scheme: dark) { .notice { background: #433519; color: #FCE100; } }
 .hint { margin-top: 4px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--accent); }
@@ -304,3 +308,93 @@ details.set:not([open]) { gap: 0; }
 .log-view { max-height: 55vh; overflow: auto; margin: 8px 0; padding: 10px; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line, #8884); border-radius: 8px; user-select: text; }
 .log-view .l-bad { color: var(--bad, #c0392b); }
 .log-view .l-warn { color: var(--warn, #b7791f); }
+
+/* Pulsanti animati (vedi «pulsanti animati» in app.js). I periodi dividono
+   2400 ms e --loop li fa riprendere da dov'erano quando la pagina si ridisegna.
+   Si muovono solo transform, opacity e tratteggi. */
+.fx-ripple { position: absolute; width: var(--r); height: var(--r); margin: calc(var(--r) / -2) 0 0 calc(var(--r) / -2); border-radius: 50%; background: currentColor; opacity: .25; pointer-events: none; animation: fx-ripple .6s ease-out forwards; }
+@keyframes fx-ripple { from { transform: scale(0); } to { transform: scale(1); opacity: 0; } }
+.fx { gap: 8px; }
+.fx:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(0, 0, 0, .14); }
+.fx:active:not(:disabled) { transform: scale(.96); }
+.fx-ic { width: 18px; height: 18px; flex: none; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.fx-ic * { transform-box: fill-box; transform-origin: center; }
+.fx-ic.fx-wide { width: 46px; }
+
+.btns > .fx { padding: 0 8px; gap: 7px; }
+/* USB fisico: tutta la larghezza, con il cavo che arriva dal bordo. */
+.btns:has(> [data-act=use], > [data-act=release]) { display: flex; flex-wrap: wrap; }
+.btns:has(> [data-act=use], > [data-act=release]) > .btn { flex: 1 1 calc(50% - 4px); width: auto; }
+.btns > .btn:is([data-act=use], [data-act=release]) { flex-basis: 100%; min-height: 38px; gap: 12px; }
+.fx-full path { fill: currentColor; }
+
+/* Presa USB */
+.fx-plug { transition: transform .35s cubic-bezier(.3, 1.6, .5, 1); }
+.fx-solid { fill: currentColor; }
+.fx-flow { stroke-width: 2.4; stroke-dasharray: 3 9; opacity: 0; }
+.fx-led { stroke-width: 3.4; opacity: .35; }
+.fx-sparks { opacity: 0; stroke-width: 1.6; }
+.fx:hover .fx-plug { transform: translateX(4px); }
+.fx.fx-in .fx-plug { animation: fx-seek 1.2s ease-in-out var(--loop, 0s) infinite; }
+.fx.fx-in .fx-flow, .fx.fx-plugged .fx-flow { opacity: 1; animation: fx-flow .6s linear var(--loop, 0s) infinite; }
+.fx.fx-in .fx-led { animation: fx-blink .6s steps(2) var(--loop, 0s) infinite; }
+.fx.fx-plugged .fx-plug { transform: translateX(9px); }
+.fx.fx-plugged:hover .fx-plug { transform: translateX(3px); }
+.fx.fx-plugged .fx-flow { animation-duration: 1.2s; stroke: var(--ok); }
+.fx.fx-plugged .fx-led { stroke: var(--ok); opacity: 1; animation: fx-glow 2.4s ease-in-out var(--loop, 0s) infinite; }
+.fx.fx-pop .fx-plug { animation: fx-insert .6s cubic-bezier(.3, 1.6, .5, 1) var(--once, 0s) both; }
+.fx.fx-pop .fx-sparks { animation: fx-spark .6s ease-out calc(var(--once, 0s) + .2s) both; }
+.fx.fx-out .fx-plug { animation: fx-pull .6s ease-in-out var(--loop, 0s) infinite; }
+.fx.fx-left .fx-plug { animation: fx-eject .8s cubic-bezier(.2, .8, .3, 1) var(--once, 0s) both; }
+.fx.fx-left .fx-sparks { animation: fx-spark .6s ease-out var(--once, 0s) both; }
+@keyframes fx-seek { 0%, 100% { transform: translateX(-3px); } 50% { transform: translateX(7px); } }
+@keyframes fx-flow { from { stroke-dashoffset: 12; } to { stroke-dashoffset: 0; } }
+@keyframes fx-blink { from { opacity: .25; } to { opacity: 1; } }
+@keyframes fx-glow { 50% { opacity: .45; } }
+@keyframes fx-insert { from { transform: translateX(-6px); } to { transform: translateX(9px); } }
+@keyframes fx-pull { 0%, 100% { transform: translateX(9px); } 50% { transform: translateX(2px); } }
+@keyframes fx-eject { from { transform: translateX(9px); } 45% { transform: translateX(-7px); } to { transform: none; } }
+@keyframes fx-spark { from { opacity: 0; transform: scale(.4); } 35% { opacity: 1; } to { opacity: 0; transform: scale(1.3); } }
+
+/* Riflesso che attraversa il pulsante mentre lavora o appena collegato */
+.fx.fx-in::after, .fx.fx-out::after, .fx.fx-busy::after, .fx.fx-pop::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, currentColor 28%, transparent) 50%, transparent 70%); animation: fx-shine 1.2s linear var(--loop, 0s) infinite; }
+.fx.fx-pop::after { background: linear-gradient(100deg, transparent 25%, color-mix(in srgb, var(--ok) 55%, transparent) 50%, transparent 75%); animation: fx-shine .8s ease-out var(--once, 0s) both; }
+@keyframes fx-shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+
+/* Dal vivo: onde rosse; più veloci sotto il puntatore */
+.fx-dot { fill: #E5383B; stroke: none; }
+.fx-ring { stroke: #E5383B; opacity: 0; animation: fx-ring 2.4s ease-out var(--loop, 0s) infinite; }
+.fx-ring.r2 { animation-delay: calc(var(--loop, 0s) - 1.2s); }
+.fx:hover .fx-ring { animation-duration: 1.2s; }
+.fx:hover .fx-dot { animation: fx-beat .6s ease-in-out infinite; }
+.fx-run .fx-dot { fill: var(--ok); } .fx-run .fx-ring { stroke: var(--ok); }
+@keyframes fx-ring { from { transform: scale(.35); opacity: .9; } to { transform: scale(1.15); opacity: 0; } }
+@keyframes fx-beat { 50% { transform: scale(1.25); } }
+
+/* Gli altri si muovono sotto il puntatore, con la tastiera o al lavoro */
+.fx:is(:hover, :focus-visible, .fx-busy) .fx-wave path { animation: fx-wave .6s ease-in-out infinite alternate; }
+.fx:is(:hover, :focus-visible, .fx-busy) .fx-beam { animation: fx-beam 1.2s ease-in-out infinite; stroke: var(--accent); }
+.fx:is(:hover, :focus-visible, .fx-busy) .fx-paper { animation: fx-paper 1.2s ease-out infinite; }
+.fx:is(:hover, :focus-visible, .fx-busy) .fx-star { animation: fx-star .8s cubic-bezier(.3, 1.6, .5, 1) 1; }
+.fx.fx-busy .fx-star { animation-iteration-count: infinite; }
+.fx:is(:hover, :focus-visible, .fx-busy) .fx-bolt path { animation: fx-blink .4s steps(2) 3; fill: currentColor; }
+.fx:is(:hover, :focus-visible, .fx-busy) .fx-lens { animation: fx-lens .8s ease-in-out infinite; }
+.fx:is(:hover, :focus-visible, .fx-busy) .fx-mic rect { animation: fx-beat .6s ease-in-out infinite; }
+.fx:is(:hover, :focus-visible, .fx-busy) .fx-spin { animation: fx-globe 1.2s ease-in-out infinite; }
+.fx:is(:hover, :focus-visible, .fx-busy) .fx-iris { animation: fx-iris .8s ease-in-out infinite; }
+.fx-flap { transition: transform .25s ease; transform-origin: bottom !important; }
+.fx:is(:hover, :focus-visible) .fx-flap { transform: skewX(-14deg) scaleY(.8); }
+.fx-gear { transition: transform .6s cubic-bezier(.3, 1.4, .5, 1); }
+.fx:is(:hover, :focus-visible) .fx-gear { transform: rotate(90deg); }
+@keyframes fx-wave { from { transform: scaleY(1); } to { transform: scaleY(.35); } }
+.fx-wave path { transform-origin: center; }
+@keyframes fx-beam { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(12px); } }
+@keyframes fx-paper { from { transform: translateY(-6px); opacity: 0; } 40%, 80% { opacity: 1; } to { transform: translateY(1px); } }
+@keyframes fx-star { from { transform: rotate(0) scale(1); } 50% { transform: rotate(180deg) scale(1.35); } to { transform: rotate(360deg) scale(1); } }
+@keyframes fx-lens { 50% { transform: translateX(2px); } }
+@keyframes fx-globe { 50% { transform: scaleX(.3); } }
+@keyframes fx-iris { 50% { transform: scale(.45); } }
+@media (prefers-reduced-motion: reduce) {
+  .btn, .fx, .fx *, .fx::after { animation: none !important; transition: none !important; }
+  .fx::after { display: none; }
+}

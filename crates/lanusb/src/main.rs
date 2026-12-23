@@ -467,6 +467,11 @@ enum Cmd {
         #[command(subcommand)]
         action: Option<ClientsAction>,
     },
+    /// Pacchetto dei log di tutti i PC, e dove inviarlo.
+    Logs {
+        #[command(subcommand)]
+        action: LogsAction,
+    },
     /// Identificativo di questo PC.
     Id,
     /// Servizio di sistema (avviato all'accensione dall'installazione).
@@ -632,6 +637,33 @@ enum CameraAction {
     },
     /// Impostazioni di scatto; con nome=valore le cambia (es. iso=400).
     Settings { changes: Vec<String> },
+}
+
+#[derive(Subcommand)]
+enum LogsAction {
+    /// Raccoglie i log del server e dei client accesi in un file ZIP.
+    Pack {
+        #[arg(long)]
+        server: Option<String>,
+        /// File (o cartella) dove salvarlo.
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+        /// Non inviarlo, anche se è impostata una destinazione.
+        #[arg(long)]
+        no_send: bool,
+    },
+    /// Sul server: repository GitHub privato a cui inviarli (il token si
+    /// scrive quando viene chiesto, mai nel comando).
+    Dest {
+        /// proprietario/nome del repository.
+        repo: Option<String>,
+        /// Invio automatico.
+        #[arg(long, value_parser = ["off", "daily", "weekly"], default_value = "off")]
+        auto: String,
+        /// Smette di inviare e dimentica il token.
+        #[arg(long)]
+        remove: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1434,8 +1466,7 @@ async fn run() -> anyhow::Result<()> {
             }
             let stop = async move {
                 if stop_on_stdin_close {
-                    let mut sink = Vec::new();
-                    let _ = tokio::io::AsyncReadExt::read_to_end(&mut tokio::io::stdin(), &mut sink).await;
+                    stdin_closed().await;
                 } else {
                     let _ = tokio::signal::ctrl_c().await;
                 }
@@ -1455,14 +1486,9 @@ async fn run() -> anyhow::Result<()> {
             let d = client::find_device(&devs, &device)?.clone();
             let stop = async move {
                 if release_on_stdin_close {
-                    let closed = tokio::task::spawn_blocking(|| {
-                        use std::io::Read;
-                        let mut b = [0u8; 64];
-                        while matches!(std::io::stdin().read(&mut b), Ok(n) if n > 0) {}
-                    });
                     tokio::select! {
                         _ = ctrl_c() => {}
-                        _ = closed => {}
+                        _ = stdin_closed() => {}
                     }
                 } else {
                     let _ = ctrl_c().await;
@@ -1598,6 +1624,66 @@ async fn run() -> anyhow::Result<()> {
             lanusb_core::tr!(println!("Server «{}» dimenticato.", k.name), println!("Server «{}» forgotten.", k.name));
         }
 
+        Cmd::Logs { action: LogsAction::Pack { server, out, no_send } } => {
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let name = client::default_client_name();
+            let id = api.log_pack_start(&name, true, !no_send).await?;
+            lanusb_core::tr!(println!("Raccolta dei log dai PC accesi…"), println!("Collecting the logs of the PCs that are on…"));
+            api.log_pack_put(&id, &name, &lanusb::logpack::collect_here(true).await).await?;
+            let p = loop {
+                let v = api.log_pack().await?["pack"].take();
+                anyhow::ensure!(v["id"] == id.as_str(), lanusb_core::tr!("il server ha cominciato un altro pacchetto", "the server started another package"));
+                if v["state"] != "collecting" && v["send"] != "sending" {
+                    break v;
+                }
+                tokio::time::sleep(Duration::from_millis(700)).await;
+            };
+            if p["state"] == "failed" {
+                anyhow::bail!("{}", p["error"].as_str().unwrap_or("?"));
+            }
+            let file = p["file"].as_str().unwrap_or("LanUSB-log.zip");
+            let path = match out {
+                Some(d) if d.is_dir() => d.join(file),
+                Some(f) => f,
+                None => PathBuf::from(file),
+            };
+            std::fs::write(&path, api.log_pack_file(&id).await?).with_context(|| lanusb_core::tr!(format!("non riesco a salvare {}", path.display()), format!("cannot save {}", path.display())))?;
+            println!("{}", path.display());
+            for m in p["missing"].as_array().into_iter().flatten() {
+                lanusb_core::tr!(println!("Non ha risposto: {}", m[0].as_str().unwrap_or("?")), println!("No answer: {}", m[0].as_str().unwrap_or("?")));
+            }
+            match p["send"].as_str() {
+                Some("sent") => lanusb_core::tr!(println!("Inviato."), println!("Sent.")),
+                Some("failed") => lanusb_core::tr!(println!("Non inviato: {}", p["error"].as_str().unwrap_or("?")), println!("Not sent: {}", p["error"].as_str().unwrap_or("?"))),
+                _ => {}
+            }
+        }
+
+        Cmd::Logs { action: LogsAction::Dest { repo, auto, remove } } => {
+            let api = ApiClient::new("127.0.0.1")?;
+            let auto = match auto.as_str() {
+                "daily" => lanusb::logpack::Auto::Daily,
+                "weekly" => lanusb::logpack::Auto::Weekly,
+                _ => lanusb::logpack::Auto::Off,
+            };
+            if remove {
+                api.log_dest_set("", "", auto).await?;
+                lanusb_core::tr!(println!("Invio dei log spento, token dimenticato."), println!("Log sending off, token forgotten."));
+            } else if let Some(repo) = repo {
+                lanusb_core::tr!(println!("Token di GitHub (Invio = quello già salvato):"), println!("GitHub token (Enter = the saved one):"));
+                let mut token = String::new();
+                std::io::stdin().read_line(&mut token)?;
+                let v = api.log_dest_set(&repo, token.trim(), auto).await?;
+                lanusb_core::tr!(println!("Provato e salvato: i pacchetti dei log vanno in {}.", v["repo"].as_str().unwrap_or("?")), println!("Tested and saved: the log packages go to {}.", v["repo"].as_str().unwrap_or("?")));
+            } else {
+                let v = api.log_pack().await?;
+                match v["dest"].as_str() {
+                    Some(d) => lanusb_core::tr!(println!("Destinazione: {d} · ultimo invio: {}", v["last_sent"].as_str().unwrap_or("mai")), println!("Destination: {d} · last sent: {}", v["last_sent"].as_str().unwrap_or("never"))),
+                    None => lanusb_core::tr!(println!("Nessuna destinazione impostata."), println!("No destination set.")),
+                }
+            }
+        }
+
         Cmd::Clients { action } => {
             let api = ApiClient::new("127.0.0.1")?;
             match action.unwrap_or(ClientsAction::List) {
@@ -1725,14 +1811,9 @@ async fn run() -> anyhow::Result<()> {
             lanusb_core::tr!(println!("Richiedo {} come «{}»…", d.name, opts.client_name), println!("Requesting {} as «{}»…", d.name, opts.client_name));
             let stop = async move {
                 if release_on_stdin_close {
-                    let closed = tokio::task::spawn_blocking(|| {
-                        use std::io::Read;
-                        let mut b = [0u8; 64];
-                        while matches!(std::io::stdin().read(&mut b), Ok(n) if n > 0) {}
-                    });
                     tokio::select! {
                         _ = ctrl_c() => {}
-                        _ = closed => {}
+                        _ = stdin_closed() => {}
                     }
                 } else {
                     ctrl_c().await
@@ -1746,6 +1827,7 @@ async fn run() -> anyhow::Result<()> {
             notes.on_end(&end);
             match end {
                 UseEnd::Released => lanusb_core::tr!(println!("{} rilasciato.", d.name), println!("{} released.", d.name)),
+                UseEnd::Revoked(r @ lanusb_core::arbiter::RevokeReason::IdleAlone) => lanusb_core::tr!(println!("{} scollegato da questo PC: {}. Si può ricollegare.", d.name, r.label_it()), println!("{} detached from this PC: {}. You can attach it again.", d.name, r.label_it())),
                 UseEnd::Revoked(r) => lanusb_core::tr!(println!("{} passato ad altri: {}.", d.name, r.label_it()), println!("{} handed over to others: {}.", d.name, r.label_it())),
                 UseEnd::Lost => lanusb_core::tr!(println!("Il server non riconosce più questa sessione (riavviato?)."), println!("The server no longer recognises this session (restarted?).")),
             }
@@ -2372,6 +2454,16 @@ async fn watch_events() {
                                 Ok(page) => {
                                     if since.is_some() {
                                         for e in &page.events {
+                                            if let lanusb::events::EventKind::LogRequest { pack } = &e.kind {
+                                                let (api, id) = (api.clone(), pack.clone());
+                                                tokio::spawn(async move {
+                                                    let l = lanusb::logpack::collect_here(true).await;
+                                                    match api.log_pack_put(&id, &client::default_client_name(), &l).await {
+                                                        Ok(()) => tracing::info!("log mandati al server, che li raccoglie da tutti i PC"),
+                                                        Err(e) => tracing::warn!("log non mandati al server: {e:#}"),
+                                                    }
+                                                });
+                                            }
                                             if let Some(n) = lanusb::events::notification(e, &host) {
                                                 lanusb::notify::show(n);
                                             }
@@ -2584,6 +2676,27 @@ async fn open_app(app: &str, server: Option<&str>, client_name: &str, on_server:
     Ok(())
 }
 
+/// Finisce quando chi ha lanciato il comando chiude il suo ingresso.
+///
+/// In un thread a parte e non con `spawn_blocking` (o `tokio::io::stdin`): alla
+/// fine del programma tokio aspetta i suoi thread, e con l'ingresso ancora
+/// aperto il comando restava appeso anche quando il server aveva già ripreso
+/// il dispositivo. Per la finestra era ancora «in uso»: c'era «Rilascia»
+/// invece di «Usa in USB fisico», e i preferiti non si ricollegavano.
+async fn stdin_closed() {
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let started = std::thread::Builder::new().name("lanusb-ingresso".into()).spawn(move || {
+        use std::io::Read;
+        let mut b = [0u8; 64];
+        while matches!(std::io::stdin().read(&mut b), Ok(n) if n > 0) {}
+        let _ = tx.send(());
+    });
+    if started.is_err() {
+        std::future::pending::<()>().await;
+    }
+    let _ = rx.await;
+}
+
 /// Notifiche di sistema durante l'uso di un dispositivo.
 struct UseNotifier {
     device: String,
@@ -2638,6 +2751,11 @@ impl UseNotifier {
         let d = &self.device;
         match end {
             UseEnd::Released | UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::Released) => {}
+            UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::IdleAlone) => show_now(Note {
+                title: tr!(format!("{d} è stato scollegato da questo PC"), format!("{d} was detached from this PC")),
+                body: tr!("Era fermo da tempo. Per usarlo ancora apri LanUSB e premi «Usa in USB fisico».", "It had been idle for a long time. To use it again open LanUSB and press «Use as physical USB».").into(),
+                actions: vec![],
+            }),
             UseEnd::Revoked(r) => show_now(Note {
                 title: tr!(format!("{d} è passato a un altro client"), format!("{d} went to another client")),
                 body: tr!(format!("Motivo: {}. Puoi richiederlo da LanUSB.", r.label_it()), format!("Reason: {}. You can request it again from LanUSB.", r.label_it())),

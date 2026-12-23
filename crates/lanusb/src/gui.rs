@@ -275,6 +275,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/doctor", get(|| async { Json(crate::doctor::run_all().await) }))
         .route("/api/doctor/fix", post(doctor_fix))
         .route("/api/logs", get(logs))
+        .route("/api/logpack", post(log_pack))
         .route("/api/client-log", get(client_log).post(client_log_note))
         .route("/api/notify-test", post(notify_test))
         .route("/api/internet", get(internet_state).post(internet_set))
@@ -514,6 +515,38 @@ async fn logs() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text)
 }
 
+#[derive(Deserialize)]
+struct LogPackReq {
+    #[serde(default)]
+    send: bool,
+}
+
+/// Pacchetto dei log di tutti i PC: lo prepara il server; questo PC manda
+/// subito i suoi (l'agente può essere spento).
+async fn log_pack(State(g): State<Arc<Gui>>, Json(r): Json<LogPackReq>) -> Response {
+    let (target, api) = match g.api("s").await {
+        Ok(a) => ("s", a),
+        Err(e) => match g.api("local").await {
+            Ok(a) => ("local", a),
+            Err(_) => return e,
+        },
+    };
+    let name = crate::client::default_client_name();
+    match api.log_pack_start(&name, true, r.send).await {
+        Ok(id) => {
+            let id2 = id.clone();
+            tokio::spawn(async move {
+                let l = crate::logpack::collect_here(true).await;
+                if let Err(e) = api.log_pack_put(&id2, &name, &l).await {
+                    tracing::warn!("log non mandati al server: {e:#}");
+                }
+            });
+            Json(serde_json::json!({ "id": id, "target": target })).into_response()
+        }
+        Err(e) => fail(StatusCode::BAD_GATEWAY, format!("{e:#}")),
+    }
+}
+
 /// Registro del client, ultime 72 ore (gli ultimi 4 MB).
 async fn client_log() -> impl IntoResponse {
     let text = tokio::task::spawn_blocking(|| crate::logfile::client_log(4 << 20)).await.unwrap_or_default();
@@ -558,6 +591,8 @@ fn operation(method: &axum::http::Method, path: &str) -> Option<String> {
         "favorites" => "preferiti",
         "hot-folders" => "stampa automatica da una cartella",
         "shortcuts" => "scorciatoie",
+        "logpack" => "crea il pacchetto dei log",
+        _ if p.ends_with("/settings") && has("/devices/") => "cambia le impostazioni del dispositivo sul server",
         "doctor/fix" => "riparazione",
         "internet" => "Internet dal server",
         "stage" => "file preparato per la stampa",

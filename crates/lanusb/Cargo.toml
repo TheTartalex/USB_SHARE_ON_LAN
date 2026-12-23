@@ -24,6 +24,8 @@ futures-util = "0.3"
 tokio-util = { version = "0.7", features = ["io", "io-util"] }
 snow = { version = "0.10", default-features = false, features = ["std", "use-chacha20poly1305", "use-sha2", "use-curve25519", "use-getrandom"] }
 bytes = "1"
+# Pacchetti dei log caricati su GitHub (MIT/Apache-2.0).
+base64 = "0.22"
 tokio-tungstenite = "0.29"
 jpeg-decoder = { version = "0.3", default-features = false }
 jpeg-encoder = "0.6"

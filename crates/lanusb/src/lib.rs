@@ -33,6 +33,7 @@ pub mod jobs;
 pub mod photos;
 pub mod listen;
 pub mod logfile;
+pub mod logpack;
 pub mod record;
 pub mod camctl;
 pub mod remote;
