@@ -384,31 +384,50 @@ main.enter > :nth-child(2) { animation-delay: .04s; }
 main.enter > :nth-child(n+3) { animation-delay: .08s; }
 @keyframes page-in { from { opacity: 0; transform: translateY(10px); } }
 
-/* Apertura (un secondo): l'icona compare, si scompone, diventa una spina e
-   si innesta nel portatile, che si accende e lascia il posto alla pagina. */
+/* Apertura: l'illustrazione del sito. I cavi dei dispositivi si infilano dietro
+   al server, il primo portatile si collega in Wi‑Fi, negli altri due corrono i
+   dati. Nello schermo in basso c'è la finestra vera (.app, rimpicciolita da
+   splashEnd in app.js), che poi si ingrandisce fino a riempire tutto. */
 .splash { display: none; }
-.boot .splash { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--bg); animation: sp-out 1s linear both; }
-.splash svg { width: min(620px, 80vw); height: auto; overflow: visible; stroke-width: 3; }
-.splash svg * { transform-box: fill-box; transform-origin: center; }
-.sp-logo { animation: sp-logo 1s linear both; }
-.sp-tile { fill: #0067C0; stroke: none; animation: sp-tile 1s cubic-bezier(.4,0,.2,1) both; }
-.sp-bit { stroke: #fff; animation: sp-bit 1s cubic-bezier(.4,0,.3,1) both; }
-.sp-bit circle, .sp-bit rect { fill: #fff; stroke: none; animation: sp-ink 1s linear both; }
-.sp-bit.b1 { --x: -14px; --y: -26px; } .sp-bit.b2 { --x: 20px; --y: -34px; } .sp-bit.b3 { --x: -6px; --y: -44px; } .sp-bit.b4 { --x: 4px; --y: 26px; }
-.sp-bit.b5 { --x: 46px; --y: -8px; } .sp-bit.b6 { --x: -52px; --y: 4px; } .sp-bit.b7 { --x: 58px; --y: 20px; } .sp-bit.b8 { --x: -34px; --y: 30px; }
-.sp-pc { stroke: var(--text); animation: sp-pc 1s cubic-bezier(.2,.8,.2,1) both; }
-.sp-screen { fill: #0067C0; stroke: none; animation: sp-screen 1s linear both; }
-.sp-plug { stroke: #0067C0; animation: sp-plug 1s linear both; }
-.sp-body { fill: #0067C0; }
-@media (prefers-color-scheme: dark) { .sp-plug { stroke: #4CC2FF; } .sp-body { fill: #4CC2FF; } }
-@keyframes sp-logo { 0% { opacity: 0; transform: scale(.4); } 14% { opacity: 1; transform: scale(1.1); } 20%, 48% { opacity: 1; transform: none; } 56%, 100% { opacity: 0; transform: translateX(-20px) scale(.5); } }
-@keyframes sp-tile { 0%, 22% { transform: none; opacity: 1; } 40% { transform: scale(.3) rotate(90deg); } 50%, 100% { transform: translate(-14px, 6px) scale(.38, .32) rotate(180deg); } }
-@keyframes sp-bit { 0%, 22% { transform: none; stroke: #fff; } 38% { transform: translate(var(--x), var(--y)) rotate(140deg) scale(1.15); stroke: #3D8BD9; opacity: 1; } 52%, 100% { transform: translate(-14px, 6px) scale(.1); opacity: 0; } }
-@keyframes sp-ink { 0%, 23% { fill: #fff; } 30%, 100% { fill: #3D8BD9; } }
-@keyframes sp-pc { 0%, 30% { opacity: 0; transform: translateX(50px); } 52%, 100% { opacity: 1; transform: none; } }
-@keyframes sp-plug { 0%, 46% { opacity: 0; transform: translateX(-34px); } 54% { opacity: 1; transform: translateX(-30px); } 60% { transform: translateX(-34px); } 72%, 100% { opacity: 1; transform: translateX(19px); } }
-@keyframes sp-screen { 0%, 72% { opacity: 0; } 76% { opacity: 1; } 80% { opacity: .5; } 84%, 100% { opacity: 1; } }
-@keyframes sp-out { 0%, 85% { opacity: 1; transform: none; } 100% { opacity: 0; transform: scale(1.35); } }
+.boot, .boot body { background: #0b4f9e; overflow: hidden; }
+.boot .splash { position: fixed; inset: 0; z-index: 50; display: grid; place-items: end center; background: #0b4f9e; overflow: hidden; }
+.boot .app { position: fixed; inset: 0; z-index: 51; background: var(--bg); overflow: hidden; opacity: 0; pointer-events: none; will-change: transform; }
+.splash > svg { width: min(100vw, 190.5vh); height: auto; overflow: visible; stroke: none; will-change: transform; }
+.splash svg svg { stroke: none; overflow: hidden; }
+.splash :is(.it, .en) { display: none; }
+:root:lang(it) .splash .it, :root:lang(en) .splash .en { display: inline; }
+.sp-usb, .sp-lan { fill: none; stroke: #ffc83d; stroke-width: 6; stroke-linecap: round; }
+.sp-lan { stroke: #fff; }
+.sp-usb path, .sp-lan path { stroke-dasharray: 100 300; stroke-dashoffset: 100; opacity: 0; }
+.go .sp-usb path, .go .sp-lan path { animation: sp-draw .32s cubic-bezier(.45,0,.3,1) var(--d, 0s) both; }
+.sp-usb.plug { stroke: #f4f8fd; stroke-width: 13; stroke-linecap: butt; }
+.sp-usb.plug path { stroke-dasharray: 9 300; stroke-dashoffset: 9; }
+.go .sp-usb.plug path { animation-name: sp-plug; }
+.c1 { --d: .04s; } .c2 { --d: .12s; } .c3 { --d: .2s; } .c4 { --d: .26s; } .c5 { --d: .56s; } .c6 { --d: .64s; }
+.sp-lan.data { stroke: #37a6ff; stroke-width: 9; }
+.sp-lan.data path { stroke-dasharray: .1 19.9; stroke-dashoffset: 0; }
+.go .sp-lan.data path { animation: sp-data .5s linear .84s infinite; }
+.sp-led { fill: #ffc83d; }
+.sp-led path { opacity: 0; }
+.go .sp-led path { animation: sp-led .35s ease-out var(--d); }
+.l1 { --d: .32s; } .l2 { --d: .4s; } .l3 { --d: .48s; } .l4 { --d: .54s; }
+.sp-wifi path { fill: none; stroke: #fff; stroke-width: 6; stroke-linecap: round; }
+.sp-wifi circle { fill: #fff; }
+.sp-wifi > * { opacity: 0; }
+.go .sp-wifi > * { animation: sp-wave .7s ease-out var(--d) infinite both; }
+.sp-wifi > :nth-child(1) { --d: .46s; } .sp-wifi > :nth-child(2) { --d: .5s; } .sp-wifi > :nth-child(3) { --d: .56s; } .sp-wifi > :nth-child(4) { --d: .62s; }
+.sp-off { fill: #10294a; }
+#sp-view { fill: var(--bg); }
+.go .sp-off { animation: sp-on .16s ease-out var(--d) both; }
+.o1 { --d: .66s; } .o2 { --d: .82s; }
+.go .o3 { animation: none; }
+.on .o3 { animation: sp-on .14s ease-out both; }
+@keyframes sp-draw { from { stroke-dashoffset: 100; opacity: 1; } to { stroke-dashoffset: 0; opacity: 1; } }
+@keyframes sp-plug { from { stroke-dashoffset: 9; opacity: 1; } 92% { opacity: 1; } to { stroke-dashoffset: -96; opacity: 0; } }
+@keyframes sp-data { from { stroke-dashoffset: 20; opacity: 1; } to { stroke-dashoffset: 0; opacity: 1; } }
+@keyframes sp-led { from { opacity: 1; } }
+@keyframes sp-wave { 0% { opacity: 0; } 25%, 70% { opacity: 1; } 100% { opacity: .35; } }
+@keyframes sp-on { to { opacity: 0; } }
 
 /* La «i» accanto a un'impostazione e il suo fumetto. */
 .i { width: 19px; height: 19px; padding: 0; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent); background: none; color: var(--accent); font: italic 700 12px/1 Georgia, 'Times New Roman', serif; cursor: pointer; flex: none; position: relative; transition: transform .25s cubic-bezier(.3,1.7,.5,1), background .15s, color .15s; }

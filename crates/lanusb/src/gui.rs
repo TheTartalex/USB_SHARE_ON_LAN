@@ -382,8 +382,50 @@ async fn index(State(g): State<Arc<Gui>>, headers: HeaderMap, axum::extract::Que
     if !allowed(&g, &headers) {
         return (StatusCode::FORBIDDEN, axum::response::Html(lanusb_core::tr!("<meta charset=utf-8><p style='font-family:sans-serif'>Apri LanUSB dal suo collegamento.</p>", "<meta charset=utf-8><p style='font-family:sans-serif'>Open LanUSB from its shortcut.</p>"))).into_response();
     }
-    let html = themed(INDEX, theme()).replace("<html lang=\"it\">", &format!("<html lang=\"{}\">", lanusb_core::i18n::lang().code()));
+    let html = themed(INDEX, theme()).replace("<html lang=\"it\">", &format!("<html lang=\"{}\"{}>", lanusb_core::i18n::lang().code(), if first_opening() { " data-first=\"1\"" } else { "" }));
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, CSP)], html).into_response()
+}
+
+/// Avvio dell'agente in corso (un numero diverso ogni volta) e ultimo per cui
+/// si è vista l'apertura animata.
+const AGENT_RUN: &str = "agente.avvio";
+const OPENED_RUN: &str = "apertura.vista";
+
+/// Da chiamare quando parte l'agente (accensione del PC o programma riaperto
+/// dopo «Esci»): la prossima finestra mostra l'apertura animata.
+pub fn mark_agent_run() {
+    let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+    let dir = user_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join(AGENT_RUN), format!("{id}-{}", std::process::id()));
+}
+
+/// La finestra si apre da zero? No se l'icona nell'area di notifica è rimasta
+/// lì e questa finestra è solo richiamata. Senza agente ogni apertura è nuova.
+fn first_opening() -> bool {
+    fn read(name: &str) -> Option<String> {
+        std::fs::read_to_string(user_dir().join(name)).ok()
+    }
+    if !is_first(crate::single::running("agente"), read(AGENT_RUN).as_deref(), read(OPENED_RUN).as_deref()) {
+        return false;
+    }
+    // L'agente può partire insieme alla finestra: si segna quando c'è.
+    std::thread::spawn(|| {
+        for _ in 0..40 {
+            if crate::single::running("agente") {
+                if let Some(run) = read(AGENT_RUN) {
+                    let _ = std::fs::write(user_dir().join(OPENED_RUN), run);
+                    return;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+    true
+}
+
+fn is_first(agent: bool, run: Option<&str>, seen: Option<&str>) -> bool {
+    !agent || run.is_none() || run != seen
 }
 
 /// Finestre aperte sull'interfaccia, ciascuna con il suo ultimo segnale.
@@ -1591,6 +1633,14 @@ pub fn open_browser_window_at(url: &str, size: (u32, u32), pos: Option<(i32, i32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_is_shown_once_per_agent_run() {
+        assert!(is_first(false, None, None), "programma chiuso del tutto");
+        assert!(is_first(false, Some("1"), Some("1")), "chiuso con «Esci», l'agente non c'è più");
+        assert!(is_first(true, Some("2"), Some("1")), "PC riacceso");
+        assert!(!is_first(true, Some("2"), Some("2")), "finestra solo richiamata");
+    }
 
     #[test]
     fn every_model_has_its_pictures() {

@@ -2232,6 +2232,7 @@ async fn run_agent() -> anyhow::Result<()> {
         tracing::info!("agente già avviato per questo utente");
         return Ok(());
     };
+    lanusb::gui::mark_agent_run();
     let exe = std::env::current_exe()?;
     let stamp = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let started = stamp(&exe);

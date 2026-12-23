@@ -175,11 +175,13 @@ diagnostica propone di installare Gutenprint.
 
 ## Schermate
 
-| Dispositivi (con fotocamera e microfono di un telefono) | Telefoni e tablet nella pagina «Client» |
+| Dispositivi | Telefoni e tablet nella pagina «Client» |
 |---|---|
 | ![Dispositivi](docs/img/pc-dispositivi.png) | ![Telefoni e tablet](docs/img/pc-telefoni.png) |
 | **File condivisi** | **Impostazioni del server** |
 | ![Condivisi](docs/img/pc-condivisi.png) | ![Server](docs/img/pc-server.png) |
+| **Tema scuro** | |
+| ![Tema scuro](docs/img/pc-notte.png) | |
 
 Lingua: italiano se il sistema è in italiano, inglese per tutte le altre
 lingue (programma, interfaccia, aiuto della riga di comando, installer).

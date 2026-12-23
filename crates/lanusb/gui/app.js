@@ -527,12 +527,16 @@ const INFO = {
 const tip = (k) => `<button class="i" type="button" data-i="${k}" aria-label="${L('Spiegazione', 'Explanation')}">i</button>`;
 // Un solo fumetto, vicino alla «i» premuta. Si chiude con Esc, cliccando
 // fuori o premendo di nuovo.
-let tipShut = null;
+let tipDown = null;
+document.addEventListener('pointerdown', (e) => { tipDown = e.target.closest ? e.target.closest('[data-i][aria-expanded]') : null; }, true);
 document.addEventListener('click', (e) => {
   const b = e.target.closest && e.target.closest('[data-i]');
   if (!b) return;
   e.preventDefault();
-  if (tipShut && tipShut.b === b && performance.now() - tipShut.t < 350) return;
+  // La stessa «i»: il fumetto l'ha già chiuso il clic (o lo chiude la tastiera).
+  const open = tipDown === b || b.hasAttribute('aria-expanded'), cur = document.querySelector('.tip');
+  tipDown = null;
+  if (open) { if (cur && cur.hidePopover && cur.matches(':popover-open')) cur.hidePopover(); return; }
   const [what, states, def, when] = INFO[b.dataset.i]();
   const t = document.createElement('div');
   t.className = 'tip';
@@ -541,7 +545,7 @@ document.addEventListener('click', (e) => {
   // Dentro la finestra, altrimenti sotto una finestra aperta non si usa.
   (b.closest('dialog') || document.body).appendChild(t);
   b.setAttribute('aria-expanded', 'true');
-  const shut = () => { t.remove(); b.removeAttribute('aria-expanded'); tipShut = { b, t: performance.now() }; };
+  const shut = () => { t.remove(); b.removeAttribute('aria-expanded'); };
   if (t.showPopover) {
     t.popover = 'auto';
     t.addEventListener('toggle', (x) => { if (x.newState === 'closed') shut(); });
@@ -732,11 +736,13 @@ async function fxRelease(b, run) {
   const done = run();
   // Tira finché il server non l'ha ripreso.
   const pull = f.live && f.loop(plug, [{ transform: inside }, { transform: 'translateX(5px)' }, { transform: inside }], 460);
-  await done.catch(() => {});
-  await fxSleep(320);
+  // Basta che il dispositivo risulti libero: il comando si chiude dietro.
+  let over = false;
+  done.catch(() => {}).then(() => { over = true; });
+  await fxSleep(420);
   const end = performance.now() + 15000;
   while (f.live && fxUsbState(f.key) !== 'off' && performance.now() < end) {
-    await fxSleep(350);
+    await fxSleep(over ? 350 : 200);
     if (f.live && S.redraw && $('#devs')) await S.redraw().catch(() => {});
   }
   if (!f.live) return;
@@ -3871,17 +3877,41 @@ setInterval(async () => {
   } catch (_) {}
 }, 5000);
 
-// Apertura: mentre l'icona si ricompone e si innesta (un secondo al massimo)
-// la prima pagina è già disegnata sotto e le altre si leggono in memoria.
-function splashEnd() {
+// Apertura: mentre i dispositivi si collegano al server la prima pagina è già
+// disegnata, in piccolo, nello schermo del portatile in basso; poi la scena si
+// ingrandisce attorno a quello schermo finché la pagina riempie la finestra.
+// Dura quanto serve: lo schermo si accende solo a pagina pronta (`ready`), e
+// intanto Wi‑Fi e dati continuano a correre; dopo 8 secondi si apre comunque.
+function splashEnd(ready) {
   const s = $('#splash');
   if (!s) return;
-  const drop = () => { s.remove(); document.documentElement.classList.remove('boot'); };
-  if (!document.documentElement.classList.contains('boot')) return drop();
-  s.addEventListener('animationend', (e) => { if (e.target === s) drop(); });
-  setTimeout(drop, 1100);
+  const app = $('.app'), root = document.documentElement;
+  const drop = () => { s.remove(); root.classList.remove('boot'); app.getAnimations().forEach((a) => a.cancel()); };
+  if (!root.classList.contains('boot')) return drop();
+  const v = $('#sp-view').getBoundingClientRect(), W = innerWidth, H = innerHeight;
+  const k = Math.min(v.width / W, v.height / H);
+  // Angolo della pagina rimpicciolita e punto fermo dello zoom.
+  const x = v.left + (v.width - W * k) / 2, y = v.top + (v.height - H * k) / 2, fx = x / (1 - k), fy = y / (1 - k);
+  const scene = [], page = [], N = 30, SCENE = 900, ZOOM = 620;
+  for (let i = 0; i <= N; i++) {
+    const t = i / N, e = t < .5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2, z = k ** -e;
+    scene.push({ transform: `scale(${z})` });
+    page.push({ transform: `translate(${fx + z * (x - fx)}px, ${fy + z * (y - fy)}px) scale(${z * k})` });
+  }
+  const svg = s.firstElementChild, r = svg.getBoundingClientRect(), t0 = performance.now();
+  svg.style.transformOrigin = `${fx - r.left}px ${fy - r.top}px`;
+  app.style.transformOrigin = '0 0';
+  s.classList.add('go');
+  const pics = () => Promise.all([...document.querySelectorAll('#view img')].map((i) => i.decode().catch(() => null)));
+  Promise.race([ready.then(() => Promise.race([pics(), fxSleep(1500)])), fxSleep(8000)]).then(() => fxSleep(SCENE - (performance.now() - t0))).then(() => {
+    if (innerWidth !== W || innerHeight !== H) return drop();
+    const o = { duration: ZOOM, delay: 160, fill: 'both' };
+    s.classList.add('on');
+    app.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, fill: 'both' });
+    app.animate(page, o);
+    svg.animate(scene, o).finished.then(() => { drop(); app.style.transformOrigin = ''; });
+  });
 }
-splashEnd();
 async function preload() {
   const quiet = (p) => p.catch(() => null);
   await Promise.all([quiet(call('/api/settings')), quiet(call('/api/shortcuts'))]);
@@ -3889,4 +3919,4 @@ async function preload() {
   // L'elenco dei programmi remoti e la rete solo con un server collegato.
   if (S.current) await Promise.all([quiet(srv(`/apps?client=${enc(S.me.name)}`)), quiet(srv(`/network?client=${enc(S.me.name)}`))]);
 }
-loadState().then(() => { const p = parseHash().page; const r = route(); if (!/^(float|app|stampa)$/.test(p)) r.then(() => setTimeout(preload, 50)); return r; }).catch((e) => ($('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`));
+splashEnd(loadState().then(() => { const p = parseHash().page; const r = route(); if (!/^(float|app|stampa)$/.test(p)) r.then(() => setTimeout(preload, 50)); return r; }).catch((e) => ($('#view').innerHTML = `<div class="empty">${esc(e.message)}</div>`)));
