@@ -83,9 +83,15 @@ pub struct EventPage {
 pub struct EventLog {
     inner: Mutex<(u64, VecDeque<Event>)>,
     changed: tokio::sync::Notify,
+    /// Statistiche d'uso, alimentate dagli stessi avvenimenti.
+    pub usage: crate::usage::Usage,
 }
 
 impl EventLog {
+    pub fn with_usage(path: std::path::PathBuf) -> Self {
+        Self { usage: crate::usage::Usage::open(path), ..Self::default() }
+    }
+
     pub fn push(&self, device: &str, device_name: &str, kind: EventKind) {
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         {
@@ -106,6 +112,7 @@ impl EventLog {
             let id = g.0;
             let ev = Event { id, at, device: device.into(), device_name: device_name.into(), kind, mine: false };
             tracing::info!("evento: {} [{device}]", describe(&ev));
+            self.usage.note(&crate::usage::today(), at, device, device_name, &ev.kind);
             g.1.push_back(ev);
             while g.1.len() > KEEP {
                 g.1.pop_front();

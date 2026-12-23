@@ -20,6 +20,7 @@ pub mod notify;
 pub mod obs;
 pub mod portal;
 pub mod post;
+pub mod usage;
 pub mod lan;
 pub mod format;
 pub mod gui;

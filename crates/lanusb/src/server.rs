@@ -295,7 +295,7 @@ impl Server {
             adhoc_apps: Mutex::new(HashMap::new()),
             streams: Mutex::new(Default::default()),
             stream_ready: tokio::sync::Notify::new(),
-            events: Arc::default(),
+            events: Arc::new(crate::events::EventLog::with_usage(cfg.data_dir.join("uso.json"))),
             identity,
             auth: Mutex::new(AuthState { registry, challenges: HashMap::new(), tokens: HashMap::new() }),
             clock: Clock::default(),
@@ -448,6 +448,7 @@ impl Server {
             .route("/api/v1/post/{id}", axum::routing::put(post_put).delete(post_cancel).layer(axum::extract::DefaultBodyLimit::max(crate::post::MAX_CHUNK)))
             .route("/api/v1/post/{id}/file", get(post_file))
             .route("/api/v1/post/{id}/done", post(post_done))
+            .route("/api/v1/usage", get(usage_rows))
             .route("/api/v1/wake", get(wake_info).post(wake_pc))
             .route("/api/v1/probe/ping", get(|| async { StatusCode::NO_CONTENT }))
             .route("/api/v1/probe/down", get(probe_down))
@@ -1113,7 +1114,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -4022,6 +4023,21 @@ async fn post_cancel(State(s): State<Arc<Server>>, who: Option<axum::Extension<A
 }
 
 // ------------------------------------------------- accensione e prova della rete
+
+#[derive(serde::Deserialize)]
+struct UsageQuery {
+    #[serde(default)]
+    days: Option<u32>,
+}
+
+/// Statistiche d'uso degli ultimi giorni (di serie 30).
+async fn usage_rows(State(s): State<Arc<Server>>, Query(q): Query<UsageQuery>) -> Json<serde_json::Value> {
+    let today = crate::usage::today();
+    let from = crate::usage::days_before(&today, q.days.unwrap_or(30).clamp(1, 400) - 1);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let rows = s.events.usage.rows(&from, &today, now);
+    Json(serde_json::json!({ "from": from, "to": today, "rows": rows }))
+}
 
 /// Schede di rete del server: i client le ricordano per accenderlo.
 async fn wake_info() -> Json<serde_json::Value> {
