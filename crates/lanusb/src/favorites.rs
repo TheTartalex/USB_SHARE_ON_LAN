@@ -7,7 +7,9 @@
 //!
 //! Un preferito «solo durante lo streaming» (volante, controller) si
 //! collega soltanto mentre è in corso una sessione di Sunshine, Apollo o di
-//! un altro programma di streaming (vedi [`crate::stream`]).
+//! un altro programma di streaming (vedi [`crate::stream`]). Dalla 0.4.4 un
+//! preferito può collegarsi anche solo mentre è aperto un certo programma
+//! (il plotter con il suo programma di taglio) o in certi orari.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -25,6 +27,34 @@ pub struct Favorite {
     /// Quando collegarlo.
     #[serde(default, skip_serializing_if = "When::is_always")]
     pub when: When,
+    /// Con [`When::Program`]: nome del programma ("lightburn.exe").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub program: String,
+    /// Con [`When::Hours`]: orario in cui tenerlo collegato.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hours: Option<Hours>,
+}
+
+/// Dalle… alle… (minuti dalla mezzanotte), nei giorni scelti.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hours {
+    pub from: u16,
+    pub to: u16,
+    /// Un bit per giorno, lunedì = 1.
+    pub days: u8,
+}
+
+impl Hours {
+    /// `day`: 0 = lunedì. Un orario che passa la mezzanotte (22–6) vale per
+    /// la sera del giorno scelto e la mattina dopo.
+    pub fn contains(&self, day: u8, minute: u16) -> bool {
+        let on = |d: u8| self.days & (1 << (d % 7)) != 0;
+        if self.from <= self.to {
+            on(day) && (self.from..self.to).contains(&minute)
+        } else {
+            (on(day) && minute >= self.from) || (on(day + 6) && minute < self.to)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -32,6 +62,10 @@ pub struct Favorite {
 pub enum When {
     /// Solo mentre è in corso una sessione di streaming.
     Stream,
+    /// Solo mentre è aperto il programma scelto.
+    Program,
+    /// Solo negli orari scelti.
+    Hours,
     /// Sempre, dall'accesso (anche i valori di versioni più nuove).
     #[default]
     #[serde(other)]
@@ -44,12 +78,68 @@ impl When {
     }
 }
 
+/// Che cosa succede adesso su questo PC, per i preferiti a condizione.
+#[derive(Debug, Clone, Default)]
+pub struct Now {
+    pub streaming: bool,
+    /// Programmi aperti, minuscoli ("lightburn.exe").
+    pub programs: std::collections::BTreeSet<String>,
+    /// Giorno (0 = lunedì) e minuto.
+    pub clock: (u8, u16),
+}
+
 /// I preferiti da tenere collegati adesso.
-pub fn wanted(all: Vec<Favorite>, paused: bool, streaming: bool) -> Vec<Favorite> {
+pub fn wanted(all: Vec<Favorite>, paused: bool, now: &Now) -> Vec<Favorite> {
     if paused {
         return Vec::new();
     }
-    all.into_iter().filter(|f| f.when == When::Always || streaming).collect()
+    all.into_iter()
+        .filter(|f| match f.when {
+            When::Always => true,
+            When::Stream => now.streaming,
+            When::Program => now.programs.contains(&program_name(&f.program)),
+            When::Hours => f.hours.is_some_and(|h| h.contains(now.clock.0, now.clock.1)),
+        })
+        .collect()
+}
+
+/// Nome con cui si confrontano i programmi: solo il file, minuscolo, senza
+/// `.exe` (così vale lo stesso su ogni sistema).
+pub fn program_name(p: &str) -> String {
+    let n = p.trim().trim_matches('"').rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
+    n.strip_suffix(".exe").map(str::to_string).unwrap_or(n)
+}
+
+/// Programmi aperti da scegliere: niente parti del sistema né LanUSB.
+pub fn running_programs(all: bool) -> std::collections::BTreeSet<String> {
+    let mut s = sysinfo::System::new();
+    s.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::OnlyIfNotSet));
+    s.processes()
+        .values()
+        .filter(|p| {
+            let Some(e) = p.exe() else { return all };
+            let e = e.to_string_lossy().to_lowercase();
+            all || !(e.starts_with("c:\\windows\\") || e.contains("\\windowsapps\\microsoft.") || e.starts_with("/usr/lib/") || e.starts_with("/usr/libexec/") || e.starts_with("/usr/sbin/") || e.starts_with("/system/") || e.starts_with("/usr/bin/"))
+        })
+        .filter_map(|p| {
+            // Su Linux il nome del processo è tagliato a 15 caratteri.
+            let n = p.exe().and_then(|e| e.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.name().to_string_lossy().into_owned());
+            let n = program_name(&n);
+            (!n.is_empty() && (all || !n.starts_with("lanusb"))).then_some(n)
+        })
+        .collect()
+}
+
+/// Giorno (0 = lunedì) e minuto dal testo «2026-12-23 22:40:…».
+fn clock_of(t: &str) -> Option<(u8, u16)> {
+    let n = |a: usize, b: usize| t.get(a..b)?.parse::<u32>().ok();
+    let (y, m, d, h, min) = (n(0, 4)?, n(5, 7)?, n(8, 10)?, n(11, 13)?, n(14, 16)?);
+    let date = time::Date::from_calendar_date(y as i32, time::Month::try_from(m as u8).ok()?, d as u8).ok()?;
+    Some((date.weekday().number_days_from_monday(), (h * 60 + min) as u16))
+}
+
+fn clock() -> (u8, u16) {
+    clock_of(&crate::logfile::local_now()).unwrap_or_default()
 }
 
 fn file() -> PathBuf {
@@ -176,6 +266,8 @@ pub async fn run(exe: PathBuf, client_name: String) {
     let mut held: HashMap<(String, String), Held> = HashMap::new();
     let mut retry: HashMap<(String, String), (Retry, Instant)> = HashMap::new();
     let mut was_streaming = false;
+    // Programma chiuso da poco: si aspetta, qualcuno lo riapre subito.
+    let mut last_seen: HashMap<String, Instant> = HashMap::new();
     loop {
         let all = load();
         // Lo stato dello streaming serve solo se c'è un preferito che lo aspetta.
@@ -184,7 +276,15 @@ pub async fn run(exe: PathBuf, client_name: String) {
             tracing::info!("streaming {}", if streaming { "iniziato: collego i preferiti dello streaming" } else { "finito: rilascio i preferiti dello streaming" });
             was_streaming = streaming;
         }
-        let want = wanted(all, paused(), streaming);
+        let mut now = Now { streaming, clock: clock(), ..Now::default() };
+        if all.iter().any(|f| f.when == When::Program) {
+            for p in tokio::task::spawn_blocking(|| running_programs(true)).await.unwrap_or_default() {
+                last_seen.insert(p, Instant::now());
+            }
+            last_seen.retain(|_, t| t.elapsed() < Duration::from_secs(15));
+            now.programs = last_seen.keys().cloned().collect();
+        }
+        let want = wanted(all, paused(), &now);
         let wanted = |k: &(String, String)| want.iter().any(|f| f.server == k.0 && f.key == k.1);
         // Tolti dai preferiti o in pausa: si rilasciano.
         let drop_keys: Vec<_> = held.keys().filter(|k| !wanted(k)).cloned().collect();
@@ -235,7 +335,7 @@ mod tests {
     fn add_remove_and_retry() {
         let t = tempfile::tempdir().unwrap();
         let p = t.path().join("f.json");
-        let f = |k: &str| Favorite { server: "10.0.0.1".into(), key: k.into(), name: k.into(), when: When::Always };
+        let f = |k: &str| Favorite { server: "10.0.0.1".into(), key: k.into(), name: k.into(), when: When::Always, program: String::new(), hours: None };
         set_in(&p, f("a"), true).unwrap();
         set_in(&p, f("b"), true).unwrap();
         set_in(&p, f("a"), true).unwrap();
@@ -253,15 +353,38 @@ mod tests {
 
     #[test]
     fn stream_only_favorites() {
-        let pad = Favorite { server: "s".into(), key: "pad".into(), name: String::new(), when: When::Stream };
-        let disk = Favorite { server: "s".into(), key: "disk".into(), name: String::new(), when: When::Always };
+        let pad = Favorite { server: "s".into(), key: "pad".into(), name: String::new(), when: When::Stream, program: String::new(), hours: None };
+        let disk = Favorite { server: "s".into(), key: "disk".into(), name: String::new(), when: When::Always, program: String::new(), hours: None };
         let all = vec![pad.clone(), disk.clone()];
-        assert_eq!(wanted(all.clone(), false, false), vec![disk.clone()]);
-        assert_eq!(wanted(all.clone(), false, true), all);
-        assert!(wanted(all, true, true).is_empty());
+        let on = Now { streaming: true, ..Now::default() };
+        assert_eq!(wanted(all.clone(), false, &Now::default()), vec![disk.clone()]);
+        assert_eq!(wanted(all.clone(), false, &on), all);
+        assert!(wanted(all, true, &on).is_empty());
         // File di prima: senza «when» vale «sempre».
         let old: Favorite = serde_json::from_str(r#"{"server":"s","key":"k"}"#).unwrap();
         assert_eq!(old.when, When::Always);
         assert!(!serde_json::to_string(&old).unwrap().contains("when"));
+    }
+
+    #[test]
+    fn program_and_hours() {
+        assert_eq!(program_name(r#""C:\Program Files\LightBurn\LightBurn.exe""#), "lightburn");
+        assert_eq!(program_name("/opt/Orca/orca-slicer"), "orca-slicer");
+        let base = Favorite { server: "s".into(), key: "laser".into(), name: String::new(), when: When::Program, program: "LightBurn.exe".into(), hours: None };
+        let now = Now { programs: ["lightburn".to_string()].into(), ..Now::default() };
+        assert_eq!(wanted(vec![base.clone()], false, &now).len(), 1);
+        assert!(wanted(vec![base.clone()], false, &Now::default()).is_empty());
+        // Lunedì–venerdì 8:30–18:00.
+        let h = Hours { from: 510, to: 1080, days: 0b1_1111 };
+        assert!(h.contains(0, 510) && h.contains(4, 1079) && !h.contains(0, 1080) && !h.contains(5, 600));
+        // Notte di venerdì: continua sabato mattina.
+        let n = Hours { from: 1320, to: 360, days: 0b1_0000 };
+        assert!(n.contains(4, 1400) && n.contains(5, 100) && !n.contains(4, 100) && !n.contains(5, 1400));
+        let f = Favorite { when: When::Hours, hours: Some(h), ..base };
+        assert_eq!(wanted(vec![f.clone()], false, &Now { clock: (2, 600), ..Now::default() }).len(), 1);
+        assert_eq!(serde_json::from_str::<Favorite>(&serde_json::to_string(&f).unwrap()).unwrap(), f);
+        assert_eq!(clock_of("2026-12-23 22:40:01.000"), Some((2, 1360)));
+        // Questo stesso programma di prova si trova.
+        assert!(!running_programs(true).is_empty());
     }
 }

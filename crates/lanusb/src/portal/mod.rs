@@ -125,7 +125,7 @@ fn random_bytes(b: &mut [u8]) {
     ring::rand::SystemRandom::new().fill(b).expect("generatore casuale del sistema");
 }
 
-fn free_space(p: &FsPath) -> Option<u64> {
+pub(crate) fn free_space(p: &FsPath) -> Option<u64> {
     crate::storage::space(p).map(|x| x.1)
 }
 

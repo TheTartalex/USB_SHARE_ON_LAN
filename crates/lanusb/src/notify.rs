@@ -163,6 +163,15 @@ pub async fn handle_url(u: &str) -> anyhow::Result<()> {
             }
             Ok(())
         }
+        // Qualcosa arrivato con «Invia a un PC»: solo per identificativo, così
+        // un indirizzo di una pagina web non può aprire file qualsiasi.
+        "received" => {
+            let (id, what) = (get("id").context("id")?, get("do").unwrap_or_default());
+            if what == "page" {
+                return crate::gui::run(Some("condivisi".into()), server, true, None).await;
+            }
+            crate::post::act(&id, &what)
+        }
         other => bail!(tr!(format!("azione sconosciuta: {other}"), format!("unknown action: {other}"))),
     }
 }

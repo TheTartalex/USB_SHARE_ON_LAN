@@ -311,9 +311,13 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/uses/stop-all", post(stop_all_uses))
         .route("/api/disconnect-all", post(disconnect_all))
         .route("/api/favorites", get(get_favorites).post(set_favorite))
+        .route("/api/running-programs", get(running_programs))
         .route("/api/hot-folders", get(get_hot_folders).post(set_hot_folder))
         .route("/api/shortcuts", get(get_shortcuts).post(set_shortcuts))
         .route("/api/float", post(open_float))
+        .route("/api/received", get(received).post(received_act))
+        .route("/api/nettest", post(nettest))
+        .route("/api/wake", get(wake_known).post(wake_server))
         .route("/api/stage", post(stage_file))
         .route("/api/stage/{id}", get(staged_info))
         .route("/api/stage/{id}/data", get(staged_data))
@@ -569,6 +573,92 @@ async fn internet_set(State(g): State<Arc<Gui>>, Json(r): Json<InternetSet>) -> 
     };
     match res {
         Ok(()) => Json(serde_json::json!({ "current": crate::internet::sysproxy::current() })).into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// Arrivati con «Invia a un PC».
+async fn received() -> Json<serde_json::Value> {
+    let list: Vec<serde_json::Value> = crate::post::history()
+        .into_iter()
+        .map(|r| {
+            let name = r.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+            serde_json::json!({ "id": r.id, "from": r.from, "at": r.at, "text": r.text, "size": r.size, "name": name, "there": r.path.as_ref().is_some_and(|p| p.exists()), "opens": r.path.as_ref().is_some_and(|p| crate::post::opens_directly(p)) })
+        })
+        .collect();
+    Json(serde_json::json!({ "list": list, "dir": crate::post::inbox_dir(), "agent": crate::single::running("agente") }))
+}
+
+#[derive(Deserialize)]
+struct ReceivedAct {
+    id: String,
+    #[serde(rename = "do")]
+    what: String,
+}
+
+async fn received_act(Json(r): Json<ReceivedAct>) -> Response {
+    let done = tokio::task::spawn_blocking(move || {
+        if r.what == "forget" {
+            crate::post::forget(&r.id);
+            return Ok(());
+        }
+        crate::post::act(&r.id, &r.what)
+    })
+    .await;
+    match done {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => fail(StatusCode::NOT_FOUND, format!("{e:#}")),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// Una parte della prova della rete: `link`, `ping`, `down`, `up`. La
+/// finestra le chiede una dopo l'altra e intanto le mostra.
+async fn nettest(State(g): State<Arc<Gui>>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let api = match g.api("s").await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let r = match q.get("phase").map(String::as_str) {
+        Some("link") => {
+            let host = api.host();
+            let l = tokio::task::spawn_blocking(move || {
+                let ip = host.trim_matches(['[', ']']).parse().ok().or_else(|| std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), 9)).ok()?.next().map(|a| a.ip()));
+                ip.map(crate::lan::link_to).unwrap_or_default()
+            })
+            .await
+            .unwrap_or_default();
+            Ok(serde_json::json!(l))
+        }
+        Some("ping") => Ok(serde_json::json!(crate::lan::ping(&api, 60).await)),
+        Some("down") => crate::lan::down(&api, 3.0).await.map(|v| serde_json::json!({ "mbit": v })),
+        Some("up") => crate::lan::up(&api, 3.0).await.map(|v| serde_json::json!({ "mbit": v })),
+        _ => return fail(StatusCode::BAD_REQUEST, "phase"),
+    };
+    match r {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => fail(StatusCode::BAD_GATEWAY, format!("{e:#}")),
+    }
+}
+
+/// Server abbinati che questo PC sa accendere.
+async fn wake_known(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
+    let book = crate::post::server_macs();
+    let k = g.connector.known();
+    let list: Vec<serde_json::Value> = k.servers.iter().filter(|s| !book.get(&s.id).is_empty()).map(|s| serde_json::json!({ "id": s.id, "name": s.name, "last": k.last_used.as_deref() == Some(&s.id) })).collect();
+    Json(serde_json::json!(list))
+}
+
+#[derive(Deserialize)]
+struct WakeServer {
+    id: String,
+}
+
+async fn wake_server(Json(r): Json<WakeServer>) -> Response {
+    let macs = crate::post::server_macs().get(&r.id);
+    match tokio::task::spawn_blocking(move || crate::lan::wake(&macs)).await {
+        Ok(Ok(n)) => Json(serde_json::json!({ "sent": n })).into_response(),
+        Ok(Err(e)) => fail(StatusCode::CONFLICT, e),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
@@ -1424,6 +1514,17 @@ struct FavReq {
     /// Solo durante lo streaming di giochi.
     #[serde(default)]
     stream: bool,
+    /// Solo mentre è aperto questo programma.
+    #[serde(default)]
+    program: String,
+    /// Solo in questi orari.
+    #[serde(default)]
+    hours: Option<crate::favorites::Hours>,
+}
+
+/// Programmi aperti adesso, per «Collega quando apro un programma».
+async fn running_programs() -> Json<std::collections::BTreeSet<String>> {
+    Json(tokio::task::spawn_blocking(|| crate::favorites::running_programs(false)).await.unwrap_or_default())
 }
 
 async fn set_favorite(State(g): State<Arc<Gui>>, Json(r): Json<FavReq>) -> Response {
@@ -1435,8 +1536,15 @@ async fn set_favorite(State(g): State<Arc<Gui>>, Json(r): Json<FavReq>) -> Respo
         Some((_, c)) => c.addr.clone(),
         None => return fail(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("nessun server collegato", "no server connected")),
     };
-    let when = if r.stream { crate::favorites::When::Stream } else { crate::favorites::When::Always };
-    match crate::favorites::set(crate::favorites::Favorite { server, key: r.key, name: r.name, when }, r.on) {
+    use crate::favorites::When;
+    let program = crate::favorites::program_name(&r.program);
+    let when = match (r.stream, program.is_empty(), &r.hours) {
+        (true, ..) => When::Stream,
+        (_, false, _) => When::Program,
+        (_, _, Some(_)) => When::Hours,
+        _ => When::Always,
+    };
+    match crate::favorites::set(crate::favorites::Favorite { server, key: r.key, name: r.name, when, program, hours: r.hours }, r.on) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
     }

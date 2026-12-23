@@ -45,6 +45,7 @@ time = "0.3"
 pem = "3"
 async-compression = { version = "0.4", default-features = false, features = ["tokio", "zstd"] }
 flate2 = "1"
+sysinfo.workspace = true
 crc32fast = "1"
 mdns-sd = "0.22.1"
 

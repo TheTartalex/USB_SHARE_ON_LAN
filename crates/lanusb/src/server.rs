@@ -211,6 +211,8 @@ pub struct Server {
     local_clients: Mutex<std::collections::HashSet<String>>,
     /// Impostazioni della pagina «Server» lette all'avvio.
     logs: Arc<crate::logpack::LogPacks>,
+    post: Arc<crate::post::PostOffice>,
+    macs: crate::lan::MacBook,
     settings: crate::server_admin::ServerSettings,
     started: std::time::Instant,
     /// Pagina per telefoni e tablet (dalla 0.4).
@@ -328,6 +330,8 @@ impl Server {
             started: std::time::Instant::now(),
             portal: crate::portal::Portal::new(&cfg.data_dir),
             logs: crate::logpack::LogPacks::new(&cfg.data_dir),
+            post: Arc::new(crate::post::PostOffice::new(&cfg.data_dir)),
+            macs: crate::lan::MacBook::open(&cfg.data_dir.join("schede.json")),
             recordings: Arc::new(crate::record::Recordings::new(cfg.data_dir.join("registrazioni"))),
             cam_controls: crate::camctl::Saved::new(&cfg.data_dir),
             cfg,
@@ -440,6 +444,14 @@ impl Server {
             .route("/api/v1/logs/{id}", post(log_put).layer(axum::extract::DefaultBodyLimit::max(crate::logpack::MAX_UPLOAD)))
             .route("/api/v1/logs/{id}/file", get(log_file))
             .route("/api/v1/clients/names", get(client_names))
+            .route("/api/v1/post", get(post_get).post(post_new))
+            .route("/api/v1/post/{id}", axum::routing::put(post_put).delete(post_cancel).layer(axum::extract::DefaultBodyLimit::max(crate::post::MAX_CHUNK)))
+            .route("/api/v1/post/{id}/file", get(post_file))
+            .route("/api/v1/post/{id}/done", post(post_done))
+            .route("/api/v1/wake", get(wake_info).post(wake_pc))
+            .route("/api/v1/probe/ping", get(|| async { StatusCode::NO_CONTENT }))
+            .route("/api/v1/probe/down", get(probe_down))
+            .route("/api/v1/probe/up", post(probe_up).layer(axum::extract::DefaultBodyLimit::disable()))
             .merge(crate::portal::api_routes())
             .layer(axum::middleware::from_fn_with_state(self.clone(), require_auth))
             // Pagina per telefoni e tablet: aperta, chiede poi l'accesso.
@@ -1101,7 +1113,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -3931,6 +3943,127 @@ struct LogStart {
     send: bool,
 }
 
+// ------------------------------------------------- invia a un PC (0.4.4)
+
+#[derive(serde::Deserialize, Default)]
+struct PostQuery {
+    client: Option<String>,
+    #[serde(default)]
+    wait: u64,
+    #[serde(default)]
+    offset: u64,
+    /// Schede di rete di chi chiede, per poterlo accendere a distanza.
+    macs: Option<String>,
+}
+
+fn sender(who: &Option<axum::Extension<AuthClient>>, declared: Option<&str>) -> Result<String, ApiErr> {
+    requester(who, declared).ok_or_else(|| api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!("nome client mancante", "client name missing")))
+}
+
+/// Posta di chi chiede, e a chi può scrivere.
+async fn post_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Query(q): Query<PostQuery>) -> ApiResult<serde_json::Value> {
+    let me = sender(&who, q.client.as_deref())?;
+    if let Some(m) = &q.macs {
+        s.macs.learn(&me, &m.split(',').map(str::to_string).collect::<Vec<_>>());
+    }
+    let mail = s.post.get(&me, Duration::from_secs(q.wait.min(30))).await;
+    let here = crate::client::default_client_name();
+    let mut names: Vec<String> = s.clients().into_iter().filter(|c| c.status == lanusb_core::identity::ClientStatus::Approved).map(|c| c.name).collect();
+    if !names.iter().any(|n| n.eq_ignore_ascii_case(&here)) {
+        names.insert(0, here.clone());
+    }
+    let people: Vec<serde_json::Value> = names
+        .into_iter()
+        .filter(|n| !n.eq_ignore_ascii_case(&me))
+        .map(|n| serde_json::json!({ "online": s.post.is_online(&n), "server": n.eq_ignore_ascii_case(&here), "wake": !s.macs.get(&n).is_empty(), "name": n }))
+        .collect();
+    Ok(Json(serde_json::json!({ "inbox": mail.inbox, "sent": mail.sent, "people": people })))
+}
+
+async fn post_new(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Json(n): Json<crate::post::NewParcel>) -> ApiResult<crate::post::Parcel> {
+    let me = sender(&who, Some(&n.client))?;
+    s.post.create(&me, n).map(Json).map_err(|e| api_err(StatusCode::BAD_REQUEST, e))
+}
+
+async fn post_put(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<String>, Query(q): Query<PostQuery>, body: axum::body::Bytes) -> axum::response::Response {
+    let me = match sender(&who, q.client.as_deref()) {
+        Ok(m) => m,
+        Err(e) => return e.into_response(),
+    };
+    let s2 = s.clone();
+    match tokio::task::spawn_blocking(move || s2.post.put(&id, &me, q.offset, &body)).await {
+        Ok(Ok(size)) => Json(serde_json::json!({ "size": size })).into_response(),
+        Ok(Err(Ok(size))) => (StatusCode::CONFLICT, Json(serde_json::json!({ "error": "offset", "size": size }))).into_response(),
+        Ok(Err(Err(e))) => api_err(StatusCode::BAD_REQUEST, e).into_response(),
+        Err(e) => api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn post_file(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<String>, Query(q): Query<PostQuery>, headers: axum::http::HeaderMap) -> axum::response::Response {
+    let file = sender(&who, q.client.as_deref()).ok().and_then(|me| s.post.open(&id, &me));
+    match file {
+        Some((path, name)) => crate::transfer::serve_file(&path, &name, None, &headers, true).await,
+        None => api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("consegna non trovata", "delivery not found")).into_response(),
+    }
+}
+
+async fn post_done(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<String>, Query(q): Query<PostQuery>) -> ApiResult<serde_json::Value> {
+    let me = sender(&who, q.client.as_deref())?;
+    Ok(Json(serde_json::json!({ "ok": s.post.received(&id, &me) })))
+}
+
+async fn post_cancel(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<String>, Query(q): Query<PostQuery>) -> ApiResult<serde_json::Value> {
+    let me = sender(&who, q.client.as_deref())?;
+    if s.post.cancel(&id, &me) {
+        Ok(Json(serde_json::json!({ "ok": true })))
+    } else {
+        err(StatusCode::NOT_FOUND, lanusb_core::tr!("consegna non trovata", "delivery not found"))
+    }
+}
+
+// ------------------------------------------------- accensione e prova della rete
+
+/// Schede di rete del server: i client le ricordano per accenderlo.
+async fn wake_info() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "macs": tokio::task::spawn_blocking(crate::lan::macs).await.unwrap_or_default() }))
+}
+
+#[derive(serde::Deserialize)]
+struct WakeReq {
+    name: String,
+}
+
+/// Accende un PC abbinato (che deve averlo acceso nel BIOS).
+async fn wake_pc(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Json(r): Json<WakeReq>) -> ApiResult<serde_json::Value> {
+    let macs = s.macs.get(&r.name);
+    tracing::info!("accensione a distanza di {} chiesta da {}", r.name, requester(&who, None).unwrap_or_else(|| "questo PC".into()));
+    match tokio::task::spawn_blocking(move || crate::lan::wake(&macs)).await {
+        Ok(Ok(n)) => Ok(Json(serde_json::json!({ "sent": n }))),
+        Ok(Err(e)) => err(StatusCode::CONFLICT, e.to_string()),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// Dati a perdere per misurare la rete, al massimo per 20 secondi.
+async fn probe_down() -> axum::response::Response {
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    let s = futures_util::stream::unfold(crate::lan::Noise::default(), move |mut n| async move { (std::time::Instant::now() < end).then(|| (Ok::<_, std::io::Error>(n.chunk(256 << 10)), n)) });
+    // Già «compresso»: nessuno strato lo ricomprime.
+    ([(axum::http::header::CONTENT_TYPE, "image/jpeg"), (axum::http::header::CACHE_CONTROL, "no-store, no-transform")], axum::body::Body::from_stream(s)).into_response()
+}
+
+async fn probe_up(body: axum::body::Body) -> StatusCode {
+    use futures_util::StreamExt;
+    let mut s = body.into_data_stream();
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while let Some(Ok(_)) = s.next().await {
+        if std::time::Instant::now() > end {
+            break;
+        }
+    }
+    StatusCode::NO_CONTENT
+}
+
 async fn log_start(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Json(r): Json<LogStart>) -> ApiResult<serde_json::Value> {
     may_manage(&s, &addr, &who)?;
     let by = requester(&who, Some(&r.client)).unwrap_or_else(|| s.cfg.name.clone());
@@ -4593,6 +4726,7 @@ impl Server {
                     crate::server_admin::auto_backup_due(&s2.cfg.data_dir, || s2.backup_manifest(&all))
                 })
                 .await;
+                s.post.tidy();
                 tokio::time::sleep(Duration::from_secs(3600)).await;
             }
         });

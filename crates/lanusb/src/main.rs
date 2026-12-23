@@ -478,6 +478,32 @@ enum Cmd {
         #[command(subcommand)]
         action: LogsAction,
     },
+    /// Manda file o un testo a un altro PC abbinato (arrivano nella sua
+    /// cartella Download, con una notifica).
+    Send {
+        /// Nome del PC (più di uno separati da virgole).
+        to: String,
+        files: Vec<PathBuf>,
+        /// Testo da mandare al posto dei file.
+        #[arg(long, conflicts_with = "files")]
+        text: Option<String>,
+        /// Server (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+    },
+    /// Prova la rete verso il server: ritardo, stabilità e velocità.
+    Nettest {
+        /// Server (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Accende a distanza un PC abbinato o il server (Wake on LAN).
+    Wake {
+        /// Nome del PC o del server.
+        name: String,
+    },
     /// Identificativo di questo PC.
     Id,
     /// Servizio di sistema (avviato all'accensione dall'installazione).
@@ -867,6 +893,14 @@ mod cli_en {
         ("Crea una cartella sul disco", "Creates a folder on the disk"),
         ("Rinomina o sposta (con --to)", "Renames or moves (with --to)"),
         ("Nuovo percorso per --rename", "New path for --rename"),
+        ("Manda file o un testo a un altro PC abbinato (arrivano nella sua cartella Download, con una notifica)", "Sends files or a text to another paired PC (they arrive in its Downloads folder, with a notification)"),
+        ("Nome del PC (più di uno separati da virgole)", "PC name (several separated by commas)"),
+        ("Testo da mandare al posto dei file", "Text to send instead of files"),
+        ("Prova la rete verso il server: ritardo, stabilità e velocità", "Tests the network to the server: latency, stability and speed"),
+        ("Accende a distanza un PC abbinato o il server (Wake on LAN)", "Turns on a paired PC or the server remotely (Wake on LAN)"),
+        ("Nome del PC o del server", "Name of the PC or server"),
+        ("Alimentatore (--source feeder): fronte e retro", "Feeder (--source feeder): both sides"),
+        ("Alimentatore: scarta le pagine bianche", "Feeder: skip blank pages"),
         ("Rimozione sicura: dopo il disco si può staccare dal server", "Safe removal: afterwards the disk can be unplugged from the server"),
         ("Volume (partizione) del disco: 1 = il primo", "Volume (partition) of the disk: 1 = the first"),
         ("Avvia il servizio sul PC a cui sono collegati i dispositivi", "Starts the service on the PC the devices are plugged into"),
@@ -1634,6 +1668,51 @@ async fn run() -> anyhow::Result<()> {
             lanusb_core::tr!(println!("Server «{}» dimenticato.", k.name), println!("Server «{}» forgotten.", k.name));
         }
 
+        Cmd::Send { to, files, text, server } => {
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let me = client::default_client_name();
+            let to: Vec<String> = to.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+            if let Some(t) = &text {
+                api.post_send(&me, &to, Err(t), |_, _| {}).await?;
+                lanusb_core::tr!(println!("Mandato a {}.", to.join(", ")), println!("Sent to {}.", to.join(", ")));
+            }
+            if text.is_none() && files.is_empty() {
+                bail!(lanusb_core::tr!("indica i file da mandare o --text", "give the files to send or --text"));
+            }
+            for f in &files {
+                let p = api.post_send(&me, &to, Ok(f), |_, _| {}).await.with_context(|| f.display().to_string())?;
+                lanusb_core::tr!(println!("«{}» mandato a {}.", p.name, to.join(", ")), println!("«{}» sent to {}.", p.name, to.join(", ")));
+            }
+        }
+
+        Cmd::Nettest { server, json } => {
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let p = lanusb::lan::ping(&api, 60).await;
+            anyhow::ensure!(p.lost < p.sent, lanusb_core::tr!("il server non risponde alla prova (serve LanUSB 0.4.4)", "the server does not answer the test (LanUSB 0.4.4 needed)"));
+            let (down, up) = (lanusb::lan::down(&api, 3.0).await?, lanusb::lan::up(&api, 3.0).await?);
+            if json {
+                println!("{}", serde_json::json!({ "ping": p, "down_mbit": down, "up_mbit": up }));
+            } else {
+                lanusb_core::tr!(
+                    println!("Ritardo {:.1} ms (95%: {:.1}), variazione {:.1} ms, persi {}/{}\nDal server {down:.0} Mbit/s · al server {up:.0} Mbit/s", p.median, p.p95, p.jitter, p.lost, p.sent),
+                    println!("Latency {:.1} ms (95%: {:.1}), jitter {:.1} ms, lost {}/{}\nFrom the server {down:.0} Mbit/s · to the server {up:.0} Mbit/s", p.median, p.p95, p.jitter, p.lost, p.sent)
+                );
+            }
+        }
+
+        Cmd::Wake { name } => {
+            // Un server abbinato si accende da qui; un altro PC lo accende il server.
+            let known = lanusb::net::Connector::system().known();
+            match known.find(&name) {
+                Some(k) => {
+                    let macs = lanusb::post::server_macs().get(&k.id);
+                    lanusb::lan::wake(&macs)?;
+                }
+                None => lanusb::net::Connector::system().connect(None).await?.wake_pc(&name).await?,
+            }
+            lanusb_core::tr!(println!("Segnale di accensione mandato a {name}: se è abilitato nel suo BIOS si accende tra poco."), println!("Wake signal sent to {name}: if enabled in its BIOS it will turn on shortly."));
+        }
+
         Cmd::Logs { action: LogsAction::Pack { server, out, no_send } } => {
             let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
             let name = client::default_client_name();
@@ -2090,7 +2169,7 @@ async fn run() -> anyhow::Result<()> {
                     let Some(q) = q else { continue };
                     let d = client::find_device(&devices, &q)?;
                     let when = if stream_only { lanusb::favorites::When::Stream } else { lanusb::favorites::When::Always };
-                    lanusb::favorites::set(lanusb::favorites::Favorite { server: api.host(), key: d.key.0.clone(), name: d.name.clone(), when }, on)?;
+                    lanusb::favorites::set(lanusb::favorites::Favorite { server: api.host(), key: d.key.0.clone(), name: d.name.clone(), when, program: String::new(), hours: None }, on)?;
                 }
             }
             let favs = lanusb::favorites::load();
@@ -2294,6 +2373,10 @@ async fn run_agent() -> anyhow::Result<()> {
     // completata, originale da posizionare) da ogni principale abbinato.
     if work {
         tokio::spawn(watch_events());
+    }
+    // «Invia a un PC»: file e messaggi per questo PC, da tutti i server.
+    if serve || work {
+        tokio::spawn(lanusb::post::run(name.clone(), serve));
     }
 
     // Principale: apre i programmi chiesti dalle postazioni in questa sessione.

@@ -252,7 +252,7 @@ async fn set_favorite(State(api): State<Arc<Api>>, h: HeaderMap, Json(r): Json<F
         Err(e) => return err(StatusCode::NOT_FOUND, format!("{e:#}")),
     };
     let when = if r.stream_only { crate::favorites::When::Stream } else { crate::favorites::When::Always };
-    match crate::favorites::set(crate::favorites::Favorite { server, key: d.key.0.clone(), name: d.name.clone(), when }, r.on) {
+    match crate::favorites::set(crate::favorites::Favorite { server, key: d.key.0.clone(), name: d.name.clone(), when, program: String::new(), hours: None }, r.on) {
         Ok(()) => Json(serde_json::json!({ "favorites": crate::favorites::load() })).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
