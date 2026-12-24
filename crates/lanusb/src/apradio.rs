@@ -425,7 +425,7 @@ mod imp {
         let keep = match start() {
             Ok(k) => k,
             Err(e) => {
-                say(&format!("error {}", e.message().trim().replace(['\r', '\n'], " ")));
+                say(&format!("error {}", told(&e.message(), e.code().0)));
                 return 1;
             }
         };
@@ -477,6 +477,14 @@ mod imp {
 }
 
 /// Da chiamare all'inizio di `main`: vedi [`HELPER`].
+/// Il motivo di Windows su una riga, sempre con il codice: a volte il testo è vuoto.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn told(text: &str, code: i32) -> String {
+    let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let t = if t.is_empty() { tr!("Windows non può accendere una rete Wi‑Fi su questo PC", "Windows cannot turn on a Wi‑Fi network on this PC").to_string() } else { t };
+    format!("{t} (0x{code:08X})")
+}
+
 pub fn run_if_asked() {
     #[cfg(windows)]
     {
@@ -504,6 +512,12 @@ mod tests {
             }
             Err(_) => println!("nft non c'è: regola non provata"),
         }
+    }
+
+    #[test]
+    fn a_reason_is_never_empty() {
+        assert!(told(" \r\n", 0x8004_0154_u32 as i32).ends_with("(0x80040154)") && told("", 0).len() > 20);
+        assert_eq!(told("Accesso\r\nnegato.\r\n", 0x8007_0005_u32 as i32), "Accesso negato. (0x80070005)");
     }
 
     #[test]
