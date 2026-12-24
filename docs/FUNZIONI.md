@@ -271,6 +271,7 @@ lanusb clipboard on --with BANCO-1      appunti condivisi
 lanusb nettest                          prova della rete
 lanusb wake BANCO-1                     accende un PC
 lanusb import scheda --eject            importa le foto e toglie la scheda
+lanusb disk-test SanDisk --all          velocità e capacità vera di una chiavetta
 lanusb reprint                          elenca le ultime stampe
 lanusb reprint sposi --copies 2         ne ristampa una
 lanusb restart webcam                   riavvia un dispositivo

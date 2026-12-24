@@ -1277,6 +1277,23 @@ impl ApiClient {
     }
 
     /// Stampe tenute sul server, dalla più recente.
+    /// Prova di velocità e capacità di un disco: `f` riceve lo stato man mano.
+    pub async fn disk_test(&self, key: &str, client: &str, vol: usize, mb: Option<u64>, mut f: impl FnMut(&crate::disktest::Status)) -> anyhow::Result<crate::disktest::Status> {
+        let url = self.url(&format!("/devices/{}/storage/test", enc(key)));
+        let q = [("client", client.to_string()), ("vol", vol.to_string())];
+        let mut s: crate::disktest::Status = Self::decode(self.send(self.http.post(&url).query(&q).json(&serde_json::json!({ "mb": mb }))).await?).await?;
+        while s.running {
+            f(&s);
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_millis(700)) => {}
+                // Ctrl+C: il server toglie i suoi file, poi si esce.
+                _ = tokio::signal::ctrl_c() => { self.send(self.http.delete(&url).query(&q)).await?; }
+            }
+            s = Self::decode(self.send(self.http.get(&url).query(&q)).await?).await?;
+        }
+        Ok(s)
+    }
+
     pub async fn prints(&self) -> anyhow::Result<Vec<crate::reprint::Print>> {
         let r: serde_json::Value = Self::decode(self.send(self.http.get(self.url("/prints"))).await?).await?;
         anyhow::ensure!(r["conf"]["days"] != 0, "{}", lanusb_core::tr!("il server non tiene le stampe: si attiva da «Attività e code» → Ristampa", "the server does not keep the prints: turn it on in “Activity and queues” → Reprint"));

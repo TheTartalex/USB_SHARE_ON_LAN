@@ -525,6 +525,24 @@ enum Cmd {
         #[arg(long)]
         server: Option<String>,
     },
+    /// Misura la velocità vera di una chiavetta o di un disco; con --all
+    /// scopre anche quelli falsi o rovinati.
+    DiskTest {
+        /// Dispositivo (nome, anche parziale, o chiave).
+        device: String,
+        /// Prova tutto lo spazio libero (può durare ore).
+        #[arg(long)]
+        all: bool,
+        /// Quanti MB provare.
+        #[arg(long, default_value_t = 1024, conflicts_with = "all")]
+        mb: u64,
+        /// Volume, se il disco ne ha più d'uno.
+        #[arg(long, default_value_t = 1)]
+        volume: usize,
+        /// Server (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+    },
     /// Importa le foto e i video di una scheda o di una chiavetta del
     /// server in cartelle per giorno, senza doppioni.
     Import {
@@ -974,6 +992,10 @@ mod cli_en {
         ("Manda file o un testo a un altro PC abbinato (arrivano nella sua cartella Download, con una notifica)", "Sends files or a text to another paired PC (they arrive in its Downloads folder, with a notification)"),
         ("Nome del PC (più di uno separati da virgole)", "PC name (several separated by commas)"),
         ("Testo da mandare al posto dei file", "Text to send instead of files"),
+        ("Misura la velocità vera di una chiavetta o di un disco; con --all scopre anche quelli falsi o rovinati", "Measure the real speed of a USB drive; with --all it also finds fake or damaged ones"),
+        ("Prova tutto lo spazio libero (può durare ore)", "Test all the free space (it may take hours)"),
+        ("Quanti MB provare", "How many MB to test"),
+        ("Volume, se il disco ne ha più d'uno", "Volume, if the disk has more than one"),
         ("Ristampa una delle ultime stampe; senza nome le elenca", "Print again one of the last prints; without a name it lists them"),
         ("Nome della stampa, anche parziale, o il suo numero nell'elenco", "Name of the print, even partial, or its number in the list"),
         ("Copie (predefinito: quelle di prima)", "Copies (default: the same as before)"),
@@ -1836,6 +1858,25 @@ async fn run() -> anyhow::Result<()> {
             let devices = api.devices().await?;
             let d = client::find_device(&devices, &device)?;
             api.serial(&d.key.0, &client::default_client_name(), baud, &port).await?;
+        }
+
+        Cmd::DiskTest { device, all, mb, volume, server } => {
+            use std::io::Write;
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devices = api.devices().await?;
+            let d = client::find_device(&devices, &device)?;
+            let s = api
+                .disk_test(&d.key.0, &client::default_client_name(), volume.saturating_sub(1), (!all).then_some(mb), |s| {
+                    let what = if s.phase == "read" { lanusb_core::tr!("rilettura", "reading") } else { lanusb_core::tr!("scrittura", "writing") };
+                    let v = if s.phase == "read" { s.read.last() } else { s.write.last() };
+                    print!("\r{what} {}/{} MB  {:.0} MB/s      ", s.done, s.total, v.copied().unwrap_or(0.0));
+                    let _ = std::io::stdout().flush();
+                })
+                .await?;
+            println!("\r{:48}\r{}", "", s.report());
+            if s.error.is_some() || s.bad > 0 {
+                std::process::exit(1);
+            }
         }
 
         Cmd::Import { device, to, all, flat, eject, server } => {

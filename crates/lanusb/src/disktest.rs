@@ -4,7 +4,7 @@
 //! non si toccano. Le chiavette false accettano ogni scrittura ma oltre la
 //! loro misura vera ridanno altro: qui si vede da dove.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -18,11 +18,11 @@ const DIR: &str = "lanusb-prova-disco";
 /// Punti del grafico per fase.
 const POINTS: u64 = 100;
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Status {
     pub running: bool,
     /// "write", "read" o "" quando è finita.
-    pub phase: &'static str,
+    pub phase: String,
     /// Tutto in MB (2^20).
     pub total: u64,
     pub done: u64,
@@ -42,6 +42,36 @@ pub struct Status {
     /// Occupato prima della prova, MB.
     pub used: u64,
     pub size: u64,
+}
+
+impl Status {
+    /// Velocità media di una fase, MB/s.
+    fn mean(v: &[f32]) -> f64 {
+        if v.is_empty() { 0.0 } else { v.len() as f64 / v.iter().map(|x| 1.0 / f64::from(x.max(0.01))).sum::<f64>() }
+    }
+
+    /// Il resoconto per il terminale.
+    pub fn report(&self) -> String {
+        let speed = |v: &[f32]| format!("{:.0} MB/s (min {:.0})", Self::mean(v), v.iter().copied().fold(f32::INFINITY, f32::min));
+        let mut t = String::new();
+        if !self.write.is_empty() {
+            t += &format!("{}: {}\n", lanusb_core::tr!("Scrittura", "Writing"), speed(&self.write));
+        }
+        if !self.read.is_empty() {
+            t += &format!("{}: {}\n", lanusb_core::tr!("Lettura  ", "Reading"), speed(&self.read));
+        }
+        t += &match (&self.error, self.stopped, self.first_bad) {
+            (Some(e), ..) => lanusb_core::tr!(format!("✗ Prova interrotta: {e}"), format!("✗ Test interrupted: {e}")),
+            (_, true, _) => lanusb_core::tr!("Prova fermata.", "Test stopped.").to_string(),
+            (_, _, Some(f)) => lanusb_core::tr!(
+                format!("✗ Non fidarti di questo disco: {} MB su {} riletti diversi, a partire da {f} MB.", self.bad, self.total),
+                format!("✗ Do not trust this disk: {} MB out of {} read back different, starting at {f} MB.", self.bad, self.total)
+            ),
+            _ if self.full => lanusb_core::tr!("✓ Lo spazio libero è tutto vero e buono.", "✓ All the free space is real and good.").to_string(),
+            _ => lanusb_core::tr!("✓ Riletto tutto uguale. Per scoprire una chiavetta falsa: --all", "✓ Everything read back identical. To find a fake drive: --all").to_string(),
+        };
+        t
+    }
 }
 
 struct Run {
@@ -95,7 +125,7 @@ impl Tests {
         if total < 32 {
             return Err(lanusb_core::tr!("non c'è abbastanza spazio libero per provarlo", "there is not enough free space to test it").into());
         }
-        let st = Status { running: true, phase: "write", total, full: plan.full, used: size.saturating_sub(free) >> 20, size: size >> 20, ..Default::default() };
+        let st = Status { running: true, phase: "write".into(), total, full: plan.full, used: size.saturating_sub(free) >> 20, size: size >> 20, ..Default::default() };
         let run = Arc::new(Run { busid: busid.into(), stop: Default::default(), st: Mutex::new(st.clone()) });
         g.insert(key.into(), run.clone());
         std::thread::Builder::new()
@@ -107,7 +137,7 @@ impl Tests {
                 s.error = r.err().map(|e| e.to_string());
                 s.stopped = run.stopping();
                 s.running = false;
-                s.phase = "";
+                s.phase = String::new();
             })
             .map_err(|e| e.to_string())?;
         Ok(st)
@@ -290,7 +320,7 @@ fn work(run: &Run, plan: &Plan) -> std::io::Result<()> {
 
     {
         let mut s = run.st();
-        s.phase = "read";
+        s.phase = "read".into();
         s.done = 0;
     }
     let mut m = Meter::new(total);
@@ -346,6 +376,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("lanusb-disktest-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("foto.jpg"), b"mia").unwrap();
+        assert!(Status { bad: 3, total: 9, first_bad: Some(6), ..Default::default() }.report().starts_with('✗'));
         let t = Tests::default();
         t.start("k", "1-1", Plan { mount: root.clone(), mb: Some(40), full: false, fake: None }).unwrap();
         assert!(t.start("k", "1-1", Plan { mount: root.clone(), mb: Some(40), full: false, fake: None }).is_err());
