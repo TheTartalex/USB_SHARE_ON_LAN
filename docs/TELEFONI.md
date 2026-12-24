@@ -42,6 +42,35 @@ l'accesso subito.
 
 ![Pagina «Condivisi» sul PC](img/pc-condivisi.png)
 
+### Dalla 0.4.4
+
+- **Invia**: file, foto e testi a un PC preciso, e quelli che un PC manda al
+  telefono; stampa delle foto; appunti condivisi con i PC che hanno scelto
+  questo telefono.
+- **Guarda → Foto in studio**: mentre si scatta con la fotocamera collegata al
+  server, ogni foto compare a tutto schermo sul tablet del cliente, che mette il
+  cuore a quelle che vuole (vedi
+  [Scatto in studio](FUNZIONI.md#scatto-in-studio)).
+- **Comanda**: il telefono fa da mouse e tastiera per un PC. Un dito muove il
+  puntatore, un tocco è un clic, due dita sono la rotella o il tasto destro. Ci
+  sono i tasti per presentazioni e musica e una casella per scrivere, anche
+  con accenti ed emoji. Dove il browser legge i codici a barre (Chrome su
+  Android), ▦ li legge uno dopo l'altro e li scrive nel programma aperto sul PC,
+  seguiti da Invio, come un lettore da banco.
+
+  La scheda compare solo se un PC lo permette: su quel PC, LanUSB → Condivisi →
+  «Un mouse e una tastiera per più PC», si accende la voce e si tocca il nome del
+  telefono sotto «Chi può comandare questo PC».
+
+**Scansiona un documento** (in «Invia»): si fotografa il foglio, anche storto o con
+l'ombra della mano; gli angoli si trovano da soli e si correggono col dito, con la
+lente. La pagina esce dritta e pulita, a colori, in bianco e nero o com'è; se ne
+aggiungono quante servono e parte **un solo PDF** verso i PC scelti, o nei file in
+comune se non se ne sceglie nessuno. Con «Stampa le pagine» si fa una fotocopia sulla
+stampante scelta più sotto. Raddrizzare e pulire avviene tutto nel telefono.
+
+![Documento fotografato, angoli e pagine](img/telefono-documento.png)
+
 ## HTTPS e certificato
 
 I browser danno fotocamera e microfono solo alle pagine in HTTPS. Il server

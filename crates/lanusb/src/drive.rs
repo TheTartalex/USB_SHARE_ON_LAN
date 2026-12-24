@@ -72,7 +72,7 @@ pub async fn run(api: ApiClient, key: String, client: String, vol: usize, label:
     let port = listener.local_addr()?.port();
     let fwd = Arc::new(Fwd { api: api.clone(), key: key.clone(), client: client.clone(), vol });
     let app = axum::Router::new().fallback(forward).with_state(fwd);
-    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let server = tokio::spawn(async move { axum::serve(crate::net::quick(listener), app).await });
     // L'accesso al principale scade se non si usa: si tiene vivo (e si
     // rinnova se il principale è stato riavviato).
     let keep = {

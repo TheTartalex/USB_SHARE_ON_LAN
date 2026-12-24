@@ -36,6 +36,8 @@ pub const NAME: &str = "LanUSB Webcam";
 pub trait Sink: Send {
     /// Un'immagine dalla rete (JPEG o fotogramma compresso).
     fn frame(&mut self, p: &crate::video::Part) -> anyhow::Result<()>;
+    /// Cambia inquadratura mentre il video va (vedi [`crate::look`]).
+    fn look(&mut self, l: crate::look::Look);
     /// Come la vedono i programmi ("LanUSB Webcam", "/dev/video10").
     fn label(&self) -> String;
 }
@@ -265,13 +267,14 @@ struct V4l2 {
     /// immagine, quando si sanno codec e misura).
     child: Option<(std::process::Child, VideoCodec)>,
     size: Option<(u32, u32)>,
+    look: crate::look::Look,
 }
 
 #[cfg(target_os = "linux")]
 impl V4l2 {
     fn start(dev: &Path) -> anyhow::Result<Self> {
         crate::video::find_ffmpeg().context(tr!("serve ffmpeg (apt install ffmpeg)", "ffmpeg is needed (apt install ffmpeg)"))?;
-        Ok(Self { dev: dev.to_path_buf(), child: None, size: None })
+        Ok(Self { dev: dev.to_path_buf(), child: None, size: None, look: Default::default() })
     }
 
     fn stop(&mut self) {
@@ -286,6 +289,10 @@ impl V4l2 {
 impl Sink for V4l2 {
     fn frame(&mut self, p: &crate::video::Part) -> anyhow::Result<()> {
         use std::io::Write;
+        if self.look.pause {
+            // Il modulo tiene l'ultima immagine da solo.
+            return Ok(());
+        }
         if self.child.as_ref().is_some_and(|(_, c)| *c != p.codec) {
             self.stop();
         }
@@ -296,7 +303,7 @@ impl Sink for V4l2 {
             // Misura fissa per tutta la sessione: i cambi di gradino non
             // cambiano la webcam vista dai programmi.
             let (w, h) = *self.size.get_or_insert_with(|| crate::video::fit_size(p.size.or_else(|| lanusb_core::abr::jpeg_size(&p.data)), MAX_WIDTH, MAX_HEIGHT));
-            let out: Vec<String> = ["-vf", &format!("scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"), "-pix_fmt", "yuv420p", "-f", "v4l2", &self.dev.to_string_lossy()].iter().map(|x| x.to_string()).collect();
+            let out: Vec<String> = ["-vf", &self.look.filter(w, h), "-pix_fmt", "yuv420p", "-f", "v4l2", &self.dev.to_string_lossy()].iter().map(|x| x.to_string()).collect();
             let mut c = crate::video::spawn_decoder(p.codec, &out).context(tr!("ffmpeg non parte", "ffmpeg does not start"))?;
             if let Some(i) = c.stdin.as_mut() {
                 let _ = i.write_all(crate::video::decoder_preamble(p.codec));
@@ -312,6 +319,14 @@ impl Sink for V4l2 {
             ));
         }
         Ok(())
+    }
+    fn look(&mut self, l: crate::look::Look) {
+        let held = l.pause && !self.look.pause;
+        self.look = l;
+        if !held {
+            // Riparte con il filtro nuovo al prossimo fotogramma chiave.
+            self.stop();
+        }
     }
     fn label(&self) -> String {
         let name = std::fs::read_to_string(Path::new("/sys/class/video4linux").join(self.dev.file_name().unwrap_or_default()).join("name")).unwrap_or_default();
@@ -507,11 +522,35 @@ pub mod win {
         shm: Arc<Mutex<Shm>>,
         decoder: Option<Decoder>,
         size: Option<(u32, u32)>,
+        look: Arc<Mutex<Pose>>,
+    }
+
+    /// Inquadratura di adesso e, in pausa, l'immagine che resta.
+    #[derive(Default)]
+    struct Pose {
+        look: crate::look::Look,
+        still: Option<(u32, u32, Vec<u8>)>,
+    }
+
+    /// Un'immagine intera al filtro, inquadrata come chiesto.
+    fn put(shm: &mut Shm, pose: &Mutex<Pose>, w: u32, h: u32, rgba: &[u8]) -> anyhow::Result<()> {
+        let mut p = pose.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let (true, Some((w, h, still))) = (p.look.pause, &p.still) {
+            // Si rimanda: il filtro senza immagini direbbe «fermo».
+            return shm.write(*w, *h, still);
+        }
+        let made = (!p.look.plain()).then(|| p.look.apply(w, h, rgba, true));
+        let out = made.as_deref().unwrap_or(rgba);
+        shm.write(w, h, out)?;
+        if p.look.pause {
+            p.still = Some((w, h, out.to_vec()));
+        }
+        Ok(())
     }
 
     impl UnityCapture {
         pub fn new(slot: u32) -> Self {
-            Self { slot, shm: Arc::new(Mutex::new(Shm::new(slot))), decoder: None, size: None }
+            Self { slot, shm: Arc::new(Mutex::new(Shm::new(slot))), decoder: None, size: None, look: Arc::default() }
         }
 
         fn start_decoder(&mut self, p: &crate::video::Part) -> anyhow::Result<()> {
@@ -526,12 +565,12 @@ pub mod win {
                 let _ = i.write_all(crate::video::decoder_preamble(p.codec));
             }
             let mut stdout = child.stdout.take().context("ffmpeg")?;
-            let shm = self.shm.clone();
+            let (shm, look) = (self.shm.clone(), self.look.clone());
             let reader = std::thread::spawn(move || {
                 let mut buf = vec![0u8; (w * h * 4) as usize];
                 while stdout.read_exact(&mut buf).is_ok() {
                     let mut g = shm.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if let Err(e) = g.write(w, h, &buf) {
+                    if let Err(e) = put(&mut g, &look, w, h, &buf) {
                         eprintln!("{e}");
                     }
                 }
@@ -552,7 +591,7 @@ pub mod win {
                 }
                 let max = shm.max();
                 let (w, h, rgba) = jpeg_to_rgba_fit(&p.data, max)?;
-                return shm.write(w, h, &rgba);
+                return put(&mut shm, &self.look, w, h, &rgba);
             }
             if self.decoder.as_ref().is_some_and(|d| d.codec != p.codec) {
                 self.decoder = None;
@@ -569,6 +608,12 @@ pub mod win {
                 bail!(tr!("il decodificatore video si è fermato: riparte al prossimo fotogramma chiave", "the video decoder stopped: it restarts at the next key frame"));
             }
             Ok(())
+        }
+
+        fn look(&mut self, l: crate::look::Look) {
+            let mut p = self.look.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            p.look = l;
+            p.still = None;
         }
 
         fn label(&self) -> String {

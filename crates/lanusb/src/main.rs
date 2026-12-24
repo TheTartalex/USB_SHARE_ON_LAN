@@ -247,7 +247,7 @@ enum Cmd {
         #[arg(long, hide = true)]
         show_flags: bool,
     },
-    /// AutoShare: scansione dallo scanner del server (in coda con le
+    /// AutoShare: scansione dallo scanner del server (in coda con gli
     /// altri client). Il file arriva su questo PC.
     Scan {
         device: String,
@@ -275,6 +275,12 @@ enum Cmd {
         /// (con --out: la cartella dove metterle).
         #[arg(long, conflicts_with = "preview")]
         photos: bool,
+        /// Alimentatore (--source feeder): fronte e retro.
+        #[arg(long)]
+        duplex: bool,
+        /// Alimentatore: scarta le pagine bianche.
+        #[arg(long)]
+        skip_blank: bool,
         /// Non chiedere di posizionare l'originale (è già sul vetro).
         #[arg(long)]
         ready: bool,
@@ -446,7 +452,7 @@ enum Cmd {
     /// Cerca i server LanUSB nella rete.
     Discover,
     /// Abbina questo client a un server: il server deve
-    /// approvarla (stesso codice a 6 cifre sui due PC).
+    /// approvarlo (stesso codice a 6 cifre sui due PC).
     Pair {
         /// Nome, identificativo o indirizzo (vuoto = l'unico trovato in rete).
         server: Option<String>,
@@ -471,6 +477,118 @@ enum Cmd {
     Logs {
         #[command(subcommand)]
         action: LogsAction,
+    },
+    /// Manda file o un testo a un altro PC abbinato (arrivano nella sua
+    /// cartella Download, con una notifica).
+    Send {
+        /// Nome del PC (più di uno separati da virgole).
+        to: String,
+        files: Vec<PathBuf>,
+        /// Testo da mandare al posto dei file.
+        #[arg(long, conflicts_with = "files")]
+        text: Option<String>,
+        /// Server (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+    },
+    /// Riavvia un dispositivo del server, come staccare e riattaccare il cavo.
+    Restart {
+        /// Dispositivo (nome, anche parziale, o chiave).
+        device: String,
+        /// Server (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+    },
+    /// Ristampa una delle ultime stampe; senza nome le elenca.
+    Reprint {
+        /// Nome della stampa, anche parziale, o il suo numero nell'elenco.
+        what: Option<String>,
+        /// Copie (predefinito: quelle di prima).
+        #[arg(long)]
+        copies: Option<u32>,
+        /// Server (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+    },
+    /// Console seriale di un dispositivo del server (Arduino, bilance,
+    /// stampanti 3D): mostra i dati e manda le righe scritte. Ctrl+C per uscire.
+    Serial {
+        /// Dispositivo (nome, anche parziale, o chiave).
+        device: String,
+        /// Velocità in baud.
+        #[arg(long, default_value_t = 115_200)]
+        baud: u32,
+        /// Porta, se il dispositivo ne ha più d'una.
+        #[arg(long, default_value = "")]
+        port: String,
+        /// Server (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+    },
+    /// Misura la velocità vera di una chiavetta o di un disco; con --all
+    /// scopre anche quelli falsi o rovinati.
+    DiskTest {
+        /// Dispositivo (nome, anche parziale, o chiave).
+        device: String,
+        /// Prova tutto lo spazio libero (può durare ore).
+        #[arg(long)]
+        all: bool,
+        /// Quanti MB provare.
+        #[arg(long, default_value_t = 1024, conflicts_with = "all")]
+        mb: u64,
+        /// Volume, se il disco ne ha più d'uno.
+        #[arg(long, default_value_t = 1)]
+        volume: usize,
+        /// Server (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+    },
+    /// Importa le foto e i video di una scheda o di una chiavetta del
+    /// server in cartelle per giorno, senza doppioni.
+    Import {
+        /// Disco o lettore (nome, anche parziale, o chiave).
+        device: String,
+        /// Cartella di destinazione (predefinita: Immagini/LanUSB).
+        #[arg(long)]
+        to: Option<PathBuf>,
+        /// Tutti i file, non solo foto e video.
+        #[arg(long)]
+        all: bool,
+        /// Tutto in una cartella sola, senza dividere per giorno.
+        #[arg(long)]
+        flat: bool,
+        /// Alla fine rimozione sicura della scheda.
+        #[arg(long)]
+        eject: bool,
+        /// Server (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+    },
+    /// Appunti condivisi: quello che copi qui si incolla sugli altri PC
+    /// scelti, e viceversa (testo, immagini, file).
+    Clipboard {
+        /// `on`, `off` o `status`.
+        #[arg(default_value = "status", value_parser = ["on", "off", "status"])]
+        what: String,
+        /// Con quali PC o telefoni, separati da virgole (predefinito: tutti i PC).
+        #[arg(long)]
+        with: Option<String>,
+        /// Misura massima dei file copiati, in MB.
+        #[arg(long)]
+        max_mb: Option<u32>,
+    },
+    /// Prova la rete verso il server: ritardo, stabilità e velocità.
+    Nettest {
+        /// Server (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Accende a distanza un PC abbinato o il server (Wake on LAN).
+    Wake {
+        /// Nome del PC o del server.
+        name: String,
     },
     /// Identificativo di questo PC.
     Id,
@@ -497,7 +615,11 @@ enum Cmd {
     /// Apre «Stampa immagini» di Windows per una foto (lo usa il server
     /// per «Stampa con LanUSB»: la finestra arriva sul client).
     PrintWizard {
-        file: PathBuf,
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Alla fine toglie le foto (copie mandate dal client).
+        #[arg(long)]
+        clean: bool,
     },
     /// Scollega tutto: rilascia i dispositivi presi dalla finestra di LanUSB
     /// e mette in pausa i preferiti fino al prossimo accesso.
@@ -584,9 +706,15 @@ enum Cmd {
         /// Non aprire la finestra: stampa l'indirizzo.
         #[arg(long)]
         no_window: bool,
-        /// Apri la pagina di stampa con questo file (menu «Stampa con LanUSB»).
-        #[arg(long, value_name = "FILE")]
-        print: Option<PathBuf>,
+        /// Apri la pagina di stampa con questi file (menu «Stampa con LanUSB»).
+        #[arg(long, value_name = "FILE", num_args = 1..)]
+        print: Vec<PathBuf>,
+        /// Apri «Invia a un PC» con questi file (menu «Invia a» di Windows).
+        #[arg(long, value_name = "FILE", num_args = 1.., conflicts_with = "print")]
+        send: Vec<PathBuf>,
+        /// Come --print, con i percorsi scritti in un file (uno per riga).
+        #[arg(long, value_name = "FILE", hide = true)]
+        print_list: Option<PathBuf>,
     },
 }
 
@@ -861,6 +989,36 @@ mod cli_en {
         ("Crea una cartella sul disco", "Creates a folder on the disk"),
         ("Rinomina o sposta (con --to)", "Renames or moves (with --to)"),
         ("Nuovo percorso per --rename", "New path for --rename"),
+        ("Manda file o un testo a un altro PC abbinato (arrivano nella sua cartella Download, con una notifica)", "Sends files or a text to another paired PC (they arrive in its Downloads folder, with a notification)"),
+        ("Nome del PC (più di uno separati da virgole)", "PC name (several separated by commas)"),
+        ("Testo da mandare al posto dei file", "Text to send instead of files"),
+        ("Misura la velocità vera di una chiavetta o di un disco; con --all scopre anche quelli falsi o rovinati", "Measure the real speed of a USB drive; with --all it also finds fake or damaged ones"),
+        ("Prova tutto lo spazio libero (può durare ore)", "Test all the free space (it may take hours)"),
+        ("Quanti MB provare", "How many MB to test"),
+        ("Volume, se il disco ne ha più d'uno", "Volume, if the disk has more than one"),
+        ("Ristampa una delle ultime stampe; senza nome le elenca", "Print again one of the last prints; without a name it lists them"),
+        ("Nome della stampa, anche parziale, o il suo numero nell'elenco", "Name of the print, even partial, or its number in the list"),
+        ("Copie (predefinito: quelle di prima)", "Copies (default: the same as before)"),
+        ("Console seriale di un dispositivo del server (Arduino, bilance, stampanti 3D): mostra i dati e manda le righe scritte. Ctrl+C per uscire", "Serial console of a device of the server (Arduino, scales, 3D printers): shows the data and sends the lines you type. Ctrl+C to leave"),
+        ("Velocità in baud", "Speed in baud"),
+        ("Porta, se il dispositivo ne ha più d'una", "Port, if the device has more than one"),
+        ("Riavvia un dispositivo del server, come staccare e riattaccare il cavo", "Restarts a device of the server, like unplugging the cable and plugging it back in"),
+        ("Dispositivo (nome, anche parziale, o chiave)", "Device (name, even partial, or key)"),
+        ("Importa le foto e i video di una scheda o di una chiavetta del server in cartelle per giorno, senza doppioni", "Imports the photos and videos of a card or USB drive of the server into folders by day, without duplicates"),
+        ("Disco o lettore (nome, anche parziale, o chiave)", "Disk or reader (name, even partial, or key)"),
+        ("Cartella di destinazione (predefinita: Immagini/LanUSB)", "Destination folder (default: Pictures/LanUSB)"),
+        ("Tutti i file, non solo foto e video", "All files, not only photos and videos"),
+        ("Tutto in una cartella sola, senza dividere per giorno", "Everything in one folder, not split by day"),
+        ("Alla fine rimozione sicura della scheda", "Safely remove the card at the end"),
+        ("Appunti condivisi: quello che copi qui si incolla sugli altri PC scelti, e viceversa (testo, immagini, file)", "Shared clipboard: what you copy here can be pasted on the other chosen PCs, and vice versa (text, pictures, files)"),
+        ("`on`, `off` o `status`", "`on`, `off` or `status`"),
+        ("Con quali PC o telefoni, separati da virgole (predefinito: tutti i PC)", "Which PCs or phones, comma separated (default: all PCs)"),
+        ("Misura massima dei file copiati, in MB", "Largest size of the copied files, in MB"),
+        ("Prova la rete verso il server: ritardo, stabilità e velocità", "Tests the network to the server: latency, stability and speed"),
+        ("Accende a distanza un PC abbinato o il server (Wake on LAN)", "Turns on a paired PC or the server remotely (Wake on LAN)"),
+        ("Nome del PC o del server", "Name of the PC or server"),
+        ("Alimentatore (--source feeder): fronte e retro", "Feeder (--source feeder): both sides"),
+        ("Alimentatore: scarta le pagine bianche", "Feeder: skip blank pages"),
         ("Rimozione sicura: dopo il disco si può staccare dal server", "Safe removal: afterwards the disk can be unplugged from the server"),
         ("Volume (partizione) del disco: 1 = il primo", "Volume (partition) of the disk: 1 = the first"),
         ("Avvia il servizio sul PC a cui sono collegati i dispositivi", "Starts the service on the PC the devices are plugged into"),
@@ -989,7 +1147,27 @@ mod cli_en {
         ("Pagina da aprire: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, diagnostica, app/ID", "Page to open: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, diagnostica, app/ID"),
         ("Server da usare", "Server to use"),
         ("Non aprire la finestra: stampa l'indirizzo", "Do not open the window: print the address"),
-        ("Apri la pagina di stampa con questo file (menu «Stampa con LanUSB»)", "Open the print page with this file (\"Print with LanUSB\" menu)"),
+        ("Apri la pagina di stampa con questi file (menu «Stampa con LanUSB»)", "Open the print page with these files (\"Print with LanUSB\" menu)"),
+        ("Apri «Invia a un PC» con questi file (menu «Invia a» di Windows)", "Open \"Send to a PC\" with these files (Windows \"Send to\" menu)"),
+        ("Più foto sul vetro: ognuna trovata, raddrizzata e salvata a parte (con --out: la cartella dove metterle)", "Several photos on the glass: each one found, straightened and saved separately (with --out: the folder to put them in)"),
+        ("Per OBS e programmi di registrazione: pagina e indirizzo locali (http://127.0.0.1:PORTA/ e /video.mjpeg). Porta facoltativa", "For OBS and recording programs: local page and address (http://127.0.0.1:PORT/ and /video.mjpeg). Port optional"),
+        ("Audio in rete: il microfono, la scheda audio o la scheda di acquisizione del server su questo PC", "Network audio: the server's microphone, sound card or capture card on this PC"),
+        ("Dove: «speakers» (altoparlanti, predefinito), «mic» (microfono virtuale «LanUSB Microfono» per Zoom, Teams, OBS…), un file .wav o il nome di un'uscita audio di questo PC", "Where: \"speakers\" (default), \"mic\" (virtual microphone \"LanUSB Microfono\" for Zoom, Teams, OBS…), a .wav file or the name of an audio output of this PC"),
+        ("Per OBS e VLC: indirizzo locale http://127.0.0.1:PORTA/audio.wav", "For OBS and VLC: local address http://127.0.0.1:PORT/audio.wav"),
+        ("Campioni al secondo (predefinito 48000)", "Samples per second (default 48000)"),
+        ("Canali (predefinito 2)", "Channels (default 2)"),
+        ("Pacchetto dei log di tutti i PC, e dove inviarlo", "Log package of all PCs, and where to send it"),
+        ("Raccoglie i log del server e dei client accesi in un file ZIP", "Collect the logs of the server and of the running clients in a ZIP file"),
+        ("File (o cartella) dove salvarlo", "File (or folder) to save it to"),
+        ("Non inviarlo, anche se è impostata una destinazione", "Do not send it, even if a destination is set"),
+        ("Sul server: repository GitHub privato a cui inviarli (il token si scrive quando viene chiesto, mai nel comando)", "On the server: private GitHub repository to send them to (type the token when asked, never in the command)"),
+        ("proprietario/nome del repository", "owner/name of the repository"),
+        ("Invio automatico", "Automatic sending"),
+        ("Smette di inviare e dimentica il token", "Stop sending and forget the token"),
+        ("Debian: PC usato solo come server. «on» spegne i servizi che non servono (aggiornamenti dei programmi in background, firmware, modem, ricerca di stampanti in rete, indicizzazione dei file...), «off» li riaccende come prima. Senza valore mostra cosa è spento", "Debian: PC used only as a server. \"on\" turns off the services that are not needed (background program updates, firmware, modems, network printer search, file indexing...), \"off\" turns them back on as before. With no value it shows what is off"),
+        ("Con «on»: dal prossimo avvio niente desktop (terminale e SSH)", "With \"on\": no desktop from the next start (terminal and SSH)"),
+        ("Pagina da aprire: dispositivi, programmi, attivita, server, client, aggiornamenti, impostazioni, diagnostica, app/ID", "Page to open: dispositivi (devices), programmi (programs), attivita (activity), server, client, aggiornamenti (updates), impostazioni (settings), diagnostica (diagnostics), app/ID"),
+        ("Alla fine toglie le foto (copie mandate dal client)", "Remove the photos at the end (copies sent by the client)"),
     ];
 }
 
@@ -1268,7 +1446,7 @@ async fn run() -> anyhow::Result<()> {
             }
         }
 
-        Cmd::Scan { device, server, out, dpi, color, format, source, deep, preview, photos, ready, name } => {
+        Cmd::Scan { device, server, out, dpi, color, format, source, deep, preview, photos, duplex, skip_blank, ready, name } => {
             use lanusb_core::autoshare::scan::{ColorMode, ScanFormat, ScanSettings, ScanSource};
             let name = name.unwrap_or_else(client::default_client_name);
             let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
@@ -1296,6 +1474,8 @@ async fn run() -> anyhow::Result<()> {
                 },
                 preview,
                 split: photos,
+                duplex,
+                skip_blank,
             };
             if photos && !api.info().await?.features.iter().any(|f| f == "scan-split") {
                 lanusb_core::tr!(bail!("per separare le foto il server va aggiornato a LanUSB 0.4.3"), bail!("to separate the photos the server needs LanUSB 0.4.3"));
@@ -1326,7 +1506,8 @@ async fn run() -> anyhow::Result<()> {
                 },
             )
             .await?;
-            if photos {
+            // Più file: foto separate o fogli dell'alimentatore.
+            if photos || job.files.len() > 1 {
                 let dir = out.unwrap_or_else(|| PathBuf::from("."));
                 std::fs::create_dir_all(&dir).with_context(|| lanusb_core::tr!(format!("non riesco a creare {}", dir.display()), format!("cannot create {}", dir.display())))?;
                 for n in 1..=job.files.len().max(1) {
@@ -1428,6 +1609,10 @@ async fn run() -> anyhow::Result<()> {
             };
             let feed = api.video_feed(&d.key.0, &name, &opts).await?;
             let (mut rx, stats) = (feed.rx, feed.stats);
+            let mut follow = lanusb::look::Follow::new(&d.key.0);
+            if let Some(s) = sink.as_mut() {
+                s.look(follow.now);
+            }
             let mut frames = 0u64;
             let mut shown_info: Option<String> = None;
             loop {
@@ -1443,6 +1628,9 @@ async fn run() -> anyhow::Result<()> {
                     w.write_all(&f.data)?;
                 }
                 if let Some(s) = sink.as_mut() {
+                    if follow.poll() {
+                        s.look(follow.now);
+                    }
                     s.frame(&f)?;
                 }
                 stats.shown(t.elapsed());
@@ -1623,6 +1811,162 @@ async fn run() -> anyhow::Result<()> {
         Cmd::Forget { server } => {
             let k = lanusb::net::Connector::system().forget(&server)?;
             lanusb_core::tr!(println!("Server «{}» dimenticato.", k.name), println!("Server «{}» forgotten.", k.name));
+        }
+
+        Cmd::Send { to, files, text, server } => {
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let me = client::default_client_name();
+            let to: Vec<String> = to.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+            if let Some(t) = &text {
+                api.post_send(&me, &to, Err(t), |_, _| {}).await?;
+                lanusb_core::tr!(println!("Mandato a {}.", to.join(", ")), println!("Sent to {}.", to.join(", ")));
+            }
+            if text.is_none() && files.is_empty() {
+                bail!(lanusb_core::tr!("indica i file da mandare o --text", "give the files to send or --text"));
+            }
+            for f in &files {
+                let p = api.post_send(&me, &to, Ok(f), |_, _| {}).await.with_context(|| f.display().to_string())?;
+                lanusb_core::tr!(println!("«{}» mandato a {}.", p.name, to.join(", ")), println!("«{}» sent to {}.", p.name, to.join(", ")));
+            }
+        }
+
+        Cmd::Restart { device, server } => {
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devices = api.devices().await?;
+            let d = client::find_device(&devices, &device)?;
+            println!("{}: {}", d.name, api.restart(&d.key.0, &client::default_client_name()).await?);
+        }
+
+        Cmd::Reprint { what, copies, server } => {
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let list = api.prints().await?;
+            let Some(what) = what else {
+                for (i, p) in list.iter().take(40).enumerate() {
+                    println!("{:>3}  {}  ({}, {}, ×{})", i + 1, p.name, p.device_name, p.client, p.settings.copies);
+                }
+                return Ok(());
+            };
+            let low = what.to_lowercase();
+            let p = what.parse::<usize>().ok().and_then(|n| list.get(n.checked_sub(1)?)).or_else(|| list.iter().find(|p| p.name.to_lowercase().contains(&low)));
+            let p = p.with_context(|| lanusb_core::tr!(format!("nessuna stampa «{what}» tra quelle tenute"), format!("no print “{what}” among the kept ones")))?;
+            let j = api.reprint(p.id, &client::default_client_name(), copies).await?;
+            println!("{}: {}", j.device_name, j.title);
+        }
+
+        Cmd::Serial { device, baud, port, server } => {
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devices = api.devices().await?;
+            let d = client::find_device(&devices, &device)?;
+            api.serial(&d.key.0, &client::default_client_name(), baud, &port).await?;
+        }
+
+        Cmd::DiskTest { device, all, mb, volume, server } => {
+            use std::io::Write;
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devices = api.devices().await?;
+            let d = client::find_device(&devices, &device)?;
+            let s = api
+                .disk_test(&d.key.0, &client::default_client_name(), volume.saturating_sub(1), (!all).then_some(mb), |s| {
+                    let what = if s.phase == "read" { lanusb_core::tr!("rilettura", "reading") } else { lanusb_core::tr!("scrittura", "writing") };
+                    let v = if s.phase == "read" { s.read.last() } else { s.write.last() };
+                    print!("\r{what} {}/{} MB  {:.0} MB/s      ", s.done, s.total, v.copied().unwrap_or(0.0));
+                    let _ = std::io::stdout().flush();
+                })
+                .await?;
+            println!("\r{:48}\r{}", "", s.report());
+            if s.error.is_some() || s.bad > 0 {
+                std::process::exit(1);
+            }
+        }
+
+        Cmd::Import { device, to, all, flat, eject, server } => {
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devices = api.devices().await?;
+            let d = client::find_device(&devices, &device)?;
+            let folder = match to {
+                Some(t) => std::path::absolute(t)?,
+                None => lanusb::ingest::default_folder(),
+            };
+            let o = lanusb::ingest::Import { key: d.key.0.clone(), name: d.name.clone(), folder, all, by_day: !flat, eject, ..Default::default() };
+            let last = std::sync::Mutex::new(0);
+            let st = lanusb::ingest::run_now(api, &client::default_client_name(), &o, |s| {
+                let mut l = last.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let pct = (s.bytes * 100).checked_div(s.total).unwrap_or(0);
+                if s.running && !s.looking && pct > *l {
+                    *l = pct;
+                    eprint!("\r{pct:3}%  {}/{}  {}/s   ", s.done, s.files, lanusb::format::size(s.speed));
+                }
+            })
+            .await
+            .context(lanusb_core::tr!("c'è già un'importazione in corso", "an import is already running"))?;
+            eprintln!();
+            anyhow::ensure!(st.error.is_empty(), "{}", st.error);
+            println!("{}\n{}", lanusb::ingest::summary(&st), o.folder.display());
+        }
+
+        Cmd::Clipboard { what, with, max_mb } => {
+            let mut s = lanusb::clip::load();
+            if what != "status" || with.is_some() || max_mb.is_some() {
+                if what != "status" {
+                    s.on = what == "on";
+                }
+                if let Some(w) = with {
+                    s.with = w.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+                    if s.with.iter().any(|x| x.eq_ignore_ascii_case("tutti") || x.eq_ignore_ascii_case("all")) {
+                        s.with = vec![lanusb::clip::ALL.into()];
+                    }
+                }
+                s.max_mb = max_mb.unwrap_or(s.max_mb).clamp(1, 20_000);
+                lanusb::clip::save(&s)?;
+            }
+            let all = s.with.iter().any(|w| w == lanusb::clip::ALL);
+            let who = if all { lanusb_core::tr!("tutti i PC", "all PCs").to_string() } else { s.with.join(", ") };
+            if !s.on {
+                lanusb_core::tr!(println!("Appunti condivisi: spenti."), println!("Shared clipboard: off."));
+            } else {
+                lanusb_core::tr!(println!("Appunti condivisi: accesi, con {who} (file fino a {} MB).", s.max_mb), println!("Shared clipboard: on, with {who} (files up to {} MB).", s.max_mb));
+                let st = lanusb::clip::state();
+                if !lanusb::single::running("agente") {
+                    lanusb_core::tr!(println!("L'agente di LanUSB (icona vicino all'orologio) non è attivo: senza, non passa niente."), println!("The LanUSB agent (icon near the clock) is not running: without it nothing is shared."));
+                } else if what == "status" {
+                    if st.who.is_empty() {
+                        lanusb_core::tr!(println!("Nessun altro PC li ha accesi in questo momento."), println!("No other PC has it on right now."));
+                    } else {
+                        lanusb_core::tr!(println!("In questo momento con: {}.", st.who.join(", ")), println!("Right now with: {}.", st.who.join(", ")));
+                    }
+                    if !st.error.is_empty() {
+                        println!("{}", st.error);
+                    }
+                }
+            }
+        }
+
+        Cmd::Nettest { server, json } => {
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let p = lanusb::lan::ping(&api, 60).await;
+            anyhow::ensure!(p.lost < p.sent, lanusb_core::tr!("il server non risponde alla prova (serve LanUSB 0.4.4)", "the server does not answer the test (LanUSB 0.4.4 needed)"));
+            let (down, up) = (lanusb::lan::down(&api, 3.0).await?, lanusb::lan::up(&api, 3.0).await?);
+            if json {
+                println!("{}", serde_json::json!({ "ping": p, "down_mbit": down, "up_mbit": up }));
+            } else {
+                lanusb_core::tr!(
+                    println!("Ritardo {:.1} ms (95%: {:.1}), variazione {:.1} ms, persi {}/{}\nDal server {down:.0} Mbit/s · al server {up:.0} Mbit/s", p.median, p.p95, p.jitter, p.lost, p.sent),
+                    println!("Latency {:.1} ms (95%: {:.1}), jitter {:.1} ms, lost {}/{}\nFrom the server {down:.0} Mbit/s · to the server {up:.0} Mbit/s", p.median, p.p95, p.jitter, p.lost, p.sent)
+                );
+            }
+        }
+
+        Cmd::Wake { name } => {
+            // Un server abbinato si accende da qui; un altro PC lo accende il server.
+            let known = lanusb::net::Connector::system().known();
+            match known.find(&name) {
+                Some(k) => {
+                    let macs = lanusb::post::server_macs().get(&k.id);
+                    lanusb::lan::wake(&macs)?;
+                }
+                None => lanusb::net::Connector::system().connect(None).await?.wake_pc(&name).await?,
+            }
+            lanusb_core::tr!(println!("Segnale di accensione mandato a {name}: se è abilitato nel suo BIOS si accende tra poco."), println!("Wake signal sent to {name}: if enabled in its BIOS it will turn on shortly."));
         }
 
         Cmd::Logs { action: LogsAction::Pack { server, out, no_send } } => {
@@ -2063,9 +2407,21 @@ async fn run() -> anyhow::Result<()> {
                 std::process::exit(1);
             }
         }
-        Cmd::Gui { page, server, no_window, print } => lanusb::gui::run(page, server, !no_window, print).await?,
+        Cmd::Gui { page, server, no_window, mut print, send, print_list } => {
+            if let Some(l) = print_list {
+                print = lanusb::printmenu::read_list(&l)?;
+            } else if !print.is_empty() && !no_window {
+                // Un processo per foto (menu classico di Windows): una finestra sola.
+                match lanusb::printmenu::gather(print) {
+                    Some(f) => print = f,
+                    None => return Ok(()),
+                }
+            }
+            let with = if send.is_empty() { lanusb::gui::Opened::Print(print) } else { lanusb::gui::Opened::Send(send) };
+            lanusb::gui::run(page, server, !no_window, with).await?
+        }
 
-        Cmd::PrintWizard { file } => lanusb::printwiz::run(&file)?,
+        Cmd::PrintWizard { files, clean } => lanusb::printwiz::run(&files, clean)?,
         Cmd::DisconnectAll => {
             let n = lanusb::favorites::disconnect_all().await;
             lanusb_core::tr!(println!("Scollegati {n} dispositivi; preferiti in pausa fino al prossimo accesso."), println!("Disconnected {n} devices; favorites paused until the next sign-in."));
@@ -2081,7 +2437,7 @@ async fn run() -> anyhow::Result<()> {
                     let Some(q) = q else { continue };
                     let d = client::find_device(&devices, &q)?;
                     let when = if stream_only { lanusb::favorites::When::Stream } else { lanusb::favorites::When::Always };
-                    lanusb::favorites::set(lanusb::favorites::Favorite { server: api.host(), key: d.key.0.clone(), name: d.name.clone(), when }, on)?;
+                    lanusb::favorites::set(lanusb::favorites::Favorite { server: api.host(), key: d.key.0.clone(), name: d.name.clone(), when, program: String::new(), hours: None }, on)?;
                 }
             }
             let favs = lanusb::favorites::load();
@@ -2209,6 +2565,20 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
     } else {
         match tokio::net::TcpListener::bind(tunnel_bind).await {
             Ok(l) => Some(tokio::spawn(server::serve_tunnel(srv.clone(), l))),
+            // Un server che si sta ancora chiudendo: tra poco la lascia.
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                tracing::warn!("tunnel USB/IP cifrato: porta {tunnel_bind} occupata, si riprova");
+                let srv = srv.clone();
+                Some(tokio::spawn(async move {
+                    match lanusb::net::bind_when_free(tunnel_bind).await {
+                        Ok(l) => {
+                            tracing::info!("tunnel USB/IP cifrato: porta {tunnel_bind} di nuovo libera");
+                            server::serve_tunnel(srv, l).await;
+                        }
+                        Err(e) => tracing::warn!("tunnel USB/IP cifrato non attivo (porta {tunnel_bind}): {e}"),
+                    }
+                }))
+            }
             Err(e) => {
                 tracing::warn!("tunnel USB/IP cifrato non attivo (porta {tunnel_bind}): {e}");
                 None
@@ -2262,6 +2632,12 @@ async fn run_agent() -> anyhow::Result<()> {
         tokio::spawn(lanusb::favorites::run(launcher.clone(), name.clone()));
         // Foto lasciate in una cartella: in coda da sole (se accesa).
         tokio::spawn(lanusb::hotfolder::run(name.clone()));
+        // Foto di una scheda appena inserita: importate da sole (se acceso).
+        tokio::spawn(lanusb::ingest::run(name.clone()));
+        // Mouse e tastiera per più PC (se acceso).
+        tokio::spawn(lanusb::desk::run());
+        // Copie di sicurezza delle cartelle di questo PC sui dischi del server.
+        tokio::spawn(lanusb::backup::run(name.clone()));
         // API locale per Home Assistant, script e il server MCP.
         match lanusb::automation::serve(launcher, name.clone()).await {
             Ok(port) => tracing::info!("API di automazione sulla porta {port}"),
@@ -2285,6 +2661,13 @@ async fn run_agent() -> anyhow::Result<()> {
     // completata, originale da posizionare) da ogni principale abbinato.
     if work {
         tokio::spawn(watch_events());
+    }
+    // «Invia a un PC»: file e messaggi per questo PC, da tutti i server.
+    if serve || work {
+        tokio::spawn(lanusb::post::run(name.clone(), serve));
+        // Appunti condivisi, se accesi su questo PC. Il server può essere
+        // stato avviato a mano: si prova comunque anche qui.
+        tokio::spawn(lanusb::clip::run(true));
     }
 
     // Principale: apre i programmi chiesti dalle postazioni in questa sessione.
@@ -2680,7 +3063,7 @@ async fn open_app(app: &str, server: Option<&str>, client_name: &str, on_server:
     let offer = lanusb_core::shortcuts::find_offer(&offers, app).with_context(|| lanusb_core::tr!(format!("«{app}» non è più offerto a {client_name} dal PC {label}"), format!("«{app}» is no longer offered to {client_name} by the PC {label}")))?;
     if !on_server {
         // La finestra del programma arriva qui, nell'interfaccia di LanUSB.
-        return lanusb::gui::run(Some(format!("app/{}", offer.id)), Some(api.host_port()), true, None).await;
+        return lanusb::gui::run(Some(format!("app/{}", offer.id)), Some(api.host_port()), true, lanusb::gui::Opened::Print(vec![])).await;
     }
     let outcome = api.open_app(&offer.id, client_name).await?;
     let how = match outcome {
@@ -2811,5 +3194,25 @@ fn print_event(e: UseEvent) {
             println!("Porta seriale su questo PC: {} (sceglila nel programma: LightBurn, PrusaSlicer, Cura, OctoPrint...).", ports.join(", ")),
             println!("Serial port on this PC: {} (choose it in your program: LightBurn, PrusaSlicer, Cura, OctoPrint...).", ports.join(", "))
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ogni aiuto dei comandi ha la versione inglese.
+    #[test]
+    fn every_help_text_has_english() {
+        fn check(c: &clap::Command, path: &str, missing: &mut Vec<String>) {
+            let texts = c.get_about().into_iter().map(ToString::to_string).chain(c.get_arguments().filter(|a| !a.is_hide_set()).filter_map(|a| a.get_help()).map(ToString::to_string));
+            missing.extend(texts.filter(|t| cli_en::help(t).is_none()).map(|t| format!("{path}: {t}")));
+            for s in c.get_subcommands().filter(|s| !s.is_hide_set()) {
+                check(s, &format!("{path} {}", s.get_name()), missing);
+            }
+        }
+        let mut missing = Vec::new();
+        check(&<Cli as clap::CommandFactory>::command(), "lanusb", &mut missing);
+        assert!(missing.is_empty(), "{}", missing.join("\n"));
     }
 }

@@ -1,0 +1,317 @@
+# Le funzioni, una per una (dalla 0.4.4)
+
+Tutto quello che si può fare oltre a collegare un dispositivo. Nella finestra di
+LanUSB sta quasi tutto nella pagina **Strumenti**; con **Ctrl+K** si cercano
+pagine, dispositivi e comandi.
+
+Client e server vanno aggiornati tutti e due: una funzione che il server non
+conosce ancora semplicemente non compare.
+
+![Pagina «Strumenti»](img/pc-strumenti.png)
+
+- [Stampare](#stampare) · [Ristampa](#ristampa) ·
+  [Cabina foto](#cabina-foto) · [Scatto in studio](#scatto-in-studio) ·
+  [Clienti con il telefono](#clienti-con-il-telefono) · [Etichette](#etichette)
+- [Scanner](#scanner) · [Webcam](#webcam) · [Dischi e schede](#dischi-e-schede)
+- [Tra i PC](#tra-i-pc): invio di file, appunti condivisi, un mouse per più PC
+- [Porte seriali](#porte-seriali) · [Prove e diagnosi](#prove-e-diagnosi) · [Avvisi ad altri programmi](#avvisi-ad-altri-programmi)
+- [Riga di comando](#riga-di-comando)
+
+## Stampare
+
+![Finestra «Stampa foto»](img/pc-stampa-foto.png)
+
+**Stampa foto…** (sulla scheda di una stampante in AutoShare) impagina sul
+client, a 300 o 600 dpi, e al server manda fogli già pronti:
+
+- una foto per foglio, 2, 4, 6 o 9 per foglio, misura a scelta in millimetri,
+  poster su più fogli, provini con i nomi dei file;
+- **fototessere** con le misure dei documenti (35 × 45, 51 × 51, 50 × 70…) e la
+  guida per l'altezza del viso, che non si stampa;
+- **strisce 5 × 15**, come nelle cabine;
+- «Migliora» (toglie velature e dominanti), luminosità, contrasto,
+  saturazione, bianco e nero, logo, scritta, segni di taglio, correzione della
+  misura per le stampanti che ingrandiscono;
+- **foglio di prova** (in «Prova e misure della stampante»): colori, grigi,
+  incarnati, testi piccoli, righelli e bordi numerati sulla carta scelta. Si
+  misura il righello, si scrive il numero, e da lì fototessere e misure precise
+  escono giuste anche sulle stampanti che ingrandiscono;
+- formati preferiti da richiamare con un clic, foto incollate con Ctrl+V.
+
+La carta si sceglie tra i formati che il driver della stampante dichiara.
+
+**Stampa con LanUSB** (tasto destro in Esplora file) accetta più foto insieme
+e può aprire «Stampa immagini» di Windows sul server oppure questa
+impaginazione. Le foto vengono raddrizzate secondo l'orientamento scritto
+dalla fotocamera e i profili colore (Adobe RGB, Display P3…) convertiti. I
+file grandi passano a pezzi: se la rete cade si riprende da dove si era.
+
+## Ristampa
+
+![Le ultime stampe con l'anteprima](img/pc-ristampa.png)
+
+In **Attività e code** → **Ristampa** si attiva una volta e si sceglie per quanto
+tenere le stampe (da un giorno a tre mesi). Da lì in poi ogni stampa mandata con
+LanUSB si ritrova con la sua anteprima: si cerca per nome, si scelgono le copie e
+si ristampa con le stesse impostazioni, oppure si reimpagina.
+
+Ognuno vede le proprie; un'opzione le mostra a tutti i PC abbinati. Le copie
+stanno sul server, al massimo 4 GB, e si cancellano da sole; spegnendo la
+funzione si cancellano subito. Non comprende le stampe fatte dai programmi con la
+stampante in USB fisico o dalla finestra «Stampa immagini» di Windows.
+
+## Cabina foto
+
+![Cabina foto con il conto alla rovescia](img/pc-cabina.png)
+
+In **Strumenti → Cabina foto**. Una webcam, un conto alla rovescia, da uno a quattro
+scatti e la stampa: chi è davanti fa tutto con un tocco o con la barra
+spaziatrice.
+
+Si scelgono webcam, stampante, carta, sfondo, scritta, data, logo e colori
+(naturale, vivace, morbido, bianco e nero). I fogli possono andare anche nella
+cartella Download e nei file in comune, da dove li prendono i telefoni
+autorizzati. La parte chiara dell'inquadratura è quella che finisce in stampa.
+Si esce con Esc.
+
+Con «Alla fine mostra un QR» chi è in posa inquadra il codice e si scarica
+foglio e singole foto sul telefono, collegato alla stessa rete. Ogni giro di
+scatti ha il suo collegamento, che nessun altro può indovinare e che si cancella
+dopo un giorno; in **Clienti con il telefono** si possono togliere anche subito.
+
+Per avere le due strisce già separate, sulle DNP e simili si accende il taglio
+a metà («2 inch cut») nelle preferenze del driver.
+
+## Scatto in studio
+
+![Scatto in studio: foto grande, istogramma e scelte](img/pc-scatto.png)
+
+La reflex o la mirrorless resta collegata al server con il cavo; si scatta con il
+suo pulsante e **la foto compare subito grande sullo schermo** di uno o più PC.
+Dalla scheda della fotocamera → **Scatto in studio**.
+
+- Istogramma, zone bruciate segnate in rosso e nere in blu, griglia, clic per
+  ingrandire al 100%.
+- **Stella** (tasto S) sulle foto buone, poi **Stampa le scelte**: si apre
+  l'impaginazione, fototessere comprese. **A un cliente…** gliele fa vedere e
+  scegliere sul telefono con un QR.
+- **Salva tutte in una cartella**: ogni nuovo scatto finisce da solo su quel PC.
+- Si scatta anche dal PC (barra spaziatrice) e si cambiano ISO, tempo, diaframma
+  e bilanciamento del bianco, se la fotocamera lo permette.
+- Negativo e JPEG dello stesso scatto contano come una foto sola.
+
+**Il cliente guarda su un tablet**: sul tablet autorizzato, **Guarda → Foto in
+studio**. Ogni scatto compare da solo a tutto schermo; il cliente scorre con il
+dito e mette il **cuore** a quelle che vuole. I cuori sono le stelle sul PC, da
+stampare con un clic.
+
+Con la fotocamera collegata al server serve `gphoto2` (`sudo apt install gphoto2`,
+su Linux e Mac). Le foto restano anche sulla scheda della
+macchina, se lei le salva lì; sul server si tengono al massimo sette giorni.
+
+**Con Windows, o con qualsiasi fotocamera**: da **Strumenti → Scatto in studio**
+scegli **Una cartella di questo PC**, quella in cui salva il
+programma della fotocamera (NX Tether, EOS Utility, Imaging Edge) o l'invio
+Wi‑Fi. Ogni foto nuova compare da sola, con gli stessi strumenti.
+
+## Clienti con il telefono
+
+![Pagina «Clienti»: ordini divisi per cliente](img/pc-clienti.png)
+
+In **Strumenti → Clienti con il telefono**. Il cliente inquadra un
+QR con la fotocamera: nessuna app, nessun abbinamento, pagina nella sua lingua
+(italiano, inglese, tedesco, francese, spagnolo).
+
+- **Ricevi foto**: il cliente sceglie le foto (anche tante insieme, e PDF),
+  scrive nome e richieste, preme «Ho finito». Al PC che ha creato il QR arriva
+  un avviso; le foto sono divise per cliente, con **Stampa…** e **Scarica**. Se
+  il Wi‑Fi cade un momento, l'invio riprende da dove era.
+- **Ordine**: scrivi i formati, uno per riga, anche con il prezzo («10×15 = 0,30»).
+  Il cliente sceglie formato e copie, per tutte o foto per foto, e vede il totale
+  da pagare al banco (LanUSB non incassa niente). Sul PC l'ordine è diviso per
+  formato: **Stampa…** apre la stampa con le copie già impostate. Se tra i tuoi
+  formati salvati ce n'è uno con lo stesso nome, imposta anche carta e
+  impaginazione.
+- **Numero e «Pronto»**: ogni ordine ha un numero, uguale sul telefono e sul PC.
+  Quando premi **Pronto**, la pagina del cliente dice che può ritirare.
+- **Consegna foto**: scegli le foto dal PC, o dalla galleria di una scheda con «A
+  un cliente…». Il cliente le guarda, segna con il cuore quelle che vuole e, se
+  lo permetti, scarica gli originali; altrimenti vede solo anteprime piccole.
+- **Cartello**: un PDF A4 da mettere sul banco, con il QR della pagina e, se vuoi,
+  quello per entrare nel Wi‑Fi.
+
+Regole: il telefono deve stare sulla rete del server; apre solo chi ha il QR;
+ogni cliente vede solo le sue cose e non può entrare nel resto di LanUSB; si
+accettano solo foto, video e PDF, fino a 2 GB l'uno. Le foto ricevute si
+cancellano da sole dopo i giorni che scegli (la pagina lo dice al cliente),
+quelle consegnate alla scadenza del QR. La pagina viaggia in HTTP, senza
+cifratura, come quella dei telefoni sulla porta 7340: usa un Wi‑Fi protetto da
+password. Le foto HEIC degli
+iPhone diventano JPEG sul telefono quando il browser lo permette; le altre si
+scaricano, ma dal browser non si stampano.
+
+![Il telefono del cliente: scelta delle foto, ordine, numero, consegna](img/telefono-cliente.png)
+
+Se il cliente può soltanto guardare, si può mettere una **scritta sopra le
+anteprime** (per esempio il nome del negozio): la aggiunge il server, quindi non si
+toglie dal telefono, e in cambio le foto si vedono anche a tutto schermo. Gli
+originali restano puliti e non escono finché non lo si permette.
+
+## Etichette
+
+![Etichette su foglio A4, da una tabella](img/pc-etichette.png)
+
+In **Strumenti → Etichette**: testo, **QR**, **Code 128** ed **EAN-13/EAN-8**, una per
+volta su una stampante di etichette o su fogli A4 adesivi (24, 21, 14 o 65 per
+foglio, anche partendo da un foglio già iniziato).
+
+- **Da una tabella**: si incolla da Excel o si trascina un CSV. La prima riga dà
+  i nomi, che si usano tra graffe: `{nome}`, `{prezzo}`, `{codice}`. Una colonna
+  «copie» dice quante stamparne di ognuna.
+- **Numerate**: `{n}` è il numero, `{n:4}` lo scrive con quattro cifre (0001).
+
+Le barre cadono sempre su punti interi della stampante; un codice non valido o
+troppo lungo per l'etichetta viene segnalato prima di stampare. «Salva in PDF»
+dà un file con le misure esatte.
+
+## Scanner
+
+La finestra **Scansione** ha profili pronti (documento, foto, pellicola…),
+l'anteprima con il ritaglio trascinabile, il riconoscimento dell'originale sul
+piano e, per i documenti, un **PDF di più pagine** da ordinare, ruotare e
+ripulire prima di salvarlo.
+
+## Webcam
+
+In **Guarda live**:
+
+- ingrandimento, rotazione, specchio, fermo immagine, griglie, confronto con
+  una foto, note disegnate sopra, aiuto per la messa a fuoco, finestrella in
+  primo piano;
+- **webcam virtuale inquadrata**: ingrandisci e sposta, e Zoom, Teams o OBS
+  vedono la stessa inquadratura; «pausa» lascia agli altri l'ultima immagine;
+- **time-lapse sul server**: un'immagine ogni tot secondi;
+- **solo i movimenti**: il server scrive da 2 secondi prima a 5 dopo ogni
+  movimento e avvisa con una notifica. Serve una webcam che manda immagini
+  MJPEG, cioè quasi tutte. Se nell'inquadratura passano altre persone, avvisale.
+
+**Strumenti → Regia** mostra tutte le webcam del server insieme.
+
+## Dischi e schede
+
+![Galleria delle foto di una scheda](img/pc-galleria.png)
+
+- **Galleria**: la pagina di un disco condiviso mostra le foto in anteprima
+  (anche i RAW, usando l'immagine che contengono); da lì si stampano
+  direttamente.
+- **Importa foto…**: copia foto e video di una scheda in cartelle per giorno,
+  senza doppioni, anche da sola appena la scheda viene inserita, con rimozione
+  sicura alla fine. Dalla scheda non cancella mai niente.
+- **Copia di sicurezza**: tiene una copia delle cartelle scelte su un disco del
+  server. Un file modificato o cancellato resta nelle versioni precedenti per
+  il tempo scelto.
+
+![Prova del disco: velocità di scrittura e lettura](img/pc-disco.png)
+
+**Prova il disco** (nella pagina del disco) misura la velocità vera di
+chiavette e schede, in scrittura e in lettura, e dice se bastano per il video
+4K. Provando tutto lo spazio libero scopre le **chiavette false**, che dichiarano
+più di quello che tengono, e quelle che si stanno rovinando. Scrive solo nello
+spazio libero e alla fine cancella i suoi file; se la chiavetta serve ad altro
+(USB fisico, rimozione sicura) la prova si ferma da sola.
+
+## Tra i PC
+
+Pagina **Condivisi**.
+
+**Invia a un PC**: file, foto, testi e link arrivano nella cartella
+Download → LanUSB dell'altro PC con una notifica. Se è spento li trova quando
+si riaccende, entro 7 giorni. In Windows c'è anche «Invia a → LanUSB».
+
+![Appunti condivisi: con chi e cosa è appena passato](img/pc-appunti.png)
+
+**Appunti condivisi**: quello che copi su un PC si incolla sugli altri, subito:
+testo, testo formattato, immagini, file e cartelle. Va acceso su ogni PC, che
+sceglie con chi condividere; passa solo tra chi si è scelto a vicenda, cifrato,
+e il server non salva niente. Le password copiate da un gestore di password non
+partono, se il programma le segnala come riservate.
+
+![Un mouse e una tastiera per più PC: chi sta da che parte](img/pc-mouse.png)
+
+**Un mouse e una tastiera per più PC**: spingi il puntatore contro il bordo
+dello schermo e continui sul PC accanto.
+
+- Sul PC con il mouse accendi la voce e scegli chi gli sta a destra, a
+  sinistra, sopra o sotto.
+- Sull'altro PC accendi la stessa voce e scegli chi lo può comandare. Senza
+  questo permesso non succede niente.
+- **Ctrl+Alt+Home** riporta sempre mouse e tastiera al loro PC.
+- Se tra chi può comandarlo scegli un **telefono**, nella sua pagina compare
+  «Comanda»: diventa tavoletta, tastiera, telecomando per le presentazioni e, su
+  Android, lettore di codici a barre ([come](TELEFONI.md#dalla-044)).
+
+Funziona su Windows e su Linux con X11; non con Wayland, né su Mac. Windows non
+lascia comandare la schermata di accesso, le richieste di amministratore e le
+finestre dei programmi aperti come amministratore.
+
+## Porte seriali
+
+![Console seriale con il grafico dei valori](img/pc-seriale.png)
+
+Arduino, ESP32, bilance, strumenti di misura, stampanti 3D: la porta può restare
+sul server e la vedono **più PC insieme**, senza installare driver. Dalla scheda
+del dispositivo → **Console seriale**.
+
+- **Testo** dal vivo, con l'ora di ogni riga o in esadecimale.
+- **Grafico** dei numeri che arrivano: basta che la scheda scriva `temp:22.5
+  umid:48`, oppure numeri separati da virgole o spazi. Si nasconde una linea con
+  un clic e si salvano i valori in una tabella.
+- **Comandi** con la freccia su per quelli di prima, e pulsanti rapidi tuoi per
+  ogni dispositivo. Si vede quale PC ha scritto cosa.
+- Tutte le velocità, anche 250000 e quelle fuori elenco, e **Riavvia la scheda**.
+- Da terminale: `lanusb serial CH340 --baud 9600`.
+
+**Attenzione**: aprire la porta riavvia molte schede. Non farlo durante una
+stampa 3D. Per i programmi (Arduino IDE, PrusaSlicer, LightBurn) serve invece
+**Usa in USB fisico**: la porta passa a quel PC e la console condivisa si chiude.
+
+## Prove e diagnosi
+
+- **Prova della rete**: ritardo, stabilità e velocità verso il server, con un
+  consiglio su cosa ci si può fare.
+- **Accensione a distanza** (Wake on LAN) dei PC abbinati e del server.
+- **Riavvia dispositivo**: come staccare e riattaccare il cavo, senza alzarsi.
+  Non si può mentre qualcuno lo usa.
+- **Statistiche**: quanto e da chi è usato ogni dispositivo.
+- Prove per microfoni e controller dalla loro scheda.
+- **Prova tastiera, mouse e lettore** (Strumenti): quanti tasti insieme
+  riconosce la tastiera, quante volte al secondo arriva davvero il mouse,
+  pulsanti che fanno doppio clic da soli, e per i lettori di codici a barre
+  cosa leggono, se mandano Invio alla fine e se la cifra di controllo torna.
+- **Quando collegarlo da solo**: a ogni accesso, a certe ore o quando si apre
+  un programma.
+
+## Avvisi ad altri programmi
+
+Dalla pagina **Server** si scelgono gli avvenimenti (stampa finita, stampante
+che chiede attenzione, dispositivo preso o lasciato, movimento davanti a una
+webcam…) e un indirizzo da chiamare: Home Assistant, ntfy, Discord, Slack,
+Telegram o un programma tuo.
+
+## Riga di comando
+
+```
+lanusb send BANCO-1 foto.jpg            manda un file a un PC
+lanusb send BANCO-1 --text "pronto"     manda un testo
+lanusb clipboard on --with BANCO-1      appunti condivisi
+lanusb nettest                          prova della rete
+lanusb wake BANCO-1                     accende un PC
+lanusb import scheda --eject            importa le foto e toglie la scheda
+lanusb disk-test SanDisk --all          velocità e capacità vera di una chiavetta
+lanusb reprint                          elenca le ultime stampe
+lanusb reprint sposi --copies 2         ne ristampa una
+lanusb restart webcam                   riavvia un dispositivo
+lanusb serial CH340 --baud 9600         console seriale
+```
+
+`lanusb COMANDO --help` spiega tutte le opzioni.

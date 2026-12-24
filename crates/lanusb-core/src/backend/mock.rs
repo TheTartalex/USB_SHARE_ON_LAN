@@ -31,14 +31,22 @@ impl MockBackend {
             attached_client: None,
             ..Default::default()
         };
-        Self::new(vec![
+        let mut list = vec![
             d("2-1", 0x1452, 0x0001, Some("DEMO-DS620"), "DNP DS620", &[0x07]),
             d("3-2", 0x04b8, 0x0001, Some("DEMO-SLD800"), "EPSON SureLab SL-D800", &[0x07]),
             d("1-4", 0x04b8, 0x012c, None, "EPSON Perfection V700", &[0xff]),
             d("1-2", 0x0001, 0x0001, None, "Futudent Camera", &[0x0e, 0x01]),
             d("2-3", 0x0002, 0x0002, Some("DEMO-CAM"), "USB HD Webcam", &[0x0e, 0x01]),
             d("1-6", 0x0781, 0x5581, Some("DEMO-USB"), "SanDisk Ultra USB 3.0", &[0x08]),
-        ])
+        ];
+        // Solo per le prove: gli altri esempi contano sei dispositivi.
+        if std::env::var_os("LANUSB_MOCK_SERIAL").is_some() {
+            list.push(d("1-7", 0x1a86, 0x7523, None, "USB Serial CH340", &[0xff]));
+        }
+        if std::env::var_os("LANUSB_MOCK_CAMERA").is_some() {
+            list.push(d("1-8", 0x04b0, 0x0428, Some("DEMO7000"), "Nikon DSC D7000", &[0x06]));
+        }
+        Self::new(list)
     }
 
     pub fn set_attached(&self, busid: &str, client: Option<&str>) {

@@ -14,8 +14,31 @@ use std::path::{Path, PathBuf};
 
 /// Dimensione massima di un file caricato.
 pub const MAX_UPLOAD: usize = 1 << 30;
+/// Lo stesso, mandato a blocchi (TIFF e poster enormi).
+pub const MAX_CHUNKED: u64 = 8 << 30;
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+const BATCH: &str = "Stampa-";
+/// Una stampa dimenticata si toglie dopo un giorno.
+const BATCH_KEEP: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+/// Cartella delle foto di una stampa, dentro quella del client. Le vecchie
+/// si tolgono qui (di solito le toglie la finestra di stampa quando si chiude).
+pub fn batch_dir(client_dir: &Path, id: &str) -> std::io::Result<PathBuf> {
+    let d = client_dir.join(format!("{BATCH}{id}"));
+    if !d.is_dir() {
+        for e in std::fs::read_dir(client_dir)?.flatten() {
+            // Solo cartelle con un identificativo nostro, mai quelle del client.
+            let ours = e.file_name().to_string_lossy().strip_prefix(BATCH).is_some_and(|i| i.len() == 32 && i.bytes().all(|c| c.is_ascii_hexdigit()));
+            let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a > BATCH_KEEP));
+            if ours && old && e.path().is_dir() {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    dir_for(client_dir, &format!("{BATCH}{id}"))
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct FileEntry {
     pub name: String,
     pub size: u64,

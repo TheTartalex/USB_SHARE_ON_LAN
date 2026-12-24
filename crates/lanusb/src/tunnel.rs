@@ -228,6 +228,11 @@ impl Channel {
         Self::new(stream, hs)
     }
 
+    /// Il canale come scambio di messaggi di qualunque lunghezza.
+    pub fn messages(self) -> (MsgRx, MsgTx) {
+        (MsgRx { reader: self.reader, rx: self.rx, buf: Vec::new(), used: 0 }, MsgTx { writer: self.writer, tx: self.tx, out: Vec::new() })
+    }
+
     async fn send_json<T: Serialize>(&mut self, v: &T) -> std::io::Result<()> {
         let data = serde_json::to_vec(v).map_err(bad)?;
         self.tx.send(&mut self.writer, &data).await
@@ -294,6 +299,55 @@ impl Channel {
     }
 }
 
+/// Messaggio più lungo accettato (l'elenco di una copia con migliaia di file).
+const MAX_MESSAGE: usize = 8 << 20;
+
+pub struct MsgRx {
+    reader: BufReader<tokio::net::tcp::OwnedReadHalf>,
+    rx: Opener,
+    buf: Vec<u8>,
+    used: usize,
+}
+
+impl MsgRx {
+    /// Prossimo messaggio (None alla chiusura).
+    pub async fn recv(&mut self) -> std::io::Result<Option<bytes::Bytes>> {
+        self.buf.drain(..self.used);
+        self.used = 0;
+        loop {
+            if let Some(h) = self.buf.get(..4) {
+                let n = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as usize;
+                if n > MAX_MESSAGE {
+                    return Err(bad("messaggio troppo lungo"));
+                }
+                if let Some(m) = self.buf.get(4..4 + n) {
+                    self.used = 4 + n;
+                    return Ok(Some(bytes::Bytes::copy_from_slice(m)));
+                }
+            }
+            match self.rx.recv(&mut self.reader).await? {
+                Some(d) => self.buf.extend_from_slice(d),
+                None => return Ok(None),
+            }
+        }
+    }
+}
+
+pub struct MsgTx {
+    writer: tokio::net::tcp::OwnedWriteHalf,
+    tx: Sealer,
+    out: Vec<u8>,
+}
+
+impl MsgTx {
+    pub async fn send(&mut self, m: &[u8]) -> std::io::Result<()> {
+        self.out.clear();
+        self.out.extend_from_slice(&(m.len() as u32).to_be_bytes());
+        self.out.extend_from_slice(m);
+        self.tx.send(&mut self.writer, &self.out).await
+    }
+}
+
 // ------------------------------------------------------------ principale
 
 /// Cosa il principale lascia passare.
@@ -311,6 +365,15 @@ pub trait Gate: Send + Sync + 'static {
     fn identity(&self) -> &Identity;
     /// Verifica la postazione (firma su `hash`) e il dispositivo.
     fn admit(&self, proof: &ClientProof, hash: &[u8], peer: IpAddr) -> Result<Admission, String>;
+    /// Appunti condivisi: smistamento, identificativo e nome di chi si
+    /// collega.
+    fn clip(&self, _proof: &ClientProof, _hash: &[u8], _peer: IpAddr) -> Result<(Arc<crate::clip::hub::Hub>, String, String), String> {
+        Err("appunti condivisi non disponibili".into())
+    }
+    /// Mouse e tastiera per più PC: come [`Gate::clip`].
+    fn desk(&self, _proof: &ClientProof, _hash: &[u8], _peer: IpAddr) -> Result<(Arc<crate::desk::hub::Hub>, String, String), String> {
+        Err("mouse condiviso non disponibile".into())
+    }
 }
 
 /// Accetta tunnel sulla porta indicata finché il compito non viene chiuso.
@@ -351,6 +414,30 @@ async fn handle(gate: Arc<dyn Gate>, stream: TcpStream, peer: SocketAddr, permit
     .await
     .map_err(|_| anyhow!("tempo scaduto durante l'accordo"))??;
     let proof: ClientProof = tokio::time::timeout(HANDSHAKE_TIMEOUT, ch.recv_json()).await.map_err(|_| anyhow!("tempo scaduto"))??;
+    if proof.busid == crate::desk::BUSID || proof.busid.starts_with(crate::desk::BUSID_LOCAL) {
+        let (hub, id, name) = match gate.desk(&proof, &ch.hash, peer.ip()) {
+            Ok(x) => x,
+            Err(e) => {
+                let _ = ch.send_json(&Verdict { ok: false, error: Some(e.clone()) }).await;
+                bail!("rifiutato: {e}");
+            }
+        };
+        ch.send_json(&Verdict { ok: true, error: None }).await?;
+        drop(permit);
+        return hub.serve(ch, id, name).await;
+    }
+    if proof.busid == CLIP || proof.busid.starts_with(CLIP_LOCAL) {
+        let (hub, id, name) = match gate.clip(&proof, &ch.hash, peer.ip()) {
+            Ok(x) => x,
+            Err(e) => {
+                let _ = ch.send_json(&Verdict { ok: false, error: Some(e.clone()) }).await;
+                bail!("rifiutato: {e}");
+            }
+        };
+        ch.send_json(&Verdict { ok: true, error: None }).await?;
+        drop(permit);
+        return hub.serve(ch, id, name).await;
+    }
     let adm = match gate.admit(&proof, &ch.hash, peer.ip()) {
         Ok(a) => a,
         Err(e) => {
@@ -415,8 +502,35 @@ pub struct Peer {
     pub server_key: [u8; 32],
 }
 
+/// Al posto del bus id: canale degli appunti condivisi.
+pub const CLIP: &str = "clip";
+/// Lo stesso, dall'agente del server (solo da questo PC): segue il nome.
+pub const CLIP_LOCAL: &str = "clip:";
+
+/// Canale degli appunti condivisi. Senza `peer`: il server di questo PC.
+pub async fn connect_clip(peer: Option<&Peer>, addr: &str) -> anyhow::Result<Channel> {
+    let nobody = SessionId(uuid::Uuid::nil());
+    match peer {
+        Some(p) => open(Some(p), addr, nobody, CLIP).await,
+        None => open(None, addr, nobody, &format!("{CLIP_LOCAL}{}", crate::client::default_client_name())).await,
+    }
+}
+
+/// Canale di un servizio tra PC (vedi [`crate::desk`]).
+pub async fn connect_service(peer: Option<&Peer>, addr: &str, name: &str) -> anyhow::Result<Channel> {
+    let nobody = SessionId(uuid::Uuid::nil());
+    match peer {
+        Some(p) => open(Some(p), addr, nobody, name).await,
+        None => open(None, addr, nobody, &format!("{name}:{}", crate::client::default_client_name())).await,
+    }
+}
+
 /// Apre un tunnel verso `addr` per il dispositivo `busid` della sessione.
 pub async fn connect(peer: &Peer, addr: &str, session: SessionId, busid: &str) -> anyhow::Result<Channel> {
+    open(Some(peer), addr, session, busid).await
+}
+
+async fn open(peer: Option<&Peer>, addr: &str, session: SessionId, busid: &str) -> anyhow::Result<Channel> {
     let stream = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr))
         .await
         .map_err(|_| anyhow!(lanusb_core::tr!(format!("{addr}: il server non risponde sulla porta del tunnel"), format!("{addr}: the server does not answer on the tunnel port"))))?
@@ -424,12 +538,18 @@ pub async fn connect(peer: &Peer, addr: &str, session: SessionId, busid: &str) -
     let _ = stream.set_nodelay(true);
     let mut ch = tokio::time::timeout(HANDSHAKE_TIMEOUT, Channel::initiator(stream)).await.map_err(|_| anyhow!("tunnel USB/IP: tempo scaduto"))??;
     let sp: ServerProof = tokio::time::timeout(HANDSHAKE_TIMEOUT, ch.recv_json()).await.map_err(|_| anyhow!("tunnel USB/IP: tempo scaduto"))??;
-    if sp.id != peer.server_id || !identity::verify(&peer.server_key, &server_message(&sp.id, &ch.hash), &sp.sig) {
-        bail!(lanusb_core::tr!("tunnel USB/IP: il PC che risponde non è il server abbinato", "USB/IP tunnel: the PC answering is not the paired server"));
-    }
-    let my_id = peer.identity.id();
-    let sig = peer.identity.sign(&client_message(&peer.server_id, &my_id, &session, busid, &ch.hash));
-    ch.send_json(&ClientProof { id: my_id, sig, session, busid: busid.to_string() }).await?;
+    let proof = match peer {
+        Some(peer) => {
+            if sp.id != peer.server_id || !identity::verify(&peer.server_key, &server_message(&sp.id, &ch.hash), &sp.sig) {
+                bail!(lanusb_core::tr!("tunnel USB/IP: il PC che risponde non è il server abbinato", "USB/IP tunnel: the PC answering is not the paired server"));
+            }
+            let id = peer.identity.id();
+            let sig = peer.identity.sign(&client_message(&peer.server_id, &id, &session, busid, &ch.hash));
+            ClientProof { id, sig, session, busid: busid.to_string() }
+        }
+        None => ClientProof { id: String::new(), sig: String::new(), session, busid: busid.to_string() },
+    };
+    ch.send_json(&proof).await?;
     let v: Verdict = tokio::time::timeout(HANDSHAKE_TIMEOUT, ch.recv_json()).await.map_err(|_| anyhow!("tunnel USB/IP: tempo scaduto"))??;
     if !v.ok {
         bail!(lanusb_core::tr!(format!("il server rifiuta il tunnel: {}", v.error.unwrap_or_default()), format!("the server refuses the tunnel: {}", v.error.unwrap_or_default())));
@@ -645,6 +765,164 @@ mod tests {
         // Un principale diverso da quello abbinato: la postazione non si fida.
         let wrong = Peer { server_key: Identity::generate().public(), ..peer };
         assert!(connect(&wrong, &addr, session, "1-4").await.is_err());
+    }
+
+    struct ClipGate {
+        me: Identity,
+        hub: Arc<crate::clip::hub::Hub>,
+        desk: Arc<crate::desk::hub::Hub>,
+        people: Vec<(String, [u8; 32], String)>,
+    }
+
+    impl Gate for ClipGate {
+        fn identity(&self) -> &Identity {
+            &self.me
+        }
+        fn admit(&self, _: &ClientProof, _: &[u8], _: IpAddr) -> Result<Admission, String> {
+            Err("no".into())
+        }
+        fn clip(&self, p: &ClientProof, hash: &[u8], _: IpAddr) -> Result<(Arc<crate::clip::hub::Hub>, String, String), String> {
+            let (id, key, name) = self.people.iter().find(|x| x.0 == p.id).ok_or("sconosciuto")?;
+            identity::verify(key, &client_message(&self.me.id(), id, &p.session, &p.busid, hash), &p.sig).then(|| (self.hub.clone(), id.clone(), name.clone())).ok_or_else(|| "firma".into())
+        }
+        fn desk(&self, p: &ClientProof, hash: &[u8], _: IpAddr) -> Result<(Arc<crate::desk::hub::Hub>, String, String), String> {
+            let (id, key, name) = self.people.iter().find(|x| x.0 == p.id).ok_or("sconosciuto")?;
+            identity::verify(key, &client_message(&self.me.id(), id, &p.session, &p.busid, hash), &p.sig).then(|| (self.desk.clone(), id.clone(), name.clone())).ok_or_else(|| "firma".into())
+        }
+    }
+
+    /// Mouse condiviso: comanda solo chi è stato ammesso, uno per volta, e
+    /// se sparisce i tasti di là si rilasciano.
+    #[tokio::test]
+    async fn shared_mouse_only_where_allowed() {
+        use crate::desk::{Ev, Msg, Side, BUSID};
+        let me = Identity::generate();
+        let ids: Vec<Identity> = (0..3).map(|_| Identity::generate()).collect();
+        let desk: Arc<crate::desk::hub::Hub> = Arc::default();
+        let people = ids.iter().zip(["UNO", "DUE", "TRE"]).map(|(i, n)| (i.id(), i.public(), n.to_string())).collect();
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        tokio::spawn(serve(Arc::new(ClipGate { me: me.clone(), hub: Arc::default(), desk: desk.clone(), people }), l));
+        let peer = |i: &Identity| Peer { identity: i.clone(), server_id: me.id(), server_key: me.public() };
+        assert!(connect_service(Some(&peer(&Identity::generate())), &addr, BUSID).await.is_err());
+        let enc = |m: &Msg| serde_json::to_vec(m).unwrap();
+        let mut ends = Vec::new();
+        for (i, allow) in ids.iter().zip([vec![], vec!["uno", "TRE"], vec![]]) {
+            let (rx, mut tx) = connect_service(Some(&peer(i)), &addr, BUSID).await.unwrap().messages();
+            tx.send(&enc(&Msg::Hello { allow: allow.into_iter().map(String::from).collect() })).await.unwrap();
+            ends.push((rx, tx));
+        }
+        async fn next(rx: &mut MsgRx) -> Option<(String, Ev)> {
+            let look = async {
+                while let Ok(Some(b)) = rx.recv().await {
+                    if let Ok(Msg::From { from, e }) = serde_json::from_slice(&b) {
+                        return Some((from, e));
+                    }
+                }
+                None
+            };
+            tokio::time::timeout(Duration::from_millis(500), look).await.ok().flatten()
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let to = |to: &str, e: Ev| enc(&Msg::To { to: to.into(), e });
+        let key = Ev::Key { k: 30, down: true };
+        let enter = Ev::Enter { side: Side::Right, at: 0.25 };
+        // UNO non ha ammesso nessuno.
+        ends[1].1.send(&to("UNO", enter.clone())).await.unwrap();
+        ends[1].1.send(&to("UNO", key.clone())).await.unwrap();
+        assert_eq!(next(&mut ends[0].0).await, None);
+        // Senza essere entrati i tasti non passano.
+        ends[0].1.send(&to("DUE", key.clone())).await.unwrap();
+        ends[0].1.send(&to("DUE", enter.clone())).await.unwrap();
+        ends[0].1.send(&to("DUE", key.clone())).await.unwrap();
+        assert_eq!(next(&mut ends[1].0).await, Some(("UNO".into(), enter.clone())));
+        assert_eq!(next(&mut ends[1].0).await, Some(("UNO".into(), key.clone())));
+        // Occupato: TRE torna indietro, i suoi tasti non arrivano.
+        ends[2].1.send(&to("DUE", enter.clone())).await.unwrap();
+        ends[2].1.send(&to("DUE", key.clone())).await.unwrap();
+        assert!(matches!(next(&mut ends[2].0).await, Some((n, Ev::Leave { .. })) if n == "DUE"));
+        assert_eq!(next(&mut ends[1].0).await, None);
+        // DUE restituisce il mouse, a chi lo comanda e basta.
+        ends[1].1.send(&to("TRE", Ev::Leave { at: 0.1 })).await.unwrap();
+        assert_eq!(next(&mut ends[2].0).await, None);
+        ends[1].1.send(&to("UNO", Ev::Leave { at: 0.7 })).await.unwrap();
+        assert_eq!(next(&mut ends[0].0).await, Some(("DUE".into(), Ev::Leave { at: 0.7 })));
+        // Chi comanda si spegne: di là arriva la fine.
+        ends[2].1.send(&to("DUE", enter.clone())).await.unwrap();
+        assert_eq!(next(&mut ends[1].0).await, Some(("TRE".into(), enter)));
+        drop(ends.pop());
+        assert_eq!(next(&mut ends[1].0).await, Some(("TRE".into(), Ev::Quit)));
+    }
+
+    /// Gli appunti vanno solo tra chi si è scelto a vicenda, con il nome
+    /// messo dal server.
+    #[tokio::test]
+    async fn shared_clipboard_only_between_mutual_choices() {
+        use crate::clip::{decode, encode, Format, Manifest, Msg, Packet};
+        let me = Identity::generate();
+        let ids: Vec<Identity> = (0..3).map(|_| Identity::generate()).collect();
+        let hub: Arc<crate::clip::hub::Hub> = Arc::default();
+        let people = ids.iter().zip(["UNO", "DUE", "TRE"]).map(|(i, n)| (i.id(), i.public(), n.to_string())).collect();
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        tokio::spawn(serve(Arc::new(ClipGate { me: me.clone(), hub: hub.clone(), desk: Arc::default(), people }), l));
+        let peer = |i: &Identity| Peer { identity: i.clone(), server_id: me.id(), server_key: me.public() };
+        assert!(connect_clip(Some(&peer(&Identity::generate())), &addr).await.is_err());
+
+        let mut ends = Vec::new();
+        for (i, with) in ids.iter().zip([vec!["*", "iPhone 📱"], vec!["uno"], vec!["DUE"]]) {
+            let (rx, mut tx) = connect_clip(Some(&peer(i)), &addr).await.unwrap().messages();
+            tx.send(&encode(&Msg::Hello { with: with.into_iter().map(String::from).collect() })).await.unwrap();
+            ends.push((rx, tx));
+        }
+        async fn until(rx: &mut MsgRx, f: impl Fn(Packet) -> bool) -> bool {
+            let look = async {
+                while let Ok(Some(b)) = rx.recv().await {
+                    if decode(&b).is_some_and(&f) {
+                        return true;
+                    }
+                }
+                false
+            };
+            tokio::time::timeout(Duration::from_millis(700), look).await.unwrap_or(false)
+        }
+        assert!(until(&mut ends[0].0, |p| matches!(p, Packet::Msg(Msg::Who { names }) if names == ["DUE"])).await);
+
+        // Una copia lunga, a pezzi, che si spaccia per TRE.
+        let body = vec![b'x'; 700_000];
+        let id = "ab".repeat(16);
+        let m = Manifest { id: id.clone(), from: "TRE".into(), formats: vec![Format { m: crate::clip::TEXT.into(), n: body.len() as u64 }], files: vec![] };
+        for _ in 0..2 {
+            // Mandata due volte: passa una volta sola.
+            ends[0].1.send(&encode(&Msg::Clip(m.clone()))).await.unwrap();
+        }
+        for c in body.chunks(256 * 1024) {
+            let mut b = vec![2u8];
+            b.extend([0xab; 16]);
+            b.extend_from_slice(c);
+            ends[0].1.send(&b).await.unwrap();
+        }
+        assert!(until(&mut ends[1].0, |p| matches!(p, Packet::Msg(Msg::Clip(m)) if m.from == "UNO")).await);
+        let mut got = 0;
+        while got < body.len() {
+            let b = tokio::time::timeout(Duration::from_secs(5), ends[1].0.recv()).await.unwrap().unwrap().unwrap();
+            match decode(&b) {
+                Some(Packet::Data(_, d)) => got += d.len(),
+                Some(Packet::Msg(Msg::Clip(_))) => panic!("due volte"),
+                _ => {}
+            }
+        }
+        assert_eq!(got, body.len());
+        assert!(!until(&mut ends[2].0, |p| matches!(p, Packet::Msg(Msg::Clip(_)) | Packet::Data(..))).await, "TRE non è stato scelto da DUE né ha scelto UNO");
+        // Il telefono scelto per nome la trova; un altro no.
+        assert_eq!(hub.latest("iphone 📱").and_then(|k| k.text).map(|t| t.len()), Some(body.len()));
+        assert!(hub.latest("altro 📱").is_none());
+        assert_eq!(hub.from_phone("iPhone 📱", crate::clip::TEXT, b"dal telefono").await, ["UNO"]);
+        assert!(until(&mut ends[0].0, |p| matches!(p, Packet::Data(_, b"dal telefono"))).await);
+        // Tolto dal server: staccato subito.
+        hub.kick(&ids[1].id());
+        assert!(until(&mut ends[0].0, |p| matches!(p, Packet::Msg(Msg::Who { names }) if names.is_empty())).await);
+        assert_eq!(hub.online(), ["TRE", "UNO"]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

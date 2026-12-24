@@ -45,17 +45,23 @@ time = "0.3"
 pem = "3"
 async-compression = { version = "0.4", default-features = false, features = ["tokio", "zstd"] }
 flate2 = "1"
+sysinfo.workspace = true
 crc32fast = "1"
 mdns-sd = "0.22.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# Appunti condivisi su Linux (MIT/Apache-2.0).
+x11rb = { version = "0.14", features = ["xfixes", "xinput", "xtest"] }
+
 [target.'cfg(windows)'.dependencies]
 # Audio in rete: uscita WASAPI (altoparlanti, cavi audio virtuali). Apache-2.0.
 cpal = "0.15"
 windows-sys = { version = "0.59", features = [
     "Win32_Devices_Bluetooth",
+    "Win32_Devices_Communication",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
     "Win32_Foundation",
@@ -69,6 +75,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_Storage_Xps",
     "Win32_System_Com",
     "Win32_System_Console",
+    "Win32_System_DataExchange",
     "Win32_System_Ole",
     "Win32_System_SystemInformation",
     "Win32_UI_HiDpi",
@@ -76,8 +83,9 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_Shell",
+    "Win32_UI_Shell", "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

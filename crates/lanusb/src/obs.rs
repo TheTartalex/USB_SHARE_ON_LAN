@@ -103,7 +103,7 @@ pub async fn serve(api: ApiClient, key: &str, client: &str, name: &str, offer: O
             println!("Audio for OBS and VLC: \"Media source\" http://127.0.0.1:{port}/audio.wav")
         );
     }
-    axum::serve(listener, app).with_graceful_shutdown(stop).await?;
+    axum::serve(crate::net::quick(listener), app).with_graceful_shutdown(stop).await?;
     Ok(())
 }
 

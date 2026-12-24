@@ -500,11 +500,13 @@ impl ApiClient {
     pub async fn file_put_with(&self, key: &str, client: &str, vol: usize, path: &str, src: &std::path::Path, progress: Progress<'_>) -> anyhow::Result<crate::storage::Entry> {
         use tokio::io::{AsyncReadExt, AsyncSeekExt};
         let url = self.url(&format!("/devices/{}/file", enc(key)));
+        // La data del file resta quella anche sul disco (dalla 0.4.4).
+        let mtime = std::fs::metadata(src).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| ("mtime", d.as_secs().to_string()));
         if !self.has("chunks").await {
             let f = tokio::fs::File::open(src).await?;
             let len = f.metadata().await?.len();
             let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(f));
-            let r = self.send(self.http.put(&url).query(&Self::disk_query(client, vol, path)).header(reqwest::header::CONTENT_LENGTH, len).body(body).timeout(Duration::from_secs(24 * 3600))).await?;
+            let r = self.send(self.http.put(&url).query(&Self::disk_query(client, vol, path)).query(&mtime.as_slice()).header(reqwest::header::CONTENT_LENGTH, len).body(body).timeout(Duration::from_secs(24 * 3600))).await?;
             let e: crate::storage::Entry = Self::decode(r).await?;
             progress(len, len, len);
             return Ok(e);
@@ -551,6 +553,7 @@ impl ApiClient {
             q.push(("size", len.to_string()));
             if done {
                 q.push(("done", "true".into()));
+                q.extend(mtime.clone());
             }
             let mut rb = self.http.put(&url).query(&q).body(body).timeout(Duration::from_secs(600));
             if zstd {
@@ -1105,6 +1108,255 @@ impl ApiClient {
         }
         let v: serde_json::Value = Self::decode(r).await?;
         Ok(v["id"].as_str().unwrap_or_default().to_string())
+    }
+
+    // ------------------------------------------------- invia a un PC
+
+    /// Posta per `me`, aspettando fino a `wait` secondi che ce ne sia.
+    pub async fn post_get(&self, me: &str, wait: u64) -> anyhow::Result<crate::post::Mail> {
+        let macs = tokio::task::spawn_blocking(crate::lan::macs).await.unwrap_or_default().join(",");
+        let r = self.send(self.http.get(self.url("/post")).query(&[("client", me), ("wait", &wait.to_string()), ("macs", &macs)]).timeout(Duration::from_secs(wait + 15))).await?;
+        anyhow::ensure!(r.status() != reqwest::StatusCode::NOT_FOUND, "404");
+        Self::decode(r).await
+    }
+
+    pub async fn post_done(&self, id: &str, me: &str) -> anyhow::Result<()> {
+        Self::decode::<serde_json::Value>(self.send(self.http.post(self.url(&format!("/post/{id}/done"))).query(&[("client", me)])).await?).await.map(drop)
+    }
+
+    /// Scarica un file della posta in `to`; se la rete cade riprende da dove era.
+    pub async fn post_download(&self, id: &str, me: &str, to: &std::path::Path, size: u64) -> anyhow::Result<()> {
+        use futures_util::StreamExt;
+        use tokio::io::AsyncWriteExt;
+        let mut tries = 0;
+        loop {
+            let have = tokio::fs::metadata(to).await.map(|m| m.len()).unwrap_or(0);
+            if have == size && (size > 0 || to.exists()) {
+                return Ok(());
+            }
+            let have = if have > size { 0 } else { have };
+            let r = async {
+                let mut rq = self.http.get(self.url(&format!("/post/{id}/file"))).query(&[("client", me)]);
+                if have > 0 {
+                    rq = rq.header(reqwest::header::RANGE, format!("bytes={have}-"));
+                }
+                let r = self.send(rq).await?;
+                let part = r.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+                anyhow::ensure!(r.status().is_success(), "{}", r.status());
+                let mut f = tokio::fs::OpenOptions::new().create(true).write(true).append(part).truncate(!part).open(to).await?;
+                let mut s = r.bytes_stream();
+                while let Some(b) = tokio::time::timeout(Duration::from_secs(60), s.next()).await? {
+                    f.write_all(&b?).await?;
+                }
+                f.flush().await?;
+                Ok::<_, anyhow::Error>(())
+            }
+            .await;
+            if let Err(e) = r {
+                tries += 1;
+                if tries > 8 {
+                    return Err(e);
+                }
+                tokio::time::sleep(Duration::from_secs(2 * tries)).await;
+            }
+        }
+    }
+
+    /// Manda un testo o un file; `progress` riceve i byte già partiti.
+    pub async fn post_send(&self, me: &str, to: &[String], what: Result<&std::path::Path, &str>, progress: impl Fn(u64, u64)) -> anyhow::Result<crate::post::Parcel> {
+        use tokio::io::AsyncReadExt;
+        let (name, size) = match what {
+            Ok(p) => (p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into()), tokio::fs::metadata(p).await?.len()),
+            Err(_) => (String::new(), 0),
+        };
+        let new = crate::post::NewParcel { client: me.into(), to: to.to_vec(), name, size, text: what.err().unwrap_or_default().into() };
+        let p: crate::post::Parcel = Self::decode(self.send(self.http.post(self.url("/post")).json(&new)).await?).await?;
+        if let Ok(path) = what {
+            let mut f = tokio::fs::File::open(path).await?;
+            let mut off = 0;
+            loop {
+                let mut buf = Vec::new();
+                (&mut f).take(8 << 20).read_to_end(&mut buf).await?;
+                let n = buf.len() as u64;
+                Self::decode::<serde_json::Value>(self.send(self.http.put(self.url(&format!("/post/{}", p.id))).query(&[("client", me), ("offset", &off.to_string())]).body(buf).timeout(Duration::from_secs(300))).await?).await?;
+                off += n;
+                progress(off, size);
+                if off >= size || n == 0 {
+                    break;
+                }
+            }
+        }
+        Ok(p)
+    }
+
+    /// Manda un file nella cartella di scambio, a blocchi se il server li
+    /// conosce: se la rete cade riprende da dove era. `progress`: byte mandati.
+    pub async fn exchange_send(&self, client: &str, batch: &str, name: &str, path: &std::path::Path, chunks: bool, progress: impl Fn(u64)) -> anyhow::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        let total = tokio::fs::metadata(path).await?.len();
+        let url = self.url(&format!("/exchange/{}", enc(name)));
+        let mut f = tokio::fs::File::open(path).await?;
+        if !chunks {
+            anyhow::ensure!(total <= crate::exchange::MAX_UPLOAD as u64, "{}", lanusb_core::tr!("file troppo grande (massimo 1 GB): aggiorna il server", "file too large (1 GB at most): update the server"));
+            let mut b = Vec::new();
+            f.read_to_end(&mut b).await?;
+            Self::decode::<serde_json::Value>(self.send(self.http.put(url).query(&[("client", client)]).body(b).timeout(Duration::from_secs(1800))).await?).await?;
+            progress(total);
+            return Ok(());
+        }
+        let (mut off, mut tries) = (0u64, 0u32);
+        loop {
+            f.seek(std::io::SeekFrom::Start(off)).await?;
+            let mut buf = Vec::new();
+            (&mut f).take(8 << 20).read_to_end(&mut buf).await?;
+            let q = [("client", client), ("batch", batch), ("offset", &off.to_string()), ("total", &total.to_string())];
+            let r = match self.send(self.http.put(&url).query(&q).body(buf).timeout(Duration::from_secs(180))).await {
+                Ok(r) if r.status().is_server_error() && r.status() != reqwest::StatusCode::INSUFFICIENT_STORAGE => Err(anyhow::anyhow!("{}", r.status())),
+                // Rifiuti veri (nome, spazio, permessi): inutile riprovare.
+                Ok(r) => Ok(Self::decode::<crate::exchange::FileEntry>(r).await?),
+                Err(e) => Err(e.into()),
+            };
+            match r {
+                Ok(e) => {
+                    // Il server ha più o meno di quanto pensavamo: si segue lui.
+                    tries = if e.size > off { 0 } else { tries + 1 };
+                    off = e.size;
+                    progress(off);
+                    if off >= total {
+                        return Ok(());
+                    }
+                }
+                Err(e) if tries >= 6 => return Err(e),
+                Err(_) => tries += 1,
+            }
+            anyhow::ensure!(tries <= 6, "{}", lanusb_core::tr!("il server non accetta il file", "the server does not accept the file"));
+            if tries > 0 {
+                tokio::time::sleep(Duration::from_secs(u64::from(tries))).await;
+            }
+        }
+    }
+
+    // ------------------------------------------------- prova della rete
+
+    pub async fn probe_ping(&self) -> anyhow::Result<()> {
+        let r = self.send(self.http.get(self.url("/probe/ping")).timeout(Duration::from_secs(2))).await?;
+        anyhow::ensure!(r.status().is_success(), "{}", r.status());
+        Ok(())
+    }
+
+    pub async fn probe_down(&self) -> anyhow::Result<reqwest::Response> {
+        let r = self.send(self.http.get(self.url("/probe/down")).header(reqwest::header::ACCEPT_ENCODING, "identity")).await?;
+        anyhow::ensure!(r.status().is_success(), "{}", r.status());
+        Ok(r)
+    }
+
+    pub async fn probe_up(&self, body: reqwest::Body) -> anyhow::Result<()> {
+        let r = self.send(self.http.post(self.url("/probe/up")).header(reqwest::header::CONTENT_TYPE, "image/jpeg").body(body)).await?;
+        anyhow::ensure!(r.status().is_success(), "{}", r.status());
+        Ok(())
+    }
+
+    /// Appunti condivisi: indirizzo del canale cifrato.
+    pub async fn clip_addr(&self) -> anyhow::Result<String> {
+        let v: serde_json::Value = Self::decode(self.send(self.http.get(self.url("/clip")).timeout(Duration::from_secs(5))).await?).await?;
+        let port = v["port"].as_u64().context("il server non ha il canale cifrato")?;
+        let host = self.host();
+        Ok(if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") })
+    }
+
+    /// Schede di rete del server.
+    pub async fn wake_info(&self) -> anyhow::Result<Vec<String>> {
+        let v: serde_json::Value = Self::decode(self.send(self.http.get(self.url("/wake")).timeout(Duration::from_secs(5))).await?).await?;
+        Ok(serde_json::from_value(v["macs"].clone())?)
+    }
+
+    /// Come staccare e riattaccare il cavo del dispositivo sul server.
+    pub async fn restart(&self, key: &str, client: &str) -> anyhow::Result<String> {
+        let r: serde_json::Value = Self::decode(self.send(self.http.post(self.url(&format!("/devices/{}/restart", enc(key)))).query(&[("client", client)]).timeout(Duration::from_secs(60))).await?).await?;
+        Ok(r["done"].as_str().unwrap_or_default().to_string())
+    }
+
+    /// Stampe tenute sul server, dalla più recente.
+    /// Prova di velocità e capacità di un disco: `f` riceve lo stato man mano.
+    pub async fn disk_test(&self, key: &str, client: &str, vol: usize, mb: Option<u64>, mut f: impl FnMut(&crate::disktest::Status)) -> anyhow::Result<crate::disktest::Status> {
+        let url = self.url(&format!("/devices/{}/storage/test", enc(key)));
+        let q = [("client", client.to_string()), ("vol", vol.to_string())];
+        let mut s: crate::disktest::Status = Self::decode(self.send(self.http.post(&url).query(&q).json(&serde_json::json!({ "mb": mb }))).await?).await?;
+        while s.running {
+            f(&s);
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_millis(700)) => {}
+                // Ctrl+C: il server toglie i suoi file, poi si esce.
+                _ = tokio::signal::ctrl_c() => { self.send(self.http.delete(&url).query(&q)).await?; }
+            }
+            s = Self::decode(self.send(self.http.get(&url).query(&q)).await?).await?;
+        }
+        Ok(s)
+    }
+
+    pub async fn prints(&self) -> anyhow::Result<Vec<crate::reprint::Print>> {
+        let r: serde_json::Value = Self::decode(self.send(self.http.get(self.url("/prints"))).await?).await?;
+        anyhow::ensure!(r["conf"]["days"] != 0, "{}", lanusb_core::tr!("il server non tiene le stampe: si attiva da «Attività e code» → Ristampa", "the server does not keep the prints: turn it on in “Activity and queues” → Reprint"));
+        Ok(serde_json::from_value(r["prints"].clone())?)
+    }
+
+    pub async fn reprint(&self, id: uuid::Uuid, client: &str, copies: Option<u32>) -> anyhow::Result<crate::jobs::JobView> {
+        Self::decode(self.send(self.http.post(self.url(&format!("/prints/{id}"))).json(&serde_json::json!({ "client": client, "copies": copies }))).await?).await
+    }
+
+    /// Console seriale nel terminale, finché la porta resta aperta.
+    pub async fn serial(&self, key: &str, client: &str, baud: u32, port: &str) -> anyhow::Result<()> {
+        use base64::Engine;
+        use std::io::Write;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let url = self.url(&format!("/devices/{}/serial", enc(key)));
+        let open = self.http.post(&url).query(&[("client", client)]).json(&serde_json::json!({ "baud": baud, "port": port })).timeout(Duration::from_secs(30));
+        Self::expect_ok(self.send(open).await?).await?;
+        eprintln!("{}", lanusb_core::tr!(format!("Porta aperta a {baud} baud. Ctrl+C per uscire."), format!("Port open at {baud} baud. Ctrl+C to leave.")));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        std::thread::spawn(move || {
+            for l in std::io::stdin().lines().map_while(Result::ok) {
+                if tx.send(l).is_err() {
+                    break;
+                }
+            }
+        });
+        let write = async {
+            while let Some(l) = rx.recv().await {
+                let r = self.http.post(format!("{url}/send")).query(&[("client", client)]).json(&serde_json::json!({ "data": b64.encode(l + "\n") })).timeout(Duration::from_secs(15));
+                let sent = match self.send(r).await {
+                    Ok(r) => Self::expect_ok(r).await,
+                    Err(e) => Err(e.into()),
+                };
+                if let Err(e) = sent {
+                    eprintln!("{e}");
+                }
+            }
+            // Finito l'ingresso (una pipe): si continua ad ascoltare.
+            std::future::pending::<()>().await
+        };
+        let read = async {
+            let mut seq = 0u64;
+            loop {
+                let q = self.http.get(&url).query(&[("client", client), ("since", &seq.to_string()), ("wait", "20")]).timeout(Duration::from_secs(35));
+                let p: serde_json::Value = Self::decode(self.send(q).await?).await?;
+                seq = p["seq"].as_u64().unwrap_or(seq);
+                let mut out = std::io::stdout().lock();
+                for c in p["chunks"].as_array().into_iter().flatten().filter(|c| c["dir"] == "in") {
+                    out.write_all(&b64.decode(c["data"].as_str().unwrap_or_default()).unwrap_or_default())?;
+                }
+                out.flush()?;
+                if p["open"] != true {
+                    anyhow::ensure!(p["error"].is_null(), "{}", p["error"].as_str().unwrap_or_default());
+                    return Ok(());
+                }
+            }
+        };
+        tokio::select! { r = read => r, () = write => Ok(()) }
+    }
+
+    pub async fn wake_pc(&self, name: &str) -> anyhow::Result<()> {
+        Self::decode::<serde_json::Value>(self.send(self.http.post(self.url("/wake")).json(&serde_json::json!({ "name": name }))).await?).await.map(drop)
     }
 
     /// Log di questo PC per il pacchetto `id`.

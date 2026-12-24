@@ -36,6 +36,21 @@ const APP_JS: &str = include_str!("../gui/app.js");
 pub const PLAYER_JS: &str = include_str!("../gui/player.js");
 const STYLE: &str = include_str!("../gui/style.css");
 const MODELS_JS: &str = include_str!("../gui/models.js");
+const LIVE_JS: &str = include_str!("../gui/live.js");
+const EXTRA_JS: &str = include_str!("../gui/extra.js");
+const TOOLS_JS: &str = include_str!("../gui/tools.js");
+const CLIP_JS: &str = include_str!("../gui/clip.js");
+const BOOTH_JS: &str = include_str!("../gui/booth.js");
+const LABELS_JS: &str = include_str!("../gui/labels.js");
+const KIT_JS: &str = include_str!("../gui/kit.js");
+const TETHER_JS: &str = include_str!("../gui/tether.js");
+const REPRINT_JS: &str = include_str!("../gui/reprint.js");
+const SERIAL_JS: &str = include_str!("../gui/serial.js");
+const GUESTS_JS: &str = include_str!("../gui/guests.js");
+const DESK_JS: &str = include_str!("../gui/desk.js");
+const GALLERY_JS: &str = include_str!("../gui/gallery.js");
+const SCAN_JS: &str = include_str!("../gui/scan.js");
+const STUDIO_JS: &str = include_str!("../gui/studio.js");
 /// Modellini 3D: (nome, da fermo, giro completo). Vedi packaging/grafica.
 macro_rules! models {
     ($($n:literal)*) => { &[$(($n, include_bytes!(concat!("../gui/m3/", $n, ".webp")), include_bytes!(concat!("../gui/m3/", $n, "-giro.webp")))),*] };
@@ -97,7 +112,8 @@ pub struct Gui {
     /// Principale chiesto all'apertura (`--server`).
     hint: Option<String>,
     /// File da stampare scelti con «Stampa con LanUSB», per numero.
-    staged: Mutex<HashMap<String, PathBuf>>,
+    staged: Mutex<HashMap<String, Staged>>,
+    memory: crate::guimem::Memory,
 }
 
 /// Dove si annota l'istanza in corso (per utente).
@@ -158,18 +174,25 @@ fn enc(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
+/// File con cui si apre la finestra (menu del tasto destro).
+pub enum Opened {
+    Print(Vec<PathBuf>),
+    Send(Vec<PathBuf>),
+}
+
 /// Apre l'interfaccia (sulla pagina `page`, es. "app/ID"), riusando
 /// l'istanza già avviata se c'è.
-pub async fn run(page: Option<String>, server: Option<String>, open_window: bool, print: Option<PathBuf>) -> anyhow::Result<()> {
+pub async fn run(page: Option<String>, server: Option<String>, open_window: bool, with: Opened) -> anyhow::Result<()> {
     crate::mem::start_trimmer();
-    // «Stampa con LanUSB» dal menu dei file: la pagina di stampa con il file.
-    let print = match print {
-        Some(f) => Some(std::fs::canonicalize(&f).map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?).filter(|f| f.is_file()),
-        None => None,
+    // «Stampa con LanUSB» dal menu dei file: la pagina di stampa con le foto.
+    let (print, what) = match with {
+        Opened::Print(f) => (f, "stampa"),
+        Opened::Send(f) => (f, "invia"),
     };
+    let print = if print.is_empty() { None } else { Some(crate::printmenu::real_files(&print)?) };
     let print_id = print.as_ref().map(|_| lanusb_core::identity::random_nonce());
     let page = match &print_id {
-        Some(id) => Some(format!("stampa/{id}")),
+        Some(id) => Some(format!("{what}/{id}")),
         None => page,
     };
     // Un programma remoto si apre in una finestra sua, fuori da LanUSB.
@@ -196,7 +219,7 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
                 (Some(f), Some(id)) if alive => reqwest::Client::new()
                     .post(format!("http://127.0.0.1:{}/api/stage", i.port))
                     .header("x-lanusb-gui", &i.token)
-                    .json(&serde_json::json!({ "id": id, "path": f }))
+                    .json(&serde_json::json!({ "id": id, "path": f[0], "paths": f }))
                     .timeout(Duration::from_secs(5))
                     .send()
                     .await
@@ -227,7 +250,8 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
         windows: Mutex::new(Windows::default()),
         uses: tokio::sync::Mutex::new(HashMap::new()),
         hint: server,
-        staged: Mutex::new(print_id.zip(print).into_iter().collect()),
+        staged: Mutex::new(print_id.zip(print).map(|(id, f)| (id, Staged::new(f))).into_iter().collect()),
+        memory: crate::guimem::Memory::load(user_dir().join("gui-memory.json")),
     });
     let file = instance_file();
     if let Some(d) = file.parent() {
@@ -256,7 +280,7 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
             }
         }
     };
-    axum::serve(listener, router(gui.clone())).with_graceful_shutdown(quit).await?;
+    axum::serve(crate::net::quick(listener), router(gui.clone())).with_graceful_shutdown(quit).await?;
     // Chiusa l'interfaccia: si rilasciano i dispositivi presi da qui.
     let mut uses = gui.uses.lock().await;
     for u in uses.values_mut() {
@@ -271,7 +295,7 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
     Ok(())
 }
 
-fn restrict_to_user(p: &std::path::Path) {
+pub(crate) fn restrict_to_user(p: &std::path::Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -308,12 +332,25 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/uses/stop-all", post(stop_all_uses))
         .route("/api/disconnect-all", post(disconnect_all))
         .route("/api/favorites", get(get_favorites).post(set_favorite))
+        .route("/api/running-programs", get(running_programs))
         .route("/api/hot-folders", get(get_hot_folders).post(set_hot_folder))
         .route("/api/shortcuts", get(get_shortcuts).post(set_shortcuts))
         .route("/api/float", post(open_float))
+        .route("/api/received", get(received).post(received_act))
+        .route("/api/clip", get(clip_get).put(clip_put))
+        .route("/api/qr", post(qr_many))
+        .route("/api/desk", get(desk_get).put(desk_put))
+        .route("/api/memory", get(memory_get).put(memory_put).layer(axum::extract::DefaultBodyLimit::max(16 << 20)))
+        .route("/api/look", get(look_get).put(look_put))
+        .route("/api/backup", get(backup_get).post(backup_post))
+        .route("/api/import", get(import_get).post(import_post))
+        .route("/api/nettest", post(nettest))
+        .route("/api/wake", get(wake_known).post(wake_server))
         .route("/api/stage", post(stage_file))
         .route("/api/stage/{id}", get(staged_info))
         .route("/api/stage/{id}/data", get(staged_data))
+        .route("/api/stage/{id}/send", post(staged_send))
+        .route("/api/stage/{id}/post", post(staged_post))
         .route("/api/p/{target}/{*rest}", any(proxy).layer(axum::extract::DefaultBodyLimit::max(crate::exchange::MAX_UPLOAD)))
         .route("/ws/{target}/{*rest}", get(ws_proxy))
         .layer(axum::middleware::from_fn(log_operations))
@@ -324,6 +361,21 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/player.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], PLAYER_JS) }))
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], themed(STYLE, theme())) }))
         .route("/models.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], MODELS_JS) }))
+        .route("/live.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], LIVE_JS) }))
+        .route("/extra.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], EXTRA_JS) }))
+        .route("/tools.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], TOOLS_JS) }))
+        .route("/clip.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], CLIP_JS) }))
+        .route("/desk.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], DESK_JS) }))
+        .route("/kit.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], KIT_JS) }))
+        .route("/tether.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], TETHER_JS) }))
+        .route("/reprint.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], REPRINT_JS) }))
+        .route("/serial.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], SERIAL_JS) }))
+        .route("/guests.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], GUESTS_JS) }))
+        .route("/labels.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], LABELS_JS) }))
+        .route("/booth.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], BOOTH_JS) }))
+        .route("/gallery.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], GALLERY_JS) }))
+        .route("/scan.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], SCAN_JS) }))
+        .route("/studio.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STUDIO_JS) }))
         .route("/m3/{file}", get(|Path(file): Path<String>| async move {
             match model_image(&file) {
                 Some(b) => ([(header::CONTENT_TYPE, "image/webp"), (header::CACHE_CONTROL, "max-age=3600")], b).into_response(),
@@ -567,6 +619,250 @@ async fn internet_set(State(g): State<Arc<Gui>>, Json(r): Json<InternetSet>) -> 
     }
 }
 
+/// Appunti condivisi di questo PC: scelte e come sta andando.
+async fn clip_get() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "settings": crate::clip::load(), "state": crate::clip::state(), "agent": crate::single::running("agente") }))
+}
+
+async fn clip_put(Json(mut s): Json<crate::clip::Settings>) -> Response {
+    s.with.retain(|w| !w.trim().is_empty());
+    s.with.truncate(200);
+    s.max_mb = s.max_mb.clamp(1, 20_000);
+    match crate::clip::save(&s) {
+        Ok(()) => Json(s).into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// I moduli dei QR di una serie di etichette; `null` per i testi troppo lunghi.
+async fn qr_many(Json(texts): Json<Vec<String>>) -> Response {
+    if texts.len() > 500 {
+        return fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("troppi codici insieme", "too many codes at once"));
+    }
+    let one = |t: &String| {
+        let c = qrcode::QrCode::new(t.as_bytes()).ok()?;
+        let bits: String = c.to_colors().into_iter().map(|x| if x == qrcode::Color::Dark { '1' } else { '0' }).collect();
+        Some(serde_json::json!({ "n": c.width(), "bits": bits }))
+    };
+    Json(texts.iter().map(one).collect::<Vec<_>>()).into_response()
+}
+
+async fn desk_get() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "settings": crate::desk::load(), "state": crate::desk::state(), "agent": crate::single::running("agente"), "unsupported": crate::desk::unsupported() }))
+}
+
+async fn desk_put(Json(s): Json<crate::desk::Settings>) -> Response {
+    match crate::desk::save(s) {
+        Ok(()) => Json(crate::desk::load()).into_response(),
+        Err(e) => fail(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+#[derive(Deserialize)]
+struct LookKey {
+    key: String,
+}
+
+/// Inquadratura della webcam virtuale di un dispositivo.
+/// Quello che la pagina si ricorda (vedi [`crate::guimem`]).
+async fn memory_get(State(g): State<Arc<Gui>>) -> Json<std::collections::BTreeMap<String, String>> {
+    Json(g.memory.all())
+}
+
+async fn memory_put(State(g): State<Arc<Gui>>, Json(set): Json<std::collections::BTreeMap<String, Option<String>>>) -> Result<StatusCode, (StatusCode, String)> {
+    tokio::task::spawn_blocking(move || g.memory.change(set))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r.map_err(|e| e.to_string()))
+        .map(|()| StatusCode::NO_CONTENT)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+async fn look_get(Query(q): Query<LookKey>) -> Json<crate::look::Look> {
+    Json(crate::look::load(&q.key))
+}
+
+async fn look_put(Query(q): Query<LookKey>, Json(l): Json<crate::look::Look>) -> Response {
+    match crate::look::save(&q.key, l) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// Copie di sicurezza di questo PC, con lo stato di ognuna.
+async fn backup_get() -> Json<serde_json::Value> {
+    let v: Vec<_> = crate::backup::load().into_iter().map(|b| serde_json::json!({ "status": crate::backup::status(&b.id), "backup": b })).collect();
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default();
+    // Cartelle che di solito si vogliono al sicuro, quelle che ci sono.
+    let ideas: Vec<PathBuf> = ["Documents", "Documenti", "Desktop", "Scrivania", "Pictures", "Immagini"].iter().map(|n| home.join(n)).filter(|p| p.is_dir()).collect();
+    Json(serde_json::json!({ "list": v, "ideas": ideas, "agent": crate::single::running("agente") }))
+}
+
+#[derive(Deserialize)]
+struct BackupReq {
+    /// `save`, `run`, `remove`.
+    #[serde(rename = "do")]
+    what: String,
+    #[serde(flatten)]
+    b: crate::backup::Backup,
+}
+
+async fn backup_post(State(g): State<Arc<Gui>>, Json(r): Json<BackupReq>) -> Response {
+    let me = crate::client::default_client_name();
+    let done = match r.what.as_str() {
+        "remove" => crate::backup::remove(&r.b.id).map(|()| None),
+        "run" => crate::backup::load().into_iter().find(|b| b.id == r.b.id).map(Some).ok_or_else(|| lanusb_core::tr!("copia non trovata", "backup not found").into()),
+        _ => {
+            let server = g.current.lock().await.as_ref().map(|(_, c)| c.addr.clone()).unwrap_or_default();
+            let fresh = r.b.id.is_empty();
+            crate::backup::save(crate::backup::Backup { server, ..r.b }, &me).map(|b| fresh.then_some(b))
+        }
+    };
+    match done {
+        Ok(run) => {
+            if let Some(b) = run {
+                tokio::spawn(async move { crate::backup::run_now(&b, &me).await });
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => fail(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+#[derive(Deserialize)]
+struct ImportAsk {
+    key: String,
+    #[serde(default)]
+    name: String,
+}
+
+/// «Importa foto…»: scelte per un disco e importazione in corso.
+async fn import_get(State(g): State<Arc<Gui>>, Query(q): Query<ImportAsk>) -> Json<serde_json::Value> {
+    let server = g.current.lock().await.as_ref().map(|(_, c)| c.addr.clone()).unwrap_or_default();
+    let one = crate::ingest::load().into_iter().find(|i| i.key == q.key && i.server == server).unwrap_or_else(|| crate::ingest::Import { server, key: q.key, name: q.name, ..Default::default() });
+    Json(serde_json::json!({ "settings": one, "status": crate::ingest::status(), "agent": crate::single::running("agente") }))
+}
+
+#[derive(Deserialize)]
+struct ImportReq {
+    /// `save`, `run`, `stop`, `open`.
+    #[serde(rename = "do")]
+    what: String,
+    #[serde(flatten)]
+    opts: crate::ingest::Import,
+}
+
+async fn import_post(State(g): State<Arc<Gui>>, Json(r): Json<ImportReq>) -> Response {
+    let (api, server) = match g.current.lock().await.as_ref() {
+        Some((a, c)) => (a.clone(), c.addr.clone()),
+        None => return fail(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("nessun server collegato", "no server connected")),
+    };
+    let opts = crate::ingest::Import { server, ..r.opts };
+    match r.what.as_str() {
+        "stop" => crate::ingest::stop(),
+        "open" => return show_dir(&opts.folder),
+        _ => {
+            if let Err(e) = crate::ingest::save(opts.clone()) {
+                return fail(StatusCode::BAD_REQUEST, e);
+            }
+            if r.what == "run" {
+                if crate::single::running("importa") {
+                    return fail(StatusCode::CONFLICT, lanusb_core::tr!("c'è già un'importazione in corso", "an import is already running"));
+                }
+                let me = crate::client::default_client_name();
+                tokio::spawn(async move { crate::ingest::run_now(api, &me, &opts, |_| {}).await });
+            }
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// Arrivati con «Invia a un PC».
+async fn received() -> Json<serde_json::Value> {
+    let list: Vec<serde_json::Value> = crate::post::history()
+        .into_iter()
+        .map(|r| {
+            let name = r.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+            serde_json::json!({ "id": r.id, "from": r.from, "at": r.at, "text": r.text, "size": r.size, "name": name, "there": r.path.as_ref().is_some_and(|p| p.exists()), "opens": r.path.as_ref().is_some_and(|p| crate::post::opens_directly(p)) })
+        })
+        .collect();
+    Json(serde_json::json!({ "list": list, "dir": crate::post::inbox_dir(), "agent": crate::single::running("agente") }))
+}
+
+#[derive(Deserialize)]
+struct ReceivedAct {
+    id: String,
+    #[serde(rename = "do")]
+    what: String,
+}
+
+async fn received_act(Json(r): Json<ReceivedAct>) -> Response {
+    let done = tokio::task::spawn_blocking(move || {
+        if r.what == "forget" {
+            crate::post::forget(&r.id);
+            return Ok(());
+        }
+        crate::post::act(&r.id, &r.what)
+    })
+    .await;
+    match done {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => fail(StatusCode::NOT_FOUND, format!("{e:#}")),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// Una parte della prova della rete: `link`, `ping`, `down`, `up`. La
+/// finestra le chiede una dopo l'altra e intanto le mostra.
+async fn nettest(State(g): State<Arc<Gui>>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let api = match g.api("s").await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let r = match q.get("phase").map(String::as_str) {
+        Some("link") => {
+            let host = api.host();
+            let l = tokio::task::spawn_blocking(move || {
+                let ip = host.trim_matches(['[', ']']).parse().ok().or_else(|| std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), 9)).ok()?.next().map(|a| a.ip()));
+                ip.map(crate::lan::link_to).unwrap_or_default()
+            })
+            .await
+            .unwrap_or_default();
+            Ok(serde_json::json!(l))
+        }
+        Some("ping") => Ok(serde_json::json!(crate::lan::ping(&api, 60).await)),
+        Some("down") => crate::lan::down(&api, 3.0).await.map(|v| serde_json::json!({ "mbit": v })),
+        Some("up") => crate::lan::up(&api, 3.0).await.map(|v| serde_json::json!({ "mbit": v })),
+        _ => return fail(StatusCode::BAD_REQUEST, "phase"),
+    };
+    match r {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => fail(StatusCode::BAD_GATEWAY, format!("{e:#}")),
+    }
+}
+
+/// Server abbinati che questo PC sa accendere.
+async fn wake_known(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
+    let book = crate::post::server_macs();
+    let k = g.connector.known();
+    let list: Vec<serde_json::Value> = k.servers.iter().filter(|s| !book.get(&s.id).is_empty()).map(|s| serde_json::json!({ "id": s.id, "name": s.name, "last": k.last_used.as_deref() == Some(&s.id) })).collect();
+    Json(serde_json::json!(list))
+}
+
+#[derive(Deserialize)]
+struct WakeServer {
+    id: String,
+}
+
+async fn wake_server(Json(r): Json<WakeServer>) -> Response {
+    let macs = crate::post::server_macs().get(&r.id);
+    match tokio::task::spawn_blocking(move || crate::lan::wake(&macs)).await {
+        Ok(Ok(n)) => Json(serde_json::json!({ "sent": n })).into_response(),
+        Ok(Err(e)) => fail(StatusCode::CONFLICT, e),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
 async fn notify_test() -> Json<serde_json::Value> {
     let note = crate::notify::Note {
         title: lanusb_core::tr!("LanUSB · prova", "LanUSB · test").into(),
@@ -647,7 +943,7 @@ async fn client_log_note(Json(n): Json<LogNote>) -> StatusCode {
 fn operation(method: &axum::http::Method, path: &str) -> Option<String> {
     use axum::http::Method;
     let p = path.strip_prefix("/api/").unwrap_or(path);
-    let quiet = ["ping", "bye", "client-log"].contains(&p) || ["/video/feedback", "/heartbeat", "/poll"].iter().any(|e| p.ends_with(e));
+    let quiet = ["ping", "bye", "client-log", "memory"].contains(&p) || ["/serial/send", "/video/feedback", "/heartbeat", "/poll"].iter().any(|e| p.ends_with(e));
     let download = method == Method::GET && (p.ends_with("/file") || p.contains("/download"));
     if quiet || (matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) && !download) {
         return None;
@@ -663,11 +959,25 @@ fn operation(method: &axum::http::Method, path: &str) -> Option<String> {
         "favorites" => "preferiti",
         "hot-folders" => "stampa automatica da una cartella",
         "shortcuts" => "scorciatoie",
+        "received" => "file ricevuto da un altro PC",
+        "nettest" => "prova della rete",
+        "wake" => "accensione a distanza",
+        "clip" => "appunti condivisi",
+        "desk" => "un mouse e una tastiera per più PC",
+        "import" => "importazione delle foto",
+        "backup" => "copia di sicurezza",
+        _ if has("/camera/studio") => "scatto in studio",
+        _ if has("/storage/test") => "prova del disco",
+        _ if p.ends_with("/serial") => "console seriale",
+        _ if has("/prints") => "ristampa",
+        _ if has("/guests") => "clienti con il telefono",
+        _ if has("/post") && del => "annulla un invio tra PC",
+        _ if has("/post") => "invio a un altro PC",
         "logpack" => "crea il pacchetto dei log",
         _ if p.ends_with("/settings") && has("/devices/") => "cambia le impostazioni del dispositivo sul server",
         "doctor/fix" => "riparazione",
         "internet" => "Internet dal server",
-        "stage" => "file preparato per la stampa",
+        "stage" => "file preparato (stampa o invio)",
         _ if has("/recordings") && download => "scarica una registrazione",
         _ if has("/recordings") && del => "elimina una registrazione",
         _ if has("/recordings") && p.ends_with("/stop") => "ferma la registrazione",
@@ -1141,6 +1451,11 @@ async fn proxy(State(g): State<Arc<Gui>>, Path((target, rest)): Path<(String, St
                     b = b.header(&h, v.as_bytes());
                 }
             }
+            // Vale anche con i server che non lo dicono da soli.
+            b = b.header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+            if r.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_none_or(crate::transfer::may_run) {
+                b = b.header(header::CONTENT_SECURITY_POLICY, crate::transfer::LOCKED);
+            }
             // Byte del caricamento davvero spediti (dopo la compressione).
             b = b.header("x-lanusb-wire", sent.to_string());
             b.header(header::CACHE_CONTROL, "no-store").body(Body::from_stream(r.bytes_stream())).unwrap_or_else(|e| fail(StatusCode::BAD_GATEWAY, e))
@@ -1418,6 +1733,17 @@ struct FavReq {
     /// Solo durante lo streaming di giochi.
     #[serde(default)]
     stream: bool,
+    /// Solo mentre è aperto questo programma.
+    #[serde(default)]
+    program: String,
+    /// Solo in questi orari.
+    #[serde(default)]
+    hours: Option<crate::favorites::Hours>,
+}
+
+/// Programmi aperti adesso, per «Collega quando apro un programma».
+async fn running_programs() -> Json<std::collections::BTreeSet<String>> {
+    Json(tokio::task::spawn_blocking(|| crate::favorites::running_programs(false)).await.unwrap_or_default())
 }
 
 async fn set_favorite(State(g): State<Arc<Gui>>, Json(r): Json<FavReq>) -> Response {
@@ -1429,8 +1755,15 @@ async fn set_favorite(State(g): State<Arc<Gui>>, Json(r): Json<FavReq>) -> Respo
         Some((_, c)) => c.addr.clone(),
         None => return fail(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("nessun server collegato", "no server connected")),
     };
-    let when = if r.stream { crate::favorites::When::Stream } else { crate::favorites::When::Always };
-    match crate::favorites::set(crate::favorites::Favorite { server, key: r.key, name: r.name, when }, r.on) {
+    use crate::favorites::When;
+    let program = crate::favorites::program_name(&r.program);
+    let when = match (r.stream, program.is_empty(), &r.hours) {
+        (true, ..) => When::Stream,
+        (_, false, _) => When::Program,
+        (_, _, Some(_)) => When::Hours,
+        _ => When::Always,
+    };
+    match crate::favorites::set(crate::favorites::Favorite { server, key: r.key, name: r.name, when, program, hours: r.hours }, r.on) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
@@ -1558,38 +1891,121 @@ async fn open_float(State(g): State<Arc<Gui>>, Json(r): Json<FloatReq>) -> Statu
     StatusCode::NO_CONTENT
 }
 
+/// Foto scelte con «Stampa con LanUSB», in attesa di essere stampate.
+#[derive(Clone)]
+struct Staged {
+    files: Vec<PathBuf>,
+    sent: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl Staged {
+    fn new(files: Vec<PathBuf>) -> Self {
+        Self { files, sent: Default::default() }
+    }
+
+    /// Nomi per il server: validi su Windows e tutti diversi.
+    fn names(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for f in &self.files {
+            let name = crate::exchange::fix_file_name(&f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+            let (stem, ext) = name.rsplit_once('.').map(|(a, b)| (a.to_string(), format!(".{b}"))).unwrap_or((name.clone(), String::new()));
+            let mut n = name;
+            let mut i = 2;
+            while out.iter().any(|o| o.eq_ignore_ascii_case(&n)) {
+                n = format!("{stem} ({i}){ext}");
+                i += 1;
+            }
+            out.push(n);
+        }
+        out
+    }
+}
+
 #[derive(Deserialize)]
 struct StageReq {
     id: String,
+    #[serde(default)]
     path: PathBuf,
+    /// Più foto (dalla 0.4.4).
+    #[serde(default)]
+    paths: Vec<PathBuf>,
 }
 
-/// Un altro `lanusb gui --print` passa il suo file a questa istanza.
+/// Un altro `lanusb gui --print` passa le sue foto a questa istanza.
 async fn stage_file(State(g): State<Arc<Gui>>, Json(r): Json<StageReq>) -> StatusCode {
-    if r.id.is_empty() || !r.id.chars().all(|c| c.is_ascii_alphanumeric()) || !r.path.is_file() {
+    let files = if r.paths.is_empty() { vec![r.path] } else { r.paths };
+    if r.id.is_empty() || !r.id.chars().all(|c| c.is_ascii_alphanumeric()) || !files.iter().all(|f| f.is_file()) {
         return StatusCode::BAD_REQUEST;
     }
-    g.staged.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(r.id, r.path);
+    g.staged.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(r.id, Staged::new(files));
     StatusCode::NO_CONTENT
 }
 
-fn staged(g: &Gui, id: &str) -> Option<PathBuf> {
+fn staged(g: &Gui, id: &str) -> Option<Staged> {
     g.staged.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(id).cloned()
 }
 
 async fn staged_info(State(g): State<Arc<Gui>>, Path(id): Path<String>) -> Response {
-    let Some(f) = staged(&g, &id) else { return StatusCode::NOT_FOUND.into_response() };
-    let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
-    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Json(serde_json::json!({ "name": name, "size": size, "printable": lanusb_core::autoshare::print::windows_printable(&f) })).into_response()
+    let Some(st) = staged(&g, &id) else { return StatusCode::NOT_FOUND.into_response() };
+    let files: Vec<serde_json::Value> = st
+        .files
+        .iter()
+        .zip(st.names())
+        .map(|(f, name)| serde_json::json!({ "name": name, "size": std::fs::metadata(f).map(|m| m.len()).unwrap_or(0), "printable": lanusb_core::autoshare::print::windows_printable(f) }))
+        .collect();
+    Json(serde_json::json!({ "files": files, "sent": st.sent.load(std::sync::atomic::Ordering::Relaxed) })).into_response()
 }
 
-async fn staged_data(State(g): State<Arc<Gui>>, Path(id): Path<String>) -> Response {
-    let Some(f) = staged(&g, &id) else { return StatusCode::NOT_FOUND.into_response() };
-    match tokio::fs::read(&f).await {
-        Ok(b) => ([(header::CONTENT_TYPE, "application/octet-stream"), (header::CACHE_CONTROL, "no-store")], b).into_response(),
-        Err(e) => (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": e.to_string() }))).into_response(),
+async fn staged_data(State(g): State<Arc<Gui>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
+    let n: usize = q.get("n").and_then(|n| n.parse().ok()).unwrap_or(0);
+    let Some(f) = staged(&g, &id).and_then(|s| s.files.get(n).cloned()) else { return StatusCode::NOT_FOUND.into_response() };
+    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    crate::transfer::serve_file(&f, &name, None, &headers, true).await
+}
+
+/// Manda le foto al server, dal disco: la finestra guarda l'avanzamento.
+async fn staged_send(State(g): State<Arc<Gui>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let Some(st) = staged(&g, &id) else { return StatusCode::NOT_FOUND.into_response() };
+    let api = match g.api("s").await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let chunks = q.contains_key("chunks");
+    let batch = uuid::Uuid::new_v4().simple().to_string();
+    let (names, mut before) = (st.names(), 0u64);
+    st.sent.store(0, std::sync::atomic::Ordering::Relaxed);
+    for (f, name) in st.files.iter().zip(&names) {
+        let r = api.exchange_send(&g.connector.client_name, &batch, name, f, chunks, |n| st.sent.store(before + n, std::sync::atomic::Ordering::Relaxed)).await;
+        if let Err(e) = r {
+            return fail(StatusCode::BAD_GATEWAY, format!("{name}: {e:#}"));
+        }
+        before += tokio::fs::metadata(f).await.map(|m| m.len()).unwrap_or(0);
     }
+    Json(serde_json::json!({ "names": names, "batch": chunks.then_some(batch) })).into_response()
+}
+
+#[derive(Deserialize)]
+struct PostTo {
+    to: Vec<String>,
+}
+
+/// «Invia con LanUSB»: i file scelti vanno agli altri PC, letti dal disco.
+async fn staged_post(State(g): State<Arc<Gui>>, Path(id): Path<String>, Json(r): Json<PostTo>) -> Response {
+    let Some(st) = staged(&g, &id) else { return StatusCode::NOT_FOUND.into_response() };
+    let api = match g.api("s").await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let mut before = 0u64;
+    st.sent.store(0, std::sync::atomic::Ordering::Relaxed);
+    for f in &st.files {
+        let r = api.post_send(&g.connector.client_name, &r.to, Ok(f), |n, _| st.sent.store(before + n, std::sync::atomic::Ordering::Relaxed)).await;
+        if let Err(e) = r {
+            return fail(StatusCode::BAD_GATEWAY, format!("{}: {e:#}", f.file_name().unwrap_or_default().to_string_lossy()));
+        }
+        before += tokio::fs::metadata(f).await.map(|m| m.len()).unwrap_or(0);
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// Apre `url` in una finestra a sé.

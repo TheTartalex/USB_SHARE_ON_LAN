@@ -686,6 +686,28 @@ impl Viewer {
     }
 }
 
+#[cfg(test)]
+impl Viewer {
+    /// Un flusso finto: le immagini le dà la prova.
+    pub fn fake() -> (impl Fn(Vec<u8>), Self) {
+        let (tx, rx) = broadcast::channel(8);
+        let hub = Arc::new(Hub {
+            codec: VideoCodec::Mjpeg,
+            tx: Mutex::new(Some(tx)),
+            recent: Mutex::new(VecDeque::new()),
+            recent_bytes: AtomicUsize::new(0),
+            frames: AtomicU64::new(0),
+            meta: Mutex::new(Meta::default()),
+            viewers: AtomicUsize::new(1),
+            error: Mutex::new(None),
+            stop_now: Default::default(),
+            idle_stop: IDLE_STOP,
+        });
+        let h = hub.clone();
+        (move |b: Vec<u8>| publish(&h, Frame::jpeg(b.into())), Self { rx, first: VecDeque::new(), resync: false, counted: true, hub })
+    }
+}
+
 impl Drop for Viewer {
     fn drop(&mut self) {
         if self.counted {

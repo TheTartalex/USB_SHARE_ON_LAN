@@ -115,7 +115,7 @@ pub async fn serve(exe: PathBuf, client_name: String) -> anyhow::Result<u16> {
     save(&cfg)?;
     let api = Arc::new(Api { token: cfg.token.clone(), exe, client_name, uses: Mutex::default() });
     tokio::spawn(async move {
-        let _ = axum::serve(listener, router(api)).await;
+        let _ = axum::serve(crate::net::quick(listener), router(api)).await;
     });
     Ok(port)
 }
@@ -252,7 +252,7 @@ async fn set_favorite(State(api): State<Arc<Api>>, h: HeaderMap, Json(r): Json<F
         Err(e) => return err(StatusCode::NOT_FOUND, format!("{e:#}")),
     };
     let when = if r.stream_only { crate::favorites::When::Stream } else { crate::favorites::When::Always };
-    match crate::favorites::set(crate::favorites::Favorite { server, key: d.key.0.clone(), name: d.name.clone(), when }, r.on) {
+    match crate::favorites::set(crate::favorites::Favorite { server, key: d.key.0.clone(), name: d.name.clone(), when, program: String::new(), hours: None }, r.on) {
         Ok(()) => Json(serde_json::json!({ "favorites": crate::favorites::load() })).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }

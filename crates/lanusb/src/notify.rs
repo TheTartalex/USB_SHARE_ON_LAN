@@ -147,7 +147,7 @@ pub async fn handle_url(u: &str) -> anyhow::Result<()> {
     let get = |k: &str| params.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
     let server = get("server");
     match action.as_str() {
-        "open" => crate::gui::run(get("page"), server, true, None).await,
+        "open" => crate::gui::run(get("page"), server, true, crate::gui::Opened::Print(vec![])).await,
         "release" | "extend" => {
             let session = get("session").and_then(|s| uuid::Uuid::parse_str(&s).ok()).context("session")?;
             let api = crate::net::Connector::system().connect(server.as_deref()).await?;
@@ -162,6 +162,15 @@ pub async fn handle_url(u: &str) -> anyhow::Result<()> {
                 });
             }
             Ok(())
+        }
+        // Qualcosa arrivato con «Invia a un PC»: solo per identificativo, così
+        // un indirizzo di una pagina web non può aprire file qualsiasi.
+        "received" => {
+            let (id, what) = (get("id").context("id")?, get("do").unwrap_or_default());
+            if what == "page" {
+                return crate::gui::run(Some("condivisi".into()), server, true, crate::gui::Opened::Print(vec![])).await;
+            }
+            crate::post::act(&id, &what)
         }
         other => bail!(tr!(format!("azione sconosciuta: {other}"), format!("unknown action: {other}"))),
     }

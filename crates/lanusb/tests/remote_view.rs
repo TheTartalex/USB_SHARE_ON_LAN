@@ -222,3 +222,40 @@ async fn print_wizard_for_one_client() {
     frame(&mut ws).await;
     let _ = stop.send(());
 }
+
+/// Più foto insieme in «Stampa immagini»: cartella della singola stampa,
+/// foto grosse a blocchi che riprendono da dove erano, elenco completo.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn print_wizard_with_many_big_photos() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_srv, api, _, stop) = start(dir.path(), false).await;
+    let base = format!("http://{}/api/v1", api.host_port());
+    let http = reqwest::Client::new();
+    let batch = "0123456789abcdef0123456789abcdef";
+    let big: Vec<u8> = (0..19_000_003u32).map(|i| (i % 253) as u8).collect();
+    let mut names = Vec::new();
+    for (n, data) in [("Foto è 1.jpg", &big[..9_500_000]), ("due.tif", &big[..]), ("tre.png", &big[..10])] {
+        let p = dir.path().join(n);
+        std::fs::write(&p, data).unwrap();
+        names.push(n);
+        if n == "due.tif" {
+            // La rete era caduta dopo il primo blocco: quando riparte da
+            // capo il server lo accetta e il file resta giusto.
+            let r = http.put(format!("{base}/exchange/{n}?client=Banco-1&batch={batch}&offset=0&total={}", data.len())).body(data[..5_000_000].to_vec()).send().await.unwrap();
+            assert!(r.status().is_success(), "{}", r.status());
+            // Un blocco fuori posto non rovina niente: risponde quanto ha.
+            let r: serde_json::Value = http.put(format!("{base}/exchange/{n}?client=Banco-1&batch={batch}&offset=9000000&total={}", data.len())).body(vec![1u8; 100]).send().await.unwrap().json().await.unwrap();
+            assert_eq!(r["size"], 5_000_000);
+        }
+        let sent = std::sync::atomic::AtomicU64::new(0);
+        api.exchange_send("Banco-1", batch, n, &p, true, |b| sent.store(b, std::sync::atomic::Ordering::Relaxed)).await.unwrap();
+        assert_eq!(sent.into_inner(), data.len() as u64);
+        let r = http.get(format!("{base}/exchange/{n}?client=Banco-1&batch={batch}")).send().await.unwrap();
+        assert!(r.bytes().await.unwrap() == data, "{n} diverso");
+    }
+    let ask = |names: Vec<&str>| http.post(format!("{base}/print-wizard?client=Banco-1&batch={batch}")).json(&serde_json::json!({ "names": names })).send();
+    assert_eq!(ask(vec!["due.tif", "manca.jpg"]).await.unwrap().status(), 404);
+    let r: serde_json::Value = ask(names).await.unwrap().json().await.unwrap();
+    assert!(r["id"].as_str().is_some_and(|i| i.starts_with("print-")), "{r}");
+    let _ = stop.send(());
+}
