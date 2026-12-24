@@ -313,7 +313,7 @@ pub fn history() -> Vec<Received> {
     std::fs::read(log_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-fn remember(r: Received) {
+pub fn remember(r: Received) {
     static ONE: Mutex<()> = Mutex::new(());
     let _g = lock(&ONE);
     let mut h = history();

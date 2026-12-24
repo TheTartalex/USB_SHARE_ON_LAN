@@ -402,6 +402,7 @@ impl Server {
             .route("/api/v1/devices/{key}/storage", get(storage_info))
             .route("/api/v1/devices/{key}/files", get(storage_list))
             .route("/api/v1/devices/{key}/file", get(storage_get).put(storage_put).delete(storage_delete).layer(axum::extract::DefaultBodyLimit::disable()))
+            .route("/api/v1/devices/{key}/thumb", get(storage_thumb))
             .route("/api/v1/devices/{key}/zip", get(storage_zip))
             .route("/api/v1/devices/{key}/file/part", get(storage_part))
             .route("/api/v1/devices/{key}/mkdir", post(storage_mkdir))
@@ -1141,7 +1142,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -2701,6 +2702,9 @@ struct FilesQuery {
     /// Da aprire nel browser invece di scaricare (anteprima).
     #[serde(default)]
     inline: bool,
+    /// Miniatura: 0 = subito, 1 = nitida, 2 = anteprima intera (negativi).
+    #[serde(default)]
+    level: u8,
     /// ZIP: più percorsi, uno per riga.
     #[serde(default)]
     paths: Option<String>,
@@ -2829,6 +2833,28 @@ async fn storage_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<A
     };
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     crate::transfer::serve_file(&p, &name, None, &headers, q.inline).await
+}
+
+/// Miniatura di una foto del disco (vedi [`crate::thumb`]). 404 se il file
+/// non ne ha e non si sa leggere: la galleria mostra l'icona.
+async fn storage_thumb(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> axum::response::Response {
+    // Poche per volta: il server può avere altro da fare.
+    static HEAVY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let p = match s.disk_path(&key, &who, &q, false, None, true).await {
+        Ok((_, p)) => p,
+        Err(e) => return e.into_response(),
+    };
+    let want = match q.level {
+        0 => crate::thumb::Want::Quick,
+        1 => crate::thumb::Want::Sharp,
+        _ => crate::thumb::Want::Full,
+    };
+    let _turn = HEAVY.acquire().await;
+    match tokio::task::spawn_blocking(move || crate::thumb::make(&p, want)).await {
+        // L'indirizzo porta la data del file: si può tenere a lungo.
+        Ok(Some(j)) => ([(axum::http::header::CONTENT_TYPE, "image/jpeg"), (axum::http::header::CACHE_CONTROL, "private, max-age=604800, immutable")], j).into_response(),
+        _ => api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("nessuna miniatura", "no thumbnail")).into_response(),
+    }
 }
 
 /// Più file o cartelle del disco in un unico ZIP, creato mentre si scarica.

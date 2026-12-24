@@ -514,6 +514,36 @@ pub fn local_now() -> String {
     }
 }
 
+/// Giorno locale di un istante (secondi dal 1970): "2026-12-24", con l'ora
+/// legale di quel giorno.
+pub fn local_day(secs: u64) -> String {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+        use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+        // FILETIME: decine di milionesimi di secondo dal 1601.
+        let n = (secs.min(100_000_000_000) + 11_644_473_600) * 10_000_000;
+        let f = FILETIME { dwLowDateTime: n as u32, dwHighDateTime: (n >> 32) as u32 };
+        // SAFETY: strutture di sole cifre, riempite dalle due chiamate.
+        let t = unsafe {
+            let (mut utc, mut loc): (SYSTEMTIME, SYSTEMTIME) = (std::mem::zeroed(), std::mem::zeroed());
+            if FileTimeToSystemTime(&f, &mut utc) != 0 && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut loc) != 0 { loc } else { utc }
+        };
+        format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay)
+    }
+    #[cfg(unix)]
+    {
+        let secs = secs as libc::time_t;
+        // SAFETY: localtime_r scrive solo nella struttura passata.
+        let tm = unsafe {
+            let mut tm: libc::tm = std::mem::zeroed();
+            libc::localtime_r(&secs, &mut tm);
+            tm
+        };
+        format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
+    }
+}
+
 /// Testo dei log di questo PC (dal più vecchio), per il pacchetto
 /// diagnostico. `max` limita i byte per file (si tiene la fine).
 pub fn collect(max: usize) -> String {

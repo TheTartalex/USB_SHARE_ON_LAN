@@ -167,12 +167,13 @@ pub fn job_state(j: &crate::jobs::JobView) -> String {
 
 /// Misura leggibile: 512 B, 34 KB, 5.8 MB, 1.20 GB.
 pub fn size(n: u64) -> String {
-    match n {
+    let s = match n {
         0..1024 => format!("{n} B"),
         1024..1_048_576 => format!("{} KB", n / 1024),
         1_048_576..1_073_741_824 => format!("{:.1} MB", n as f64 / 1_048_576.0),
         _ => format!("{:.2} GB", n as f64 / 1_073_741_824.0),
-    }
+    };
+    lanusb_core::tr!(s.replace('.', ","), s)
 }
 
 /// Nome di file arrivato da un altro PC, sicuro da salvare qui: niente

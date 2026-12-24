@@ -16,6 +16,11 @@ struct Head {
     icc: Vec<u8>,
 }
 
+/// Da che parte sta il sopra (1–8, 1 = già dritta).
+pub fn orientation(b: &[u8]) -> u8 {
+    head(b).map_or(1, |h| h.orientation)
+}
+
 fn head(b: &[u8]) -> Option<Head> {
     if !b.starts_with(&[0xFF, 0xD8]) {
         return None;

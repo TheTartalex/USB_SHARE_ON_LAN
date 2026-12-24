@@ -491,6 +491,27 @@ enum Cmd {
         #[arg(long)]
         server: Option<String>,
     },
+    /// Importa le foto e i video di una scheda o di una chiavetta del
+    /// server in cartelle per giorno, senza doppioni.
+    Import {
+        /// Disco o lettore (nome, anche parziale, o chiave).
+        device: String,
+        /// Cartella di destinazione (predefinita: Immagini/LanUSB).
+        #[arg(long)]
+        to: Option<PathBuf>,
+        /// Tutti i file, non solo foto e video.
+        #[arg(long)]
+        all: bool,
+        /// Tutto in una cartella sola, senza dividere per giorno.
+        #[arg(long)]
+        flat: bool,
+        /// Alla fine rimozione sicura della scheda.
+        #[arg(long)]
+        eject: bool,
+        /// Server (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+    },
     /// Appunti condivisi: quello che copi qui si incolla sugli altri PC
     /// scelti, e viceversa (testo, immagini, file).
     Clipboard {
@@ -919,6 +940,12 @@ mod cli_en {
         ("Manda file o un testo a un altro PC abbinato (arrivano nella sua cartella Download, con una notifica)", "Sends files or a text to another paired PC (they arrive in its Downloads folder, with a notification)"),
         ("Nome del PC (più di uno separati da virgole)", "PC name (several separated by commas)"),
         ("Testo da mandare al posto dei file", "Text to send instead of files"),
+        ("Importa le foto e i video di una scheda o di una chiavetta del server in cartelle per giorno, senza doppioni", "Imports the photos and videos of a card or USB drive of the server into folders by day, without duplicates"),
+        ("Disco o lettore (nome, anche parziale, o chiave)", "Disk or reader (name, even partial, or key)"),
+        ("Cartella di destinazione (predefinita: Immagini/LanUSB)", "Destination folder (default: Pictures/LanUSB)"),
+        ("Tutti i file, non solo foto e video", "All files, not only photos and videos"),
+        ("Tutto in una cartella sola, senza dividere per giorno", "Everything in one folder, not split by day"),
+        ("Alla fine rimozione sicura della scheda", "Safely remove the card at the end"),
         ("Appunti condivisi: quello che copi qui si incolla sugli altri PC scelti, e viceversa (testo, immagini, file)", "Shared clipboard: what you copy here can be pasted on the other chosen PCs, and vice versa (text, pictures, files)"),
         ("`on`, `off` o `status`", "`on`, `off` or `status`"),
         ("Con quali PC o telefoni, separati da virgole (predefinito: tutti i PC)", "Which PCs or phones, comma separated (default: all PCs)"),
@@ -1518,6 +1545,10 @@ async fn run() -> anyhow::Result<()> {
             };
             let feed = api.video_feed(&d.key.0, &name, &opts).await?;
             let (mut rx, stats) = (feed.rx, feed.stats);
+            let mut follow = lanusb::look::Follow::new(&d.key.0);
+            if let Some(s) = sink.as_mut() {
+                s.look(follow.now);
+            }
             let mut frames = 0u64;
             let mut shown_info: Option<String> = None;
             loop {
@@ -1533,6 +1564,9 @@ async fn run() -> anyhow::Result<()> {
                     w.write_all(&f.data)?;
                 }
                 if let Some(s) = sink.as_mut() {
+                    if follow.poll() {
+                        s.look(follow.now);
+                    }
                     s.frame(&f)?;
                 }
                 stats.shown(t.elapsed());
@@ -1730,6 +1764,31 @@ async fn run() -> anyhow::Result<()> {
                 let p = api.post_send(&me, &to, Ok(f), |_, _| {}).await.with_context(|| f.display().to_string())?;
                 lanusb_core::tr!(println!("«{}» mandato a {}.", p.name, to.join(", ")), println!("«{}» sent to {}.", p.name, to.join(", ")));
             }
+        }
+
+        Cmd::Import { device, to, all, flat, eject, server } => {
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devices = api.devices().await?;
+            let d = client::find_device(&devices, &device)?;
+            let folder = match to {
+                Some(t) => std::path::absolute(t)?,
+                None => lanusb::ingest::default_folder(),
+            };
+            let o = lanusb::ingest::Import { key: d.key.0.clone(), name: d.name.clone(), folder, all, by_day: !flat, eject, ..Default::default() };
+            let last = std::sync::Mutex::new(0);
+            let st = lanusb::ingest::run_now(api, &client::default_client_name(), &o, |s| {
+                let mut l = last.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let pct = (s.bytes * 100).checked_div(s.total).unwrap_or(0);
+                if s.running && !s.looking && pct > *l {
+                    *l = pct;
+                    eprint!("\r{pct:3}%  {}/{}  {}/s   ", s.done, s.files, lanusb::format::size(s.speed));
+                }
+            })
+            .await
+            .context(lanusb_core::tr!("c'è già un'importazione in corso", "an import is already running"))?;
+            eprintln!();
+            anyhow::ensure!(st.error.is_empty(), "{}", st.error);
+            println!("{}\n{}", lanusb::ingest::summary(&st), o.folder.display());
         }
 
         Cmd::Clipboard { what, with, max_mb } => {
@@ -2446,6 +2505,8 @@ async fn run_agent() -> anyhow::Result<()> {
         tokio::spawn(lanusb::favorites::run(launcher.clone(), name.clone()));
         // Foto lasciate in una cartella: in coda da sole (se accesa).
         tokio::spawn(lanusb::hotfolder::run(name.clone()));
+        // Foto di una scheda appena inserita: importate da sole (se acceso).
+        tokio::spawn(lanusb::ingest::run(name.clone()));
         // API locale per Home Assistant, script e il server MCP.
         match lanusb::automation::serve(launcher, name.clone()).await {
             Ok(port) => tracing::info!("API di automazione sulla porta {port}"),

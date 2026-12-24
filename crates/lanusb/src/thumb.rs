@@ -1,0 +1,412 @@
+//! **Miniature** per la galleria di schede e dischi condivisi (0.4.4).
+//!
+//! Il server può essere un PC molto modesto: si usa prima la miniatura che
+//! la fotocamera ha già messo nel file (pochi KB letti, nessun calcolo).
+//! Solo per le foto che si guardano davvero, o che non ce l'hanno, si
+//! decodifica l'immagine già ridotta. Dai negativi digitali si prende
+//! l'anteprima JPEG che contengono: si vedono senza programmi appositi.
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+/// Lato lungo delle miniature nitide.
+const SIDE: usize = 480;
+/// Anteprima più grande che si accetta da un negativo digitale.
+const MAX_EMBED: u64 = 64 << 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Want {
+    /// Quella già nel file, se c'è.
+    Quick,
+    /// Nitida, `SIDE` pixel.
+    Sharp,
+    /// L'anteprima intera di un negativo digitale.
+    Full,
+}
+
+fn ext(p: &Path) -> String {
+    p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
+}
+
+fn is_raw(e: &str) -> bool {
+    matches!(e, "cr2" | "nef" | "nrw" | "arw" | "sr2" | "dng" | "pef" | "srw" | "orf" | "rw2" | "raf" | "gpr" | "3fr" | "iiq" | "rwl")
+}
+
+/// JPEG da mostrare per `path`, già con l'orientamento giusto.
+pub fn make(path: &Path, want: Want) -> Option<Vec<u8>> {
+    let e = ext(path);
+    let mut f = File::open(path).ok()?;
+    if is_raw(&e) {
+        let (o, mut list) = embedded(&mut f)?;
+        list.sort_by_key(|x| x.1);
+        let pick = match want {
+            Want::Quick => list.iter().find(|x| x.1 > 2000),
+            // La più piccola che basta: le anteprime medie pesano 100–800 KB.
+            Want::Sharp => list.iter().find(|x| x.1 > 60_000).or(list.last()),
+            Want::Full => list.last(),
+        }?;
+        let jpg = read_at(&mut f, pick.0, pick.1)?;
+        // Alcuni negativi hanno lì dentro i dati grezzi (JPEG senza perdita).
+        return match want {
+            Want::Sharp if jpg.len() > 60_000 => shrink(&jpg).map(|j| oriented(j, o)),
+            _ => jpeg_decoder::Decoder::new(&jpg[..]).read_info().ok().map(|_| oriented(jpg, o)),
+        };
+    }
+    match e.as_str() {
+        "jpg" | "jpeg" | "jpe" => {
+            let mut head = vec![0; 128 << 10];
+            let n = read_some(&mut f, &mut head);
+            head.truncate(n);
+            let (o, small) = jpeg_exif(&head);
+            if want == Want::Quick {
+                if let Some(s) = small {
+                    return Some(oriented(s, o));
+                }
+            }
+            let len = f.metadata().ok()?.len();
+            if len > MAX_EMBED {
+                return None;
+            }
+            f.seek(SeekFrom::Start(0)).ok()?;
+            let mut all = Vec::with_capacity(len as usize);
+            f.read_to_end(&mut all).ok()?;
+            shrink(&all).map(|j| oriented(j, o))
+        }
+        "png" => {
+            let mut d = png::Decoder::new_with_limits(std::io::BufReader::new(f), png::Limits { bytes: 256 << 20 });
+            d.set_transformations(png::Transformations::normalize_to_color8());
+            let mut r = d.read_info().ok()?;
+            let size = r.output_buffer_size()?;
+            if size > 256 << 20 {
+                return None;
+            }
+            let mut b = vec![0; size];
+            let i = r.next_frame(&mut b).ok()?;
+            let ch = i.color_type.samples();
+            let rgb: Vec<u8> = b[..i.buffer_size()]
+                .chunks_exact(ch)
+                .flat_map(|p| {
+                    // Trasparente: su bianco, come verrebbe stampata.
+                    let a = if ch % 2 == 0 { u16::from(p[ch - 1]) } else { 255 };
+                    let m = move |v: u8| ((u16::from(v) * a + 255 * (255 - a)) / 255) as u8;
+                    if ch < 3 { [m(p[0]); 3] } else { [m(p[0]), m(p[1]), m(p[2])] }
+                })
+                .collect();
+            encode(&rgb, i.width as usize, i.height as usize, 3)
+        }
+        _ => None,
+    }
+}
+
+fn read_some(f: &mut File, b: &mut [u8]) -> usize {
+    let mut n = 0;
+    while n < b.len() {
+        match f.read(&mut b[n..]) {
+            Ok(0) | Err(_) => break,
+            Ok(k) => n += k,
+        }
+    }
+    n
+}
+
+fn read_at(f: &mut File, off: u64, len: u64) -> Option<Vec<u8>> {
+    if len > MAX_EMBED {
+        return None;
+    }
+    f.seek(SeekFrom::Start(off)).ok()?;
+    let mut v = vec![0; len as usize];
+    f.read_exact(&mut v).ok()?;
+    Some(v)
+}
+
+/// JPEG → JPEG piccolo, decodificando solo quello che serve.
+fn shrink(jpg: &[u8]) -> Option<Vec<u8>> {
+    let mut d = jpeg_decoder::Decoder::new(jpg);
+    d.set_max_decoding_buffer_size(400 << 20);
+    d.read_info().ok()?;
+    let i = d.info()?;
+    let side = usize::from(i.width.max(i.height));
+    if let Some(k) = [8usize, 4, 2].into_iter().find(|k| side / k >= SIDE) {
+        d.scale((usize::from(i.width) / k) as u16, (usize::from(i.height) / k) as u16).ok()?;
+    }
+    let px = d.decode().ok()?;
+    let i = d.info()?;
+    let ch = match i.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => 3,
+        jpeg_decoder::PixelFormat::L8 => 1,
+        _ => return None,
+    };
+    encode(&px, usize::from(i.width), usize::from(i.height), ch)
+}
+
+/// Riduce facendo la media dei pixel e comprime.
+fn encode(px: &[u8], w: usize, h: usize, ch: usize) -> Option<Vec<u8>> {
+    if w == 0 || h == 0 || px.len() < w * h * ch {
+        return None;
+    }
+    let k = (SIDE as f64 / w.max(h) as f64).min(1.0);
+    let (tw, th) = (((w as f64 * k).round() as usize).max(1), ((h as f64 * k).round() as usize).max(1));
+    let mut out = Vec::with_capacity(tw * th * 3);
+    for y in 0..th {
+        let (y0, y1) = (y * h / th, ((y + 1) * h / th).max(y * h / th + 1));
+        for x in 0..tw {
+            let (x0, x1) = (x * w / tw, ((x + 1) * w / tw).max(x * w / tw + 1));
+            let n = ((y1 - y0) * (x1 - x0)) as u32;
+            for c in 0..3 {
+                let c = if ch == 1 { 0 } else { c };
+                let sum: u32 = (y0..y1).flat_map(|yy| (x0..x1).map(move |xx| (yy * w + xx) * ch + c)).map(|i| u32::from(px[i])).sum();
+                out.push((sum / n) as u8);
+            }
+        }
+    }
+    let mut jpg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpg, 82).encode(&out, tw as u16, th as u16, jpeg_encoder::ColorType::Rgb).ok()?;
+    Some(jpg)
+}
+
+/// Segna nel JPEG da che parte sta il sopra: il browser lo gira da solo.
+fn oriented(jpg: Vec<u8>, o: u8) -> Vec<u8> {
+    if o <= 1 || !jpg.starts_with(&[0xFF, 0xD8]) || crate::photo_prep::orientation(&jpg) == o {
+        return jpg;
+    }
+    let mut v = Vec::with_capacity(jpg.len() + 40);
+    v.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE1, 0, 34]);
+    v.extend_from_slice(b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0");
+    v.extend_from_slice(&[o, 0, 0, 0, 0, 0, 0]);
+    v.extend_from_slice(&jpg[2..]);
+    v
+}
+
+/// Orientamento e miniatura scritti dalla fotocamera in un JPEG.
+fn jpeg_exif(b: &[u8]) -> (u8, Option<Vec<u8>>) {
+    let o = crate::photo_prep::orientation(b);
+    let mut i = 2;
+    while i + 4 <= b.len() && b[i] == 0xFF && b[i + 1] != 0xDA {
+        let len = usize::from(b[i + 2]) << 8 | usize::from(b[i + 3]);
+        let Some(seg) = b.get(i + 4..i + 2 + len.max(2)) else { break };
+        if let (0xE1, Some(t)) = (b[i + 1], seg.strip_prefix(b"Exif\0\0")) {
+            let small = Tiff::open(t).and_then(|mut x| x.jpegs().into_iter().next()).and_then(|(o, n)| t.get(o as usize..(o + n) as usize)).filter(|j| j.starts_with(&[0xFF, 0xD8]) && j.len() > 1000);
+            return (o, small.map(<[u8]>::to_vec));
+        }
+        i += 2 + len.max(2);
+    }
+    (o, None)
+}
+
+/// Orientamento e anteprime JPEG (posizione, lunghezza) di un negativo.
+fn embedded(f: &mut File) -> Option<(u8, Vec<(u64, u64)>)> {
+    let size = f.metadata().ok()?.len();
+    let mut head = vec![0; 108];
+    let n = read_some(f, &mut head);
+    // Fujifilm: la posizione è scritta all'inizio.
+    if head.starts_with(b"FUJIFILMCCD-RAW") && n == 108 {
+        let g = |o: usize| u64::from(u32::from_be_bytes([head[o], head[o + 1], head[o + 2], head[o + 3]]));
+        let (o, n) = (g(84), g(88));
+        let start = read_at(f, o, n.min(128 << 10))?;
+        // Rimpicciolita perde l'orientamento che ha dentro: lo si ridà.
+        let turn = crate::photo_prep::orientation(&start);
+        return (o + n <= size).then_some((turn, vec![(o, n)]));
+    }
+    let mut t = Tiff::open(f)?;
+    let list = t.jpegs();
+    let o = t.orientation;
+    let list: Vec<_> = list.into_iter().filter(|(o, n)| *n > 0 && o + n <= size).collect();
+    (!list.is_empty()).then_some((o, list))
+}
+
+/// Dove si leggono i pezzi di un TIFF: memoria o file.
+trait Bytes {
+    fn at(&mut self, off: u64, n: usize) -> Option<Vec<u8>>;
+}
+
+impl Bytes for &[u8] {
+    fn at(&mut self, off: u64, n: usize) -> Option<Vec<u8>> {
+        let o = usize::try_from(off).ok()?;
+        self.get(o..o.checked_add(n)?).map(<[u8]>::to_vec)
+    }
+}
+
+impl Bytes for &mut File {
+    fn at(&mut self, off: u64, n: usize) -> Option<Vec<u8>> {
+        read_at(self, off, n as u64)
+    }
+}
+
+struct Tiff<B> {
+    b: B,
+    le: bool,
+    first: u64,
+    orientation: u8,
+}
+
+impl<B: Bytes> Tiff<B> {
+    fn open(mut b: B) -> Option<Self> {
+        let h = b.at(0, 8)?;
+        let le = match &h[..2] {
+            b"II" => true,
+            b"MM" => false,
+            _ => return None,
+        };
+        let mut t = Self { b, le, first: 0, orientation: 1 };
+        t.first = t.u32(&h, 4);
+        Some(t)
+    }
+
+    fn u16(&self, b: &[u8], o: usize) -> u64 {
+        let x = [b[o], b[o + 1]];
+        u64::from(if self.le { u16::from_le_bytes(x) } else { u16::from_be_bytes(x) })
+    }
+
+    fn u32(&self, b: &[u8], o: usize) -> u64 {
+        let x = [b[o], b[o + 1], b[o + 2], b[o + 3]];
+        u64::from(if self.le { u32::from_le_bytes(x) } else { u32::from_be_bytes(x) })
+    }
+
+    /// Tutti i JPEG indicati nelle cartelle del TIFF e in quelle dentro.
+    fn jpegs(&mut self) -> Vec<(u64, u64)> {
+        let mut out = Vec::new();
+        let mut todo = vec![self.first];
+        let mut seen = Vec::new();
+        while let Some(ifd) = todo.pop() {
+            if ifd == 0 || seen.contains(&ifd) || seen.len() > 24 {
+                continue;
+            }
+            seen.push(ifd);
+            let Some(n) = self.b.at(ifd, 2).map(|b| self.u16(&b, 0) as usize).filter(|n| *n <= 512) else { continue };
+            let Some(t) = self.b.at(ifd + 2, n * 12 + 4).or_else(|| self.b.at(ifd + 2, n * 12)) else { continue };
+            let (mut off, mut len, mut strip, mut strip_len, mut comp) = (0, 0, 0, 0, 0);
+            for e in t.chunks_exact(12).take(n) {
+                let (tag, kind, count) = (self.u16(e, 0), self.u16(e, 2), self.u32(e, 4));
+                let v = if kind == 3 { self.u16(e, 8) } else { self.u32(e, 8) };
+                match tag {
+                    0x0112 if ifd == self.first => self.orientation = u8::try_from(v).ok().filter(|o| (1..=8).contains(o)).unwrap_or(1),
+                    0x0201 => off = v,
+                    0x0202 => len = v,
+                    0x0103 => comp = v,
+                    0x0111 if count == 1 => strip = v,
+                    0x0117 if count == 1 => strip_len = v,
+                    // Anteprima di Panasonic, tutta in un campo.
+                    0x002E if count > 1000 => out.push((v, count)),
+                    0x014A if count == 1 => todo.push(v),
+                    0x014A if count <= 16 => {
+                        if let Some(b) = self.b.at(v, count as usize * 4) {
+                            todo.extend((0..count as usize).map(|k| self.u32(&b, k * 4)));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if off > 0 && len > 0 {
+                out.push((off, len));
+            } else if matches!(comp, 6 | 7) && strip > 0 && strip_len > 0 {
+                out.push((strip, strip_len));
+            }
+            if t.len() >= n * 12 + 4 {
+                todo.push(self.u32(&t, n * 12));
+            }
+        }
+        // Solo quelli che cominciano davvero come un JPEG.
+        out.retain(|(o, _)| self.b.at(*o, 2).is_some_and(|b| b == [0xFF, 0xD8]));
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn photo(w: u16, h: u16, dark: bool) -> Vec<u8> {
+        let px: Vec<u8> = (0..usize::from(w) * usize::from(h)).flat_map(|i| [if dark { 10 } else { (i % 251) as u8 }, (i / 7 % 256) as u8, 90]).collect();
+        let mut v = Vec::new();
+        jpeg_encoder::Encoder::new(&mut v, 80).encode(&px, w, h, jpeg_encoder::ColorType::Rgb).unwrap();
+        v
+    }
+
+    fn dims(j: &[u8]) -> (u16, u16) {
+        let mut d = jpeg_decoder::Decoder::new(j);
+        d.read_info().unwrap();
+        (d.info().unwrap().width, d.info().unwrap().height)
+    }
+
+    /// TIFF con orientamento, miniatura in IFD1 e, se c'è, l'anteprima
+    /// grande in una cartella interna: com'è fatto un NEF.
+    fn tiff(o: u8, small: &[u8], big: Option<&[u8]>) -> Vec<u8> {
+        let mut t = b"II*\0\x08\0\0\0".to_vec();
+        let ent = |tag: u16, kind: u16, v: u32| [&tag.to_le_bytes()[..], &kind.to_le_bytes(), &1u32.to_le_bytes(), &v.to_le_bytes()].concat();
+        let n: u16 = if big.is_some() { 2 } else { 1 };
+        let ifd1 = 8 + 2 + u32::from(n) * 12 + 4;
+        let sub = ifd1 + 2 + 24 + 4;
+        let data = sub + if big.is_some() { 2 + 24 + 4 } else { 0 };
+        t.extend(n.to_le_bytes());
+        t.extend(ent(0x0112, 3, o.into()));
+        if big.is_some() {
+            t.extend(ent(0x014A, 4, sub));
+        }
+        t.extend(ifd1.to_le_bytes());
+        let mut dir = |off: u32, len: usize| {
+            t.extend(2u16.to_le_bytes());
+            t.extend(ent(0x0201, 4, off));
+            t.extend(ent(0x0202, 4, len as u32));
+            t.extend(0u32.to_le_bytes());
+        };
+        dir(data, small.len());
+        if let Some(b) = big {
+            dir(data + small.len() as u32, b.len());
+        }
+        t.extend(small);
+        t.extend(big.unwrap_or_default());
+        t
+    }
+
+    #[test]
+    fn camera_thumbnail_first_then_sharp() {
+        let d = tempfile::tempdir().unwrap();
+        let (small, big) = (photo(160, 120, true), photo(1600, 1200, false));
+        let p = d.path().join("IMG_1.JPG");
+        let ex = tiff(6, &small, None);
+        let seg = [&[0xFF, 0xE1][..], &((ex.len() + 8) as u16).to_be_bytes(), b"Exif\0\0", &ex].concat();
+        std::fs::write(&p, [&big[..2], &seg, &big[2..]].concat()).unwrap();
+        let q = make(&p, Want::Quick).unwrap();
+        assert_eq!(dims(&q), (160, 120));
+        assert_eq!(crate::photo_prep::orientation(&q), 6);
+        let s = make(&p, Want::Sharp).unwrap();
+        assert_eq!(dims(&s), (480, 360));
+        assert_eq!(crate::photo_prep::orientation(&s), 6);
+        // Senza miniatura: subito quella calcolata.
+        std::fs::write(&p, &big).unwrap();
+        assert_eq!(dims(&make(&p, Want::Quick).unwrap()), (480, 360));
+    }
+
+    #[test]
+    fn raw_files_show_their_preview() {
+        let d = tempfile::tempdir().unwrap();
+        let (small, big) = (photo(160, 120, false), photo(1600, 1200, false));
+        assert!(big.len() > 60_000 && small.len() > 2000);
+        let p = d.path().join("DSC_1.NEF");
+        std::fs::write(&p, tiff(8, &small, Some(&big))).unwrap();
+        assert_eq!(dims(&make(&p, Want::Quick).unwrap()), (160, 120));
+        assert_eq!(dims(&make(&p, Want::Sharp).unwrap()), (480, 360));
+        let f = make(&p, Want::Full).unwrap();
+        assert_eq!((dims(&f), crate::photo_prep::orientation(&f)), ((1600, 1200), 8));
+        // File rovinati: niente miniatura, niente errori.
+        for cut in [0, 5, 9, 40, 90, 200] {
+            std::fs::write(&p, &tiff(8, &small, Some(&big))[..cut]).unwrap();
+            assert!(make(&p, Want::Sharp).is_none());
+        }
+        std::fs::write(d.path().join("x.jpg"), b"non una foto").unwrap();
+        assert!(make(&d.path().join("x.jpg"), Want::Quick).is_none());
+        assert!(make(&d.path().join("x.mp4"), Want::Quick).is_none());
+    }
+
+    #[test]
+    fn png_on_white() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("logo.png");
+        let mut e = png::Encoder::new(File::create(&p).unwrap(), 8, 8);
+        e.set_color(png::ColorType::Rgba);
+        e.write_header().unwrap().write_image_data(&[0, 0, 0, 0].repeat(64)).unwrap();
+        let j = make(&p, Want::Quick).unwrap();
+        assert!(jpeg_decoder::Decoder::new(&j[..]).decode().unwrap().iter().all(|v| *v > 245));
+    }
+}

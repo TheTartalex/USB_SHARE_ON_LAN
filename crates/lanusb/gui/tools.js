@@ -175,3 +175,52 @@ async function serialDialog(d) {
     } });
   await stop();
 }
+
+// ------------------------------------------------------------ importa foto
+
+/** Foto e video di una scheda su questo PC, per giorno e senza doppioni. */
+async function importDialog(d) {
+  const q = `/api/import?key=${enc(d.key)}&name=${enc(d.name)}`;
+  const { settings: o, status: s0, agent } = await call(q, { fresh: true });
+  let timer = 0, was = s0.running && s0.key === d.key;
+  const chk = (n, t, h = '') => `<label class="choice"><input type="checkbox" name="${n}" ${o[n] ? 'checked' : ''}><span><b>${t}</b>${h ? `<span class="meta">${h}</span>` : ''}</span></label>`;
+  await dialog(`<h3>${L('Importa foto', 'Import photos')} · ${esc(d.name)}</h3>
+    <p class="meta">${L('Copia su questo PC le foto e i video della scheda. Quelli già importati si saltano; sulla scheda non si cancella niente.', 'Copies the photos and videos of the card to this PC. Those already imported are skipped; nothing is deleted from the card.')}</p>
+    <label class="field">${L('Cartella', 'Folder')} <input type="text" name="folder" value="${esc(o.folder)}" spellcheck="false"></label>
+    <div class="choices">${chk('by_day', L('Una cartella per giorno di scatto', 'One folder per shooting day'), L('es. 2026-12-24', 'e.g. 2026-12-24'))}
+      ${chk('all', L('Anche gli altri file', 'Other files too'), L('non solo foto, negativi digitali e video', 'not only photos, raw files and videos'))}
+      ${chk('eject', L('Alla fine rimozione sicura', 'Safe removal at the end'), L('la scheda si può togliere appena finito', 'the card can be removed as soon as it is done'))}
+      ${chk('auto', L('Da sola quando inserisco una scheda', 'By itself when I insert a card'), L('parte entro pochi secondi, con una notifica alla fine', 'starts within a few seconds, with a notification at the end') + (agent === false ? ` · <b class="bad">${L('serve l\'icona di LanUSB vicino all\'orologio, ora non attiva', 'needs the LanUSB icon near the clock, not running now')}</b>` : ''))}</div>
+    <div class="imp" id="im-st" role="status"></div>
+    <div class="dlg-actions"><button class="btn" type="button" id="im-open">${L('Apri la cartella', 'Open the folder')}</button><span class="grow"></span><button class="btn" value="">${L('Chiudi', 'Close')}</button><button class="btn" type="button" id="im-save">${L('Salva', 'Save')}</button><button class="btn p" type="button" id="im-go">${L('Importa adesso', 'Import now')}</button></div>`, { onOpen: () => {
+    const el = $('#dlg-form').elements, body = (what) => ({ do: what, ...o, folder: el.folder.value.trim(), by_day: el.by_day.checked, all: el.all.checked, eject: el.eject.checked, auto: el.auto.checked });
+    const post = (what, msg) => act(async () => { await call('/api/import', { method: 'POST', json: body(what) }); return true; }, msg);
+    const paint = (s) => {
+      const mine = s.key === d.key, go = $('#im-go');
+      if (!go) return;
+      go.textContent = s.running && mine ? L('Ferma', 'Stop') : L('Importa adesso', 'Import now'); go.classList.toggle('p', !(s.running && mine)); go.dataset.on = s.running && mine ? 1 : '';
+      const box = $('#im-st');
+      if (!mine && !s.running) { box.innerHTML = ''; return; }
+      const pct = s.total ? (s.bytes / s.total) * 100 : 0, left = s.speed > 0 ? (s.total - s.bytes) / s.speed : 0;
+      const old = s.skipped ? L(` · ${num(s.skipped)} già importate`, ` · ${num(s.skipped)} already imported`) : '';
+      box.innerHTML = s.running ? (s.looking ? `<p class="busy">${L('Lettura della scheda…', 'Reading the card…')}</p>`
+          : `<div class="row"><b>${num(s.done + s.failed)} ${L('di', 'of')} ${num(s.files)}</b><span class="meta" style="flex:1">${esc(s.current)}</span><span class="meta">${size(s.bytes)} / ${size(s.total)} · ${size(s.speed)}/s${left > 2 ? ` · ${L('ancora', 'left')} ${clock(left)}` : ''}</span></div><div class="bar big"><i style="width:${pct.toFixed(1)}%"></i></div><p class="meta">${mine ? '' : esc(s.name)}${old}</p>`)
+        : s.error ? `<p class="bad">${esc(s.error)}</p>` + (s.done ? `<p class="meta">${L(`${num(s.done)} file copiati prima di fermarsi`, `${num(s.done)} files copied before stopping`)}</p>` : '')
+        : `<p><span class="okk">✓</span> ${s.done ? L(`${num(s.done)} file importati · ${size(s.bytes)}`, `${num(s.done)} files imported · ${size(s.bytes)}`) : L('Niente di nuovo da importare', 'Nothing new to import')}${old}${s.failed ? ` · <span class="bad">${L(`${num(s.failed)} non riusciti: ripeti`, `${num(s.failed)} failed: try again`)}</span>` : ''}${s.ejected ? ` · <b>${L('puoi togliere la scheda', 'you can remove the card')}</b>` : ''}</p>`;
+    };
+    const tick = async () => {
+      clearTimeout(timer);
+      if (!$('#im-go')) return;
+      const { status } = await call(q, { fresh: true }).catch(() => ({}));
+      // Appena partita lo stato può essere ancora quello di prima.
+      if (status) { if (!(was === 'start' && !status.running && status.at <= s0.at)) { paint(status); was = status.running; } }
+      timer = setTimeout(tick, was ? 500 : 2500);
+    };
+    $('#im-go').onclick = async () => { if ($('#im-go').dataset.on) { await post('stop'); return; } if (await post('run')) { was = 'start'; $('#im-st').innerHTML = `<p class="busy">${L('Lettura della scheda…', 'Reading the card…')}</p>`; setTimeout(tick, 250); } };
+    $('#im-save').onclick = () => post('save', L('Salvato', 'Saved'));
+    $('#im-open').onclick = () => post('open');
+    if (s0.key === d.key || s0.running) paint(s0);
+    tick();
+  } });
+  clearTimeout(timer);
+}

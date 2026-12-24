@@ -2289,10 +2289,11 @@ async function pageDisk(main, key, alive) {
   const base = `/devices/${enc(key)}`;
   const cq = () => `client=${enc(S.me.name)}&vol=${vol}`;
   main.innerHTML = `<div class="head"><div><h1>${esc(d.name)}</h1><p class="sub" id="dk-sub">${L('File condivisi dal server', 'Files shared by the server')}</p></div>
-      <div class="actions"><a class="btn" href="#/dispositivi">${L('Dispositivi', 'Devices')}</a><button class="btn danger" type="button" id="dk-eject" title="${L('Dopo si può staccare il disco dal server', 'Afterwards the disk can be unplugged from the server')}">${L('Rimozione sicura', 'Safe removal')}</button></div></div>
+      <div class="actions"><a class="btn" href="#/dispositivi">${L('Dispositivi', 'Devices')}</a><button class="btn p" type="button" id="dk-import">${L('Importa foto…', 'Import photos…')}</button><button class="btn danger" type="button" id="dk-eject" title="${L('Dopo si può staccare il disco dal server', 'Afterwards the disk can be unplugged from the server')}">${L('Rimozione sicura', 'Safe removal')}</button></div></div>
     <div id="dk-vols"></div>
     <div class="card disk">
       <div class="row wrap"><nav class="crumbs" id="dk-crumbs"></nav><span style="flex:1"></span>
+        <span class="seg" id="dk-view" hidden><button type="button" data-v="l">${L('Elenco', 'List')}</button><button type="button" data-v="g">${L('Galleria', 'Gallery')}</button></span>
         <span class="rw"><label class="btn p">${L('Carica file…', 'Upload files…')}<input type="file" id="dk-up" multiple hidden></label>
         <button class="btn" type="button" id="dk-mkdir">${L('Nuova cartella', 'New folder')}</button></span>
         <button class="btn" type="button" id="dk-refresh">${L('Aggiorna', 'Refresh')}</button></div>
@@ -2300,7 +2301,9 @@ async function pageDisk(main, key, alive) {
       <div id="dk-xfer" class="xfers"></div>
       <div class="row wrap selbar" id="dk-selbar" hidden><b id="dk-seln"></b><span style="flex:1"></span>
         <a class="btn p" id="dk-selzip" download>${L('Scarica come ZIP', 'Download as ZIP')}</a>
+        <button class="btn" type="button" id="dk-selprint" hidden>${L('Stampa…', 'Print…')}</button>
         <button class="btn danger rw" type="button" id="dk-seldel">${L('Elimina', 'Delete')}</button>
+        <button class="btn" type="button" id="dk-selall">${L('Seleziona tutto', 'Select all')}</button>
         <button class="btn" type="button" id="dk-selnone">${L('Deseleziona', 'Clear selection')}</button></div>
       <div id="dk-list" class="drop"><p class="meta">${L('Caricamento…', 'Loading…')}</p></div>
     </div>`;
@@ -2308,6 +2311,9 @@ async function pageDisk(main, key, alive) {
   const feats = await features();
   const sel = new Set();
   const fileUrl = (rel, extra = '') => `/api/p/s${base}/file?${cq()}&path=${enc(rel)}${extra}`;
+  // La data del file nell'indirizzo: la miniatura resta in memoria finché è valida.
+  const from = { url: (n, extra) => fileUrl(join(n), extra), thumb: (f, level) => `/api/p/s${base}/thumb?${cq()}&path=${enc(join(f.name))}&level=${level}&t=${f.modified}` };
+  let stopGal = null, entries = [];
   const zipUrl = (rels) => `/api/p/s${base}/zip?${cq()}&paths=${enc(rels.join('\n'))}`;
   async function drawVols() {
     try { info = await srv(`${base}/storage?client=${enc(S.me.name)}`); } catch (e) { $('#dk-vols').innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
@@ -2333,9 +2339,23 @@ async function pageDisk(main, key, alive) {
     $('#dk-crumbs').innerHTML = [`<a href="#" data-go="">${esc((info.volumes[vol] || {}).label || d.name)}</a>`, ...parts.map((p, i) => `<a href="#" data-go="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</a>`)].join(' / ');
     $('#dk-crumbs').querySelectorAll('[data-go]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); go(a.dataset.go); }));
     const ro = info.read_only;
+    // Elenco o galleria: come l'ultima volta; senza scelta, galleria dove ci
+    // sono soprattutto foto.
+    const canGal = feats.includes('thumb') && l.entries.some((f) => !f.dir && isPhoto(f.name));
+    const way = localStorage.getItem('lanusb-disk-view'), gal = canGal && (way ? way === 'g' : looksLikePhotos(l.entries));
+    const vw = $('#dk-view');
+    vw.hidden = !canGal;
+    vw.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', (b.dataset.v === 'g') === gal); b.onclick = () => { localStorage.setItem('lanusb-disk-view', b.dataset.v); draw(); }; });
+    if (stopGal) { stopGal(); stopGal = null; }
+    entries = l.entries;
     const names = new Set(l.entries.map((f) => f.name));
     for (const n of [...sel]) if (!names.has(n)) sel.delete(n);
     const zip = feats.includes('zip');
+    if (gal) {
+      stopGal = gallery(box, { entries: l.entries, sel, ...from, open: (n) => go(join(n)), changed: () => drawSel(l.entries) });
+      drawSel(l.entries);
+      return;
+    }
     box.innerHTML = l.entries.length ? `<table><thead><tr><th class="chk">${zip || !ro ? `<input type="checkbox" id="dk-all" title="${L('Seleziona tutto', 'Select all')}">` : ''}</th><th></th><th></th></tr></thead><tbody>${l.entries.map((f) => `<tr>
         <td class="chk">${zip || !ro ? `<input type="checkbox" data-sel="${esc(f.name)}" ${sel.has(f.name) ? 'checked' : ''}>` : ''}</td>
         <td>${f.dir ? `<a href="#" class="name" data-open="${esc(f.name)}">📁 ${esc(f.name)}</a>` : previewKind(f.name) ? `<a href="#" class="name" data-view="${esc(f.name)}" title="${L('Anteprima', 'Preview')}">${fileIcon(f.name)} ${esc(f.name)}</a>` : `<span class="name">${fileIcon(f.name)} ${esc(f.name)}</span>`}
@@ -2375,11 +2395,15 @@ async function pageDisk(main, key, alive) {
     const files = entries.filter((f) => sel.has(f.name));
     const bytes = files.reduce((t, f) => t + (f.dir ? 0 : f.size), 0);
     $('#dk-seln').textContent = L(`${sel.size} selezionati`, `${sel.size} selected`) + (bytes ? ` · ${size(bytes)}${files.some((f) => f.dir) ? L(' più le cartelle', ' plus folders') : ''}` : '');
+    $('#dk-selprint').hidden = !files.some((f) => !f.dir && isPhoto(f.name));
     const z = $('#dk-selzip');
     z.hidden = !feats.includes('zip');
     z.href = zipUrl([...sel].map(join));
     z.download = `${(path.split('/').pop() || d.name).replace(/[\\/:*?"<>|]/g, '_')}.zip`;
   }
+  $('#dk-import').onclick = () => importDialog(d);
+  $('#dk-selprint').onclick = () => printFromDisk(entries.filter((f) => sel.has(f.name) && isPhoto(f.name)), { ...from, bar: (t) => { const b = $('#dk-selprint'); if (b) { b.disabled = !!t; b.textContent = t || L('Stampa…', 'Print…'); } } }).catch((e) => toast(e.message, true));
+  $('#dk-selall').onclick = () => { entries.forEach((f) => sel.add(f.name)); draw(); };
   $('#dk-selnone').onclick = () => { sel.clear(); draw(); };
   $('#dk-seldel').onclick = async () => {
     const list = [...sel];
@@ -2576,7 +2600,7 @@ async function pageFloat(main, arg) {
 
 // Cartella di scambio sul principale: i file caricati da qui si aprono nel
 // programma remoto, quelli salvati dal programma si scaricano qui.
-const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
+const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`).replace('.', IT ? ',' : '.');
 async function filesDialog() {
   const base = `/exchange`;
   const q = `?client=${enc(S.me.name)}`;

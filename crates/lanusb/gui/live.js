@@ -18,6 +18,8 @@ const LIVE_ICONS = {
   motion: '<circle cx="12" cy="12" r="2.6"/><path d="M7 7a7 7 0 0 0 0 10M17 7a7 7 0 0 1 0 10M4.4 4.4a10.7 10.7 0 0 0 0 15.2M19.6 4.4a10.7 10.7 0 0 1 0 15.2"/>',
   focus: '<path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5"/><circle cx="12" cy="12" r="3"/>',
   pip: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><rect x="11.5" y="11.5" width="7" height="5.5" rx="1" fill="currentColor"/>',
+  vcam: '<rect x="2.5" y="6" width="12.5" height="12" rx="2.5"/><path d="M15 10.5l6-3.3v9.6l-6-3.3z"/>',
+  hold: '<path d="M3 3l18 18"/><path d="M9 6h4a2 2 0 0 1 2 2v2.5l6-3.3v9.6l-2-1.1M15 15v1a2 2 0 0 1-2 2H4.5a2 2 0 0 1-2-2V8a2 2 0 0 1 1.7-2"/>',
   photo: '<path d="M4 8h3l1.6-2.5h6.8L17 8h3a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.4" r="3.6"/>',
 };
 const liveIcon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${LIVE_ICONS[n]}</svg>`;
@@ -31,6 +33,7 @@ function liveToolbar() {
     <span class="tgroup">${b('freeze', 'freeze', L('Fermo immagine', 'Freeze'), L('Spazio', 'Space'))}${b('grid', 'grid', L('Griglia: terzi, centro, fitta', 'Grid: thirds, centre, fine'), 'G')}${b('compare', 'compare', L('Confronta con una foto', 'Compare with a photo'), 'C')}${b('pen', 'pen', L('Note e misure', 'Notes and measures'), 'N')}</span>
     <span class="tgroup">${b('focus', 'focus', L('Aiuto per la messa a fuoco', 'Focus aid'), 'A')}${b('motion', 'motion', L('Avvisa se qualcosa si muove', 'Alert when something moves'), '')}${b('pip', 'pip', L('Finestrella sempre in primo piano', 'Small window always on top'), 'W')}</span>
     <span class="tgroup">${b('photo', 'photo', L('Foto di quello che vedi', 'Photo of what you see'), 'P')}</span>
+    <span class="tgroup" id="lt-vc">${b('vcam', 'vcam', L('Manda questa inquadratura alla webcam virtuale (Zoom, Teams, OBS…): ingrandisci, sposta e gira qui, e chi guarda ti segue', 'Send this framing to the virtual webcam (Zoom, Teams, OBS…): zoom, move and turn here, and viewers follow you'), 'V')}${b('hold', 'hold', L('Pausa per chi guarda: resta l\'ultima immagine', 'Pause for viewers: the last picture stays'), 'H')}</span>
   </div>
   <div class="tpanel" id="lt-cmp" hidden></div>
   <div class="tpanel" id="lt-notes" hidden></div>
@@ -79,6 +82,38 @@ function liveTools({ view, stage, canvas, name, key, msg, full }) {
     if (el('zoom')) el('zoom').textContent = Math.round(v.zoom * 100) + '%';
     view.classList.toggle('zoomed', v.zoom > 1.001);
     if (el('mirror')) el('mirror').classList.toggle('on', v.mir);
+    if (vc.on) pushLook();
+  }
+  // ---- la stessa inquadratura per la webcam virtuale
+  const vc = { on: false, hold: false, sent: '' };
+  const vcUse = 'vcam:' + key;
+  function look() {
+    const [rw, rh] = side() ? [v.h, v.w] : [v.w, v.h], k = v.fit * v.zoom || 1;
+    const c = (p, len) => (len ? Math.max(0, Math.min(1, 0.5 - p / (k * len))) : 0.5);
+    return { zoom: v.zoom, x: c(v.x, rw), y: c(v.y, rh), rot: v.rot, mirror: v.mir, pause: vc.hold };
+  }
+  // Subito, e poi al massimo una ogni 120 ms mentre si trascina.
+  function pushLook() {
+    if (pushLook.t || closed) return;
+    const go = () => { const b = JSON.stringify(look()); if (b === vc.sent) return; vc.sent = b; call(`/api/look?key=${enc(key)}`, { method: 'PUT', json: JSON.parse(b) }).catch((e) => msg(e.message)); };
+    pushLook.t = setTimeout(() => { pushLook.t = 0; if (vc.on) go(); }, 120);
+  }
+  function drawVc() {
+    if (!el('vcam')) return;
+    el('vcam').classList.toggle('on', vc.on); el('hold').classList.toggle('on', vc.hold); el('hold').disabled = !vc.on;
+  }
+  async function toggleVc() {
+    if (vc.on) { vc.on = false; vc.hold = false; vc.sent = ''; await call(`/api/look?key=${enc(key)}`, { method: 'PUT', json: {} }); drawVc(); msg(L('Webcam virtuale: di nuovo l\'immagine intera', 'Virtual webcam: the whole picture again')); return; }
+    const uses = await call('/api/uses', { fresh: true });
+    const running = uses.some((u) => u.key === vcUse && u.running);
+    vc.on = true; vc.sent = ''; pushLook(); drawVc();
+    if (!running) {
+      await call(`/api/use/${enc(vcUse)}`, { method: 'POST', json: { name } }).catch((e) => { vc.on = false; drawVc(); throw e; });
+      await new Promise((r) => setTimeout(r, 1500));
+      const u = (await call('/api/uses', { fresh: true })).find((x) => x.key === vcUse);
+      if (u && !u.running) { vc.on = false; drawVc(); throw new Error(u.log.filter(Boolean).pop() || L('la webcam virtuale non parte', 'the virtual webcam does not start')); }
+    }
+    msg(L('In onda come «LanUSB Webcam»: chi guarda vede questa inquadratura', 'On air as “LanUSB Webcam”: viewers see this framing'));
   }
   const zoomTo = (z, cx = 0, cy = 0) => {
     const n = Math.max(1, Math.min(12, z));
@@ -387,6 +422,9 @@ function liveTools({ view, stage, canvas, name, key, msg, full }) {
     pip,
     photo: () => takePhoto().then((p) => p && msg(L('Foto salvata nella cartella Download', 'Photo saved in the Downloads folder'))).catch((e) => msg(e.message)),
   };
+  on.vcam = () => toggleVc().catch((e) => msg(e.message));
+  on.hold = () => { if (!vc.on) return; vc.hold = !vc.hold; pushLook(); drawVc(); msg(vc.hold ? L('Pausa: chi guarda resta sull\'ultima immagine', 'Paused: viewers stay on the last picture') : L('Di nuovo in onda', 'On air again')); };
+  drawVc();
   for (const [id, fn] of Object.entries(on)) if (el(id)) el(id).onclick = fn;
   view.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -421,7 +459,7 @@ function liveTools({ view, stage, canvas, name, key, msg, full }) {
   });
   const up = (e) => { ptr.delete(e.pointerId); pinch = 0; if (cur) { if (cur.p.length > 1) shapes.push(cur); cur = null; drawNotes(); } };
   view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
-  const keys = { '+': 'zoomin', '=': 'zoomin', '-': 'zoomout', 0: 'fit', r: 'rotate', m: 'mirror', ' ': 'freeze', g: 'grid', c: 'compare', n: 'pen', a: 'focus', w: 'pip', p: 'photo' };
+  const keys = { '+': 'zoomin', '=': 'zoomin', '-': 'zoomout', 0: 'fit', r: 'rotate', m: 'mirror', ' ': 'freeze', g: 'grid', c: 'compare', n: 'pen', a: 'focus', w: 'pip', p: 'photo', v: 'vcam', h: 'hold' };
   const onKey = (e) => {
     if (closed || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
     const k = e.key.toLowerCase();

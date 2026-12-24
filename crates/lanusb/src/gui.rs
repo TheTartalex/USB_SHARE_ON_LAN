@@ -40,6 +40,7 @@ const LIVE_JS: &str = include_str!("../gui/live.js");
 const EXTRA_JS: &str = include_str!("../gui/extra.js");
 const TOOLS_JS: &str = include_str!("../gui/tools.js");
 const CLIP_JS: &str = include_str!("../gui/clip.js");
+const GALLERY_JS: &str = include_str!("../gui/gallery.js");
 const SCAN_JS: &str = include_str!("../gui/scan.js");
 const STUDIO_JS: &str = include_str!("../gui/studio.js");
 /// Modellini 3D: (nome, da fermo, giro completo). Vedi packaging/grafica.
@@ -327,6 +328,8 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/float", post(open_float))
         .route("/api/received", get(received).post(received_act))
         .route("/api/clip", get(clip_get).put(clip_put))
+        .route("/api/look", get(look_get).put(look_put))
+        .route("/api/import", get(import_get).post(import_post))
         .route("/api/nettest", post(nettest))
         .route("/api/wake", get(wake_known).post(wake_server))
         .route("/api/stage", post(stage_file))
@@ -348,6 +351,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/extra.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], EXTRA_JS) }))
         .route("/tools.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], TOOLS_JS) }))
         .route("/clip.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], CLIP_JS) }))
+        .route("/gallery.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], GALLERY_JS) }))
         .route("/scan.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], SCAN_JS) }))
         .route("/studio.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STUDIO_JS) }))
         .route("/m3/{file}", get(|Path(file): Path<String>| async move {
@@ -606,6 +610,71 @@ async fn clip_put(Json(mut s): Json<crate::clip::Settings>) -> Response {
         Ok(()) => Json(s).into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
+}
+
+#[derive(Deserialize)]
+struct LookKey {
+    key: String,
+}
+
+/// Inquadratura della webcam virtuale di un dispositivo.
+async fn look_get(Query(q): Query<LookKey>) -> Json<crate::look::Look> {
+    Json(crate::look::load(&q.key))
+}
+
+async fn look_put(Query(q): Query<LookKey>, Json(l): Json<crate::look::Look>) -> Response {
+    match crate::look::save(&q.key, l) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+#[derive(Deserialize)]
+struct ImportAsk {
+    key: String,
+    #[serde(default)]
+    name: String,
+}
+
+/// «Importa foto…»: scelte per un disco e importazione in corso.
+async fn import_get(State(g): State<Arc<Gui>>, Query(q): Query<ImportAsk>) -> Json<serde_json::Value> {
+    let server = g.current.lock().await.as_ref().map(|(_, c)| c.addr.clone()).unwrap_or_default();
+    let one = crate::ingest::load().into_iter().find(|i| i.key == q.key && i.server == server).unwrap_or_else(|| crate::ingest::Import { server, key: q.key, name: q.name, ..Default::default() });
+    Json(serde_json::json!({ "settings": one, "status": crate::ingest::status(), "agent": crate::single::running("agente") }))
+}
+
+#[derive(Deserialize)]
+struct ImportReq {
+    /// `save`, `run`, `stop`, `open`.
+    #[serde(rename = "do")]
+    what: String,
+    #[serde(flatten)]
+    opts: crate::ingest::Import,
+}
+
+async fn import_post(State(g): State<Arc<Gui>>, Json(r): Json<ImportReq>) -> Response {
+    let (api, server) = match g.current.lock().await.as_ref() {
+        Some((a, c)) => (a.clone(), c.addr.clone()),
+        None => return fail(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("nessun server collegato", "no server connected")),
+    };
+    let opts = crate::ingest::Import { server, ..r.opts };
+    match r.what.as_str() {
+        "stop" => crate::ingest::stop(),
+        "open" => return show_dir(&opts.folder),
+        _ => {
+            if let Err(e) = crate::ingest::save(opts.clone()) {
+                return fail(StatusCode::BAD_REQUEST, e);
+            }
+            if r.what == "run" {
+                if crate::single::running("importa") {
+                    return fail(StatusCode::CONFLICT, lanusb_core::tr!("c'è già un'importazione in corso", "an import is already running"));
+                }
+                let me = crate::client::default_client_name();
+                tokio::spawn(async move { crate::ingest::run_now(api, &me, &opts, |_| {}).await });
+            }
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// Arrivati con «Invia a un PC».
