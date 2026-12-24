@@ -200,6 +200,35 @@ function levelsFilter(p) {
   return p.fid;
 }
 
+// Il righello del foglio di prova: la decina di millimetri che ci sta.
+const rulerFor = (mm) => Math.max(10, Math.floor((mm - 2 * Math.max(8, mm * 0.06) - 8) / 10) * 10);
+
+/** Foglio di prova della misura della carta: colori, grigi, nitidezza, righelli e bordi. */
+async function testSheet(name, paper) {
+  const w = paper.w, h = paper.h, k = Math.min(300 / 25.4, Math.sqrt(60e6 / (w * h))), c = canvasOf(Math.round(w * k), Math.round(h * k)), g = c.getContext('2d'), small = Math.min(w, h);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.scale(c.width / w, c.height / h);
+  const fs = Math.max(1.7, Math.min(5, small * 0.026)), text = (t, x, y, px = fs, al = 'left', bold = false, col = '#000') => { g.fillStyle = col; g.textAlign = al; g.font = `${bold ? 700 : 400} ${px}px system-ui, "Segoe UI", sans-serif`; g.fillText(t, x, y); };
+  const box = (col, x, y, a, b) => { g.fillStyle = col; g.fillRect(x, y, a, b); };
+  // Bordi: il primo numero che si legge intero dice quanti millimetri sono stati tagliati.
+  g.lineWidth = 0.15; g.strokeStyle = '#000';
+  for (let i = 1; i <= 5; i++) { g.strokeStyle = i === 5 ? '#000' : '#888'; g.strokeRect(i, i, w - 2 * i, h - 2 * i); }
+  for (let i = 1; i <= 5; i++) { const f = Math.min(1.7, fs), a = w / 2 + (i - 3) * 4, b = h / 2 + (i - 3) * 4; box('#fff', a - 0.8, i - 0.75, 1.6, 1.5); text(i, a, i + 0.55, f, 'center'); box('#fff', a - 0.8, h - i - 0.75, 1.6, 1.5); text(i, a, h - i + 0.55, f, 'center'); box('#fff', i - 0.6, b - 0.9, 1.2, 1.8); text(i, i, b + 0.6, f, 'center'); box('#fff', w - i - 0.6, b - 0.9, 1.2, 1.8); text(i, w - i, b + 0.6, f, 'center'); }
+  const mx = Math.max(8, w * 0.06), my = Math.max(8, h * 0.06), W = w - 2 * mx - 8, H = h - 2 * my; let y = my;
+  const part = (f, draw) => { const a = H * f; draw(y, a * 0.86); y += a; };
+  part(0.09, (t) => { text(`LanUSB · ${name}`, mx, t + fs * 1.1, fs * 1.25, 'left', true); text(`${paper.name || ''} ${num(w, 1)} × ${num(h, 1)} mm · ${new Date().toLocaleString()}`.trim(), mx, t + fs * 2.6, fs * 0.85); });
+  part(0.25, (t, a) => { const cs = ['#00ffff', '#ff00ff', '#ffff00', '#ff0000', '#00ff00', '#0000ff', '#000000'], b = a / cs.length; cs.forEach((x, i) => { const l = g.createLinearGradient(mx, 0, mx + W * 0.86, 0); l.addColorStop(0, '#fff'); l.addColorStop(1, x); g.fillStyle = l; g.fillRect(mx, t + i * b, W * 0.86, b * 0.96); box(x, mx + W * 0.87, t + i * b, W * 0.13, b * 0.96); }); });
+  part(0.11, (t, a) => { for (let i = 0; i <= 20; i++) { const v = Math.round(255 - i * 12.75); box(`rgb(${v},${v},${v})`, mx + i * W / 21, t, W / 21 + 0.02, a * 0.72); if (i % 5 === 0) text(`${i * 5}%`, mx + (i + 0.5) * W / 21, t + a, fs * 0.75, 'center'); } });
+  part(0.1, (t, a) => { const b = W / 12; for (let i = 0; i < 6; i++) { const v = 255 - i * 3, n = i * 6; box(`rgb(${v},${v},${v})`, mx + i * b, t, b, a * 0.72); box(`rgb(${n},${n},${n})`, mx + (6 + i) * b, t, b, a * 0.72); } g.strokeStyle = '#999'; g.strokeRect(mx, t, W / 2, a * 0.72); text(L('chiari', 'lights'), mx, t + a, fs * 0.75); text(L('scuri', 'darks'), mx + W / 2, t + a, fs * 0.75); });
+  part(0.1, (t, a) => { ['#fbe3d3', '#f1c7a9', '#dba27c', '#b97a55', '#8a5434', '#4f2f1f', '#7fa7d1', '#4f7a3a'].forEach((x, i) => box(x, mx + i * W / 8, t, W / 8 - 0.4, a)); });
+  part(0.12, (t, a) => { const l = g.createLinearGradient(mx, t, mx, t + a); l.addColorStop(0, '#2f6fb5'); l.addColorStop(1, '#eaf3fb'); g.fillStyle = l; g.fillRect(mx, t, W / 2 - 1, a); const q = g.createRadialGradient(mx + W * 0.75, t + a / 2, 0, mx + W * 0.75, t + a / 2, W / 4); q.addColorStop(0, '#b5b5b5'); q.addColorStop(1, '#4a4a4a'); g.fillStyle = q; g.fillRect(mx + W / 2 + 1, t, W / 2 - 1, a); });
+  part(0.13, (t, a) => { const one = 1 / k, b = W / 8; g.fillStyle = '#000'; [1, 2, 3].forEach((n, j) => { const at = Math.round((mx + j * b) * k) / k, up = Math.round(t * k) / k; for (let x = 0; x < b * 0.42; x += 2 * n * one) g.fillRect(at + x, up, n * one, a); for (let v = 0; v < a; v += 2 * n * one) g.fillRect(at + b * 0.47, up + v, b * 0.42, n * one); }); let v = t; for (const pt of [4, 5, 6, 8]) { const m = pt * 0.3528; v += m * 1.25; if (v > t + a) break; text(`${pt} pt  ${L('Pranzo d’acqua fa volti sghembi', 'The quick brown fox jumps')} 0123`, mx + W * 0.4, v, m); } });
+  // Righelli: di fianco si legge quanto devono misurare.
+  const rule = (len, x0, y0, up) => { g.fillStyle = '#000'; for (let i = 0; i <= len; i++) { const l = i % 10 === 0 ? 3 : i % 5 === 0 ? 2.2 : 1.4; if (up) g.fillRect(x0 - l, y0 + i - 0.06, l, 0.12); else g.fillRect(x0 + i - 0.06, y0, 0.12, l); } if (up) g.fillRect(x0 - 0.12, y0 - 0.06, 0.12, len + 0.12); else g.fillRect(x0 - 0.06, y0, len + 0.12, 0.12); };
+  const lh = rulerFor(w), lv = rulerFor(h); rule(lh, mx, y + 0.5, false); text(L(`↔ deve misurare ${lh} mm`, `↔ must measure ${lh} mm`), mx, y + 4.2 + fs, fs, 'left', true);
+  rule(lv, w - mx, my, true); g.save(); g.translate(w - mx - 4, my + lv / 2); g.rotate(-Math.PI / 2); text(`${lv} mm`, 0, 0, fs, 'center', true); g.restore();
+  return new File([await blobOf(c, 'image/png')], L('Foglio di prova.png', 'Test sheet.png'), { type: 'image/png' });
+}
+
 const LOGO_AT = () => [['br', L('In basso a destra', 'Bottom right')], ['bl', L('In basso a sinistra', 'Bottom left')], ['tr', L('In alto a destra', 'Top right')], ['tl', L('In alto a sinistra', 'Top left')], ['c', L('Al centro, leggero', 'Centre, faint')]];
 const jsonOf = (k, def) => { try { return JSON.parse(localStorage.getItem(k)) || def; } catch (_) { return def; } };
 
@@ -230,6 +259,8 @@ async function printStudio(d, files = [], { preset = '' } = {}) {
         <details class="more"><summary>${L('Logo o firma', 'Logo or signature')}</summary><div class="st-logo"><label class="btn">${L('Scegli immagine…', 'Choose a picture…')}<input type="file" id="st-logo" accept="image/png,image/webp,image/jpeg,image/svg+xml" hidden></label><button class="btn x" type="button" id="st-logo-x" hidden>${L('Togli', 'Remove')}</button>
           <label class="field">${L('Dove', 'Where')} <select name="logoAt">${LOGO_AT().map(([v, t]) => `<option value="${v}" ${v === o.logoAt ? 'selected' : ''}>${t}</option>`).join('')}</select></label><label>${L('Grandezza', 'Size')} <span class="meta" data-sv="logoSize">${o.logoSize}%</span><input type="range" name="logoSize" min="8" max="60" value="${o.logoSize}"></label></div>
           <p class="meta">${L('Meglio un PNG con lo sfondo trasparente. Resta salvato su questo PC per le prossime stampe.', 'Best a PNG with a transparent background. It stays saved on this PC for the next prints.')}</p></details>
+        <details class="more"><summary>${L('Prova e misure della stampante', 'Printer test and sizes')}</summary><p class="meta">${L('Un foglio con colori, grigi, righelli e bordi numerati, sulla carta scelta qui sopra: si vede subito se una testina è sporca, se i colori virano e quanto viene tagliato.', 'A sheet with colours, greys, rulers and numbered edges, on the paper chosen above: it shows at once a dirty head, shifted colours and how much is cut off.')}</p><button class="btn" type="button" id="st-test">${L('Prepara il foglio di prova', 'Prepare the test sheet')}</button>
+          <label class="field">${L('Il righello orizzontale misura davvero (mm)', 'The horizontal ruler really measures (mm)')} <input type="number" id="st-ruler" min="5" max="2000" step="0.1"></label><p class="meta" id="st-ruler-msg"></p></details>
       </div>
       <div class="st-right">
         <div class="st-paper"><canvas id="st-view" aria-label="${L('Anteprima del foglio', 'Sheet preview')}"></canvas><p class="st-empty meta" id="st-empty">${L('Qui vedi il foglio come esce dalla stampante', 'Here you see the sheet as it comes out of the printer')}</p></div>
@@ -306,6 +337,20 @@ async function printStudio(d, files = [], { preset = '' } = {}) {
     view.width = Math.round(s.w * fit * dpr); view.height = Math.round(s.h * fit * dpr);
     kpx = fit; drawSheet(view.getContext('2d'), s, o, fit * dpr, (p) => p.small, { guides: true, sel });
   }
+  // Foglio di prova: da solo, senza correzioni né logo.
+  let testing = false;
+  $('#st-test').onclick = async () => {
+    const f = await testSheet(d.name, o.paper); if (!document.contains(view)) return;
+    photos.splice(0).forEach((p) => p.small.close()); direct.length = 0; sel = null; page = 0; testing = true;
+    Object.assign(o, { layout: 'one', fit: 'fill', border: 0, bri: 100, con: 100, sat: 100, bw: false, auto: false, caption: '', logo: null }); el.layout.value = 'one'; el.auto.checked = el.bw.checked = false;
+    for (const n of ['bri', 'con', 'sat']) { el[n].value = 100; form.querySelector(`[data-sv="${n}"]`).textContent = '100%'; }
+    options(); await add([f]); msg(L('Stampalo, poi misura il righello orizzontale e scrivi il numero qui a sinistra.', 'Print it, then measure the horizontal ruler and write the number on the left.'));
+  };
+  $('#st-ruler').oninput = (e) => {
+    const want = rulerFor(o.paper.w), v = parseFloat(e.target.value), pct = Math.round(v / want * 1000) / 10, ok = pct >= 90 && pct <= 110;
+    $('#st-ruler-msg').textContent = !v ? '' : ok ? (Math.abs(pct - 100) < 0.3 ? L('Misura giusta: nessuna correzione.', 'Right size: no correction.') : L(`La stampante stampa al ${num(pct, 1)}%: fototessere e misure precise vengono corrette da adesso.`, `The printer prints at ${num(pct, 1)}%: ID photos and exact sizes are corrected from now on.`)) : L(`Su questa carta il righello è di ${want} mm: controlla la misura e la carta scelta.`, `On this paper the ruler is ${want} mm: check the measure and the chosen paper.`);
+    if (!ok) return; o.scale = pct; localStorage.setItem(memKey, JSON.stringify({ ...jsonOf(memKey, {}), scale: pct })); options(); draw();
+  };
   const paint = () => { cancelAnimationFrame(paint.r); paint.r = requestAnimationFrame(draw); };
 
   function thumbs() {
@@ -437,7 +482,7 @@ async function printStudio(d, files = [], { preset = '' } = {}) {
   };
   let result = false;
   $('#st-go').onclick = async () => {
-    if (sending) return; sending = true; $('#st-go').disabled = true; remember();
+    if (sending) return; sending = true; $('#st-go').disabled = true; if (!testing) remember();
     const copies = Math.max(1, Math.min(99, +el.copies.value || 1)); const cache = new Map(); const total = sheets.length + direct.length; let n = 0;
     const send = (blob, name, fit) => srv(`/devices/${enc(d.key)}/print?client=${enc(S.me.name)}&name=${enc(name)}&settings=${enc(JSON.stringify({ copies, media: o.paper.name || null, fit }))}`, { method: 'POST', body: blob, headers: { 'content-type': 'application/octet-stream' } });
     try {

@@ -28,6 +28,10 @@ client, a 300 o 600 dpi, e al server manda fogli già pronti:
 - «Migliora» (toglie velature e dominanti), luminosità, contrasto,
   saturazione, bianco e nero, logo, scritta, segni di taglio, correzione della
   misura per le stampanti che ingrandiscono;
+- **foglio di prova** (in «Prova e misure della stampante»): colori, grigi,
+  incarnati, testi piccoli, righelli e bordi numerati sulla carta scelta. Si
+  misura il righello, si scrive il numero, e da lì fototessere e misure precise
+  escono giuste anche sulle stampanti che ingrandiscono;
 - formati preferiti da richiamare con un clic, foto incollate con Ctrl+V.
 
 La carta si sceglie tra i formati che il driver della stampante dichiara.
