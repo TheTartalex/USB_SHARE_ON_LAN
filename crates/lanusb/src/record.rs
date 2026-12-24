@@ -7,6 +7,10 @@
 //! (`registrazioni`), con un indice: chi le ha fatte le vede, le scarica e
 //! le cancella; il PC server (operatore) le vede tutte.
 //!
+//! **Time-lapse**: la stessa cosa, ma si tiene un'immagine ogni tot secondi
+//! e il video le mostra a 30 al secondo (stampe 3D, laser, cantieri): anche
+//! qui nessuna ricodifica, e pochissimo disco.
+//!
 //! **Pulizia automatica**: si cancellano da sole le registrazioni finite
 //! con più di 30 giorni e, quando il disco del server è pieno oltre la
 //! metà, le più vecchie finché torna sotto la metà (mai quelle in corso).
@@ -56,6 +60,24 @@ fn to_clean(list: &[RecView], space: Option<(u64, u64)>, now: i64) -> Vec<String
     out
 }
 
+/// Come registrare.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Plan {
+    /// Time-lapse: un'immagine ogni tot secondi (1–3600).
+    pub every: Option<f32>,
+    /// Si ferma da sola dopo tanti minuti.
+    pub minutes: Option<u32>,
+}
+
+impl Plan {
+    pub fn new(every: Option<f32>, minutes: Option<u32>) -> Self {
+        Self { every: every.filter(|e| e.is_finite() && *e > 0.0).map(|e| e.clamp(0.5, 3600.0)), minutes: minutes.filter(|m| *m > 0).map(|m| m.min(7 * 24 * 60)) }
+    }
+}
+
+/// Immagini al secondo del video di un time-lapse.
+const LAPSE_FPS: &str = "30";
+
 /// Una registrazione (in corso o finita), come la vede la finestra.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RecView {
@@ -73,6 +95,12 @@ pub struct RecView {
     pub bytes: u64,
     #[serde(default)]
     pub recording: bool,
+    /// Time-lapse: un'immagine ogni tot secondi.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<f32>,
+    /// Immagini scritte (time-lapse).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames: Option<u64>,
     /// Perché si è fermata da sola (video interrotto, disco pieno...).
     #[serde(default)]
     pub error: Option<String>,
@@ -83,6 +111,7 @@ struct Rec {
     path: PathBuf,
     begun: Instant,
     bytes: AtomicU64,
+    frames: AtomicU64,
     stop: tokio::sync::Notify,
     stopping: AtomicBool,
     done: tokio::sync::watch::Sender<bool>,
@@ -94,6 +123,9 @@ impl Rec {
         if v.recording {
             v.seconds = self.begun.elapsed().as_secs_f64();
             v.bytes = self.bytes.load(Ordering::Relaxed);
+            if v.every.is_some() {
+                v.frames = Some(self.frames.load(Ordering::Relaxed));
+            }
         }
         v
     }
@@ -128,12 +160,13 @@ fn unix_now() -> i64 {
 
 /// Argomenti di ffmpeg: le immagini dallo standard input, copiate senza
 /// ricodificare, con l'ora di arrivo come tempo.
-pub fn record_args(codec: VideoCodec, out: &Path) -> Vec<String> {
+pub fn record_args(codec: VideoCodec, lapse: bool, out: &Path) -> Vec<String> {
     let format = match codec {
         VideoCodec::Mjpeg => "mjpeg",
         c => c.ffmpeg_format(),
     };
-    ["-hide_banner", "-loglevel", "error", "-y", "-use_wallclock_as_timestamps", "1", "-f", format, "-i", "pipe:0", "-c:v", "copy", "-f", "matroska"]
+    let clock = if lapse { ["-framerate", LAPSE_FPS] } else { ["-use_wallclock_as_timestamps", "1"] };
+    ["-hide_banner", "-loglevel", "error", "-y", clock[0], clock[1], "-f", format, "-i", "pipe:0", "-c:v", "copy", "-f", "matroska"]
         .iter()
         .map(|s| s.to_string())
         .chain([out.to_string_lossy().into_owned()])
@@ -153,7 +186,7 @@ impl Recordings {
                 v.recording = false;
                 v.bytes = size;
                 let (done, _) = tokio::sync::watch::channel(true);
-                Some(Arc::new(Rec { view: Mutex::new(v), path, begun: Instant::now(), bytes: AtomicU64::new(size), stop: Default::default(), stopping: AtomicBool::new(true), done }))
+                Some(Arc::new(Rec { view: Mutex::new(v), path, begun: Instant::now(), bytes: AtomicU64::new(size), frames: AtomicU64::new(0), stop: Default::default(), stopping: AtomicBool::new(true), done }))
             })
             .collect();
         Self { dir, list: Mutex::new(list) }
@@ -245,9 +278,13 @@ impl Recordings {
 
     /// Avvia una registrazione del flusso `viewer` (resta accesa finché non
     /// la si ferma, anche se la finestra si chiude).
-    pub fn start(self: &Arc<Self>, key: &str, device: &str, client: &str, mut viewer: Viewer, exe: &Path) -> Result<RecView, String> {
+    pub fn start(self: &Arc<Self>, key: &str, device: &str, client: &str, mut viewer: Viewer, exe: &Path, plan: Plan) -> Result<RecView, String> {
         if lock(&self.list).iter().any(|r| r.snapshot().recording && lock(&r.view).key == key && lock(&r.view).client.eq_ignore_ascii_case(client)) {
             return Err(lanusb_core::tr!("stai già registrando questa webcam", "you are already recording this webcam").into());
+        }
+        // Un flusso compresso nel tempo non si può sfoltire senza ricodificarlo.
+        if plan.every.is_some() && viewer.codec() != VideoCodec::Mjpeg {
+            return Err(lanusb_core::tr!("time-lapse possibile solo con il video a immagini (MJPEG)", "time-lapse needs an image stream (MJPEG)").into());
         }
         std::fs::create_dir_all(&self.dir).map_err(|e| lanusb_core::tr!(format!("cartella delle registrazioni non creata: {e}"), format!("recordings folder not created: {e}")))?;
         self.clean();
@@ -257,22 +294,23 @@ impl Recordings {
             }
         }
         let stamp: String = crate::logfile::local_now().chars().take(19).map(|c| if c == ':' { '.' } else { c }).collect();
-        let mut name = format!("{} {stamp}.mkv", file_safe(device));
+        let device_file = format!("{}{}", file_safe(device), if plan.every.is_some() { " time-lapse" } else { "" });
+        let mut name = format!("{device_file} {stamp}.mkv");
         if self.dir.join(&name).exists() {
-            name = format!("{} {stamp} {}.mkv", file_safe(device), &new_id()[..4]);
+            name = format!("{device_file} {stamp} {}.mkv", &new_id()[..4]);
         }
         let path = self.dir.join(&name);
         let mut cmd = tokio::process::Command::new(exe);
-        cmd.args(record_args(viewer.codec(), &path)).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
+        cmd.args(record_args(viewer.codec(), plan.every.is_some(), &path)).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000);
         crate::supervise::die_with_me(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| lanusb_core::tr!(format!("ffmpeg non parte: {e}"), format!("ffmpeg does not start: {e}")))?;
         crate::supervise::tie_child(&child);
         let mut stdin = child.stdin.take().ok_or("ffmpeg: stdin")?;
-        let view = RecView { id: new_id(), key: key.into(), device: device.into(), client: client.into(), name, started: unix_now(), seconds: 0.0, bytes: 0, recording: true, error: None };
+        let view = RecView { id: new_id(), key: key.into(), device: device.into(), client: client.into(), name, started: unix_now(), seconds: 0.0, bytes: 0, recording: true, every: plan.every, frames: plan.every.map(|_| 0), error: None };
         let (done, _) = tokio::sync::watch::channel(false);
-        let rec = Arc::new(Rec { view: Mutex::new(view.clone()), path: path.clone(), begun: Instant::now(), bytes: AtomicU64::new(0), stop: Default::default(), stopping: AtomicBool::new(false), done });
+        let rec = Arc::new(Rec { view: Mutex::new(view.clone()), path: path.clone(), begun: Instant::now(), bytes: AtomicU64::new(0), frames: AtomicU64::new(0), stop: Default::default(), stopping: AtomicBool::new(false), done });
         lock(&self.list).push(rec.clone());
         self.save_index();
         tracing::info!("registrazione {} di {device} per {}: {}", view.id, if client.is_empty() { "il server" } else { client }, path.display());
@@ -281,6 +319,8 @@ impl Recordings {
             let mut error: Option<String> = None;
             let mut stderr = child.stderr.take();
             let mut n = 0u64;
+            let end = plan.minutes.map(|m| tokio::time::Instant::now() + Duration::from_secs(u64::from(m) * 60));
+            let mut due = Instant::now();
             loop {
                 tokio::select! {
                     f = viewer.next() => {
@@ -288,11 +328,19 @@ impl Recordings {
                             error = Some(lanusb_core::tr!("il video della webcam si è interrotto", "the webcam video stopped").into());
                             break;
                         };
+                        if let Some(e) = plan.every {
+                            if Instant::now() < due {
+                                continue;
+                            }
+                            // Cadenza fissa; dopo un vuoto si riparte da adesso.
+                            due = (due + Duration::from_secs_f32(e)).max(Instant::now());
+                        }
                         if let Err(e) = stdin.write_all(&f.data).await {
                             error = Some(lanusb_core::tr!(format!("ffmpeg si è fermato: {e}"), format!("ffmpeg stopped: {e}")));
                             break;
                         }
                         rec.bytes.fetch_add(f.data.len() as u64, Ordering::Relaxed);
+                        rec.frames.fetch_add(1, Ordering::Relaxed);
                         n += 1;
                         // Ogni 300 immagini (10-20 s): c'è ancora posto?
                         if n.is_multiple_of(300) {
@@ -307,6 +355,7 @@ impl Recordings {
                         }
                     }
                     _ = rec.stop.notified() => break,
+                    _ = tokio::time::sleep_until(end.unwrap_or_else(tokio::time::Instant::now)), if end.is_some() => break,
                 }
             }
             drop(viewer);
@@ -336,6 +385,9 @@ impl Recordings {
                 v.recording = false;
                 v.seconds = rec.begun.elapsed().as_secs_f64();
                 v.bytes = size;
+                if v.every.is_some() {
+                    v.frames = Some(rec.frames.load(Ordering::Relaxed));
+                }
                 v.error = error.clone();
                 tracing::info!("registrazione {} finita: {:.0} s, {} byte{}", v.id, v.seconds, size, error.as_deref().map(|e| format!(" ({e})")).unwrap_or_default());
             }
@@ -384,7 +436,10 @@ mod tests {
     fn safe_names_and_args() {
         assert_eq!(file_safe("proCam / e-con: 4K"), "proCam _ e-con_ 4K");
         assert_eq!(file_safe("..."), "webcam");
-        let a = record_args(VideoCodec::Mjpeg, Path::new("/tmp/x.mkv"));
+        let a = record_args(VideoCodec::Mjpeg, false, Path::new("/tmp/x.mkv"));
+        assert!(record_args(VideoCodec::Mjpeg, true, Path::new("x")).windows(2).any(|w| w == ["-framerate", "30"]));
+        assert_eq!(Plan::new(Some(0.0), Some(0)), Plan::default());
+        assert_eq!(Plan::new(Some(9e9), Some(5)), Plan { every: Some(3600.0), minutes: Some(5) });
         assert!(a.windows(2).any(|w| w == ["-c:v", "copy"]));
         assert!(a.windows(2).any(|w| w == ["-f", "mjpeg"]));
         assert_eq!(a.last().map(String::as_str), Some("/tmp/x.mkv"));
@@ -396,7 +451,7 @@ mod tests {
         let now = 100 * 86_400;
         let r = |id: &str, hours_ago: i64, gb: u64, recording: bool| RecView {
             id: id.into(), key: "k".into(), device: "d".into(), client: String::new(), name: format!("{id}.mkv"),
-            started: now - hours_ago * 3600, seconds: 60.0, bytes: gb * G, recording, error: None,
+            started: now - hours_ago * 3600, seconds: 60.0, bytes: gb * G, recording, every: None, frames: None, error: None,
         };
         let list = [r("ieri", 24, 5, false), r("vecchia", 31 * 24, 1, false), r("media", 240, 20, false), r("incorso", 40 * 24, 30, true), r("appena", 1, 9, false)];
         let clean = |free: u64| to_clean(&list, Some((100 * G, free * G)), now);
@@ -417,7 +472,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let v = |id: &str, days: i64| RecView {
             id: id.into(), key: "k".into(), device: "d".into(), client: "pc".into(), name: format!("{id}.mkv"),
-            started: unix_now() - days * 86_400, seconds: 1.0, bytes: 3, recording: false, error: None,
+            started: unix_now() - days * 86_400, seconds: 1.0, bytes: 3, recording: false, every: None, frames: None, error: None,
         };
         // «nuova» è appena finita: resta anche se il disco di prova è pieno.
         let mut new = v("nuova", 0);

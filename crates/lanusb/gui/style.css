@@ -659,3 +659,7 @@ kbd { font: 600 10.5px/1 inherit; font-family: inherit; border: 1px solid var(--
 .opt > input { flex: none; align-self: flex-start; margin-top: 3px; } .sub-o .days { margin: 8px 0 0; display: flex; }
 #cam-msg, #cam-stats { margin: 0; } #cam-msg + #cam-stats { margin-top: 2px; }
 .card .btns .btn { padding-inline: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sa-hooks .btns { margin-top: 10px; } .hook { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.hk-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+@media (max-width: 560px) { .hk-kinds { grid-template-columns: 1fr; } }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

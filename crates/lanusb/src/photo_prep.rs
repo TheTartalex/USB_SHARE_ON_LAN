@@ -247,7 +247,7 @@ mod tests {
         t
     }
 
-    /// Profilo a matrice con gamma semplice.
+    /// Profilo a matrice con gamma semplice (0 = la curva di sRGB).
     fn icc(prim: [[f32; 3]; 3], gamma: f32) -> Vec<u8> {
         let mut p = vec![0u8; 128];
         p[16..20].copy_from_slice(b"RGB ");
@@ -260,6 +260,10 @@ mod tests {
             if i < 3 {
                 d.extend(b"XYZ \0\0\0\0");
                 prim[i].iter().for_each(|v| d.extend(((v * 65536.0) as i32).to_be_bytes()));
+            } else if gamma == 0.0 {
+                // La curva vera di sRGB (parametrica, tipo 3).
+                d.extend(b"para\0\0\0\0\0\x03\0\0");
+                [2.4f32, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.040_45].iter().for_each(|v| d.extend(((v * 65536.0) as i32).to_be_bytes()));
             } else {
                 d.extend(b"curv\0\0\0\0\0\0\0\x01");
                 d.extend(((gamma * 256.0) as u16).to_be_bytes());
@@ -301,7 +305,7 @@ mod tests {
     fn upright_photos_are_left_alone() {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(for_cups(&jpeg(d.path(), "a.jpg", 1, None, |_, _| [9, 9, 9])), None);
-        assert_eq!(for_cups(&jpeg(d.path(), "b.jpg", 1, Some(icc(SRGB, 2.2)), |_, _| [9, 9, 9])), None, "sRGB: niente da fare");
+        assert_eq!(for_cups(&jpeg(d.path(), "b.jpg", 1, Some(icc(SRGB, 0.0)), |_, _| [9, 9, 9])), None, "sRGB: niente da fare");
         std::fs::write(d.path().join("c.pdf"), b"%PDF").unwrap();
         assert_eq!(for_cups(&d.path().join("c.pdf")), None);
     }

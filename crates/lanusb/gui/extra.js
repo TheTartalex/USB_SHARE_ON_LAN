@@ -454,3 +454,69 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   palette();
 });
+
+// ---------------------------------------------------------------- time-lapse
+function lapsePlan() {
+  const every = [[1, '1 s'], [2, '2 s'], [5, '5 s'], [10, '10 s'], [30, '30 s'], [60, L('1 minuto', '1 minute')], [300, L('5 minuti', '5 minutes')]];
+  const stop = [[0, L('quando la fermo io', 'when I stop it')], [60, L('dopo 1 ora', 'after 1 hour')], [240, L('dopo 4 ore', 'after 4 hours')], [480, L('dopo 8 ore', 'after 8 hours')], [1440, L('dopo 24 ore', 'after 24 hours')], [4320, L('dopo 3 giorni', 'after 3 days')]];
+  const opts = (l, v) => l.map(([k, t]) => `<option value="${k}"${k === v ? ' selected' : ''}>${t}</option>`).join('');
+  let out = null;
+  return dialogOver(`<h3>${L('Time-lapse', 'Time-lapse')}</h3>
+    <div class="grid2"><label class="field"><span>${L('Un’immagine ogni', 'One image every')}</span><select id="lp-every">${opts(every, 5)}</select></label>
+    <label class="field"><span>${L('Si ferma', 'It stops')}</span><select id="lp-stop">${opts(stop, 0)}</select></label></div>
+    <p id="lp-sum"></p>`, L('Comincia', 'Start'), (box) => {
+    const draw = () => { const e = +$('#lp-every', box).value; const m = +$('#lp-stop', box).value || 60; const s = m * 60 / e / 30; $('#lp-sum', box).textContent = L(`${m >= 1440 ? m / 1440 + ' giorni' : m / 60 === 1 ? '1 ora' : m / 60 + ' ore'} di lavoro ${m === 60 ? 'diventa' : 'diventano'} ${s < 60 ? Math.round(s) + ' secondi' : clock(s)} di video.`, `${m >= 1440 ? m / 1440 + ' days' : m / 60 === 1 ? '1 hour' : m / 60 + ' hours'} of work ${m === 60 ? 'becomes' : 'become'} ${s < 60 ? Math.round(s) + ' seconds' : clock(s)} of video.`); out = { every: e, minutes: +$('#lp-stop', box).value }; };
+    box.oninput = draw; draw();
+  }).then((ok) => (ok ? out : null));
+}
+/** Una domanda sopra la finestra già aperta (la live non si ferma). */
+function dialogOver(html, okText, onOpen) {
+  return new Promise((done) => {
+    const w = document.createElement('dialog'); w.className = 'over';
+    w.innerHTML = `<form method="dialog">${html}<div class="dlg-actions"><button class="btn" type="button" data-no>${L('Annulla', 'Cancel')}</button><button class="btn p" data-ok>${okText}</button></div></form>`;
+    document.body.append(w); let ok = false;
+    w.querySelector('[data-no]').onclick = () => w.close();
+    w.querySelector('form').onsubmit = () => { ok = true; };
+    w.onclose = () => { w.remove(); done(ok); };
+    w.showModal(); onOpen && onOpen(w);
+  });
+}
+
+// ---------------------------------------------------------------- avvisi ad altri programmi
+const HOOK_KINDS = () => [['job_done', L('Stampa o scansione finita', 'Print or scan done')], ['job_failed', L('Lavoro non riuscito', 'Job failed')], ['printer_alert', L('Problema della stampante (carta, inchiostro)', 'Printer problem (paper, ink)')], ['job_waiting_confirm', L('Aspetta l’originale sullo scanner', 'Waiting for the original on the scanner')],
+  ['granted', L('Dispositivo preso', 'Device taken')], ['revoked', L('Dispositivo lasciato', 'Device released')], ['handoff_requested', L('Qualcuno chiede un dispositivo', 'Someone asks for a device')], ['plugged', L('Collegato al server', 'Plugged into the server')], ['unplugged', L('Staccato dal server', 'Unplugged from the server')]];
+function hooksBox(box, list, loc) {
+  const host = (u) => { try { return new URL(u).hostname; } catch (e) { return u; } };
+  const names = (h) => HOOK_KINDS().filter(([k]) => h.on.includes(k)).map(([, t]) => t.toLowerCase()).join(', ');
+  const save = async (next, ok) => { if (await act(() => loc('/admin', { method: 'PUT', json: { only_hooks: true, hooks: next } }).then(() => true), ok)) { list = next; draw(); return true; } return false; };
+  function draw() {
+    box.innerHTML = `<p class="meta">${L('Quando succede qualcosa il server chiama un indirizzo web: Home Assistant, ntfy, Telegram, Discord, Slack, Node-RED o un tuo programma.', 'When something happens the server calls a web address: Home Assistant, ntfy, Telegram, Discord, Slack, Node-RED or your own program.')}</p>
+      ${list.map((h, i) => `<div class="hook"><label class="sw"><input type="checkbox" role="switch" data-on="${i}"${h.active ? ' checked' : ''} aria-label="${esc(host(h.url))}"><i aria-hidden="true"></i></label><div><b>${esc(host(h.url))}</b><div class="meta">${esc(names(h))}</div></div><button class="btn" type="button" data-edit="${i}">${L('Modifica', 'Edit')}</button><button class="btn" type="button" data-rm="${i}" aria-label="${L('Elimina', 'Delete')}">×</button></div>`).join('')}
+      <div class="btns"><button class="btn" type="button" data-new>${L('Aggiungi un avviso…', 'Add an alert…')}</button></div>`;
+    box.querySelectorAll('[data-on]').forEach((c) => { c.onchange = () => save(list.map((h, i) => (i === +c.dataset.on ? { ...h, active: c.checked } : h))); });
+    box.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = () => { if (confirm(L('Eliminare questo avviso?', 'Delete this alert?'))) save(list.filter((h, i) => i !== +b.dataset.rm)); }; });
+    box.querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => edit(+b.dataset.edit); });
+    box.querySelector('[data-new]').onclick = () => edit(-1);
+  }
+  async function edit(i) {
+    const h = list[i] || { url: '', on: ['job_done', 'job_failed', 'printer_alert'], device: '', active: true };
+    const devs = (((await loc('/devices').catch(() => null)) || {}).devices || []).map((d) => [d.key, d.name]);
+    let out = null;
+    const read = (w) => ({ ...h, url: $('#hk-url', w).value.trim(), device: $('#hk-dev', w).value, on: [...w.querySelectorAll('[data-k]')].filter((c) => c.checked).map((c) => c.dataset.k) });
+    const ok = await dialogOver(`<h3>${L('Avviso a un altro programma', 'Alert to another program')}</h3>
+      <label class="field"><span>${L('Indirizzo web da chiamare', 'Web address to call')}</span><input id="hk-url" type="url" spellcheck="false" value="${esc(h.url)}" placeholder="https://ntfy.sh/${L('nome-scelto-da-te', 'a-name-you-choose')}"></label>
+      <details class="sub-set"><summary>${L('Dove trovo l’indirizzo?', 'Where do I find the address?')}</summary><ul class="meta">
+        <li><b>ntfy</b>: ${L('la via più semplice per avere gli avvisi sul telefono. Installa l’app ntfy, iscriviti a un nome difficile da indovinare e scrivi qui', 'the easiest way to get alerts on the phone. Install the ntfy app, subscribe to a name hard to guess and write here')} <code>https://ntfy.sh/${L('quel-nome', 'that-name')}</code></li>
+        <li><b>Home Assistant</b>: ${L('automazione con attivazione «Webhook»', 'automation with a “Webhook” trigger')}: <code>http://…:8123/api/webhook/…</code></li>
+        <li><b>Telegram</b>: <code>https://api.telegram.org/bot…/sendMessage?chat_id=…</code></li>
+        <li><b>Discord, Slack</b>: ${L('crea un «webhook» nelle impostazioni del canale e incolla l’indirizzo', 'create a “webhook” in the channel settings and paste the address')}</li></ul></details>
+      <label class="field"><span>${L('Dispositivo', 'Device')}</span><select id="hk-dev"><option value="">${L('Tutti', 'All')}</option>${devs.map(([k, n]) => `<option value="${esc(k)}"${k === h.device ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+      <div class="hk-kinds">${HOOK_KINDS().map(([k, t]) => `<label class="check"><input type="checkbox" data-k="${k}"${h.on.includes(k) ? ' checked' : ''}> ${t}</label>`).join('')}</div>
+      <div class="btns"><button class="btn" type="button" id="hk-test">${L('Manda un avviso di prova', 'Send a test alert')}</button></div><p class="meta" id="hk-msg" role="status">${L('I messaggi contengono il nome del dispositivo e del PC: vanno al sito che scegli tu.', 'Messages contain the device and PC names: they go to the site you choose.')}</p>`, L('Salva', 'Save'), (w) => {
+      const upd = () => { out = read(w); w.querySelector('[data-ok]').disabled = !out.url || !out.on.length; }; w.oninput = upd; upd();
+      $('#hk-test', w).onclick = async () => { const m = $('#hk-msg', w); m.textContent = L('Invio…', 'Sending…'); try { await loc('/admin/hook-test', { method: 'POST', json: read(w) }); m.textContent = L('Arrivato: controlla dall’altra parte.', 'Delivered: check on the other side.'); } catch (e) { m.textContent = L('Non riuscito: ', 'Failed: ') + e.message; } };
+    });
+    if (ok && out) save(i < 0 ? [...list, out] : list.map((x, k) => (k === i ? out : x)), L('Avviso salvato', 'Alert saved'));
+  }
+  draw();
+}

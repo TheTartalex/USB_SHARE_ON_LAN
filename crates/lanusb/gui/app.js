@@ -396,7 +396,7 @@ async function pageDevices(main, _arg, alive) {
     if (!alive() || !box || !p) return;
     const line = (e) => {
       const d = esc(e.device_name), c = `<b>${esc(e.client || '')}</b>`;
-      return { granted: e.from ? L(`${d} passato da ${esc(e.from)} a ${c}`, `${d} moved from ${esc(e.from)} to ${c}`) : L(`${d} preso da ${c}`, `${d} taken by ${c}`), revoked: L(`${d} lasciato da ${c}`, `${d} left by ${c}`), handoff_requested: L(`${esc(e.to)} chiede ${d} a ${c}`, `${esc(e.to)} asks ${c} for ${d}`), job_done: L(`${d}: ${e.scan ? 'scansione' : 'stampa'} di ${c} finita`, `${d}: ${e.scan ? 'scan' : 'print'} by ${c} done`), job_failed: L(`${d}: lavoro di ${c} non riuscito`, `${d}: job by ${c} failed`), printer_alert: `${d}: ${esc(e.text || '')}` }[e.event];
+      return { granted: e.from ? L(`${d} passato da ${esc(e.from)} a ${c}`, `${d} moved from ${esc(e.from)} to ${c}`) : L(`${d} preso da ${c}`, `${d} taken by ${c}`), revoked: L(`${d} lasciato da ${c}`, `${d} left by ${c}`), handoff_requested: L(`${esc(e.to)} chiede ${d} a ${c}`, `${esc(e.to)} asks ${c} for ${d}`), job_done: L(`${d}: ${e.scan ? 'scansione' : 'stampa'} di ${c} finita`, `${d}: ${e.scan ? 'scan' : 'print'} by ${c} done`), plugged: L(`${d} collegato al server`, `${d} plugged into the server`), unplugged: L(`${d} staccato dal server`, `${d} unplugged from the server`), job_failed: L(`${d}: lavoro di ${c} non riuscito`, `${d}: job by ${c} failed`), printer_alert: `${d}: ${esc(e.text || '')}` }[e.event];
     };
     const list = p.events.map((e) => [e, line(e)]).filter((x) => x[1]).slice(-3).reverse();
     box.hidden = !list.length;
@@ -1720,6 +1720,8 @@ async function webcamDialog(d) {
       <span class="meta">${L('Immagini originali della webcam, nessun lavoro per il server né per questo PC; continua anche chiudendo la finestra. Alla fine il file arriva su questo PC.', 'Original webcam images, no work for the server or this PC; it goes on even if you close the window. At the end the file comes to this PC.')}</span>
       <button class="btn" type="button" id="cam-rec-local">${L('Su questo PC', 'On this PC')}</button>
       <span class="meta">${L('Registra quello che vedi qui (con la qualità della trasmissione e le regolazioni di questo PC), scritto direttamente su questo PC.', 'Records what you see here (with the stream quality and this PC\'s adjustments), written directly on this PC.')}</span>
+      <button class="btn" type="button" id="cam-lapse" hidden>${L('Time-lapse sul server…', 'Time-lapse on the server…')}</button>
+      <span class="meta" id="cam-lapse-note" hidden>${L('Un\'immagine ogni tot secondi: ore di stampa 3D in pochi secondi di video, quasi senza occupare disco.', 'One image every few seconds: hours of 3D printing in a few seconds of video, using almost no disk.')}</span>
       <button class="btn" type="button" id="cam-rec-cancel">${L('Annulla', 'Cancel')}</button>
     </div>
     <div class="cam-adj" id="cam-adj" hidden></div>
@@ -1826,6 +1828,16 @@ async function webcamDialog(d) {
           showRec(true); tickRec();
         } catch (e) { msg(L('Registrazione non avviata: ', 'Recording not started: ') + e.message); }
       };
+      features().then((f) => { if (!closed && f.includes('timelapse')) { $('#cam-lapse').hidden = false; $('#cam-lapse-note').hidden = false; } });
+      $('#cam-lapse').onclick = async () => {
+        const p = await lapsePlan(); if (!p || closed) return;
+        $('#cam-where').hidden = true;
+        try {
+          const v = await srv(`/devices/${enc(d.key)}/recordings?${q}&every=${p.every}${p.minutes ? `&minutes=${p.minutes}` : ''}`, { method: 'POST' });
+          rec = { id: v.id, local: false, t0: Date.now() }; showRec(true); tickRec();
+          msg(L('Time-lapse in corso: puoi chiudere la finestra, continua sul server.', 'Time-lapse running: you can close the window, it goes on at the server.'));
+        } catch (e) { msg(L('Time-lapse non avviato: ', 'Time-lapse not started: ') + e.message); }
+      };
       $('#cam-rec-local').onclick = async () => {
         $('#cam-where').hidden = true;
         try {
@@ -1845,7 +1857,7 @@ async function webcamDialog(d) {
         // Registrazione avviata prima (finestra chiusa e riaperta): si riprende.
         const running = list.find((r) => r.recording);
         if (running && !rec) { rec = { id: running.id, local: false, t0: Date.now() - running.seconds * 1000 }; showRec(true); tickRec(); }
-        $('#cam-recs').innerHTML = list.length ? `<h4>${L('Registrazioni sul server', 'Recordings on the server')}${l.free != null ? ` <span class="meta">· ${L('liberi', 'free')} ${size(l.free)}</span>` : ''}</h4><table><tbody>${list.map((r) => `<tr><td><span class="name">🎬 ${esc(r.name)}</span><div class="meta">${clock(r.seconds)} · ${size(r.bytes)}${r.client ? '' : ' · ' + L('dal server', 'from the server')}${r.recording ? ' · ' + L('in corso', 'running') : ''}${r.error ? ' · ' + esc(r.error) : ''}</div></td>
+        $('#cam-recs').innerHTML = list.length ? `<h4>${L('Registrazioni sul server', 'Recordings on the server')}${l.free != null ? ` <span class="meta">· ${L('liberi', 'free')} ${size(l.free)}</span>` : ''}</h4><table><tbody>${list.map((r) => `<tr><td><span class="name">🎬 ${esc(r.name)}</span><div class="meta">${r.every ? `${L('time-lapse', 'time-lapse')}: ${clock(r.seconds)} ${L('in', 'in')} ${clock((r.frames || 0) / 30)} (${r.frames || 0} ${L('immagini', 'images')})` : clock(r.seconds)} · ${size(r.bytes)}${r.client ? '' : ' · ' + L('dal server', 'from the server')}${r.recording ? ' · ' + L('in corso', 'running') : ''}${r.error ? ' · ' + esc(r.error) : ''}</div></td>
           <td class="acts">${r.recording ? '' : `<a class="btn" href="${base}/recordings/${enc(r.id)}/file?${q}" download="${esc(r.name)}">${L('Scarica', 'Download')}</a> <button class="btn" type="button" data-del="${esc(r.id)}">${L('Elimina', 'Delete')}</button>`}</td></tr>`).join('')}</tbody></table>${l.max_days ? `<p class="meta">${L(`Si eliminano da sole dopo ${l.max_days} giorni o, le più vecchie per prime, quando il disco del server è pieno oltre il ${l.max_used}%: scarica quelle che vuoi tenere.`, `They are deleted automatically after ${l.max_days} days or, oldest first, when the server disk is more than ${l.max_used}% full: download the ones you want to keep.`)}</p>` : ''}` : '';
         $('#cam-recs').querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => {
           if (!confirm(L('Eliminare la registrazione dal server?', 'Delete the recording from the server?'))) return;
@@ -3194,6 +3206,7 @@ async function pageServerAdmin(main, alive) {
         ${setSw(L('Scanner di rete senza driver', 'Driverless network scanners'), 'escl', V.escl, 'sescl')}
         ${setSw(L('Internet di questo PC', 'Internet of this PC'), 'share_internet', a.proxy.share, 'internet')}
       </section>
+      ${a.hooks ? `<section class="set"><h4>${L('Avvisi ad altri programmi', 'Alerts to other programs')}</h4><div id="sa-hooks"></div></section>` : ''}
       <section class="set"><h4>${L('Backup', 'Backup')}${tip('backup')}</h4>
         ${setRow(L('Backup automatico', 'Automatic backup'), selectHtml('auto_backup', [['off', L('Spento', 'Off')], ['daily', L('Ogni giorno', 'Every day')], ['weekly', L('Ogni settimana', 'Every week')]], a.backup.auto), a.backup.last ? L(`ultimo: ${esc(a.backup.last)}`, `last: ${esc(a.backup.last)}`) : '', 'bkauto')}
         ${setRow(L('Password', 'Password'), `<input type="password" name="bk_pass" autocomplete="new-password" placeholder="${L('consigliata', 'recommended')}">`, '', 'bkpass')}
@@ -3261,6 +3274,7 @@ async function pageServerAdmin(main, alive) {
     if (r.restart) { toast(L('Ripristino fatto: il servizio si riavvia', 'Restored: the service restarts')); setTimeout(() => restart(false), 1500); }
     else toast(L('Ripristino fatto: riavvia il server per usarlo', 'Restored: restart the server to use it'));
   };
+  if (a.hooks) hooksBox($('#sa-hooks'), a.hooks, loc);
   f.onsubmit = async (e) => {
     e.preventDefault();
     const n = (k) => +f[k].value;

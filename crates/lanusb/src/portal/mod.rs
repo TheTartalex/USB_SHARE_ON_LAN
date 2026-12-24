@@ -218,6 +218,25 @@ impl Portal {
         }
     }
 
+    /// Nome non usato da altri telefoni («iPhone», «iPhone 2»…): serve per
+    /// mandare qualcosa a quello giusto.
+    fn unique(list: &[Record], me: &str, name: &str) -> String {
+        let used = |n: &str| list.iter().any(|r| r.id != me && r.name.to_lowercase() == n.to_lowercase());
+        std::iter::once(name.to_string()).chain((2..).map(|i| format!("{name} {i}"))).find(|n| !used(n)).unwrap_or_default()
+    }
+
+    /// Nome di un telefono per la posta: con il simbolo, così non si
+    /// confonde con un PC che si chiama uguale.
+    fn mail_name(name: &str) -> String {
+        format!("{name} 📱")
+    }
+
+    /// Telefoni autorizzati a cui si può mandare qualcosa.
+    pub fn mail_names(&self) -> Vec<String> {
+        let t = now();
+        lock(&self.phones).iter().filter(|r| r.status == Status::Approved && r.expires.is_none_or(|e| e > t)).map(|r| Self::mail_name(&r.name)).collect()
+    }
+
     /// Nuova richiesta di accesso: dà il valore del cookie.
     pub fn pair(&self, name: &str, agent: &str, ip: IpAddr) -> Result<(PhoneView, String), String> {
         let name: String = name.trim().chars().filter(|c| !c.is_control()).take(40).collect();
@@ -230,6 +249,7 @@ impl Portal {
         if g.iter().filter(|r| r.status == Status::Pending).count() >= MAX_PENDING {
             return Err(lanusb_core::tr!("troppe richieste in attesa: riprova più tardi", "too many pending requests: try again later").into());
         }
+        let name = Self::unique(&g, "", &name);
         let token = random_hex(32);
         let mut n = [0u8; 2];
         random_bytes(&mut n);
@@ -344,6 +364,7 @@ impl Portal {
 
     pub fn rename(&self, id: &str, name: &str) -> bool {
         let name: String = name.trim().chars().filter(|c| !c.is_control()).take(40).collect();
+        let name = Self::unique(&lock(&self.phones), id, &name);
         !name.is_empty() && self.update(id, |r| r.name = name)
     }
 
@@ -519,6 +540,12 @@ pub fn api_routes() -> axum::Router<Arc<Server>> {
         .route("/api/v1/m/sources", get(sources))
         .route("/api/v1/m/files", get(files_list))
         .route("/api/v1/m/files/{name}", get(file_get).put(file_put).delete(file_delete).layer(axum::extract::DefaultBodyLimit::max(MAX_CHUNK + 4096)))
+        .route("/api/v1/m/post", get(post_get).post(post_new))
+        .route("/api/v1/m/post/{id}", axum::routing::put(post_put).layer(axum::extract::DefaultBodyLimit::max(MAX_CHUNK + 4096)))
+        .route("/api/v1/m/post/{id}/file", get(post_file))
+        .route("/api/v1/m/post/{id}/done", post(post_done))
+        .route("/api/v1/m/print/{key}", post(print).layer(axum::extract::DefaultBodyLimit::max(MAX_PHOTO)))
+        .route("/api/v1/m/jobs/{id}", get(job))
         .route("/api/v1/m/live/video", get(live_video))
         .route("/api/v1/m/live/audio", get(live_audio))
         // Solo dalla finestra del server.
@@ -607,9 +634,18 @@ async fn me(State(s): State<Arc<Server>>, headers: HeaderMap) -> Response {
 
 async fn logout(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>) -> Response {
     if let Some(w) = phone(&who) {
-        s.portal().remove(&w);
+        forget(&s, &w);
     }
     ([(axum::http::header::SET_COOKIE, format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"))], StatusCode::NO_CONTENT).into_response()
+}
+
+/// Toglie il telefono e quello che lo aspettava.
+fn forget(s: &Server, id: &str) {
+    let name = s.portal().list().into_iter().find(|p| p.id == id).map(|p| Portal::mail_name(&p.name));
+    s.portal().remove(id);
+    if let Some(n) = name {
+        s.post().drop_person(&n);
+    }
 }
 
 /// Id del telefono della richiesta, se è un telefono.
@@ -745,6 +781,81 @@ async fn file_delete(State(s): State<Arc<Server>>, Path(name): Path<String>) -> 
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => StatusCode::NO_CONTENT.into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
+}
+
+// ------------------------------------- invii da e verso i PC, stampa
+
+/// Foto da stampare mandata tutta insieme.
+const MAX_PHOTO: usize = 120 << 20;
+
+/// Nome del telefono nella posta e nella coda di stampa.
+fn mailbox(who: &Option<axum::Extension<AuthClient>>) -> Result<(String, String), ApiErr> {
+    who.as_ref().filter(|w| w.0.id.starts_with("m:")).map(|w| (Portal::mail_name(&w.0.name), w.0.name.clone())).ok_or_else(|| fail(StatusCode::UNAUTHORIZED, lanusb_core::tr!("telefono non autorizzato", "phone not authorised")))
+}
+
+async fn post_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>) -> Result<Json<serde_json::Value>, ApiErr> {
+    let (me, name) = mailbox(&who)?;
+    s.post().touch(&me);
+    let mail = s.post().get(&me, std::time::Duration::ZERO).await;
+    let people: Vec<serde_json::Value> = s.post_people().into_iter().map(|(n, on)| serde_json::json!({ "name": n, "online": on })).collect();
+    let sent: Vec<&crate::post::Parcel> = mail.sent.iter().take(8).collect();
+    Ok(Json(serde_json::json!({ "inbox": mail.inbox, "sent": sent, "people": people, "printers": s.portal_printers(&name), "max_chunk": MAX_CHUNK })))
+}
+
+async fn post_new(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Json(n): Json<crate::post::NewParcel>) -> Result<Json<crate::post::Parcel>, ApiErr> {
+    let (me, _) = mailbox(&who)?;
+    s.post().create(&me, n).map(Json).map_err(|e| fail(StatusCode::BAD_REQUEST, e))
+}
+
+async fn post_put(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<String>, Query(q): Query<FileQuery>, body: Bytes) -> Response {
+    let me = match mailbox(&who) {
+        Ok(m) => m.0,
+        Err(e) => return e.into_response(),
+    };
+    match tokio::task::spawn_blocking(move || s.post().put(&id, &me, q.offset.unwrap_or(0), &body)).await {
+        Ok(Ok(size)) => Json(serde_json::json!({ "size": size })).into_response(),
+        Ok(Err(Ok(size))) => (StatusCode::CONFLICT, Json(serde_json::json!({ "error": "offset", "size": size }))).into_response(),
+        Ok(Err(Err(e))) => fail(StatusCode::BAD_REQUEST, e).into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+async fn post_file(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    match mailbox(&who).ok().and_then(|(me, _)| s.post().open(&id, &me)) {
+        Some((path, name)) => crate::transfer::serve_file(&path, &name, None, &headers, false).await,
+        None => fail(StatusCode::NOT_FOUND, lanusb_core::tr!("consegna non trovata", "delivery not found")).into_response(),
+    }
+}
+
+async fn post_done(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<String>) -> Result<StatusCode, ApiErr> {
+    let (me, _) = mailbox(&who)?;
+    s.post().received(&id, &me);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct PrintQuery {
+    name: String,
+    #[serde(default)]
+    copies: Option<u32>,
+    /// Senza ritagliare i bordi.
+    #[serde(default)]
+    whole: Option<u8>,
+}
+
+/// Stampa una foto dal telefono.
+async fn print(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<PrintQuery>, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    use lanusb_core::autoshare::print::{FitMode, PrintSettings};
+    let (_, me) = mailbox(&who)?;
+    let st = PrintSettings { copies: q.copies.unwrap_or(1).clamp(1, 99), fit: Some(if q.whole == Some(1) { FitMode::Fit } else { FitMode::Fill }), ..Default::default() };
+    let v = tokio::task::spawn_blocking(move || s.portal_print(&key, &me, &q.name, st, &body)).await.map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+    Ok(Json(serde_json::json!({ "id": v.id })))
+}
+
+/// A che punto è una stampa mandata da questo telefono.
+async fn job(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<String>) -> Result<Json<crate::jobs::JobView>, ApiErr> {
+    let (_, me) = mailbox(&who)?;
+    s.job(&id).filter(|j| j.client == me).map(Json).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("lavoro sconosciuto", "unknown job")))
 }
 
 // ------------------------------------------------------- dal vivo
@@ -892,7 +1003,12 @@ struct RenameBody {
 
 async fn admin_rename(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(id): Path<String>, Json(b): Json<RenameBody>) -> Result<StatusCode, ApiErr> {
     admin(&who, addr)?;
+    let before = s.portal().list().into_iter().find(|p| p.id == id).map(|p| p.name);
     if s.portal().rename(&id, &b.name) {
+        // La posta per il nome di prima non deve andare a un altro telefono.
+        if let Some(n) = before.filter(|n| *n != b.name.trim()) {
+            s.post().drop_person(&Portal::mail_name(&n));
+        }
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(fail(StatusCode::NOT_FOUND, lanusb_core::tr!("telefono sconosciuto", "unknown phone")))
@@ -901,7 +1017,7 @@ async fn admin_rename(State(s): State<Arc<Server>>, who: Option<axum::Extension<
 
 async fn admin_remove(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(id): Path<String>) -> Result<StatusCode, ApiErr> {
     admin(&who, addr)?;
-    s.portal().remove(&id);
+    forget(&s, &id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -928,6 +1044,11 @@ mod tests {
         let mut bad = HeaderMap::new();
         bad.insert(axum::http::header::COOKIE, format!("{COOKIE}={}.00", v.id).parse().unwrap());
         assert!(p.check(&bad, ip).is_none());
+        // Due telefoni con lo stesso nome: il secondo ne prende un altro.
+        assert_eq!(p.pair("telefono", "Android", ip).unwrap().0.name, "telefono 2");
+        assert_eq!(p.mail_names(), ["Telefono 📱"], "solo gli approvati");
+        assert!(p.rename(&v.id, "Telefono"), "il suo nome resta suo");
+        assert_eq!(p.mail_names(), ["Telefono 📱"]);
         // Si rilegge da disco.
         let p2 = Portal::new(dir.path());
         assert!(p2.check(&h, ip).is_some());

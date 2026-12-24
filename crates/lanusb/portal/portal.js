@@ -91,7 +91,9 @@ async function boot() {
   if (p.status === 'rejected') return rejectedScreen();
   if (p.expires && p.expires * 1000 < Date.now()) return expiredScreen();
   $('#tabs').hidden = false;
+  if (new URLSearchParams(location.search).has('invia')) state.tab = 'post';
   showTab(state.tab);
+  checkMail();
 }
 
 function pairScreen() {
@@ -153,7 +155,7 @@ function expiredScreen() {
 document.querySelectorAll('#tabs button').forEach((b) => {
   b.onclick = () => showTab(b.dataset.tab);
   const s = b.querySelector('[data-t]');
-  if (!IT) s.textContent = { Condivisi: 'Shared', Guarda: 'Watch', Manda: 'Send', Telefono: 'Phone' }[s.dataset.t] || s.textContent;
+  if (!IT) s.textContent = { Condivisi: 'Shared', Guarda: 'Watch', Invia: 'Send', Camera: 'Camera', Telefono: 'Phone' }[s.dataset.t] || s.textContent;
 });
 
 function showTab(tab) {
@@ -161,7 +163,7 @@ function showTab(tab) {
   stopViewing();
   state.tab = tab;
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('sel', b.dataset.tab === tab));
-  ({ files: tabFiles, watch: tabWatch, send: tabSend, me: tabMe })[tab]();
+  ({ files: tabFiles, post: tabPost, watch: tabWatch, send: tabSend, me: tabMe })[tab]();
 }
 
 // ---------------------------------------------------------------- file
@@ -318,6 +320,184 @@ async function sendFile(f, progress) {
     }
   }
   localStorage.removeItem(mark);
+}
+
+// ------------------------------------------------- invia: PC, stampa, codici
+
+let mailTimer;
+/** Posta e stampanti; il pallino sulla scheda dice quanto c'è da ritirare. */
+async function checkMail() {
+  clearTimeout(mailTimer);
+  if (document.visibilityState === 'visible') {
+    try {
+      const m = await api('/api/v1/m/post');
+      const before = state.mail ? state.mail.inbox.length : 0;
+      state.mail = m;
+      const n = m.inbox.length;
+      $('#badge').hidden = !n;
+      $('#badge').textContent = n;
+      if (n > before) { if (navigator.vibrate) navigator.vibrate(60); if (state.tab !== 'post') toast(T('È arrivato qualcosa: guarda in «Invia»', 'Something arrived: look in “Send”')); }
+      if (state.tab === 'post') drawMail();
+    } catch (e) {
+      if (e.status === 401 || e.status === 403) return boot();
+    }
+  }
+  mailTimer = setTimeout(checkMail, 5000);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.me && state.me.phone && state.me.phone.status === 'approved') checkMail(); });
+
+const mailUrl = (id) => '/api/v1/m/post/' + encodeURIComponent(id);
+const plainName = (n) => n.replace(/ 📱$/, '');
+
+function tabPost() {
+  const to = (state.to = state.to || new Set());
+  main.innerHTML = `
+    <div id="inbox"></div>
+    <h2>${T('Manda a un PC', 'Send to a PC')}</h2>
+    <div class="card stack">
+      <div class="seg" id="people"><span class="muted small">…</span></div>
+      <textarea id="ptext" rows="3" maxlength="20000" placeholder="${T('Testo, link, codice… arriva sul PC con una notifica', 'Text, link, code… it reaches the PC with a notification')}">${esc(state.draft || '')}</textarea>
+      <div class="row"><button class="btn primary grow" id="psend">${T('Manda il testo', 'Send the text')}</button><button class="btn" id="pscan" hidden>${T('Leggi un codice', 'Read a code')}</button></div>
+      <label class="btn block">${T('Manda foto o file…', 'Send photos or files…')}<input type="file" id="pfiles" multiple hidden></label>
+      <div id="uploads"></div>
+    </div>
+    <div id="printbox"></div>
+    <div id="sent"></div>`;
+  $('#ptext').oninput = (e) => { state.draft = e.target.value; ready(); };
+  $('#pfiles').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; if (!to.size) return toast(T('Scegli prima il PC', 'Choose the PC first')); mailFiles(f, [...to]); };
+  $('#psend').onclick = async () => {
+    const b = $('#psend'); b.disabled = true;
+    try {
+      await api('/api/v1/m/post', { method: 'POST', json: { to: [...to], text: $('#ptext').value } });
+      $('#ptext').value = ''; state.draft = ''; toast(T('Mandato', 'Sent')); checkMail();
+    } catch (e) { toast(e.message); }
+    ready();
+  };
+  if ('BarcodeDetector' in window && isSecureContext && navigator.mediaDevices) { $('#pscan').hidden = false; $('#pscan').onclick = readCode; }
+  state.drawn = '';
+  if (state.mail) drawMail(); else checkMail();
+  ready();
+}
+function ready() { const b = $('#psend'); if (b) b.disabled = !state.to.size || !$('#ptext').value.trim(); }
+
+function drawMail() {
+  const m = state.mail; if (!m || !$('#people')) return;
+  // Si ridisegna solo se è cambiato qualcosa: non si perdono tocchi e scelte.
+  const key = JSON.stringify(m); if (key === state.drawn) return; state.drawn = key;
+  const to = state.to; if (m.people.length === 1) to.add(m.people[0].name);
+  for (const n of [...to]) if (!m.people.some((p) => p.name === n)) to.delete(n);
+  $('#people').innerHTML = m.people.map((p) => `<button data-to="${esc(p.name)}" class="${to.has(p.name) ? 'sel' : ''}" aria-pressed="${to.has(p.name)}"><i class="dot${p.online ? ' on' : ''}"></i>${esc(p.name)}</button>`).join('') || `<span class="muted small">${T('Nessun PC abbinato.', 'No paired PCs.')}</span>`;
+  $('#people').querySelectorAll('button').forEach((b) => { b.onclick = () => { const n = b.dataset.to; const on = !to.has(n); on ? to.add(n) : to.delete(n); b.classList.toggle('sel', on); b.setAttribute('aria-pressed', on); ready(); }; });
+  $('#inbox').innerHTML = m.inbox.length ? `<h2>${T('Per te', 'For you')}</h2><div class="card"><ul class="list">${m.inbox.map((p) => `<li class="mail">
+      <span class="ic">${p.name ? iconFor(p.name) : '💬'}</span><div class="grow">${p.name ? `<div class="name">${esc(p.name)}</div>` : `<div class="msg">${esc(p.text).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`)}</div>`}<div class="meta">${T('da', 'from')} ${esc(plainName(p.from))}${p.name ? ' · ' + size(p.size) : ''} · ${when(p.at)}</div></div>
+      <div class="acts">${p.name ? `<a class="btn small primary" href="${mailUrl(p.id)}/file" download="${esc(p.name)}">${T('Salva', 'Save')}</a>` : `<button class="btn small" data-copy="${esc(p.id)}">${T('Copia', 'Copy')}</button>`}<button class="btn small" data-done="${esc(p.id)}" aria-label="${T('Tolto dalla lista', 'Remove from the list')}">✓</button></div></li>`).join('')}</ul><p class="muted small">${T('Quando hai finito tocca ✓: il server lo cancella.', 'When you are done tap ✓: the server deletes it.')}</p></div>` : '';
+  $('#inbox').querySelectorAll('[data-done]').forEach((b) => { b.onclick = async () => { b.disabled = true; await api(mailUrl(b.dataset.done) + '/done', { method: 'POST' }).catch((e) => toast(e.message)); checkMail(); }; });
+  $('#inbox').querySelectorAll('[data-copy]').forEach((b) => { b.onclick = () => copyText(m.inbox.find((p) => p.id === b.dataset.copy).text); });
+  drawPrint(m.printers);
+  $('#sent').innerHTML = m.sent.length ? `<h3>${T('Mandati', 'Sent')}</h3><div class="card"><ul class="list">${m.sent.map((p) => `<li><div class="grow"><div class="name">${esc(p.name || (p.text ? p.text.slice(0, 60) : T('Testo', 'Text')))}</div><div class="meta">${esc(p.to.map(plainName).join(', '))} · ${when(p.at)}</div></div><span class="chip${p.got.length < p.to.length ? ' warn' : ''}">${p.got.length < p.to.length ? T('in attesa', 'waiting') : T('arrivato', 'delivered')}</span></li>`).join('')}</ul></div>` : '';
+}
+
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); } catch (_) {
+    // Senza HTTPS gli appunti nuovi non ci sono.
+    const a = document.createElement('textarea'); a.value = t; document.body.append(a); a.select(); document.execCommand('copy'); a.remove();
+  }
+  toast(T('Copiato', 'Copied'));
+}
+
+/** Riga con la barra di avanzamento. */
+function progressRow(name, total) {
+  const box = document.createElement('div');
+  box.innerHTML = `<div class="row"><span class="grow name">${esc(name)}</span><span class="small muted" data-st>${size(total)}</span></div><div class="bar"><i></i></div>`;
+  const host = $('#uploads'); if (host) host.prepend(box);
+  return { set: (done, text) => { box.querySelector('i').style.width = (done / Math.max(1, total) * 100).toFixed(1) + '%'; if (text) box.querySelector('[data-st]').textContent = text; }, end: (ms) => setTimeout(() => box.remove(), ms) };
+}
+
+async function mailFiles(files, to) {
+  for (const f of files) {
+    const row = progressRow(f.name, f.size);
+    try {
+      const p = await api('/api/v1/m/post', { method: 'POST', json: { to, name: f.name, size: f.size } });
+      const chunk = Math.min((state.mail && state.mail.max_chunk) || 8 << 20, 8 << 20);
+      let at = 0; let tries = 0; const t0 = performance.now();
+      do {
+        try {
+          const r = await api(`${mailUrl(p.id)}?offset=${at}`, { method: 'PUT', body: f.slice(at, at + chunk), headers: { 'content-type': 'application/octet-stream' } });
+          at = r.size; tries = 0; const s = (performance.now() - t0) / 1000;
+          row.set(at, `${size(at)} / ${size(f.size)}${s > 0.4 ? ` · ${size(at / s)}/s` : ''}`);
+        } catch (e) {
+          if (e.status === 409 && e.body && typeof e.body.size === 'number') { at = e.body.size; continue; }
+          if ((e.status && e.status < 500) || ++tries > 20) throw e;
+          await new Promise((ok) => setTimeout(ok, 3000));
+        }
+      } while (at < f.size);
+      row.set(f.size, '✓ ' + size(f.size)); row.end(4000); checkMail();
+    } catch (e) { row.set(0, '⚠️ ' + e.message); row.end(15000); }
+  }
+}
+
+function drawPrint(printers) {
+  const box = $('#printbox'); const o = (state.print = state.print || { key: '', copies: 1, whole: false });
+  if (!printers.length) { box.innerHTML = ''; return; }
+  if (!printers.some((p) => p.key === o.key)) o.key = printers[0].key;
+  box.innerHTML = `<h2>${T('Stampa foto', 'Print photos')}</h2><div class="card stack">
+    <select id="prn" aria-label="${T('Stampante', 'Printer')}">${printers.map((p) => `<option value="${esc(p.key)}"${p.key === o.key ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+    <div class="row"><span class="grow">${T('Copie', 'Copies')}</span><button class="btn" id="cm" aria-label="−">−</button><b id="cn">${o.copies}</b><button class="btn" id="cp" aria-label="+">+</button></div>
+    <div class="seg" id="pw"><button data-v="0">${T('Riempi il foglio', 'Fill the sheet')}</button><button data-v="1">${T('Foto intera', 'Whole photo')}</button></div>
+    <label class="btn primary block">${T('Scegli le foto e stampa', 'Choose photos and print')}<input type="file" id="pph" accept="image/*" multiple hidden></label><div id="pjobs"></div></div>`;
+  const n = (d) => { o.copies = Math.max(1, Math.min(99, o.copies + d)); $('#cn').textContent = o.copies; };
+  $('#prn').onchange = (e) => (o.key = e.target.value); $('#cm').onclick = () => n(-1); $('#cp').onclick = () => n(1);
+  const paint = () => $('#pw').querySelectorAll('button').forEach((b) => b.classList.toggle('sel', (b.dataset.v === '1') === o.whole));
+  $('#pw').querySelectorAll('button').forEach((b) => { b.onclick = () => { o.whole = b.dataset.v === '1'; paint(); }; }); paint();
+  $('#pph').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length && confirm(T(`Stampare ${f.length === 1 ? 'una foto' : f.length + ' foto'}${o.copies > 1 ? `, ${o.copies} copie ciascuna` : ''}?`, `Print ${f.length === 1 ? 'one photo' : f.length + ' photos'}${o.copies > 1 ? `, ${o.copies} copies each` : ''}?`))) printPhotos(f, { ...o }); };
+}
+
+/** JPEG e PNG vanno come sono; gli altri (HEIC, WebP) si convertono qui. */
+async function printable(f) {
+  if (/^image\/(jpeg|png)$/.test(f.type)) return [f, f.name];
+  const im = await createImageBitmap(f, { imageOrientation: 'from-image' }).catch(() => { throw new Error(T('questo tipo di foto non si apre: scegline una JPEG', 'this photo type cannot be opened: pick a JPEG')); });
+  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; c.getContext('2d').drawImage(im, 0, 0);
+  return [await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.95)), f.name.replace(/\.[^.]*$/, '') + '.jpg'];
+}
+async function printPhotos(files, o) {
+  for (const f of files) {
+    const li = document.createElement('div'); li.className = 'row'; li.innerHTML = `<span class="grow name">${esc(f.name)}</span><span class="small muted" data-st>${T('invio…', 'sending…')}</span>`;
+    const st = li.querySelector('[data-st]'); const host = $('#pjobs'); if (host) host.append(li);
+    try {
+      const [data, name] = await printable(f);
+      const j = await api(`/api/v1/m/print/${encodeURIComponent(o.key)}?name=${encodeURIComponent(name)}&copies=${o.copies}&whole=${o.whole ? 1 : 0}`, { method: 'POST', body: data, headers: { 'content-type': 'application/octet-stream' } });
+      st.textContent = T('in coda', 'queued');
+      (async () => {
+        for (let i = 0; i < 300 && li.isConnected; i++) {
+          await new Promise((ok) => setTimeout(ok, 2000));
+          const v = await api('/api/v1/m/jobs/' + j.id).catch(() => null); if (!v) continue;
+          st.textContent = { queued: T('in coda', 'queued') + (v.position ? ` (${v.position})` : ''), running: T('in stampa…', 'printing…'), done: '✓ ' + T('stampata', 'printed'), failed: '⚠️ ' + (v.error || T('non riuscita', 'failed')), cancelled: T('annullata', 'cancelled') }[v.state] || v.state;
+          if (['done', 'failed', 'cancelled'].includes(v.state)) return;
+        }
+      })();
+    } catch (e) { st.textContent = '⚠️ ' + e.message; }
+  }
+}
+
+/** Codici a barre e QR con la fotocamera: il testo va nella casella. */
+async function readCode() {
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } }); } catch (e) { return toast(e.message); }
+  const w = document.createElement('div'); w.className = 'scan'; w.innerHTML = `<video playsinline muted autoplay></video><div class="aim"></div><button class="btn">${T('Chiudi', 'Close')}</button>`; document.body.append(w);
+  const v = w.querySelector('video'); v.srcObject = stream; let on = true;
+  const end = () => { on = false; stream.getTracks().forEach((t) => t.stop()); w.remove(); };
+  w.querySelector('button').onclick = end;
+  const det = new BarcodeDetector();
+  while (on) {
+    const c = v.readyState >= 2 ? await det.detect(v).catch(() => []) : [];
+    if (on && c.length) {
+      if (navigator.vibrate) navigator.vibrate(80);
+      end(); const t = $('#ptext'); if (!t) return; t.value = (t.value ? t.value.replace(/\s*$/, '\n') : '') + c[0].rawValue; state.draft = t.value; ready();
+      if (state.to.size) $('#psend').click(); // PC già scelto: parte da solo
+      return;
+    }
+    await new Promise((ok) => setTimeout(ok, 120));
+  }
 }
 
 // ---------------------------------------------------------- guarda

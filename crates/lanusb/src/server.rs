@@ -215,6 +215,9 @@ pub struct Server {
     macs: crate::lan::MacBook,
     settings: crate::server_admin::ServerSettings,
     started: std::time::Instant,
+    /// Prima lettura dei dispositivi fatta: da qui in poi si annuncia chi
+    /// arriva e chi va via.
+    scanned: std::sync::atomic::AtomicBool,
     /// Pagina per telefoni e tablet (dalla 0.4).
     portal: Arc<crate::portal::Portal>,
     /// Registrazioni delle webcam sul disco del server.
@@ -328,6 +331,7 @@ impl Server {
                 st
             },
             started: std::time::Instant::now(),
+            scanned: Default::default(),
             portal: crate::portal::Portal::new(&cfg.data_dir),
             logs: crate::logpack::LogPacks::new(&cfg.data_dir),
             post: Arc::new(crate::post::PostOffice::new(&cfg.data_dir)),
@@ -437,6 +441,7 @@ impl Server {
             .route("/api/v1/admin", get(admin_get).put(admin_put))
             .route("/api/v1/admin/backup", post(admin_backup))
             .route("/api/v1/admin/restore", post(admin_restore).layer(axum::extract::DefaultBodyLimit::max(crate::server_admin::MAX_BACKUP)))
+            .route("/api/v1/admin/hook-test", post(admin_hook_test))
             .route("/api/v1/admin/restart", post(admin_restart))
             .route("/api/v1/admin/logs", get(log_dest_get).put(log_dest_put))
             // Pacchetto dei log di tutti i PC.
@@ -517,6 +522,14 @@ impl Server {
     }
 
     /// Rilegge i dispositivi dal backend e allinea lo stato.
+    pub fn events(&self) -> &crate::events::EventLog {
+        &self.events
+    }
+
+    pub fn data_dir(&self) -> &std::path::Path {
+        &self.cfg.data_dir
+    }
+
     pub fn refresh_devices(&self) {
         let locals = self.locals();
         {
@@ -540,6 +553,8 @@ impl Server {
         let now = self.now();
         let mut effects = Vec::new();
         let mut awake = Vec::new();
+        let announce = self.scanned.swap(true, std::sync::atomic::Ordering::SeqCst);
+        let mut news: Vec<(DeviceKey, String, crate::events::EventKind)> = Vec::new();
         {
             let mut g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let inner = &mut *g;
@@ -550,6 +565,7 @@ impl Server {
                     Some(e) => {
                         if !e.online {
                             tracing::info!("{} di nuovo collegato", e.info.description);
+                            news.push((key.clone(), e.info.description.clone(), crate::events::EventKind::Plugged));
                         }
                         e.info = info;
                         e.online = true;
@@ -571,6 +587,7 @@ impl Server {
                         tracing::info!("nuovo dispositivo {} ({}) {key}: {}{}, {}", info.description, info.busid, kind.label_it(), special.map(|s| format!(" · {}", s.label())).unwrap_or_default(), settings.mode.label_it());
                         let mut e = DeviceEntry { info, kind, kind_reason, settings, arbiter: Arbiter::new(Mode::Disabled, Default::default()), online: true, special, physical: self.cfg.backend.physical() };
                         e.arbiter = Arbiter::new(e.settings.mode, e.policy());
+                        news.push((key.clone(), e.info.description.clone(), crate::events::EventKind::Plugged));
                         inner.devices.insert(key.clone(), e);
                     }
                 }
@@ -578,6 +595,7 @@ impl Server {
             for (key, e) in inner.devices.iter_mut() {
                 if e.online && !seen.contains(key) {
                     tracing::info!("{} scollegato dal server", e.info.description);
+                    news.push((key.clone(), e.info.description.clone(), crate::events::EventKind::Unplugged));
                     e.online = false;
                     let acts = e.arbiter.device_removed(now);
                     collect_effects(e, &acts, self.cfg.share_keeps_local_access, &locals, &mut effects);
@@ -598,6 +616,11 @@ impl Server {
                     desired_share_state(e, self.cfg.share_keeps_local_access, &locals, &mut effects);
                     enforce_attachment(e, &inner.client_ips, &inner.tunnels, &mut effects);
                 }
+            }
+        }
+        if announce {
+            for (key, name, kind) in news {
+                self.events.push(&key.0, &name, kind);
             }
         }
         for busid in awake {
@@ -1114,7 +1137,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -1888,6 +1911,40 @@ impl Server {
         Ok((Self::job_device(&key, e), e.settings.priority_of(client)))
     }
 
+    /// Stampanti su cui può stampare il telefono `client`.
+    pub fn portal_printers(&self, client: &str) -> Vec<serde_json::Value> {
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        g.devices
+            .iter()
+            .filter(|(_, e)| e.online && e.kind == DeviceKind::Printer && e.settings.mode == Mode::AutoShare && e.settings.printer_queue.is_some() && e.settings.is_allowed(client))
+            .map(|(k, e)| serde_json::json!({ "key": k.0, "name": e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone()) }))
+            .collect()
+    }
+
+    /// Foto da stampare mandata da un telefono (bloccante: scrive su disco).
+    pub fn portal_print(&self, key: &str, client: &str, name: &str, settings: lanusb_core::autoshare::print::PrintSettings, data: &[u8]) -> Result<JobView, ApiErr> {
+        let (dev, prio) = self.job_target(key, client, JobKind::Print)?;
+        self.jobs.print(&dev, client, prio, name, settings, data, self.now()).or_else(|e| jobs_err(e).map(|Json(v)| v))
+    }
+
+    pub fn job(&self, id: &str) -> Option<JobView> {
+        self.jobs.get(lanusb_core::autoshare::jobs::JobId(uuid::Uuid::parse_str(id).ok()?))
+    }
+
+    pub fn post(&self) -> &Arc<crate::post::PostOffice> {
+        &self.post
+    }
+
+    /// PC a cui un telefono può mandare qualcosa (e se sono accesi).
+    pub fn post_people(&self) -> Vec<(String, bool)> {
+        let here = crate::client::default_client_name();
+        let mut names: Vec<String> = self.clients().into_iter().filter(|c| c.status == lanusb_core::identity::ClientStatus::Approved).map(|c| c.name).collect();
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(&here)) {
+            names.insert(0, here);
+        }
+        names.into_iter().map(|n| (n.clone(), self.post.is_online(&n))).collect()
+    }
+
     /// Avvenimento per un lavoro finito o che aspetta l'originale.
     fn job_event(&self, id: lanusb_core::autoshare::jobs::JobId) {
         use crate::events::EventKind;
@@ -2116,7 +2173,7 @@ async fn list_events(State(s): State<Arc<Server>>, who: Option<axum::Extension<A
     }
     let mut page = s.events.since(q.since, Duration::from_secs(q.wait.min(30)), me.as_deref()).await;
     if q.ext < 1 {
-        page.events.retain(|e| !matches!(e.kind, crate::events::EventKind::PrinterAlert { .. }));
+        page.events.retain(|e| !matches!(e.kind, crate::events::EventKind::PrinterAlert { .. } | crate::events::EventKind::Plugged | crate::events::EventKind::Unplugged));
     }
     if q.ext < 2 {
         page.events.retain(|e| !matches!(e.kind, crate::events::EventKind::LogRequest { .. }));
@@ -3563,6 +3620,12 @@ async fn video_set_mode(State(s): State<Arc<Server>>, who: Option<axum::Extensio
 struct RecQuery {
     #[serde(default)]
     client: Option<String>,
+    /// Time-lapse: un'immagine ogni tot secondi.
+    #[serde(default)]
+    every: Option<f32>,
+    /// Si ferma da sola dopo tanti minuti.
+    #[serde(default)]
+    minutes: Option<u32>,
 }
 
 async fn recordings_list(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<RecQuery>) -> axum::response::Response {
@@ -3585,7 +3648,7 @@ async fn recording_start(State(s): State<Arc<Server>>, who: Option<axum::Extensi
         Ok(v) => v,
         Err(e) => return e.into_response(),
     };
-    match s.recordings.start(&key, &name, client.as_deref().unwrap_or(""), viewer, &exe) {
+    match s.recordings.start(&key, &name, client.as_deref().unwrap_or(""), viewer, &exe, crate::record::Plan::new(q.every, q.minutes)) {
         Ok(v) => Json(v).into_response(),
         Err(e) => api_err(StatusCode::CONFLICT, e).into_response(),
     }
@@ -4037,6 +4100,8 @@ async fn post_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<Auth
         .into_iter()
         .filter(|n| !n.eq_ignore_ascii_case(&me))
         .map(|n| serde_json::json!({ "online": s.post.is_online(&n), "server": n.eq_ignore_ascii_case(&here), "wake": !s.macs.get(&n).is_empty(), "name": n }))
+        // Telefoni autorizzati: lo trovano nella loro pagina.
+        .chain(s.portal.mail_names().into_iter().map(|n| serde_json::json!({ "online": s.post.is_online(&n), "phone": true, "name": n })))
         .collect();
     Ok(Json(serde_json::json!({ "inbox": mail.inbox, "sent": mail.sent, "people": people })))
 }
@@ -4373,6 +4438,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
         }
         None => None,
     };
+    let hooks_task = crate::hooks::spawn(server.clone(), stop.clone());
     let rec_cleaner = server.recordings.spawn_cleaner(stop.clone());
     let escl_task = tokio::spawn(crate::escl::announce(server.clone(), listener.local_addr()?.port(), stop.clone()));
     if server.cfg.gather_facts {
@@ -4404,6 +4470,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     printer_watch.abort();
     print_queue_watch.abort();
     rec_cleaner.abort();
+    hooks_task.abort();
     server.recordings.stop_all().await;
     let _ = tokio::task::spawn_blocking(move || worker.join()).await;
     res.map_err(Into::into)
@@ -4833,6 +4900,7 @@ async fn admin_get(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<
         "supervised": crate::supervise::is_worker(),
         "restart_pending": st.needs_restart(&s.settings),
         "clients_manage": st.clients_manage,
+        "hooks": st.hooks,
         "ports": { "control": st.ports.control, "tunnel": st.ports.tunnel, "internet": st.ports.internet, "discovery": st.ports.discovery, "portal": st.ports.portal, "usbip": lanusb_core::USBIP_PORT },
         "listen": st.listen,
         "services": st.services,
@@ -4848,6 +4916,9 @@ async fn admin_get(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<
 struct AdminPut {
     #[serde(flatten)]
     settings: crate::server_admin::ServerSettings,
+    /// Solo gli avvisi: il resto delle impostazioni non cambia.
+    #[serde(default)]
+    only_hooks: bool,
     vpn_networks: Option<Vec<String>>,
     share_internet: Option<bool>,
 }
@@ -4856,7 +4927,7 @@ async fn admin_put(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<
     admin_only(&addr, &who)?;
     let bad = |e: String| api_err(StatusCode::BAD_REQUEST, e);
     let old = crate::server_admin::ServerSettings::load(&s.cfg.data_dir);
-    let mut new = r.settings;
+    let mut new = if r.only_hooks { crate::server_admin::ServerSettings { hooks: r.settings.hooks, ..old.clone() } } else { crate::server_admin::ServerSettings { hooks: old.hooks.clone(), ..r.settings } };
     new.name = new.name.trim().to_string();
     new.last_backup = old.last_backup.clone();
     new.validate().map_err(bad)?;
@@ -4893,6 +4964,12 @@ async fn admin_put(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<
     }
     tracing::info!("impostazioni del server salvate");
     Ok(Json(serde_json::json!({ "restart": new.needs_restart(&s.settings), "supervised": crate::supervise::is_worker() })))
+}
+
+/// Prova di un avviso prima di salvarlo.
+async fn admin_hook_test(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Json(h): Json<crate::hooks::Hook>) -> Result<StatusCode, ApiErr> {
+    admin_only(&addr, &who)?;
+    crate::hooks::test(&h, &s.cfg.name).await.map(|()| StatusCode::NO_CONTENT).map_err(|e| api_err(StatusCode::BAD_GATEWAY, e))
 }
 
 #[derive(serde::Deserialize)]

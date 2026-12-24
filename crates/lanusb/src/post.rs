@@ -134,6 +134,28 @@ impl PostOffice {
         }
     }
 
+    /// `who` ha la pagina aperta (telefoni: chiedono senza aspettare).
+    pub fn touch(&self, who: &str) {
+        lock(&self.seen).insert(who.to_lowercase(), Instant::now());
+    }
+
+    /// Non è più autorizzato: via quello che lo aspettava, così non lo
+    /// riceve un altro con lo stesso nome.
+    pub fn drop_person(&self, who: &str) {
+        let mut l = lock(&self.list);
+        for p in l.iter_mut().filter(|p| p.waits(who) || !p.ready && p.is_for(who)) {
+            p.to.retain(|t| !t.eq_ignore_ascii_case(who));
+        }
+        l.retain(|p| {
+            let keep = !p.to.is_empty() && !p.from.eq_ignore_ascii_case(who);
+            if !keep {
+                let _ = std::fs::remove_file(self.file(&p.id));
+            }
+            keep
+        });
+        self.save(&l);
+    }
+
     pub fn is_online(&self, who: &str) -> bool {
         lock(&self.seen).get(&who.to_lowercase()).is_some_and(|t| t.elapsed() < ONLINE)
     }
@@ -549,6 +571,19 @@ mod tests {
         assert_eq!(o.get("A", Duration::ZERO).await.sent[0].got, ["b"]);
         assert!(o.received(&p.id, "C"));
         assert_eq!(o.get("A", Duration::ZERO).await.sent[0].text, "");
+    }
+
+    #[tokio::test]
+    async fn removed_person_leaves_nothing_behind() {
+        let d = tempfile::tempdir().unwrap();
+        let o = PostOffice::new(d.path());
+        o.create("A", new(&["iPhone 📱"], "", 0, "solo a te")).unwrap();
+        o.create("A", new(&["iPhone 📱", "B"], "", 0, "a due")).unwrap();
+        o.create("iPhone 📱", new(&["B"], "", 0, "dal telefono")).unwrap();
+        o.drop_person("iphone 📱");
+        assert!(o.get("iPhone 📱", Duration::ZERO).await.inbox.is_empty());
+        let b = o.get("B", Duration::ZERO).await.inbox;
+        assert_eq!(b.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["a due"]);
     }
 
     #[test]

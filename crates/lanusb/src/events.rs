@@ -47,6 +47,9 @@ pub enum EventKind {
     /// La stampante segnala un problema (carta finita, consumabile...).
     /// `client`: chi ha stampato per ultimo, se si sa.
     PrinterAlert { client: String, reason: String, text: String },
+    /// Dispositivo collegato al server, o staccato (dalla 0.4.4).
+    Plugged,
+    Unplugged,
     /// Il server raccoglie i log di tutti i PC (dalla 0.4.3): l'agente
     /// risponde con i suoi (vedi [`crate::logpack`]).
     LogRequest { pack: String },
@@ -67,7 +70,7 @@ impl EventKind {
             | EventKind::JobDone { client, .. }
             | EventKind::JobFailed { client, .. }
             | EventKind::PrinterAlert { client, .. } => client,
-            EventKind::LogRequest { .. } | EventKind::Other => "",
+            EventKind::Plugged | EventKind::Unplugged | EventKind::LogRequest { .. } | EventKind::Other => "",
         }
     }
 }
@@ -165,6 +168,8 @@ pub fn describe(e: &Event) -> String {
         EventKind::JobDone { client, title, .. } => tr!(format!("{d}: «{title}» di {client} completato"), format!("{d}: «{title}» from {client} done")),
         EventKind::JobFailed { client, title, error, .. } => tr!(format!("{d}: «{title}» di {client} non riuscito: {error}"), format!("{d}: «{title}» from {client} failed: {error}")),
         EventKind::PrinterAlert { text, .. } => format!("{d}: {text}"),
+        EventKind::Plugged => tr!(format!("{d} collegato al server"), format!("{d} plugged into the server")),
+        EventKind::Unplugged => tr!(format!("{d} staccato dal server"), format!("{d} unplugged from the server")),
         EventKind::LogRequest { .. } => tr!("raccolta dei log", "log collection").into(),
         EventKind::Other => d.clone(),
     }

@@ -11,6 +11,7 @@ pub mod drive;
 pub mod events;
 pub mod exchange;
 pub mod favorites;
+pub mod hooks;
 pub mod hotfolder;
 pub mod mcp;
 pub mod net;

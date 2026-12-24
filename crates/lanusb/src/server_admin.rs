@@ -102,6 +102,8 @@ pub struct ServerSettings {
     /// I client abbinati aprono le impostazioni dei dispositivi e creano il
     /// pacchetto dei log (dalla 0.4.3). Vale subito.
     pub clients_manage: bool,
+    /// Avvisi ad altri programmi (dalla 0.4.4). Valgono subito.
+    pub hooks: Vec<crate::hooks::Hook>,
     /// Ultimo backup automatico (data locale).
     pub last_backup: Option<String>,
 }
@@ -119,6 +121,7 @@ impl Default for ServerSettings {
             log_level: "info".into(),
             auto_backup: AutoBackup::Off,
             clients_manage: true,
+            hooks: Vec::new(),
             last_backup: None,
         }
     }
@@ -212,6 +215,10 @@ impl ServerSettings {
         if self.name.chars().count() > 64 || self.name.chars().any(char::is_control) {
             return Err(lanusb_core::tr!("nome non valido", "invalid name").into());
         }
+        if self.hooks.len() > crate::hooks::MAX_HOOKS {
+            return Err(lanusb_core::tr!("troppi avvisi", "too many alerts").into());
+        }
+        self.hooks.iter().try_for_each(crate::hooks::Hook::validate)?;
         Ok(())
     }
 
