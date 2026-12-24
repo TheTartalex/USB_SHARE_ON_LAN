@@ -202,6 +202,7 @@ pub struct Server {
     tunnel_port: std::sync::atomic::AtomicU16,
     /// Appunti condivisi tra i PC.
     clip: Arc<crate::clip::hub::Hub>,
+    desk: Arc<crate::desk::hub::Hub>,
     /// Stampanti senza coda: ultimo tentativo di trovarla da soli.
     queue_probe: Mutex<HashMap<DeviceKey, std::time::Instant>>,
     /// Code di stampa del sistema: lavori fermi, ripartenze, «Stampa immagini».
@@ -323,6 +324,7 @@ impl Server {
             volumes: Mutex::new(HashMap::new()),
             tunnel_port: std::sync::atomic::AtomicU16::new(0),
             clip: Arc::default(),
+            desk: Arc::default(),
             queue_probe: Mutex::new(HashMap::new()),
             print_watch: Mutex::new(Default::default()),
             paused: Mutex::new(crate::printq::PausedQueues::open(&cfg.data_dir)),
@@ -1143,7 +1145,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -4404,6 +4406,7 @@ async fn remove_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
         s.post.drop_person(&c.name);
     }
     s.clip.kick(&id);
+    s.desk.kick(&id);
     tracing::info!("client {id} dimenticato");
     StatusCode::NO_CONTENT
 }
@@ -4424,6 +4427,7 @@ async fn rename_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
     s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner).registry.rename(&id, &r.name);
     // Si ricollega con il nome nuovo.
     s.clip.kick(&id);
+    s.desk.kick(&id);
     StatusCode::NO_CONTENT
 }
 
@@ -4498,6 +4502,17 @@ impl crate::tunnel::Gate for TunnelGate {
             return Ok((s.clip.clone(), String::new(), n.into()));
         }
         Ok((s.clip.clone(), p.id.clone(), self.approved(p, hash)?))
+    }
+
+    fn desk(&self, p: &crate::tunnel::ClientProof, hash: &[u8], peer: IpAddr) -> Result<(Arc<crate::desk::hub::Hub>, String, String), String> {
+        let s = &self.0;
+        if let Some(n) = p.busid.strip_prefix(crate::desk::BUSID_LOCAL) {
+            if !peer.is_loopback() || n.is_empty() || n.len() > 64 {
+                return Err("solo da questo PC".into());
+            }
+            return Ok((s.desk.clone(), String::new(), n.into()));
+        }
+        Ok((s.desk.clone(), p.id.clone(), self.approved(p, hash)?))
     }
 
     fn admit(&self, p: &crate::tunnel::ClientProof, hash: &[u8], peer: IpAddr) -> Result<crate::tunnel::Admission, String> {

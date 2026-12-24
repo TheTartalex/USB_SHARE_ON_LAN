@@ -676,13 +676,13 @@ kbd { font: 600 10.5px/1 inherit; font-family: inherit; border: 1px solid var(--
 .serial { height: min(46vh, 420px); overflow: auto; margin: 0; padding: 10px 12px; border-radius: 8px; background: #101418; color: #d7e0e8; font: 13px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Appunti condivisi */
-.clip { margin-bottom: 22px; } .clip-h { display: flex; justify-content: space-between; align-items: center; gap: 12px; } .clip h2 { margin: 0; } .clip > p { margin: 6px 0 0; }
+.clip, .desk { margin-bottom: 22px; } .clip-h { display: flex; justify-content: space-between; align-items: center; gap: 12px; } .clip h2, .desk h2 { margin: 0; } .clip > p, .desk > p { margin: 6px 0 0; }
 .fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .28s ease; } .fold > div { overflow: hidden; min-height: 0; } .fold.open { grid-template-rows: 1fr; }
 .clip-w { display: grid; grid-template-columns: auto minmax(40px, 110px) minmax(0, auto) 1fr; align-items: center; gap: 4px 10px; margin: 14px 0 6px; padding: 12px 14px; border-radius: 10px; background: var(--bg); min-height: 62px; }
 .cw { font-weight: 600; font-size: 13px; padding: 5px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .cw.me { border-color: var(--accent); }
 .cw-l { height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; } .cw-l.ok { background: color-mix(in srgb, var(--accent) 35%, var(--line)); } .cw-l i { display: block; height: 100%; opacity: 0; background: linear-gradient(90deg, transparent, var(--accent), transparent); }
 .cw-t { display: grid; padding-left: 10px; min-width: 0; } .cw-t small { color: var(--muted); } .cw-t .bad { color: var(--bad, #c0392b); } .cw-t .bar { margin-top: 5px; }
-.clip .lbl { font-weight: 600; font-size: 13px; margin-top: 12px; } .clip .people { margin: 8px 0 12px; }
+.clip .lbl, .desk .lbl { font-weight: 600; font-size: 13px; margin-top: 12px; } .clip .people, .desk .people { margin: 8px 0 12px; }
 .clip-o { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; } .clip-o label { display: inline-flex; align-items: center; gap: 7px; }
 @media (max-width: 820px) { .cw-t { grid-column: 1 / -1; padding-left: 0; } }
 @media (prefers-reduced-motion: reduce) { .fold { transition: none; } }
@@ -721,3 +721,11 @@ dialog.dlg-bk { width: min(700px, 96vw); } .bk { display: grid; gap: 8px; grid-t
 
 .btns.foot > :not(.ic) { flex: 1; min-width: 0; } .btns.foot > .ic { margin-left: auto; flex: none; }
 .btn.ic { padding: 0; width: 34px; height: 34px; display: inline-grid; place-items: center; } .btn.ic svg { width: 17px; height: 17px; }
+
+/* Un mouse per più PC */
+.desk-g { display: grid; grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); gap: 22px; align-items: center; padding: 6px 0; } @media (max-width: 820px) { .desk-g { grid-template-columns: 1fr; } }
+.desk-m { display: grid; grid-template: ". u ." auto "l c r" auto ". d ." auto / 1fr 1fr 1fr; gap: 8px; } .m-up { grid-area: u; } .m-left { grid-area: l; } .m-right { grid-area: r; } .m-down { grid-area: d; } .mon.me { grid-area: c; }
+.mon { position: relative; aspect-ratio: 16 / 10.5; border: 2px dashed var(--line); border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 6px; min-width: 0; color: var(--muted); font-size: 12px; transition: border-color .2s, box-shadow .2s, background .2s; }
+.mon.set, .mon.me { border-style: solid; background: var(--panel); } .mon.set::after, .mon.me::after { content: ""; position: absolute; bottom: -7px; width: 34%; height: 5px; border-radius: 0 0 4px 4px; background: var(--line); } .mon.ready { border-color: var(--ok); } .mon.live { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.mon b { color: var(--text); font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mon small { font-size: 11px; } .mon select { width: 100%; min-width: 0; border: 0; background: transparent; text-align: center; text-align-last: center; font-weight: 600; font-size: 12.5px; padding: 3px 2px; }
+.desk-s { min-height: 44px; margin-bottom: 8px; } .desk-s b, .desk-s small { display: block; } .desk-s small { color: var(--muted); }

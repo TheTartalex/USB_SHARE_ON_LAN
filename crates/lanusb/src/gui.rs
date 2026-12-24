@@ -40,6 +40,7 @@ const LIVE_JS: &str = include_str!("../gui/live.js");
 const EXTRA_JS: &str = include_str!("../gui/extra.js");
 const TOOLS_JS: &str = include_str!("../gui/tools.js");
 const CLIP_JS: &str = include_str!("../gui/clip.js");
+const DESK_JS: &str = include_str!("../gui/desk.js");
 const GALLERY_JS: &str = include_str!("../gui/gallery.js");
 const SCAN_JS: &str = include_str!("../gui/scan.js");
 const STUDIO_JS: &str = include_str!("../gui/studio.js");
@@ -328,6 +329,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/float", post(open_float))
         .route("/api/received", get(received).post(received_act))
         .route("/api/clip", get(clip_get).put(clip_put))
+        .route("/api/desk", get(desk_get).put(desk_put))
         .route("/api/look", get(look_get).put(look_put))
         .route("/api/backup", get(backup_get).post(backup_post))
         .route("/api/import", get(import_get).post(import_post))
@@ -352,6 +354,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/extra.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], EXTRA_JS) }))
         .route("/tools.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], TOOLS_JS) }))
         .route("/clip.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], CLIP_JS) }))
+        .route("/desk.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], DESK_JS) }))
         .route("/gallery.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], GALLERY_JS) }))
         .route("/scan.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], SCAN_JS) }))
         .route("/studio.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STUDIO_JS) }))
@@ -610,6 +613,17 @@ async fn clip_put(Json(mut s): Json<crate::clip::Settings>) -> Response {
     match crate::clip::save(&s) {
         Ok(()) => Json(s).into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+async fn desk_get() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "settings": crate::desk::load(), "state": crate::desk::state(), "agent": crate::single::running("agente"), "unsupported": crate::desk::unsupported() }))
+}
+
+async fn desk_put(Json(s): Json<crate::desk::Settings>) -> Response {
+    match crate::desk::save(s) {
+        Ok(()) => Json(crate::desk::load()).into_response(),
+        Err(e) => fail(StatusCode::BAD_REQUEST, e),
     }
 }
 

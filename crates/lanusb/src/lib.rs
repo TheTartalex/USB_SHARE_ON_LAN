@@ -5,6 +5,7 @@ pub mod automation;
 pub mod client;
 pub mod clip;
 pub mod config;
+pub mod desk;
 pub mod device_image;
 pub mod discovery;
 pub mod doctor;

@@ -395,14 +395,14 @@ mod win {
 
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]
-    struct Found {
-        usb: String,
+    pub(super) struct Found {
+        pub(super) usb: String,
         #[serde(default)]
         letters: Vec<String>,
     }
 
     /// Dispositivo USB (istanza) e lettere di unità dei suoi dischi.
-    fn find(id: &Ident) -> Vec<Found> {
+    pub(super) fn find(id: &Ident) -> Vec<Found> {
         let (Some(vid), Some(pid)) = (id.vid, id.pid) else { return Vec::new() };
         // Il numero di serie lo scrive il dispositivo: dentro la stringa e senza
         // caratteri jolly di -like.
