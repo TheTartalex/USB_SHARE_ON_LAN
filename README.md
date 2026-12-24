@@ -105,7 +105,7 @@ server non si raggiunge mostrano il motivo e riprovano da sole.
 - **Cabina foto**: webcam, conto alla rovescia, striscia e stampa, con un QR per
   portarsi via le foto sul telefono.
 - **Clienti con il telefono**: un QR sul banco e mandano le foto da stampare, o
-  guardano e scelgono le loro. Niente app.
+  guardano e scelgono le loro, con il nome del negozio sulle anteprime. Niente app.
 - **Console seriale** per Arduino, bilance e stampanti 3D, da più PC insieme,
   con il grafico dei valori.
 - **Etichette** con QR e codici a barre, anche in serie da una tabella.
