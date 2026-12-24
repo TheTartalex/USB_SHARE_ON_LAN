@@ -1,5 +1,6 @@
 //! LanUSB: servizio server/client e riga di comando.
 
+pub mod apradio;
 pub mod audio;
 pub mod automation;
 pub mod cast;

@@ -39,10 +39,23 @@ const changed = () => toast(T('Il negozio ha appena cambiato qualcosa: controlla
     $('#gt').textContent = 'LanUSB'; main.innerHTML = `<div class="fine"><div class="ok">⌛</div><h2>${T('Collegamento non disponibile', 'Link not available', 'Link nicht verfügbar', 'Lien indisponible', 'Enlace no disponible')}</h2><p class="muted">${esc(e.status ? e.message : location.protocol === 'https:' ? T('Controlla la connessione e riprova.', 'Check your connection and try again.', 'Bitte Verbindung prüfen und erneut versuchen.', 'Vérifiez la connexion et réessayez.', 'Comprueba la conexión y vuelve a intentarlo.') : T('Il telefono è collegato al Wi‑Fi giusto?', 'Is the phone on the right Wi‑Fi?', 'Ist das Telefon im richtigen WLAN?', 'Le téléphone est-il sur le bon Wi‑Fi ?', '¿El teléfono está en el Wi‑Fi correcto?'))}</p></div>`; return;
   }
   document.title = I.title; $('#gt').textContent = I.title; $('#gs').textContent = I.server;
+  shopWifi();
   // Chi riapre la pagina ritrova il suo ordine.
   const o = await api('/done/' + who).catch(() => ({}));
   if (o.done) end(o.name, o.number); else if (I.kind === 'take') take(); else give();
 })();
+
+/** Sul Wi‑Fi dei clienti: la finestrina che il telefono apre da solo a volte
+    non dà le foto, e senza internet il telefono cambierebbe rete. */
+function shopWifi() {
+  if (!/[?&]wifi\b/.test(location.search)) return;
+  const free = () => fetch('/api/v1/c-free', { method: 'POST', headers: { 'x-lanusb': '1' } }).catch(() => {});
+  const ua = navigator.userAgent, mini = /; wv\)/.test(ua) || (/iPhone|iPad|iPod/.test(ua) && !/Safari\//.test(ua));
+  if (!mini) { free(); return; }
+  const b = document.createElement('details'), at = `http://${location.host}`; b.className = 'lowr shop'; main.before(b);
+  b.innerHTML = `<summary>${T('Le foto non si aprono da qui?', 'Photos do not open from here?', 'Fotos öffnen sich hier nicht?', 'Les photos ne s’ouvrent pas ici ?', '¿Las fotos no se abren aquí?')}</summary><p>${T('Tocca il pulsante, apri il browser del telefono e inquadra il secondo QR del cartello, oppure scrivi:', 'Tap the button, open your phone’s browser and scan the second QR code on the sign, or type:', 'Tippen Sie auf die Taste, öffnen Sie den Browser und scannen Sie den zweiten QR-Code auf dem Schild, oder geben Sie ein:', 'Touchez le bouton, ouvrez le navigateur du téléphone et scannez le deuxième QR code de l’affiche, ou écrivez :', 'Toca el botón, abre el navegador del teléfono y escanea el segundo QR del cartel, o escribe:')} <b>${esc(at)}</b></p><button class="btn block" type="button">${T('Continua nel browser', 'Continue in the browser', 'Im Browser fortfahren', 'Continuer dans le navigateur', 'Continuar en el navegador')}</button>`;
+  b.querySelector('button').onclick = async (e) => { e.target.disabled = true; await free(); e.target.textContent = T('Fatto: ora apri il browser', 'Done: now open the browser', 'Fertig: jetzt den Browser öffnen', 'C’est fait : ouvrez le navigateur', 'Listo: abre el navegador'); };
+}
 
 const who2 = () => `<label class="f">${T('Il tuo nome', 'Your name', 'Ihr Name', 'Votre nom', 'Tu nombre')}<input type="text" id="nm" maxlength="60" autocomplete="name" value="${esc(store.get('nm'))}"></label>`;
 const note = (ph) => `<label class="f">${T('Richieste (facoltativo)', 'Requests (optional)', 'Wünsche (optional)', 'Demandes (facultatif)', 'Peticiones (opcional)')}<textarea id="nt" rows="2" maxlength="1000" placeholder="${esc(ph)}"></textarea></label>`;

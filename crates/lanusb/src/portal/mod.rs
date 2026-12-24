@@ -16,6 +16,7 @@
 //!   7346 (vedi [`tls`]).
 
 pub mod guests;
+pub mod hotspot;
 pub mod tls;
 
 use crate::server::{AuthClient, Server};

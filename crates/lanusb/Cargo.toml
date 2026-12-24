@@ -59,6 +59,8 @@ x11rb = { version = "0.14", features = ["xfixes", "xinput", "xtest"] }
 [target.'cfg(windows)'.dependencies]
 # Audio in rete: uscita WASAPI (altoparlanti, cavi audio virtuali). Apache-2.0.
 cpal = "0.15"
+# Rete Wi‑Fi dei clienti (Wi‑Fi Direct). MIT/Apache-2.0.
+windows = { version = "0.57", features = ["Devices_WiFiDirect", "Devices_Enumeration", "Foundation", "Security_Credentials"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Devices_Bluetooth",
     "Win32_Devices_Communication",

@@ -237,6 +237,8 @@ pub struct Server {
     /// Pagina per telefoni e tablet (dalla 0.4).
     portal: Arc<crate::portal::Portal>,
     guests: crate::portal::guests::Guests,
+    /// La rete Wi‑Fi dei clienti.
+    hotspot: crate::portal::hotspot::Hotspot,
     /// Registrazioni delle webcam sul disco del server.
     recordings: Arc<crate::record::Recordings>,
     /// Regolazioni delle webcam scelte (luminosità, contrasto...).
@@ -358,6 +360,7 @@ impl Server {
             scanned: Default::default(),
             portal: crate::portal::Portal::new(&cfg.data_dir),
             guests: crate::portal::guests::Guests::new(&cfg.data_dir),
+            hotspot: crate::portal::hotspot::Hotspot::new(&cfg.data_dir),
             logs: crate::logpack::LogPacks::new(&cfg.data_dir),
             post: Arc::new(crate::post::PostOffice::new(&cfg.data_dir)),
             macs: crate::lan::MacBook::open(&cfg.data_dir.join("schede.json")),
@@ -507,6 +510,7 @@ impl Server {
         // caricamenti compressi (zstd o gzip) accettati in entrata (dalla 0.3.9).
         let r = if self.settings.services.compression { r.layer(crate::transfer::compression_layer()) } else { r };
         r.layer(tower_http::decompression::RequestDecompressionLayer::new())
+            .layer(axum::middleware::from_fn_with_state(self.clone(), crate::portal::hotspot::fence))
             .layer(axum::middleware::from_fn(crate::guard::layer))
             .with_state(self.clone())
     }
@@ -4284,6 +4288,10 @@ impl Server {
         &self.guests
     }
 
+    pub fn hotspot(&self) -> &crate::portal::hotspot::Hotspot {
+        &self.hotspot
+    }
+
     pub fn portal_enabled(&self) -> bool {
         self.settings.services.portal
     }
@@ -5018,6 +5026,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     };
     let hooks_task = crate::hooks::spawn(server.clone(), stop.clone());
     let guests_task = crate::portal::guests::outside(server.clone());
+    let hotspot_task = crate::portal::hotspot::spawn(server.clone());
     let rec_cleaner = server.recordings.spawn_cleaner(stop.clone());
     let escl_task = tokio::spawn(crate::escl::announce(server.clone(), listener.local_addr()?.port(), stop.clone()));
     if server.cfg.gather_facts {
@@ -5036,6 +5045,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     escl_task.abort();
     guests_task.abort();
+    hotspot_task.abort();
     if let Some(t) = portal_task {
         t.abort();
     }

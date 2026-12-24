@@ -98,6 +98,9 @@ pub async fn responder(server: Arc<Server>, port: u16, http_port: u16) -> std::i
         let mut buf = [0u8; 256];
         loop {
             let Ok((n, from)) = sock.recv_from(&mut buf).await else { continue };
+            if crate::portal::hotspot::stranger(from.ip()) {
+                continue;
+            }
             let Some(nonce) = std::str::from_utf8(&buf[..n]).ok().and_then(|t| t.strip_prefix(PREFIX)) else { continue };
             let nonce = nonce.trim();
             if nonce.is_empty() || nonce.len() > 64 {

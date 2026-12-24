@@ -1224,6 +1224,7 @@ async fn ctrl_c() {
 /// del thread server è di 1 MB e i comandi più ricchi la superano.
 pub fn main() -> anyhow::Result<()> {
     lanusb::usersession::run_if_asked();
+    lanusb::apradio::run_if_asked();
     const STACK: usize = 16 << 20;
     std::thread::Builder::new()
         .name("lanusb-main".into())

@@ -326,6 +326,17 @@ impl Guests {
         serde_json::from_slice(&std::fs::read(self.dir(id)?.join("link.json")).ok()?).ok()
     }
 
+    /// La pagina che si apre sulla rete dei clienti: `want` se c'è ancora,
+    /// altrimenti il primo cartello che riceve foto.
+    pub(super) fn landing(&self, want: &str) -> Option<String> {
+        self.open(want).map(|l| l.id).or_else(|| {
+            let mut l: Vec<Link> = self.list().into_iter().filter(|l| l.kind == Kind::Take && !l.booth && self.open(&l.id).is_some()).collect();
+            // Prima quelli stampati, senza scadenza.
+            l.sort_by_key(|l| l.expires.is_some());
+            l.into_iter().next().map(|l| l.id)
+        })
+    }
+
     /// Un collegamento che il cliente può ancora aprire.
     fn open(&self, id: &str) -> Option<Link> {
         self.get(id).filter(|l| l.expires.is_none_or(|e| e > now()))
@@ -496,11 +507,11 @@ impl Guests {
 
 /// Percorsi aperti a chi ha l'indirizzo del QR (niente abbinamento).
 pub fn public_path(path: &str) -> bool {
-    path.starts_with("/api/v1/c/")
+    path.starts_with("/api/v1/c/") || path == super::hotspot::FREE
 }
 
 /// Quello che può chiedere un cliente, e nient'altro.
-fn guest_routes() -> axum::Router<Arc<Server>> {
+pub(super) fn guest_routes() -> axum::Router<Arc<Server>> {
     use axum::routing::{get, post, put};
     let big = || axum::extract::DefaultBodyLimit::max(MAX_CHUNK + 4096);
     axum::Router::new()
@@ -509,6 +520,7 @@ fn guest_routes() -> axum::Router<Arc<Server>> {
         .route("/api/v1/c/{id}/zip", get(c_zip))
         .route("/api/v1/c/{id}/up/{who}/{name}", put(c_up).get(c_part).delete(c_del).layer(big()))
         .route("/api/v1/c/{id}/done/{who}", post(c_done).get(c_state))
+        .route(super::hotspot::FREE, post(super::hotspot::free))
 }
 
 pub fn routes() -> axum::Router<Arc<Server>> {
@@ -517,6 +529,7 @@ pub fn routes() -> axum::Router<Arc<Server>> {
     guest_routes()
         // Dai PC abbinati.
         .route("/api/v1/guests/outside", post(set_outside))
+        .route("/api/v1/guests/hotspot", get(super::hotspot::cards).post(super::hotspot::set))
         .route("/api/v1/guests/{id}/printed", post(printed))
         .route("/api/v1/guests", get(list).post(create))
         .route("/api/v1/guests/{id}", delete(remove).put(edit))
@@ -703,7 +716,7 @@ fn enter(s: &Server, id: &str, addr: SocketAddr, kind: Option<Kind>) -> Result<L
 }
 
 /// Contro le pagine di altri siti: un'intestazione che non possono mettere.
-fn own_page(h: &HeaderMap) -> Result<(), ApiErr> {
+pub(super) fn own_page(h: &HeaderMap) -> Result<(), ApiErr> {
     h.contains_key("x-lanusb").then_some(()).ok_or_else(|| fail(StatusCode::FORBIDDEN, "x-lanusb"))
 }
 
@@ -957,7 +970,7 @@ async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
     })
     .await
     .unwrap_or_default();
-    Json(serde_json::json!({ "enabled": s.portal_enabled(), "bases": super::lan_urls(&s), "links": links, "outside": s.guests().outside_view() }))
+    Json(serde_json::json!({ "enabled": s.portal_enabled(), "bases": super::lan_urls(&s).into_iter().filter(|u| !s.hotspot().is_mine(u)).collect::<Vec<_>>(), "links": links, "outside": s.guests().outside_view(), "hotspot": s.hotspot().view(s.portal_http_port()) }))
 }
 
 async fn create(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Json(b): Json<NewLink>) -> Result<Json<Link>, ApiErr> {

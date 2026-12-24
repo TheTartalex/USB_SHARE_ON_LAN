@@ -169,6 +169,28 @@ serie e serve un servizio esterno sul server: **Cloudflare Tunnel** (con un domi
 tuo) o **Tailscale Funnel** (per un negozio il piano gratuito non è previsto). Da
 fuori si raggiunge solo la pagina dei clienti: dispositivi, file e impostazioni no.
 
+**Wi‑Fi per i clienti** (dalla 0.4.9). Il server accende una rete sua con la scheda
+Wi‑Fi interna o con una chiavetta Wi‑Fi USB, così il cliente non entra in quella del
+negozio. In «Wi‑Fi per i clienti» scegli nome, password e quale cartello si apre, poi
+stampi il **cartello con i due QR**: uno fa entrare nella rete, l'altro apre la pagina.
+
+- Di solito la pagina si apre da sola appena il telefono entra. In quella finestrina
+  qualche telefono non lascia scegliere le foto: la pagina spiega come passare al
+  browser.
+- Da quella rete si raggiunge **solo la pagina dei clienti**: niente internet, niente
+  dispositivi, niente impostazioni di LanUSB.
+- **Windows** non permette reti senza password: la mette da solo il QR, il cliente non
+  la scrive. La scheda la sceglie Windows; se ce ne sono due e prende quella
+  sbagliata, disattiva l'altra.
+- **Debian e Linux**: rete anche **senza password** e scelta della scheda. Servono
+  NetworkManager, `dnsmasq-base` e `nftables` (o `iptables`).
+- Una scheda che collega già il server a internet può rallentare o cadere: meglio il
+  server con il cavo, o una chiavetta Wi‑Fi in più.
+- Se Windows non riesce ad accenderla, puoi accendere tu l'«Hotspot mobile» di Windows
+  con lo stesso nome e la stessa password: LanUSB lo riconosce, ma in quel caso i
+  telefoni possono arrivare anche a internet.
+- Non disponibile su Mac.
+
 Regole: senza l'indirizzo pubblico il telefono deve stare sulla rete del server;
 apre solo chi ha il QR;
 ogni cliente vede solo le sue cose e non può entrare nel resto di LanUSB; si

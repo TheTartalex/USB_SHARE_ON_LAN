@@ -392,6 +392,9 @@ pub async fn serve(gate: Arc<dyn Gate>, listener: TcpListener) {
                 continue;
             }
         };
+        if crate::portal::hotspot::stranger(peer.ip()) {
+            continue;
+        }
         let Ok(permit) = pending.clone().try_acquire_owned() else {
             tracing::debug!("tunnel USB/IP: troppi accordi in corso, chiudo la connessione da {peer}");
             continue;

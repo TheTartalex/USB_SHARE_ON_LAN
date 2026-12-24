@@ -28,3 +28,4 @@
 .safe .gp::after, .safe .view .pic::after { content: ''; position: absolute; inset: 0; background: var(--wm) center; pointer-events: none; } .safe .gp::after { background-size: 170px auto; } .safe .view .pic { position: relative; }
 .safe.away .gp img, .safe.away .view .pic img { filter: blur(26px) brightness(.7); } @media print { .safe main, .safe .view { display: none; } }
 .lowr { padding: 11px 14px; border-radius: 12px; border: 1px solid #e0a100; background: #ffc83d2e; color: var(--text); font-size: 14px; line-height: 1.45; } .gp.low { outline: 3px solid #e0a100; outline-offset: -3px; } .gp.low::before { content: '⚠'; position: absolute; left: 4px; top: 4px; z-index: 1; width: 26px; height: 26px; border-radius: 50%; background: #ffc83d; color: #222; display: grid; place-items: center; font-size: 15px; }
+.shop { margin: 12px 16px 0; } .shop summary { cursor: pointer; font-weight: 600; } .shop p { margin: 8px 0 10px; }
