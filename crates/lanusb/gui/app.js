@@ -578,6 +578,13 @@ document.addEventListener('invalid', (e) => { const d = e.target.closest('detail
 // passa sul pulsante nuovo e il movimento non riparte.
 const FX = {};
 const fxCalm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Un riquadro appena aperto più in basso: scorre quanto basta per vederlo. */
+const seeAll = (x) => x.scrollIntoView({ block: 'nearest', behavior: fxCalm() ? 'auto' : 'smooth' });
+/** Le impostazioni di scatto con il nome che hanno sulla macchina in italiano
+ *  (gphoto2 le dà solo in inglese). */
+const camLabel = (s) => ({ expprogram: L('Programma', 'Exposure program'), iso: 'ISO', shutterspeed: L('Tempo', 'Shutter speed'), 'f-number': L('Diaframma', 'Aperture'), aperture: L('Diaframma', 'Aperture'), exposurecompensation: L('Compensazione', 'Exposure compensation'), whitebalance: L('Bilanciamento del bianco', 'White balance'), focusmode: L('Messa a fuoco', 'Focus mode'), imagequality: L('Qualità', 'Image quality'), imageformat: L('Formato', 'Image format'), capturetarget: L('Salva le foto in', 'Save photos to'), batterylevel: L('Batteria', 'Battery') }[s.name] || s.label);
+const CAM_VALUES = IT ? { Automatic: 'Automatico', Auto: 'Automatico', Daylight: 'Luce diurna', Sunny: 'Luce diurna', Cloudy: 'Nuvoloso', Shade: 'Ombra', Tungsten: 'Incandescenza', Fluorescent: 'Fluorescenza', Preset: 'Premisurato', 'Color Temperature': 'Temperatura colore', Manual: 'Manuale', 'Memory card': 'Scheda di memoria', 'Internal RAM': 'Memoria interna (solo computer)' } : {};
+const camValue = (v) => CAM_VALUES[v] || v;
 const fxSleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const fxSvg = (body) => `<svg class="fx-ic" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
 const FX_USB = `<svg class="fx-usb" viewBox="0 0 60 20" aria-hidden="true"><g class="fx-sock"><path d="M58 4H46a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12"/><path class="fx-led" d="M52 10h.01"/></g><g class="fx-plug"><path d="M-300 10H18"/><path class="fx-flow" d="M-300 10H18"/><rect class="fx-solid" x="18" y="4.5" width="10" height="11" rx="2"/><path d="M28 6.5h7v7h-7z"/></g><g class="fx-sparks"><path d="M42 1l-1-4M36 2l-3-3M48 1l3-3M42 19l-1 4M36 18l-3 3M48 19l3 3"/></g></svg>`;
@@ -1500,9 +1507,9 @@ async function cameraDialog(d) {
     if (!box) return;
     box.hidden = false;
     if (!list.length) { box.innerHTML = `<p class="meta">${L('Questa fotocamera non offre impostazioni di scatto da computer.', 'This camera offers no shooting settings from the computer.')}</p>`; return; }
-    box.innerHTML = list.map((st) => `<label>${esc(st.label)}${st.readonly || !st.choices.length
-      ? `<span class="meta">${esc(st.value)}</span>`
-      : `<select data-name="${esc(st.name)}">${st.choices.map((c) => `<option${c === st.value ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>`}</label>`).join('');
+    box.innerHTML = list.map((st) => `<label>${esc(camLabel(st))}${st.readonly || !st.choices.length
+      ? `<span class="meta">${esc(camValue(st.value))}</span>`
+      : `<select data-name="${esc(st.name)}">${st.choices.map((c) => `<option value="${esc(c)}"${c === st.value ? ' selected' : ''}>${esc(camValue(c))}</option>`).join('')}</select>`}</label>`).join('');
     box.querySelectorAll('select').forEach((sel) => {
       sel.onchange = async () => {
         await stopLive();
@@ -1834,7 +1841,7 @@ async function webcamDialog(d) {
           finishServer(v);
         } catch (e) { msg(e.message); }
       };
-      recBtn.onclick = () => { if (rec) stopRec(); else $('#cam-where').hidden = !$('#cam-where').hidden; };
+      recBtn.onclick = () => { if (rec) stopRec(); else { const w = $('#cam-where'); w.hidden = !w.hidden; if (!w.hidden) seeAll(w); } };
       $('#cam-hud-rec-stop').onclick = stopRec;
       $('#cam-rec-cancel').onclick = () => { $('#cam-where').hidden = true; };
       $('#cam-rec-server').onclick = async () => {
@@ -1950,6 +1957,7 @@ async function webcamDialog(d) {
         if (adjBox.hidden) return;
         adjBox.innerHTML = `<p class="meta">${L('Lettura delle regolazioni…', 'Reading the controls…')}</p>`;
         try { drawAdj(await srv(`/devices/${enc(d.key)}/video/controls?${q}`, { fresh: true })); } catch (e) { drawAdj({ supported: false, error: e.message, modes: [] }); }
+        seeAll(adjBox);
       };
     },
   });
