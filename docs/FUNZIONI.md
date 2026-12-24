@@ -237,6 +237,10 @@ stampa 3D. Per i programmi (Arduino IDE, PrusaSlicer, LightBurn) serve invece
   Non si può mentre qualcuno lo usa.
 - **Statistiche**: quanto e da chi è usato ogni dispositivo.
 - Prove per microfoni e controller dalla loro scheda.
+- **Prova tastiera, mouse e lettore** (Strumenti): quanti tasti insieme
+  riconosce la tastiera, quante volte al secondo arriva davvero il mouse,
+  pulsanti che fanno doppio clic da soli, e per i lettori di codici a barre
+  cosa leggono, se mandano Invio alla fine e se la cifra di controllo torna.
 - **Quando collegarlo da solo**: a ogni accesso, a certe ore o quando si apre
   un programma.
 

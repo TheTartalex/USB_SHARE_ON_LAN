@@ -134,6 +134,60 @@ async function padDialog() {
   cancelAnimationFrame(raf);
 }
 
+// ---------------------------------------- tastiere, mouse, lettori di codici
+
+/** Cifra di controllo di EAN-8, UPC-A, EAN-13 e ITF-14; null se non è uno di questi. */
+function eanOk(t) {
+  if (!/^(\d{8}|\d{12,14})$/.test(t)) return null;
+  const n = [...t].map(Number).reverse(); return n.reduce((a, x, i) => a + x * (i % 2 ? 3 : 1), 0) % 10 === 0;
+}
+
+/** Prova di tastiera, mouse e lettore di codici: quello che si scrive resta in questa finestra. */
+async function inputDialog() {
+  const off = new AbortController(); let raf = 0;
+  await dialog(`<h3>${L('Prova tastiera, mouse e lettore di codici', 'Test keyboard, mouse and bar code reader')}</h3>
+    <div class="inp"><section><div class="row"><b>${L('Tastiera', 'Keyboard')}</b><span class="pill" id="in-held">0</span></div><div class="in-key" id="in-key"><span>${L('Premi un tasto', 'Press a key')}</span></div><div class="in-last" id="in-last"></div><p class="meta" id="in-kmsg">${L('Tieni giù più tasti insieme per vedere quanti ne riconosce.', 'Hold several keys together to see how many it recognises.')}</p></section>
+    <section><div class="row"><b>Mouse</b><span class="pill" id="in-hz">– Hz</span></div><div class="in-pad" id="in-pad"><div class="in-btn">${[L('sinistro', 'left'), L('centrale', 'middle'), L('destro', 'right'), L('indietro', 'back'), L('avanti', 'forward')].map((n, i) => `<span data-m="${i}">${n}</span>`).join('')}</div><p>${L('Muovi in tondo, veloce, e clicca qui', 'Move in fast circles and click here')}</p></div><p class="meta" id="in-mmsg">${L('Il numero è quante posizioni al secondo arrivano davvero.', 'The number is how many positions per second really arrive.')}</p></section></div>
+    <div class="notice" id="in-code" role="status">${L('Lettore di codici: leggi un codice adesso, senza cliccare altrove.', 'Bar code reader: scan a code now, without clicking elsewhere.')}</div>
+    <p class="meta">${L('Niente di quello che scrivi viene salvato o inviato. Esc chiude.', 'Nothing you type is saved or sent. Esc closes.')}</p>
+    <div class="dlg-actions"><button class="btn p" value="">${L('Chiudi', 'Close')}</button></div>`, { wide: true, onOpen: (d) => {
+    const on = (el, t, f) => el.addEventListener(t, f, { signal: off.signal, capture: true }), held = new Map(), upAt = {}, last = []; let max = 0, bounce = 0;
+    // Un lettore scrive molto più in fretta di una persona, e di solito finisce con Invio o Tab.
+    let run = [], timer = 0;
+    const codeEnd = (end) => {
+      clearTimeout(timer); const r = run; run = []; if (r.length < 5) return; const gap = (r[r.length - 1].t - r[0].t) / (r.length - 1); if (gap > 35) return;
+      const t = r.map((x) => x.k).join(''), c = eanOk(t), ends = end === 'Enter' ? L('finisce con Invio', 'ends with Enter') : end ? L('finisce con Tab', 'ends with Tab') : L('non manda Invio alla fine: se il programma lo aspetta, si attiva dal manuale del lettore', 'sends no Enter at the end: if your program expects it, turn it on from the reader’s manual');
+      $('#in-code').innerHTML = `<b class="in-num">${esc(t)}</b> ${L(`${r.length} caratteri, ${Math.max(1, Math.round(gap))} ms l’uno`, `${r.length} characters, ${Math.max(1, Math.round(gap))} ms each`)}; ${ends}.${c === null ? '' : c ? L(' Cifra di controllo giusta.', ' Check digit correct.') : L(' <b>Cifra di controllo sbagliata</b>: lettura errata o codice non valido.', ' <b>Wrong check digit</b>: bad read or invalid code.')}`;
+    };
+    on(d, 'keydown', (e) => {
+      if (e.key === 'Escape') return; e.preventDefault(); e.stopPropagation(); if (e.repeat) return;
+      const t = e.timeStamp, name = e.key === ' ' ? L('Spazio', 'Space') : e.key;
+      if (upAt[e.code] && t - upAt[e.code] < 25 && !run.length) bounce++;
+      held.set(e.code, 1); max = Math.max(max, held.size); last.unshift(name); last.length = Math.min(last.length, 14);
+      $('#in-key').innerHTML = `<b>${esc(name)}</b><small>${esc(e.code || L('senza codice', 'no code'))}</small>`; $('#in-last').innerHTML = last.map((x) => `<span>${esc(x)}</span>`).join('');
+      if (e.key.length === 1) { if (run.length && t - run[run.length - 1].t > 120) run = []; run.push({ k: e.key, t }); clearTimeout(timer); timer = setTimeout(() => codeEnd(''), 160); } else if (e.key === 'Enter' || e.key === 'Tab') codeEnd(e.key);
+      keys();
+    });
+    const keys = () => { $('#in-held').textContent = L(`${held.size} giù · massimo ${max}`, `${held.size} down · most ${max}`); if (bounce > 2) $('#in-kmsg').textContent = L(`${bounce} volte un tasto si è ripetuto da solo in meno di 25 ms: il contatto rimbalza.`, `${bounce} times a key repeated by itself within 25 ms: its contact bounces.`); };
+    on(d, 'keyup', (e) => { held.delete(e.code); upAt[e.code] = e.timeStamp; keys(); });
+    on(window, 'blur', () => { held.clear(); keys(); });
+    // Il browser raggruppa i movimenti: quelli raccolti si contano uno per uno.
+    const pad = $('#in-pad'); let moves = [], best = 0, clickUp = {}, dbl = 0;
+    const seen = (e) => { const l = e.getCoalescedEvents ? e.getCoalescedEvents() : []; for (const x of l.length ? l : [e]) moves.push(x.timeStamp); };
+    on(pad, 'onpointerrawupdate' in window ? 'pointerrawupdate' : 'pointermove', seen);
+    const b = (e, v) => { const s = pad.querySelector(`[data-m="${e.button}"]`); if (s) s.classList.toggle('on', v); };
+    on(pad, 'mousedown', (e) => { e.preventDefault(); b(e, true); const g = e.timeStamp - (clickUp[e.button] || -1e4); if (g < 45) dbl++; if (dbl > 1) $('#in-mmsg').textContent = L(`${dbl} clic ripetuti in meno di 45 ms: il pulsante fa doppio clic da solo.`, `${dbl} clicks repeated within 45 ms: the button double-clicks by itself.`); });
+    on(window, 'mouseup', (e) => { b(e, false); clickUp[e.button] = e.timeStamp; if (e.button > 2) e.preventDefault(); });
+    on(pad, 'contextmenu', (e) => e.preventDefault()); on(pad, 'wheel', (e) => { e.preventDefault(); $('#in-mmsg').textContent = L(`Rotella: ${e.deltaY > 0 ? 'giù' : 'su'}`, `Wheel: ${e.deltaY > 0 ? 'down' : 'up'}`); });
+    const draw = () => {
+      raf = requestAnimationFrame(draw); const now = performance.now(); while (moves.length && now - moves[0] > 400) moves.shift(); if (moves.length < 12) return;
+      const gaps = moves.slice(1).map((x, i) => x - moves[i]).filter((x) => x > 0.05).sort((a, c) => a - c), m = gaps[gaps.length >> 1]; if (!m) return; const hz = Math.round(1000 / m); best = Math.max(best, hz);
+      $('#in-hz').textContent = L(`${hz} Hz · massimo ${best}`, `${hz} Hz · best ${best}`);
+    }; draw();
+  } });
+  cancelAnimationFrame(raf); off.abort();
+}
+
 // ------------------------------------------------------------ importa foto
 
 /** Foto e video di una scheda su questo PC, per giorno e senza doppioni. */

@@ -420,6 +420,7 @@ function paletteItems() {
   page('🩺', L('Diagnostica', 'Diagnostics'), L('problemi ripara log', 'problems repair log'), '#/diagnostica');
   page('⚙️', L('Impostazioni', 'Settings'), L('tema lingua avvio scorciatoie', 'theme language startup shortcuts'), '#/impostazioni');
   if (S.current) out.push({ icon: '⚡', name: L('Prova la rete', 'Test the network'), more: L('velocità ritardo ping', 'speed latency ping'), hint: L('Azione', 'Action'), run: netTestDialog });
+  out.push({ icon: '⌨️', name: L('Prova tastiera, mouse e lettore', 'Test keyboard, mouse and reader'), more: L('tasti hz frequenza doppio clic codici a barre scanner barcode', 'keys hz polling rate double click bar code scanner'), hint: L('Strumento', 'Tool'), run: inputDialog });
   out.push({ icon: '🎮', name: L('Prova un controller', 'Test a controller'), more: L('gamepad joystick levette vibrazione deriva', 'gamepad joystick sticks rumble drift'), hint: L('Strumento', 'Tool'), run: padDialog });
   out.push({ icon: '⌨️', name: L('Console seriale', 'Serial console'), more: L('com arduino esp32 stampante 3d gcode terminale', 'com arduino esp32 3d printer gcode terminal'), hint: L('Strumento', 'Tool'), run: () => serialDialog(null) });
   if (S.current) page('📋', L('Appunti condivisi', 'Shared clipboard'), L('copia incolla sincronizza ctrl+c', 'copy paste sync ctrl+c'), '#/condivisi');
