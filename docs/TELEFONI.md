@@ -53,6 +53,10 @@ l'accesso subito.
   [Scatto in studio](FUNZIONI.md#scatto-in-studio)).
 - **Guarda → Dispositivi adesso**: quali dispositivi sono liberi, chi li sta usando,
   quanti aspettano e quali sono fuori orario.
+- **Guarda → Programmi** (dalla 0.4.9): la finestra dei programmi che un PC ha
+  scelto di mostrare, dal vivo e **solo da guardare**. Due dita o due tocchi
+  ingrandiscono, un dito sposta l'immagine. Si scelgono sul PC, in LanUSB →
+  Strumenti → «Programmi sul telefono» ([come](FUNZIONI.md#programmi-sul-telefono)).
 - **Comanda**: il telefono fa da mouse e tastiera per un PC. Un dito muove il
   puntatore, un tocco è un clic, due dita sono la rotella o il tasto destro. Ci
   sono i tasti per presentazioni e musica e una casella per scrivere, anche

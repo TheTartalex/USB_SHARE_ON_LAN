@@ -285,6 +285,11 @@ impl Portal {
         self.find(h).map(|r| self.view(&r))
     }
 
+    /// È l'identificativo dato da [`Self::check`] a un telefono autorizzato, non quello di un PC.
+    pub fn is_phone(&self, id: &str) -> bool {
+        id.strip_prefix("m:").is_some_and(|id| lock(&self.phones).iter().any(|r| r.id == id && r.status == Status::Approved))
+    }
+
     /// Telefono approvato (e non scaduto) di queste intestazioni.
     pub fn check(&self, h: &HeaderMap, ip: IpAddr) -> Option<AuthClient> {
         let (id, tok) = cookie(h)?;

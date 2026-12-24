@@ -292,6 +292,24 @@ Funziona su Windows e su Linux con X11; non con Wayland, né su Mac. Windows non
 lascia comandare la schermata di accesso, le richieste di amministratore e le
 finestre dei programmi aperti come amministratore.
 
+### Programmi sul telefono
+
+Dalla 0.4.9, in **Strumenti** su qualunque PC, server o client: accendi la voce,
+tocca i programmi aperti da mostrare e i telefoni e i tablet autorizzati li vedono
+dal vivo in **Guarda → Programmi**.
+
+- Parte **solo la finestra** dei programmi scelti: mai il desktop né le altre
+  finestre. Su Windows si vede intera anche se un altro programma le sta davanti;
+  su Linux la parte coperta può restare nera.
+- Dal telefono si guarda e basta: non esiste un modo per cliccare o scrivere.
+- La cattura parte quando qualcuno guarda e si ferma da sola una decina di secondi
+  dopo; sul PC si legge quali programmi sono guardati in quel momento.
+- Un programma **ridotto a icona** non si disegna: il telefono resta sull'ultima
+  immagine, o lo dice se si apre in quel momento. Lascialo aperto, anche dietro ad
+  altre finestre.
+- I client non ancora aggiornati e i Mac non possono trasmettere.
+- Le immagini passano dal server cifrate e non vengono salvate.
+
 ## Porte seriali
 
 ![Console seriale con il grafico dei valori](img/pc-seriale.png)

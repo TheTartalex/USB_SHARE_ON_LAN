@@ -49,6 +49,7 @@ const REPRINT_JS: &str = include_str!("../gui/reprint.js");
 const SERIAL_JS: &str = include_str!("../gui/serial.js");
 const GUESTS_JS: &str = include_str!("../gui/guests.js");
 const DESK_JS: &str = include_str!("../gui/desk.js");
+const CAST_JS: &str = include_str!("../gui/cast.js");
 const GALLERY_JS: &str = include_str!("../gui/gallery.js");
 const SCAN_JS: &str = include_str!("../gui/scan.js");
 const STUDIO_JS: &str = include_str!("../gui/studio.js");
@@ -343,6 +344,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/clip", get(clip_get).put(clip_put))
         .route("/api/qr", post(qr_many))
         .route("/api/desk", get(desk_get).put(desk_put))
+        .route("/api/cast", get(cast_get).put(cast_put))
         .route("/api/memory", get(memory_get).put(memory_put).layer(axum::extract::DefaultBodyLimit::max(16 << 20)))
         .route("/api/look", get(look_get).put(look_put))
         .route("/api/backup", get(backup_get).post(backup_post))
@@ -369,6 +371,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/tools.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], TOOLS_JS) }))
         .route("/clip.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], CLIP_JS) }))
         .route("/desk.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], DESK_JS) }))
+        .route("/cast.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], CAST_JS) }))
         .route("/kit.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], KIT_JS) }))
         .route("/tether.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], TETHER_JS) }))
         .route("/reprint.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], REPRINT_JS) }))
@@ -649,6 +652,19 @@ async fn qr_many(Json(texts): Json<Vec<String>>) -> Response {
         Some(serde_json::json!({ "n": c.width(), "bits": bits }))
     };
     Json(texts.iter().map(one).collect::<Vec<_>>()).into_response()
+}
+
+/// Programmi di questo PC da guardare dai telefoni.
+async fn cast_get() -> Json<serde_json::Value> {
+    let open = tokio::task::spawn_blocking(crate::cast::open_programs).await.unwrap_or_default();
+    Json(serde_json::json!({ "settings": crate::cast::load(), "state": crate::cast::state(), "open": open, "agent": crate::single::running("agente"), "unsupported": crate::cast::unsupported() }))
+}
+
+async fn cast_put(Json(s): Json<crate::cast::Settings>) -> Response {
+    match crate::cast::save(s) {
+        Ok(()) => Json(crate::cast::load()).into_response(),
+        Err(e) => fail(StatusCode::BAD_REQUEST, &e),
+    }
 }
 
 async fn desk_get() -> Json<serde_json::Value> {

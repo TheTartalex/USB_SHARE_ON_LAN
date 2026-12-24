@@ -69,6 +69,9 @@ input[type=text] { width: 100%; min-height: 46px; padding: 0 12px; border-radius
 
 .viewer { position: relative; background: #000; border-radius: var(--radius); overflow: hidden; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; }
 .viewer img, .viewer video, .viewer canvas { width: 100%; height: 100%; object-fit: contain; }
+.viewer.win { aspect-ratio: 4 / 3; } .viewer img { transform-origin: center; -webkit-user-select: none; user-select: none; }
+.viewer .out { display: none; position: absolute; top: max(10px, env(safe-area-inset-top)); right: 10px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(0,0,0,.55); color: #fff; font-size: 18px; }
+.viewer.big { position: fixed; inset: 0; z-index: 40; border-radius: 0; aspect-ratio: auto; } .viewer.big .out { display: block; } .viewer:fullscreen .out { display: block; } .viewer:-webkit-full-screen .out { display: block; } .viewer:fullscreen { border-radius: 0; aspect-ratio: auto; }
 .viewer .over { position: absolute; left: 8px; bottom: 8px; color: #fff; background: rgba(0,0,0,.55); padding: 3px 8px; border-radius: 6px; font-size: 13px; }
 .meter { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
 .meter > i { display: block; height: 100%; width: 0; background: var(--ok); }

@@ -713,6 +713,7 @@ async function tabWatch() {
   const st = s.studio ? `<div class="card"><h3>${T('Foto in studio', 'Studio photos')}</h3><ul class="list"><li><span class="ic">📸</span><div class="grow name">${esc(s.studio)}</div><button class="btn small primary" id="gostudio">${T('Guarda e scegli', 'Look and choose')}</button></li></ul></div>` : '';
   $('#srcs').innerHTML = `${st}
     <div class="card"><h3>${T('Video', 'Video')}</h3><ul class="list">${s.video.map((x) => item(x, 'video')).join('') || none}</ul></div>
+    ${(s.windows || []).length ? `<div class="card"><h3>${T('Programmi', 'Programs')}</h3><p class="muted small">${T('Solo da guardare: da qui non si toccano.', 'Only to watch: they cannot be touched from here.')}</p><ul class="list">${s.windows.map((x) => `<li><span class="ic">🖥️</span><div class="grow"><div class="name">${esc(x.name)}</div><div class="muted small">${esc(x.pc)}${x.min ? T(' · ridotto a icona', ' · minimized') : ''}</div></div><button class="btn small primary" data-video="${esc(x.key)}" data-name="${esc(x.name)}">${T('Guarda', 'Watch')}</button></li>`).join('')}</ul></div>` : ''}
     <div class="card"><h3>${T('Audio', 'Audio')}</h3><ul class="list">${s.audio.map((x) => item(x, 'audio')).join('') || none}</ul></div>`;
   if (st) $('#gostudio').onclick = watchStudio;
   main.querySelectorAll('[data-video]').forEach((b) => (b.onclick = () => watchVideo(b.dataset.video, b.dataset.name)));
@@ -802,14 +803,33 @@ function watchStudio() {
   })();
 }
 
+/** Due dita (o due tocchi) per ingrandire, un dito per spostarsi. */
+function zoomable(box, img) {
+  let z = 1, x = 0, y = 0, tap = 0, from = null; const p = new Map();
+  const put = () => { const w = box.clientWidth * (z - 1) / 2, h = box.clientHeight * (z - 1) / 2; x = Math.max(-w, Math.min(w, x)); y = Math.max(-h, Math.min(h, y)); img.style.transform = z > 1 ? `translate(${x}px,${y}px) scale(${z})` : ''; box.style.touchAction = z > 1 ? 'none' : 'pan-y'; };
+  const at = () => { const a = [...p.values()], n = a.length, r = box.getBoundingClientRect(); return { cx: a.reduce((s, q) => s + q.x, 0) / n - r.left - r.width / 2, cy: a.reduce((s, q) => s + q.y, 0) / n - r.top - r.height / 2, d: n > 1 ? Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) : 0 }; };
+  const start = () => { from = p.size ? { ...at(), z, x, y } : null; };
+  const zoom = (nz, cx, cy, f) => { nz = Math.max(1, Math.min(6, nz)); x = cx - (f.cx - f.x) * nz / f.z; y = cy - (f.cy - f.y) * nz / f.z; z = nz; put(); };
+  box.onpointerdown = (e) => { if (e.target.closest('button')) return; p.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (z > 1 || p.size > 1) box.setPointerCapture(e.pointerId); start(); if (p.size === 1) { from.t = Date.now(); from.px = e.clientX; from.py = e.clientY; } };
+  box.onpointermove = (e) => { if (!p.has(e.pointerId) || !from) return; p.set(e.pointerId, { x: e.clientX, y: e.clientY }); const n = at(); if (p.size > 1 && from.d) zoom(from.z * n.d / from.d, n.cx, n.cy, from); else if (z > 1) zoom(z, n.cx, n.cy, from); };
+  const end = (e) => {
+    const f = from; if (!p.delete(e.pointerId)) return; start();
+    if (e.type !== 'pointerup' || p.size || !f || !f.t || Math.hypot(e.clientX - f.px, e.clientY - f.py) > 12 || Date.now() - f.t > 300) return;
+    if (Date.now() - tap < 350) { tap = 0; if (z > 1) { z = 1; x = y = 0; put(); } else zoom(2.5, f.cx, f.cy, { cx: f.cx, cy: f.cy, x: 0, y: 0, z: 1 }); } else tap = Date.now();
+  };
+  box.onpointerup = box.onpointercancel = end;
+  put();
+}
+
 function watchVideo(key, name) {
   stopViewing();
   const pl = $('#player');
   const base = '/api/v1/devices/' + encodeURIComponent(key);
   pl.innerHTML = `<div class="card stack">
-    <div class="viewer"><img alt=""><span class="over">${esc(name)}</span></div>
+    <div class="viewer${key.startsWith('cast:') ? ' win' : ''}"><img alt="" draggable="false"><span class="over">${esc(name)}</span><button class="out" aria-label="${T('Esci da schermo intero', 'Leave full screen')}">✕</button></div>
     <div class="row"><button class="btn grow" id="snap">📸 ${T('Foto', 'Photo')}</button><button class="btn grow" id="full">⛶ ${T('Schermo intero', 'Full screen')}</button><button class="btn danger" id="stop">■</button></div></div>`;
   const img = pl.querySelector('img');
+  zoomable(pl.querySelector('.viewer'), img);
   const v = (state.viewing = { img }), on = () => state.viewing === v, nap = (ms) => new Promise((k) => setTimeout(k, ms));
   let tries = 0, seen = 0, dog = 0;
   // Un'immagine che non si apre non dice perché: lo si chiede al server.
@@ -845,9 +865,11 @@ function watchVideo(key, name) {
   };
   $('#snap').onclick = () => window.open(`${base}/snapshot?t=${Date.now()}`, '_blank', 'noopener');
   $('#full').onclick = () => {
-    const v = pl.querySelector('.viewer');
-    (v.requestFullscreen || v.webkitRequestFullscreen || (() => {})).call(v);
+    // iPhone non mette a schermo intero una pagina: la si allarga noi.
+    const v = pl.querySelector('.viewer'), f = v.requestFullscreen || v.webkitRequestFullscreen;
+    if (f) Promise.resolve(f.call(v)).catch(() => v.classList.add('big')); else v.classList.add('big');
   };
+  pl.querySelector('.out').onclick = () => { pl.querySelector('.viewer').classList.remove('big'); const x = document.exitFullscreen || document.webkitExitFullscreen; if (x && (document.fullscreenElement || document.webkitFullscreenElement)) x.call(document); };
   pl.scrollIntoView({ behavior: 'smooth' });
 }
 
