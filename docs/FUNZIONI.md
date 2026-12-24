@@ -7,6 +7,8 @@ pagine, dispositivi e comandi.
 Client e server vanno aggiornati tutti e due: una funzione che il server non
 conosce ancora semplicemente non compare.
 
+![Pagina «Strumenti»](img/pc-strumenti.png)
+
 - [Stampare](#stampare) · [Ristampa](#ristampa) ·
   [Cabina foto](#cabina-foto) · [Scatto in studio](#scatto-in-studio) ·
   [Clienti con il telefono](#clienti-con-il-telefono) · [Etichette](#etichette)
@@ -16,6 +18,8 @@ conosce ancora semplicemente non compare.
 - [Riga di comando](#riga-di-comando)
 
 ## Stampare
+
+![Finestra «Stampa foto»](img/pc-stampa-foto.png)
 
 **Stampa foto…** (sulla scheda di una stampante in AutoShare) impagina sul
 client, a 300 o 600 dpi, e al server manda fogli già pronti:
@@ -44,6 +48,8 @@ file grandi passano a pezzi: se la rete cade si riprende da dove si era.
 
 ## Ristampa
 
+![Le ultime stampe con l'anteprima](img/pc-ristampa.png)
+
 In **Attività e code** → **Ristampa** si attiva una volta e si sceglie per quanto
 tenere le stampe (da un giorno a tre mesi). Da lì in poi ogni stampa mandata con
 LanUSB si ritrova con la sua anteprima: si cerca per nome, si scelgono le copie e
@@ -55,6 +61,8 @@ funzione si cancellano subito. Non comprende le stampe fatte dai programmi con l
 stampante in USB fisico o dalla finestra «Stampa immagini» di Windows.
 
 ## Cabina foto
+
+![Cabina foto con il conto alla rovescia](img/pc-cabina.png)
 
 In **Strumenti → Cabina foto**. Una webcam, un conto alla rovescia, da uno a quattro
 scatti e la stampa: chi è davanti fa tutto con un tocco o con la barra
@@ -70,6 +78,8 @@ Per avere le due strisce già separate, sulle DNP e simili si accende il taglio
 a metà («2 inch cut») nelle preferenze del driver.
 
 ## Scatto in studio
+
+![Scatto in studio: foto grande, istogramma e scelte](img/pc-scatto.png)
 
 La reflex o la mirrorless resta collegata al server con il cavo; si scatta con il
 suo pulsante e **la foto compare subito grande sullo schermo** di uno o più PC.
@@ -100,6 +110,8 @@ programma della fotocamera (NX Tether, EOS Utility, Imaging Edge) o l'invio
 Wi‑Fi. Ogni foto nuova compare da sola, con gli stessi strumenti.
 
 ## Clienti con il telefono
+
+![Pagina «Clienti»: ordini divisi per cliente](img/pc-clienti.png)
 
 In **Strumenti → Clienti con il telefono**. Il cliente inquadra un
 QR con la fotocamera: nessuna app, nessun abbinamento, pagina nella sua lingua
@@ -133,7 +145,11 @@ password. Le foto HEIC degli
 iPhone diventano JPEG sul telefono quando il browser lo permette; le altre si
 scaricano, ma dal browser non si stampano.
 
+![Il telefono del cliente: scelta delle foto, ordine, numero, consegna](img/telefono-cliente.png)
+
 ## Etichette
+
+![Etichette su foglio A4, da una tabella](img/pc-etichette.png)
 
 In **Strumenti → Etichette**: testo, **QR**, **Code 128** ed **EAN-13/EAN-8**, una per
 volta su una stampante di etichette o su fogli A4 adesivi (24, 21, 14 o 65 per
@@ -173,6 +189,8 @@ In **Guarda live**:
 
 ## Dischi e schede
 
+![Galleria delle foto di una scheda](img/pc-galleria.png)
+
 - **Galleria**: la pagina di un disco condiviso mostra le foto in anteprima
   (anche i RAW, usando l'immagine che contengono); da lì si stampano
   direttamente.
@@ -182,6 +200,8 @@ In **Guarda live**:
 - **Copia di sicurezza**: tiene una copia delle cartelle scelte su un disco del
   server. Un file modificato o cancellato resta nelle versioni precedenti per
   il tempo scelto.
+
+![Prova del disco: velocità di scrittura e lettura](img/pc-disco.png)
 
 **Prova il disco** (nella pagina del disco) misura la velocità vera di
 chiavette e schede, in scrittura e in lettura, e dice se bastano per il video
@@ -198,11 +218,15 @@ Pagina **Condivisi**.
 Download → LanUSB dell'altro PC con una notifica. Se è spento li trova quando
 si riaccende, entro 7 giorni. In Windows c'è anche «Invia a → LanUSB».
 
+![Appunti condivisi: con chi e cosa è appena passato](img/pc-appunti.png)
+
 **Appunti condivisi**: quello che copi su un PC si incolla sugli altri, subito:
 testo, testo formattato, immagini, file e cartelle. Va acceso su ogni PC, che
 sceglie con chi condividere; passa solo tra chi si è scelto a vicenda, cifrato,
 e il server non salva niente. Le password copiate da un gestore di password non
 partono, se il programma le segnala come riservate.
+
+![Un mouse e una tastiera per più PC: chi sta da che parte](img/pc-mouse.png)
 
 **Un mouse e una tastiera per più PC**: spingi il puntatore contro il bordo
 dello schermo e continui sul PC accanto.
@@ -221,6 +245,8 @@ lascia comandare la schermata di accesso, le richieste di amministratore e le
 finestre dei programmi aperti come amministratore.
 
 ## Porte seriali
+
+![Console seriale con il grafico dei valori](img/pc-seriale.png)
 
 Arduino, ESP32, bilance, strumenti di misura, stampanti 3D: la porta può restare
 sul server e la vedono **più PC insieme**, senza installare driver. Dalla scheda

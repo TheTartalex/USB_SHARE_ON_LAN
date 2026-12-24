@@ -214,6 +214,14 @@ Con dispositivi, PC e reti di esempio.
 | Dispositivi | Tema scuro |
 |---|---|
 | ![Dispositivi](docs/img/pc-dispositivi.png) | ![Tema scuro](docs/img/pc-notte.png) |
+| **Strumenti** | **Scatto in studio** |
+| ![Strumenti](docs/img/pc-strumenti.png) | ![Scatto in studio](docs/img/pc-scatto.png) |
+| **Cabina foto** | **Clienti con il telefono** |
+| ![Cabina foto](docs/img/pc-cabina.png) | ![Clienti con il telefono](docs/img/pc-clienti.png) |
+| **Stampa foto** | **Etichette** |
+| ![Stampa foto](docs/img/pc-stampa-foto.png) | ![Etichette](docs/img/pc-etichette.png) |
+| **Console seriale** | **Un mouse e una tastiera per più PC** |
+| ![Console seriale](docs/img/pc-seriale.png) | ![Un mouse e una tastiera per più PC](docs/img/pc-mouse.png) |
 | **Guarda live** | **Impostazioni di un dispositivo, con la «i» che spiega ogni voce** |
 | ![Guarda live](docs/img/pc-live.png) | ![Impostazioni di un dispositivo, con la «i» che spiega ogni voce](docs/img/pc-impostazioni-dispositivo.png) |
 | **Scansione** | **Stampa automatica da una cartella** |
