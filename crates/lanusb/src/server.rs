@@ -1145,7 +1145,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "motion"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -3711,6 +3711,9 @@ struct RecQuery {
     /// Si ferma da sola dopo tanti minuti.
     #[serde(default)]
     minutes: Option<u32>,
+    /// Solo quando qualcosa si muove: sensibilità da 1 a 3.
+    #[serde(default)]
+    motion: Option<u8>,
 }
 
 async fn recordings_list(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<RecQuery>) -> axum::response::Response {
@@ -3733,7 +3736,16 @@ async fn recording_start(State(s): State<Arc<Server>>, who: Option<axum::Extensi
         Ok(v) => v,
         Err(e) => return e.into_response(),
     };
-    match s.recordings.start(&key, &name, client.as_deref().unwrap_or(""), viewer, &exe, crate::record::Plan::new(q.every, q.minutes)) {
+    // Un avviso al minuto basta, anche se il movimento va e viene.
+    let (s2, k2, n2, c2, last) = (s.clone(), key.clone(), name.clone(), client.clone().unwrap_or_default(), Mutex::new(None::<std::time::Instant>));
+    let on_move = move || {
+        let mut l = last.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if l.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) {
+            *l = Some(std::time::Instant::now());
+            s2.events.push(&k2, &n2, crate::events::EventKind::Motion { client: c2.clone() });
+        }
+    };
+    match s.recordings.start((&key, &name, client.as_deref().unwrap_or("")), viewer, &exe, crate::record::Plan::new(q.every, q.minutes).with_motion(q.motion), on_move) {
         Ok(v) => Json(v).into_response(),
         Err(e) => api_err(StatusCode::CONFLICT, e).into_response(),
     }

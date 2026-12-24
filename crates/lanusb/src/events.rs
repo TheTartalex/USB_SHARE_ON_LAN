@@ -50,6 +50,9 @@ pub enum EventKind {
     /// Dispositivo collegato al server, o staccato (dalla 0.4.4).
     Plugged,
     Unplugged,
+    /// Qualcosa si è mosso davanti alla webcam (dalla 0.4.4). `client`: chi
+    /// ha acceso la registrazione.
+    Motion { client: String },
     /// Il server raccoglie i log di tutti i PC (dalla 0.4.3): l'agente
     /// risponde con i suoi (vedi [`crate::logpack`]).
     LogRequest { pack: String },
@@ -69,6 +72,7 @@ impl EventKind {
             | EventKind::JobWaitingConfirm { client, .. }
             | EventKind::JobDone { client, .. }
             | EventKind::JobFailed { client, .. }
+            | EventKind::Motion { client }
             | EventKind::PrinterAlert { client, .. } => client,
             EventKind::Plugged | EventKind::Unplugged | EventKind::LogRequest { .. } | EventKind::Other => "",
         }
@@ -170,6 +174,7 @@ pub fn describe(e: &Event) -> String {
         EventKind::PrinterAlert { text, .. } => format!("{d}: {text}"),
         EventKind::Plugged => tr!(format!("{d} collegato al server"), format!("{d} plugged into the server")),
         EventKind::Unplugged => tr!(format!("{d} staccato dal server"), format!("{d} unplugged from the server")),
+        EventKind::Motion { .. } => tr!(format!("{d}: qualcosa si è mosso"), format!("{d}: something moved")),
         EventKind::LogRequest { .. } => tr!("raccolta dei log", "log collection").into(),
         EventKind::Other => d.clone(),
     }
@@ -209,6 +214,11 @@ pub fn notification(e: &Event, server: &str) -> Option<crate::notify::Note> {
         EventKind::JobDone { title, scan: false, .. } => Note {
             title: tr!(format!("Stampa completata su {d}"), format!("Print completed on {d}")),
             body: format!("«{title}»"),
+            actions: vec![],
+        },
+        EventKind::Motion { .. } => Note {
+            title: tr!(format!("Movimento davanti a {d}"), format!("Movement in front of {d}")),
+            body: tr!("La registrazione è partita da sola sul server.", "Recording has started by itself on the server.").into(),
             actions: vec![],
         },
         EventKind::PrinterAlert { text, .. } => Note {

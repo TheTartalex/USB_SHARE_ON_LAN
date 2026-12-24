@@ -478,6 +478,14 @@ function lapsePlan() {
     box.oninput = draw; draw();
   }).then((ok) => (ok ? out : null));
 }
+/** Quando registrare i movimenti: { motion, minutes }, o `null`. */
+function motionPlan() {
+  const lev = [[1, L('Bassa: persone vicine', 'Low: people nearby')], [2, L('Normale', 'Normal')], [3, L('Alta: anche cose piccole o lontane', 'High: small or distant things too')]], stop = [[0, L('quando la fermo io', 'when I stop it')], [60, L('dopo 1 ora', 'after 1 hour')], [480, L('dopo 8 ore', 'after 8 hours')], [720, L('dopo 12 ore', 'after 12 hours')], [1440, L('dopo 24 ore', 'after 24 hours')], [4320, L('dopo 3 giorni', 'after 3 days')]];
+  const opts = (l, v) => l.map(([k, t]) => `<option value="${k}"${k === v ? ' selected' : ''}>${t}</option>`).join(''); let out = null;
+  return dialogOver(`<h3>${L('Registra solo i movimenti', 'Record only movement')}</h3><p>${L('Il server guarda la webcam e scrive soltanto quando qualcosa si muove, da 2 secondi prima a 5 dopo: una notte diventa un video di pochi minuti. Ti arriva anche una notifica.', 'The server watches the webcam and only writes when something moves, from 2 seconds before to 5 after: a night becomes a video of a few minutes. You also get a notification.')}</p>
+    <div class="grid2"><label class="field"><span>${L('Sensibilità', 'Sensitivity')}</span><select id="mp-l">${opts(lev, 2)}</select></label><label class="field"><span>${L('Si ferma', 'It stops')}</span><select id="mp-s">${opts(stop, 0)}</select></label></div>
+    <p class="meta">${L('Se nell\'inquadratura passano altre persone, avvisale con un cartello: riprenderle senza che lo sappiano può essere vietato.', 'If other people pass in front of it, tell them with a sign: filming them without their knowledge may be forbidden.')}</p>`, L('Comincia', 'Start'), (box) => { const g = () => { out = { motion: +$('#mp-l', box).value, minutes: +$('#mp-s', box).value }; }; box.oninput = g; g(); }).then((ok) => (ok ? out : null));
+}
 /** Una domanda sopra la finestra già aperta (la live non si ferma). */
 function dialogOver(html, okText, onOpen) {
   return new Promise((done) => {
@@ -493,7 +501,7 @@ function dialogOver(html, okText, onOpen) {
 
 // ---------------------------------------------------------------- avvisi ad altri programmi
 const HOOK_KINDS = () => [['job_done', L('Stampa o scansione finita', 'Print or scan done')], ['job_failed', L('Lavoro non riuscito', 'Job failed')], ['printer_alert', L('Problema della stampante (carta, inchiostro)', 'Printer problem (paper, ink)')], ['job_waiting_confirm', L('Aspetta l’originale sullo scanner', 'Waiting for the original on the scanner')],
-  ['granted', L('Dispositivo preso', 'Device taken')], ['revoked', L('Dispositivo lasciato', 'Device released')], ['handoff_requested', L('Qualcuno chiede un dispositivo', 'Someone asks for a device')], ['plugged', L('Collegato al server', 'Plugged into the server')], ['unplugged', L('Staccato dal server', 'Unplugged from the server')]];
+  ['granted', L('Dispositivo preso', 'Device taken')], ['revoked', L('Dispositivo lasciato', 'Device released')], ['handoff_requested', L('Qualcuno chiede un dispositivo', 'Someone asks for a device')], ['plugged', L('Collegato al server', 'Plugged into the server')], ['unplugged', L('Staccato dal server', 'Unplugged from the server')], ['motion', L('Movimento davanti a una webcam', 'Movement in front of a webcam')]];
 function hooksBox(box, list, loc) {
   const host = (u) => { try { return new URL(u).hostname; } catch (e) { return u; } };
   const names = (h) => HOOK_KINDS().filter(([k]) => h.on.includes(k)).map(([, t]) => t.toLowerCase()).join(', ');

@@ -17,6 +17,7 @@ pub mod hooks;
 pub mod hotfolder;
 pub mod look;
 pub mod mcp;
+pub mod motion;
 pub mod net;
 pub mod printwiz;
 pub mod printmenu;
