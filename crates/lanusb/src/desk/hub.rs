@@ -32,9 +32,14 @@ impl Peer {
     }
 }
 
+/// Dopo tanto silenzio un telefono non comanda più.
+const PHONE_IDLE: Duration = Duration::from_secs(20);
+
 #[derive(Default)]
 pub struct Hub {
     peers: Mutex<Vec<Peer>>,
+    /// Telefoni che stanno comandando: nome → (PC, ultimo segno).
+    phones: Mutex<std::collections::HashMap<String, (String, std::time::Instant)>>,
     next: std::sync::atomic::AtomicU64,
 }
 
@@ -86,6 +91,82 @@ impl Hub {
             _ => {}
         }
         p.send(&Msg::From { from, e });
+    }
+
+    /// PC che si lasciano comandare da questo telefono.
+    pub fn for_phone(&self, me: &str) -> Vec<String> {
+        let mut v: Vec<String> = self.lock().iter().filter(|p| p.allows(me)).map(|p| p.name.clone()).collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    /// Eventi di un telefono per un PC. `false`: il PC non c'è, non lo
+    /// permette o lo sta comandando un altro.
+    pub fn from_phone(self: &Arc<Self>, me: &str, to: &str, events: Vec<Ev>) -> bool {
+        let mut ph = self.phones.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = ph.get(me).map(|x| x.0.clone());
+        if let Some(b) = before.as_deref().filter(|b| !same(b, to)) {
+            self.phone_quit(me, b);
+            ph.remove(me);
+        }
+        {
+            let mut g = self.lock();
+            let Some(p) = g.iter_mut().find(|p| same(&p.name, to) && p.allows(me)) else {
+                ph.remove(me);
+                return false;
+            };
+            match p.guest.as_deref() {
+                Some(x) if same(x, me) => {}
+                Some(_) => return false,
+                None => {
+                    p.guest = Some(me.into());
+                    p.send(&Msg::From { from: me.into(), e: Ev::Take });
+                }
+            }
+            for e in events {
+                if matches!(e, Ev::Move { .. } | Ev::Button { .. } | Ev::Wheel { .. } | Ev::Key { .. } | Ev::Text { .. }) {
+                    p.send(&Msg::From { from: me.into(), e });
+                }
+            }
+        }
+        let first = ph.insert(me.into(), (to.into(), std::time::Instant::now())).is_none();
+        drop(ph);
+        if first {
+            // Pagina chiusa o telefono spento: i tasti si rilasciano.
+            let (hub, me) = (self.clone(), me.to_string());
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    let gone = {
+                        let mut ph = hub.phones.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        match ph.get(&me) {
+                            None => return,
+                            Some((_, t)) if t.elapsed() > PHONE_IDLE => ph.remove(&me).map(|x| x.0),
+                            _ => None,
+                        }
+                    };
+                    if let Some(to) = gone {
+                        return hub.phone_quit(&me, &to);
+                    }
+                }
+            });
+        }
+        true
+    }
+
+    fn phone_quit(&self, me: &str, to: &str) {
+        for p in self.lock().iter_mut().filter(|p| same(&p.name, to) && p.guest.as_deref().is_some_and(|x| same(x, me))) {
+            p.guest = None;
+            p.send(&Msg::From { from: me.into(), e: Ev::Quit });
+        }
+    }
+
+    /// Il telefono ha finito, o non è più autorizzato.
+    pub fn drop_phone(&self, me: &str) {
+        if let Some((to, _)) = self.phones.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(me) {
+            self.phone_quit(me, &to);
+        }
     }
 
     /// Se ne va: chi comandava rilascia i tasti di là, chi era comandato

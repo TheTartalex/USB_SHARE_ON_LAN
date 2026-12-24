@@ -124,6 +124,9 @@ dello schermo e continui sul PC accanto.
 - Sull'altro PC accendi la stessa voce e scegli chi lo può comandare. Senza
   questo permesso non succede niente.
 - **Ctrl+Alt+Home** riporta sempre mouse e tastiera al loro PC.
+- Se tra chi può comandarlo scegli un **telefono**, nella sua pagina compare
+  «Comanda»: diventa tavoletta, tastiera, telecomando per le presentazioni e, su
+  Android, lettore di codici a barre ([come](TELEFONI.md#dalla-044)).
 
 Funziona su Windows e su Linux con X11; non con Wayland, né su Mac. Windows non
 lascia comandare la schermata di accesso, le richieste di amministratore e le

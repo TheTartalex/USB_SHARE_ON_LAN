@@ -143,6 +143,56 @@ impl Desk {
         Ok(())
     }
 
+    /// Scrive un testo: i caratteri della tastiera di questo PC con i loro
+    /// tasti, gli altri prestando per un attimo dei tasti che non servono.
+    fn text(&mut self, s: &str) -> R<()> {
+        let (lo, hi) = (self.c.setup().min_keycode, self.c.setup().max_keycode);
+        let map = self.c.get_keyboard_mapping(lo, hi - lo + 1)?.reply()?;
+        let per = usize::from(map.keysyms_per_keycode).max(1);
+        let mut free: Vec<u8> = map.keysyms.chunks(per).enumerate().filter(|(_, k)| k.iter().all(|s| *s == 0)).map(|(i, _)| lo + i as u8).collect();
+        let shift = map.keysyms.chunks(per).position(|k| k[0] == 0xFFE1).map(|i| lo + i as u8);
+        let mut lent: Vec<(u32, u8)> = Vec::new();
+        for ch in s.chars() {
+            let sym = match ch {
+                '\n' => 0xFF0D,
+                '\t' => 0xFF09,
+                c if c.is_control() => continue,
+                c if (c as u32) < 0x100 => c as u32,
+                c => 0x0100_0000 | c as u32,
+            };
+            let at = |level: usize| map.keysyms.chunks(per).position(|k| k.get(level) == Some(&sym)).map(|i| lo + i as u8);
+            let (code, up) = if let Some(k) = at(0) {
+                (k, false)
+            } else if let (Some(k), true) = (at(1), shift.is_some()) {
+                (k, true)
+            } else if let Some((_, k)) = lent.iter().find(|l| l.0 == sym) {
+                (*k, false)
+            } else {
+                // Finiti i tasti liberi si riusa il primo prestato.
+                let Some(k) = free.pop().or_else(|| (!lent.is_empty()).then(|| lent.remove(0).1)) else { continue };
+                self.c.change_keyboard_mapping(1, k, 2, &[sym, sym])?;
+                self.c.get_input_focus()?.reply()?;
+                // I programmi rileggono la tastiera quando cambia.
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                lent.push((sym, k));
+                (k, false)
+            };
+            let sh = shift.filter(|_| up);
+            for (k, down) in sh.map(|k| (k, true)).into_iter().chain([(code, true), (code, false)]).chain(sh.map(|k| (k, false))) {
+                self.fake(true, k, down)?;
+            }
+        }
+        if !lent.is_empty() {
+            self.c.get_input_focus()?.reply()?;
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            for (_, k) in lent {
+                self.c.change_keyboard_mapping(1, k, 1, &[0])?;
+            }
+            self.c.flush()?;
+        }
+        Ok(())
+    }
+
     /// Esegue quello che arriva. `Some(at)`: il puntatore è tornato indietro.
     fn play(&mut self, e: Ev, push: &mut Push) -> R<Option<f32>> {
         match e {
@@ -176,6 +226,8 @@ impl Desk {
                 }
             }
             Ev::Key { k, down } if k < 248 => self.fake(true, k as u8 + 8, down)?,
+            Ev::Take => self.release()?,
+            Ev::Text { s } => self.text(&s)?,
             Ev::Quit => self.release()?,
             _ => {}
         }

@@ -155,15 +155,16 @@ function expiredScreen() {
 document.querySelectorAll('#tabs button').forEach((b) => {
   b.onclick = () => showTab(b.dataset.tab);
   const s = b.querySelector('[data-t]');
-  if (!IT) s.textContent = { Condivisi: 'Shared', Guarda: 'Watch', Invia: 'Send', Camera: 'Camera', Telefono: 'Phone' }[s.dataset.t] || s.textContent;
+  if (!IT) s.textContent = { Condivisi: 'Shared', Guarda: 'Watch', Invia: 'Send', Comanda: 'Control', Camera: 'Camera', Telefono: 'Phone' }[s.dataset.t] || s.textContent;
 });
 
 function showTab(tab) {
   clearTimers();
   stopViewing();
+  if (state.desk) state.desk.stop();
   state.tab = tab;
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('sel', b.dataset.tab === tab));
-  ({ files: tabFiles, post: tabPost, watch: tabWatch, send: tabSend, me: tabMe })[tab]();
+  ({ files: tabFiles, post: tabPost, desk: tabDesk, watch: tabWatch, send: tabSend, me: tabMe })[tab]();
 }
 
 // ---------------------------------------------------------------- file
@@ -336,6 +337,7 @@ async function checkMail() {
       const n = m.inbox.length;
       $('#badge').hidden = !n;
       $('#badge').textContent = n;
+      const pcs = m.desk || []; $('#tabs [data-tab=desk]').hidden = !pcs.length && state.tab !== 'desk'; if (state.tab === 'desk') deskPcs(pcs);
       if (n > before) { if (navigator.vibrate) navigator.vibrate(60); if (state.tab !== 'post') toast(T('È arrivato qualcosa: guarda in «Invia»', 'Something arrived: look in “Send”')); }
       if (state.tab === 'post') drawMail();
     } catch (e) {
@@ -374,7 +376,7 @@ function tabPost() {
     } catch (e) { toast(e.message); }
     ready();
   };
-  if ('BarcodeDetector' in window && isSecureContext && navigator.mediaDevices) { $('#pscan').hidden = false; $('#pscan').onclick = readCode; }
+  if ('BarcodeDetector' in window && isSecureContext && navigator.mediaDevices) { $('#pscan').hidden = false; $('#pscan').onclick = () => readCode(); }
   state.drawn = '';
   if (state.mail) drawMail(); else checkMail();
   ready();
@@ -515,25 +517,105 @@ async function printPhotos(files, o) {
   }
 }
 
-/** Codici a barre e QR con la fotocamera: il testo va nella casella. */
-async function readCode() {
+/** Codici a barre e QR con la fotocamera. `each`: uno dopo l'altro. */
+async function readCode(each) {
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } }); } catch (e) { return toast(e.message); }
-  const w = document.createElement('div'); w.className = 'scan'; w.innerHTML = `<video playsinline muted autoplay></video><div class="aim"></div><button class="btn">${T('Chiudi', 'Close')}</button>`; document.body.append(w);
-  const v = w.querySelector('video'); v.srcObject = stream; let on = true;
+  const many = typeof each === 'function';
+  const w = document.createElement('div'); w.className = 'scan'; w.innerHTML = `<video playsinline muted autoplay></video><div class="aim"></div><div class="got" aria-live="polite"></div><button class="btn">${many ? T('Fine', 'Done') : T('Chiudi', 'Close')}</button>`; document.body.append(w);
+  const v = w.querySelector('video'); v.srcObject = stream; let on = true, last = '', at = 0, n = 0;
   const end = () => { on = false; stream.getTracks().forEach((t) => t.stop()); w.remove(); };
   w.querySelector('button').onclick = end;
   const det = new BarcodeDetector();
   while (on) {
     const c = v.readyState >= 2 ? await det.detect(v).catch(() => []) : [];
     if (on && c.length) {
-      if (navigator.vibrate) navigator.vibrate(80);
-      end(); const t = $('#ptext'); if (!t) return; t.value = (t.value ? t.value.replace(/\s*$/, '\n') : '') + c[0].rawValue; state.draft = t.value; ready();
-      if (state.to.size) $('#psend').click(); // PC già scelto: parte da solo
-      return;
+      const t = c[0].rawValue;
+      if (many) {
+        // Lo stesso codice ancora davanti non si legge due volte.
+        if (t !== last || performance.now() - at > 1800) { if (navigator.vibrate) navigator.vibrate(60); n++; w.querySelector('.got').textContent = `${n} · ${t}`; w.classList.remove('hit'); void w.offsetWidth; w.classList.add('hit'); each(t); }
+        last = t; at = performance.now();
+      } else {
+        if (navigator.vibrate) navigator.vibrate(80);
+        end(); const box = $('#ptext'); if (!box) return; box.value = (box.value ? box.value.replace(/\s*$/, '\n') : '') + t; state.draft = box.value; ready();
+        if (state.to.size) $('#psend').click(); // PC già scelto: parte da solo
+        return;
+      }
     }
     await new Promise((ok) => setTimeout(ok, 120));
   }
+}
+
+// ---------------------------------------------------------- comanda un PC
+
+const canScan = () => 'BarcodeDetector' in window && isSecureContext && navigator.mediaDevices;
+// Codici dei tasti (quelli di Linux: il server li passa così al PC).
+const KEY = { esc: 1, tab: 15, back: 14, enter: 28, ctrl: 29, shift: 42, alt: 56, win: 125, up: 103, down: 108, left: 105, right: 106, pgup: 104, pgdn: 109, del: 111, f5: 63, b: 48, c: 46, v: 47, z: 44, a: 30, l: 38, play: 164, prev: 165, next: 163, voldn: 114, volup: 115, mute: 113 };
+
+function deskPcs(pcs) {
+  const box = $('#dkto'); if (!box) return;
+  const d = state.desk; if (!pcs.includes(d.to)) d.to = pcs.includes(localStorage.getItem('lanusb-desk')) ? localStorage.getItem('lanusb-desk') : pcs[0] || '';
+  const html = pcs.map((p) => `<button data-to="${esc(p)}" class="${p === d.to ? 'sel' : ''}" aria-pressed="${p === d.to}">${esc(p)}</button>`).join('') || `<span class="muted small">${T('Nessun PC si lascia comandare da questo telefono: su un PC apri LanUSB → Condivisi → «Un mouse e una tastiera per più PC» e scegli questo telefono.', 'No PC can be controlled from this phone: on a PC open LanUSB → Shared → “One mouse and keyboard for several PCs” and choose this phone.')}</span>`;
+  if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; box.querySelectorAll('[data-to]').forEach((b) => (b.onclick = () => { d.to = b.dataset.to; localStorage.setItem('lanusb-desk', d.to); deskPcs(pcs); })); }
+}
+
+function tabDesk() {
+  const d = (state.desk = { to: '', q: [], dx: 0, dy: 0, wx: 0, wy: 0, busy: false, off: false, bad: 0 });
+  // Una richiesta per volta: quello che succede nel frattempo parte insieme.
+  const flush = async () => {
+    if (d.busy || d.off) return;
+    const ev = d.q.splice(0, 300);
+    const mx = Math.trunc(d.dx), my = Math.trunc(d.dy), wx = Math.trunc(d.wx), wy = Math.trunc(d.wy);
+    if (mx || my) { ev.unshift({ t: 'move', x: mx, y: my }); d.dx -= mx; d.dy -= my; }
+    if (wx || wy) { ev.push({ t: 'wheel', x: wx, y: wy }); d.wx -= wx; d.wy -= wy; }
+    if (!ev.length || !d.to) return;
+    d.busy = true;
+    try { await api('/api/v1/m/desk', { method: 'POST', json: { to: d.to, events: ev }, keepalive: true }); d.bad = 0; } catch (e) { if (!d.bad++) toast(e.message); d.q = []; }
+    d.busy = false;
+    if (d.q.length || Math.abs(d.dx) >= 1 || Math.abs(d.dy) >= 1 || Math.abs(d.wx) >= 1 || Math.abs(d.wy) >= 1) flush();
+  };
+  const put = (...e) => { move(); d.q.push(...e); flush(); };
+  // I movimenti già fatti vengono prima del clic.
+  const move = () => { const x = Math.trunc(d.dx), y = Math.trunc(d.dy); if (x || y) { d.q.push({ t: 'move', x, y }); d.dx -= x; d.dy -= y; } };
+  const click = (b) => put({ t: 'button', b, down: true }, { t: 'button', b, down: false });
+  const combo = (names) => { const k = names.map((n) => KEY[n]); put(...k.map((x) => ({ t: 'key', k: x, down: true })), ...k.slice().reverse().map((x) => ({ t: 'key', k: x, down: false }))); };
+  d.stop = () => { d.off = true; state.desk = null; document.body.classList.remove('dk'); api('/api/v1/m/desk', { method: 'DELETE', keepalive: true }).catch(() => {}); };
+  document.body.classList.add('dk');
+  const key = (n, t, l) => `<button data-k="${n}" aria-label="${esc(l || t)}">${t}</button>`;
+  main.innerHTML = `<div class="people" id="dkto"></div>
+    <div class="pad" id="dkpad" role="application" aria-label="${T('Tavoletta: muovi il puntatore', 'Touchpad: move the pointer')}"><p>${T('Scorri per muovere il puntatore · tocca per fare clic<br>due dita: rotella · tocco con due dita: tasto destro<br>tocca e trascina subito dopo: sposta le cose', 'Slide to move the pointer · tap to click<br>two fingers: scroll · two-finger tap: right click<br>tap then drag at once: move things')}</p></div>
+    <div class="mb"><button data-b="1">${T('Sinistro', 'Left')}</button><button data-b="3">${T('Destro', 'Right')}</button></div>
+    <div class="row dkt"><input type="text" id="dktext" autocapitalize="off" autocomplete="off" enterkeyhint="send" placeholder="${T('Scrivi sul PC…', 'Type on the PC…')}"><button class="btn primary" id="dksend">${T('Scrivi', 'Type')}</button>${canScan() ? `<button class="btn" id="dkscan" aria-label="${T('Leggi codici', 'Read codes')}">▦</button>` : ''}</div>
+    <div class="keys">${key('esc', 'Esc')}${key('tab', 'Tab')}${key('up', '↑', T('Su', 'Up'))}${key('back', '⌫', T('Cancella', 'Backspace'))}${key('enter', T('Invio', 'Enter'))}${key('alt+tab', '⇄', T('Cambia finestra', 'Switch window'))}${key('left', '←', T('Sinistra', 'Left'))}${key('down', '↓', T('Giù', 'Down'))}${key('right', '→', T('Destra', 'Right'))}${key('win', '⊞', T('Tasto Windows', 'Windows key'))}
+      ${key('ctrl+c', T('Copia', 'Copy'))}${key('ctrl+v', T('Incolla', 'Paste'))}${key('ctrl+z', T('Annulla', 'Undo'))}${key('ctrl+a', T('Tutto', 'All'))}${key('win+l', '🔒', T('Blocca il PC', 'Lock the PC'))}</div>
+    <details><summary>${T('Presentazioni e musica', 'Slides and music')}</summary><div class="keys">${key('pgup', '◀', T('Pagina precedente', 'Previous slide'))}${key('pgdn', '▶', T('Pagina successiva', 'Next slide'))}${key('f5', T('Avvia', 'Start'))}${key('b', T('Nero', 'Black'))}${key('esc', T('Esci', 'Exit'))}${key('prev', '⏮', T('Precedente', 'Previous'))}${key('play', '⏯', T('Riproduci o pausa', 'Play or pause'))}${key('next', '⏭', T('Successivo', 'Next'))}${key('voldn', '🔉', T('Volume giù', 'Volume down'))}${key('volup', '🔊', T('Volume su', 'Volume up'))}</div></details>`;
+  deskPcs((state.mail && state.mail.desk) || []);
+  const pad = $('#dkpad'), touches = new Map(); let t0 = 0, moved = 0, most = 0, lastTap = 0, drag = false;
+  pad.onpointerdown = (e) => {
+    e.preventDefault(); try { pad.setPointerCapture(e.pointerId); } catch (_) { /* dito già alzato */ }
+    if (!touches.size) { t0 = performance.now(); moved = 0; most = 0; if (t0 - lastTap < 260) { drag = true; put({ t: 'button', b: 1, down: true }); } }
+    touches.set(e.pointerId, [e.clientX, e.clientY, performance.now()]); most = Math.max(most, touches.size); pad.classList.add('on');
+  };
+  pad.onpointermove = (e) => {
+    const p = touches.get(e.pointerId); if (!p) return; const x = e.clientX - p[0], y = e.clientY - p[1], now = performance.now(), dt = Math.max(4, now - p[2]); if (!x && !y) return;
+    touches.set(e.pointerId, [e.clientX, e.clientY, now]); moved += Math.hypot(x, y);
+    if (moved < 3) return;
+    if (touches.size >= 2) { d.wx -= x * 4 / touches.size; d.wy += y * 4 / touches.size; }
+    // Piano è preciso, veloce attraversa lo schermo.
+    else { const f = 1 + Math.min(3, Math.hypot(x, y) / dt * 1.6); d.dx += x * f; d.dy += y * f; }
+    flush();
+  };
+  const up = (e) => {
+    if (!touches.delete(e.pointerId) || touches.size) return; pad.classList.remove('on'); const now = performance.now();
+    if (drag) { drag = false; put({ t: 'button', b: 1, down: false }); lastTap = 0; return; }
+    if (now - t0 < 260 && moved < 9 && e.type !== 'pointercancel') { if (most >= 2) click(3); else { click(1); lastTap = now; } }
+  };
+  pad.onpointerup = up; pad.onpointercancel = up; pad.oncontextmenu = (e) => e.preventDefault();
+  main.querySelectorAll('[data-b]').forEach((b) => { const n = +b.dataset.b; let is = false; b.onpointerdown = (e) => { e.preventDefault(); is = true; b.setPointerCapture(e.pointerId); put({ t: 'button', b: n, down: true }); }; b.onpointerup = b.onpointercancel = () => { if (is) { is = false; put({ t: 'button', b: n, down: false }); } }; b.oncontextmenu = (e) => e.preventDefault(); });
+  main.querySelectorAll('[data-k]').forEach((b) => { let rep = 0; const k = b.dataset.k.split('+'), again = ['up', 'down', 'left', 'right', 'back', 'voldn', 'volup'].includes(b.dataset.k); b.onpointerdown = (e) => { e.preventDefault(); if (navigator.vibrate) navigator.vibrate(12); combo(k); if (again) rep = setTimeout(function f() { combo(k); rep = setTimeout(f, 70); }, 420); }; b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(rep); b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); combo(k); } }; b.oncontextmenu = (e) => e.preventDefault(); });
+  const text = () => { const t = $('#dktext').value; if (t) put({ t: 'text', s: t }); else combo(['enter']); $('#dktext').value = ''; };
+  $('#dksend').onclick = text; $('#dktext').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); text(); } };
+  if ($('#dkscan')) $('#dkscan').onclick = () => readCode((t) => put({ t: 'text', s: t + '\n' }));
 }
 
 // ---------------------------------------------------------- guarda

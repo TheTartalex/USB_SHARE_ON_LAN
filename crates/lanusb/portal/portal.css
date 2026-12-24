@@ -98,3 +98,9 @@ textarea { padding: 10px 12px; resize: vertical; } select { min-height: 46px; pa
 .scan .btn { position: absolute; left: 50%; bottom: calc(28px + env(safe-area-inset-bottom)); transform: translateX(-50%); }
 
 .clip-img { max-width: 100%; max-height: 40vh; border-radius: 10px; display: block; margin: 0 auto 6px; }
+
+/* Comanda un PC */
+body.dk { overscroll-behavior: none; } .pad { height: min(46vh, 420px); border: 1px solid var(--line); border-radius: 18px; background: var(--panel); touch-action: none; user-select: none; -webkit-user-select: none; display: grid; place-items: center; text-align: center; margin: 10px 0 8px; transition: border-color .15s; } .pad p { color: var(--muted); font-size: 13px; line-height: 1.7; padding: 0 16px; pointer-events: none; transition: opacity .2s; } .pad.on { border-color: var(--accent); } .pad.on p { opacity: .25; }
+.mb { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; } .mb button, .keys button { min-height: 46px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); touch-action: manipulation; user-select: none; -webkit-user-select: none; } .mb button:active, .keys button:active { background: var(--accent-soft); border-color: var(--accent); } .mb button { touch-action: none; }
+.dkt { margin-bottom: 12px; } .dkt input { flex: 1; min-width: 0; } .keys { display: grid; grid-template-columns: repeat(5, 1fr); gap: 7px; margin-bottom: 12px; } .keys button { font-size: 14px; padding: 0 2px; } details summary { padding: 10px 2px; color: var(--accent); cursor: pointer; }
+.scan .got { position: absolute; left: 16px; right: 16px; top: calc(22px + env(safe-area-inset-top)); text-align: center; color: #fff; font-weight: 700; font-size: 18px; word-break: break-all; text-shadow: 0 1px 6px #000; } .scan.hit .aim { animation: hit .5s; } @keyframes hit { from { border-color: #34c759; background: #34c75966; } }

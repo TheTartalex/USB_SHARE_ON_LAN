@@ -80,6 +80,10 @@ pub struct State {
 pub enum Ev {
     /// Entra dal lato `side` di chi comanda, a quest'altezza (0–1).
     Enter { side: Side, at: f32 },
+    /// Un telefono prende il comando: il puntatore resta dov'è.
+    Take,
+    /// Testo da scrivere com'è, qualunque sia la tastiera.
+    Text { s: String },
     Move { x: i32, y: i32 },
     /// 1 sinistro, 2 centrale, 3 destro, 8 indietro, 9 avanti.
     Button { b: u8, down: bool },
@@ -513,7 +517,7 @@ async fn drive(st: &Settings, os: &Os, mut seen: mpsc::UnboundedReceiver<Seen>, 
                         continue;
                     }
                     match &e {
-                        Ev::Enter { .. } => {
+                        Ev::Enter { .. } | Ev::Take => {
                             // Un ospite per volta, e mai mentre comando io un altro.
                             if out.is_some() || (!s.driven_by.is_empty() && !same(&s.driven_by, &from)) {
                                 reply(links, &from, &Ev::Leave { at: 0.5 });

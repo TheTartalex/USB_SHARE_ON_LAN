@@ -15,14 +15,14 @@ async function deskBox(box, alive) {
       <div class="desk-g"><div class="desk-m" id="dk2-map"></div><div>
         <div class="desk-s" id="dk2-s" role="status"></div>
         <div class="lbl">${L('Chi può comandare questo PC', 'Who can control this PC')}</div><div class="people" id="dk2-allow"></div>
-        <p class="meta">${L('Sul PC che ha il mouse scegli chi gli sta accanto; sugli altri accendi questa voce e tocca il suo nome qui sopra. <b>Ctrl+Alt+Home</b> riporta sempre tutto sul tuo PC.', 'On the PC with the mouse choose who is next to it; on the others turn this on and tap its name above. <b>Ctrl+Alt+Home</b> always brings everything back to your PC.')}</p></div></div>
+        <p class="meta">${L('Sul PC che ha il mouse scegli chi gli sta accanto; sugli altri accendi questa voce e tocca il suo nome qui sopra. <b>Ctrl+Alt+Home</b> riporta sempre tutto sul tuo PC. Se scegli un telefono, nella sua pagina compare «Comanda»: diventa mouse, tastiera e lettore di codici.', 'On the PC with the mouse choose who is next to it; on the others turn this on and tap its name above. <b>Ctrl+Alt+Home</b> always brings everything back to your PC. If you choose a phone, “Control” appears on its page: it becomes a mouse, keyboard and code reader.')}</p></div></div>
     </div></div></section>`;
   const on = $('input[name=desk-on]', box);
   if (first.unsupported) on.disabled = true;
   function paint() {
     on.checked = st.on;
     $('#dk2-more').classList.toggle('open', st.on); $('#dk2-more').inert = !st.on;
-    const names = people.map((p) => p.name);
+    const names = people.filter((p) => !p.phone).map((p) => p.name);
     for (const n of Object.values(st.sides)) if (n && !names.some((x) => eq(x, n))) names.push(n);
     const mon = ([k, label]) => {
       const n = st.sides[k] || '', ready = n && state.ready.some((r) => eq(r, n)), live = n && eq(state.driving, n);
@@ -38,7 +38,7 @@ async function deskBox(box, alive) {
         s.blur(); save();
       }));
     }
-    $('#dk2-allow').innerHTML = people.length ? people.map((p) => `<span class="person${allowed(p.name) ? ' on' : ''}"><button type="button" data-al="${esc(p.name)}" aria-pressed="${allowed(p.name)}"><i class="dot ${p.online ? 'on' : ''}"></i>${esc(p.name)}<small>${allowed(p.name) ? L('può comandarlo', 'can control it') : L('non può', 'cannot')}</small></button></span>`).join('')
+    $('#dk2-allow').innerHTML = people.length ? people.map((p) => `<span class="person${allowed(p.name) ? ' on' : ''}"><button type="button" data-al="${esc(p.name)}" aria-pressed="${allowed(p.name)}"><i class="dot ${p.online ? 'on' : ''}"></i>${esc(p.name)}<small>${allowed(p.name) ? p.phone ? L('fa da mouse e tastiera', 'works as mouse and keyboard') : L('può comandarlo', 'can control it') : L('non può', 'cannot')}</small></button></span>`).join('')
       : `<span class="meta">${L('Ancora nessun altro PC abbinato.', 'No other paired PC yet.')}</span>`;
     $('#dk2-allow').querySelectorAll('[data-al]').forEach((b) => (b.onclick = () => { const n = b.dataset.al; st.allow = allowed(n) ? st.allow.filter((a) => !eq(a, n)) : [...st.allow, n]; save(); }));
     const s = state, sides = Object.values(st.sides).filter(Boolean);
@@ -64,7 +64,7 @@ async function deskBox(box, alive) {
   async function who() {
     if (!alive()) return;
     const m = await srv('/post?client=' + enc(S.me.name), { fresh: true }).catch(() => null);
-    if (m && alive()) { const now = m.people.filter((p) => !p.phone).map((p) => ({ name: p.name, online: p.online })); if (JSON.stringify(now) !== JSON.stringify(people)) { people = now; paint(); } }
+    if (m && alive()) { const now = m.people.map((p) => ({ name: p.name, online: p.online, phone: !!p.phone })); if (JSON.stringify(now) !== JSON.stringify(people)) { people = now; paint(); } }
     setTimeout(who, 6000);
   }
   paint(); live(); who();

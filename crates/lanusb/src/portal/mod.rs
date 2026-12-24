@@ -546,6 +546,7 @@ pub fn api_routes() -> axum::Router<Arc<Server>> {
         .route("/api/v1/m/post/{id}/done", post(post_done))
         .route("/api/v1/m/clip", post(clip_send).layer(axum::extract::DefaultBodyLimit::max(MAX_CLIP)))
         .route("/api/v1/m/clip/image", get(clip_image))
+        .route("/api/v1/m/desk", get(desk_get).post(desk_post).delete(desk_stop))
         .route("/api/v1/m/print/{key}", post(print).layer(axum::extract::DefaultBodyLimit::max(MAX_PHOTO)))
         .route("/api/v1/m/jobs/{id}", get(job))
         .route("/api/v1/m/live/video", get(live_video))
@@ -648,6 +649,7 @@ fn forget(s: &Server, id: &str) {
     if let Some(n) = name {
         s.post().drop_person(&n);
         s.clip().drop_phone(&n);
+        s.desk().drop_phone(&n);
     }
 }
 
@@ -792,6 +794,38 @@ async fn file_delete(State(s): State<Arc<Server>>, Path(name): Path<String>) -> 
     }
 }
 
+// ------------------------------------- telefono come mouse e tastiera
+
+#[derive(Deserialize)]
+struct DeskBody {
+    to: String,
+    events: Vec<crate::desk::Ev>,
+}
+
+/// PC che si lasciano comandare da questo telefono.
+async fn desk_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>) -> Result<Json<serde_json::Value>, ApiErr> {
+    let (me, _) = mailbox(&who)?;
+    Ok(Json(serde_json::json!({ "pcs": s.desk().for_phone(&me), "me": me })))
+}
+
+async fn desk_post(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Json(b): Json<DeskBody>) -> Result<StatusCode, ApiErr> {
+    let (me, _) = mailbox(&who)?;
+    if b.events.len() > 400 || b.events.iter().any(|e| matches!(e, crate::desk::Ev::Text { s } if s.len() > 8000)) {
+        return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("troppo in una volta", "too much at once")));
+    }
+    if s.desk().from_phone(&me, &b.to, b.events) {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("quel PC non risponde, non lo permette più o lo sta comandando un altro", "that PC does not answer, no longer allows it or is being controlled by someone else")))
+    }
+}
+
+async fn desk_stop(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>) -> Result<StatusCode, ApiErr> {
+    let (me, _) = mailbox(&who)?;
+    s.desk().drop_phone(&me);
+    Ok(StatusCode::NO_CONTENT)
+}
+
 // ------------------------------------- invii da e verso i PC, stampa
 
 /// Foto da stampare mandata tutta insieme.
@@ -811,7 +845,7 @@ async fn post_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<Auth
     let clip = s.clip().latest(&me).map(|k| serde_json::json!({ "id": k.id, "from": k.from, "at": k.at, "text": k.text, "image": k.image.is_some() }));
     let clip = serde_json::json!({ "with": s.clip().for_phone(&me), "last": clip });
     let sent: Vec<&crate::post::Parcel> = mail.sent.iter().take(8).collect();
-    Ok(Json(serde_json::json!({ "inbox": mail.inbox, "sent": sent, "people": people, "printers": s.portal_printers(&name), "clip": clip, "max_chunk": MAX_CHUNK })))
+    Ok(Json(serde_json::json!({ "inbox": mail.inbox, "sent": sent, "people": people, "printers": s.portal_printers(&name), "clip": clip, "desk": s.desk().for_phone(&me), "max_chunk": MAX_CHUNK })))
 }
 
 /// Testo o immagine PNG che un telefono mette negli appunti dei PC.
@@ -1045,6 +1079,7 @@ async fn admin_rename(State(s): State<Arc<Server>>, who: Option<axum::Extension<
         if let Some(n) = before.filter(|n| *n != b.name.trim()) {
             s.post().drop_person(&Portal::mail_name(&n));
             s.clip().drop_phone(&Portal::mail_name(&n));
+            s.desk().drop_phone(&Portal::mail_name(&n));
         }
         Ok(StatusCode::NO_CONTENT)
     } else {

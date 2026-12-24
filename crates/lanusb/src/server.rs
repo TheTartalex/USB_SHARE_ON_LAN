@@ -1947,6 +1947,10 @@ impl Server {
         &self.clip
     }
 
+    pub fn desk(&self) -> &Arc<crate::desk::hub::Hub> {
+        &self.desk
+    }
+
     /// PC a cui un telefono può mandare qualcosa (e se sono accesi).
     pub fn post_people(&self) -> Vec<(String, bool)> {
         let here = crate::client::default_client_name();
