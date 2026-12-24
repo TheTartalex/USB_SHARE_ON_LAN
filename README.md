@@ -111,7 +111,8 @@ server non si raggiunge mostrano il motivo e riprovano da sole.
 - **Etichette** con QR e codici a barre, anche in serie da una tabella.
 - **Appunti condivisi** tra i PC: testo, immagini, file e cartelle, subito.
 - **Un mouse e una tastiera per più PC**, passando dal bordo dello schermo; anche
-  il **telefono** può fare da mouse, tastiera e lettore di codici.
+  il **telefono** può fare da mouse, tastiera, lettore di codici e scanner di
+  documenti (foto del foglio, pagina raddrizzata, PDF).
 - **Invio di file e testi** da un PC all'altro, anche se è spento.
 - **Webcam**: strumenti nella live, inquadratura per la webcam virtuale,
   time-lapse, registrazione solo dei movimenti con avviso.

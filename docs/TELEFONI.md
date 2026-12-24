@@ -62,6 +62,14 @@ l'accesso subito.
   «Un mouse e una tastiera per più PC», si accende la voce e si tocca il nome del
   telefono sotto «Chi può comandare questo PC».
 
+**Scansiona un documento** (in «Invia»): si fotografa il foglio, anche storto o con
+l'ombra della mano; gli angoli si trovano da soli e si correggono col dito, con la
+lente. La pagina esce dritta e pulita, a colori, in bianco e nero o com'è; se ne
+aggiungono quante servono e parte **un solo PDF** verso i PC scelti, o nei file in
+comune se non se ne sceglie nessuno. Tutto avviene nel telefono.
+
+![Documento fotografato, angoli e pagine](img/telefono-documento.png)
+
 ## HTTPS e certificato
 
 I browser danno fotocamera e microfono solo alle pagine in HTTPS. Il server

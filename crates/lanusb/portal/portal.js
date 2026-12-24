@@ -364,6 +364,7 @@ function tabPost() {
       <label class="btn block">${T('Manda foto o file…', 'Send photos or files…')}<input type="file" id="pfiles" multiple hidden></label>
       <div id="uploads"></div>
     </div>
+    <div id="docbox"></div>
     <div id="printbox"></div>
     <div id="sent"></div>`;
   $('#ptext').oninput = (e) => { state.draft = e.target.value; ready(); };
@@ -377,7 +378,7 @@ function tabPost() {
     ready();
   };
   if ('BarcodeDetector' in window && isSecureContext && navigator.mediaDevices) { $('#pscan').hidden = false; $('#pscan').onclick = () => readCode(); }
-  state.drawn = '';
+  state.drawn = ''; docBox($('#docbox'));
   if (state.mail) drawMail(); else checkMail();
   ready();
 }

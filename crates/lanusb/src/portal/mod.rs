@@ -470,6 +470,7 @@ impl Portal {
 
 const INDEX: &str = include_str!("../../portal/index.html");
 const APP_JS: &str = include_str!("../../portal/portal.js");
+const DOC_JS: &str = include_str!("../../portal/doc.js");
 const APP_CSS: &str = include_str!("../../portal/portal.css");
 const GUEST: &str = include_str!("../../portal/guest.html");
 const GUEST_JS: &str = include_str!("../../portal/guest.js");
@@ -514,6 +515,7 @@ pub fn static_routes(enabled: bool) -> axum::Router<Arc<Server>> {
         .route("/m/portal.css", get(|| async { page("text/css; charset=utf-8", APP_CSS) }))
         .route("/m/manifest.webmanifest", get(|| async { page("application/manifest+json", MANIFEST) }))
         .route("/m/icon.svg", get(|| async { page("image/svg+xml", ICON) }))
+        .route("/m/doc.js", get(|| async { page("text/javascript; charset=utf-8", DOC_JS) }))
         .route("/m/guest.js", get(|| async { page("text/javascript; charset=utf-8", GUEST_JS) }))
         .route("/m/guest.css", get(|| async { page("text/css; charset=utf-8", GUEST_CSS) }))
         // Pagina di un cliente: il codice nell'indirizzo lo legge lei.
