@@ -99,6 +99,8 @@ server non si raggiunge mostrano il motivo e riprovano da sole.
 - **Stampa**: fototessere, più foto per foglio, strisce, provini, poster,
   correzione automatica, logo; più foto insieme dal tasto destro.
 - **Ristampa** delle ultime stampe con un clic, con le anteprime.
+- **Scatto in studio**: la fotocamera collegata al server e ogni foto subito
+  grande sullo schermo, da scegliere e stampare.
 - **Cabina foto**: webcam, conto alla rovescia, striscia e stampa.
 - **Clienti con il telefono**: un QR sul banco e mandano le foto da stampare, o
   guardano e scelgono le loro. Niente app.

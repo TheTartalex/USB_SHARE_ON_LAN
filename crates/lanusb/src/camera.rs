@@ -56,6 +56,65 @@ pub struct Target {
 
 /// gphoto2 non regge due comandi insieme sulla stessa fotocamera.
 static LOCK: LazyLock<Arc<tokio::sync::Mutex<()>>> = LazyLock::new(Default::default);
+/// Comandi in attesa o in corso: lo scatto in studio lascia loro il posto.
+static WANTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+struct Want;
+
+impl Want {
+    fn new() -> Self {
+        WANTED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Want {
+    fn drop(&mut self) {
+        WANTED.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Il turno di un comando: finché esiste la fotocamera è sua.
+struct Turn {
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+    _want: Want,
+}
+
+async fn turn() -> Turn {
+    let want = Want::new();
+    Turn { _guard: LOCK.clone().lock_owned().await, _want: want }
+}
+
+/// Qualcuno ha un comando da dare alla fotocamera?
+pub(crate) fn wanted() -> bool {
+    WANTED.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+/// Il turno dello scatto in studio, che cede il posto agli altri.
+pub(crate) async fn background_turn() -> tokio::sync::OwnedMutexGuard<()> {
+    LOCK.clone().lock_owned().await
+}
+
+/// gphoto2 che scarica in `dir` ogni foto scattata, finché lo si ferma.
+pub(crate) fn tethered(t: &Target, dir: &std::path::Path) -> std::io::Result<tokio::process::Child> {
+    let mut c = command(t);
+    c.current_dir(dir).args(["--capture-tethered", "--keep", "--force-overwrite", "--filename", "%f.%C"]).stdout(Stdio::null());
+    c.spawn()
+}
+
+/// Come Ctrl+C: gphoto2 chiude la sessione con la fotocamera. Se non basta,
+/// lo si termina.
+pub(crate) async fn stop_gently(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok()) {
+        // SAFETY: segnale a un processo figlio ancora non raccolto.
+        unsafe { libc::kill(pid, libc::SIGINT) };
+        if tokio::time::timeout(Duration::from_secs(4), child.wait()).await.is_ok() {
+            return;
+        }
+    }
+    let _ = child.kill().await;
+}
 
 /// La porta della fotocamera dal suo indirizzo USB. Su Linux si legge da
 /// sysfs; altrove «usb:» lascia scegliere a gphoto2 (va bene con una sola).
@@ -121,7 +180,7 @@ fn not_installed(e: std::io::Error) -> String {
 }
 
 /// Un messaggio comprensibile dagli errori di gphoto2.
-fn explain(stderr: &str) -> String {
+pub(crate) fn explain(stderr: &str) -> String {
     let s = stderr.to_lowercase();
     if s.contains("could not claim") || s.contains("device or resource busy") {
         return lanusb_core::tr!(
@@ -175,7 +234,7 @@ pub async fn info(t: &Target) -> CameraInfo {
     if !installed().await {
         return CameraInfo { error: Some(not_installed(std::io::ErrorKind::NotFound.into())), ..Default::default() };
     }
-    let _g = LOCK.lock().await;
+    let _g = turn().await;
     let mut info = CameraInfo { available: true, model: t.camera.clone(), ..Default::default() };
     if t.camera.is_none() {
         if let Ok(o) = run(t, &["--auto-detect"], Duration::from_secs(20)).await {
@@ -218,7 +277,7 @@ pub fn mime_for(name: &str) -> &'static str {
 /// memoria sul server).
 pub async fn file(t: &Target, path: &str) -> Result<(axum::body::Body, String), String> {
     let (folder, name) = split_path(path).ok_or_else(|| lanusb_core::tr!("percorso non valido", "invalid path").to_string())?;
-    let guard = LOCK.clone().lock_owned().await;
+    let guard = turn().await;
     // gphoto2 prende i file per numero: lo si cerca nella cartella.
     let list = run(t, &["--folder", folder, "--no-recurse", "--list-files", "--parsable"], Duration::from_secs(60)).await?;
     let index = parse_files(&String::from_utf8_lossy(&list))
@@ -256,7 +315,7 @@ pub async fn file(t: &Target, path: &str) -> Result<(axum::body::Body, String), 
 /// Scatta e restituisce la foto (il JPEG se la fotocamera salva RAW+JPEG).
 /// La foto resta anche sulla scheda, se la fotocamera salva lì.
 pub async fn capture(t: &Target) -> Result<(Vec<u8>, String), String> {
-    let _g = LOCK.lock().await;
+    let _g = turn().await;
     let dir = std::env::temp_dir().join(format!("lanusb-scatto-{}", uuid::Uuid::new_v4().simple()));
     tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
     let pattern = dir.join("%f.%C");
@@ -281,7 +340,7 @@ pub async fn capture(t: &Target) -> Result<(Vec<u8>, String), String> {
 
 /// Anteprima dal vivo: un fotogramma JPEG (sulle reflex alza lo specchio).
 pub async fn preview(t: &Target) -> Result<Vec<u8>, String> {
-    let _g = LOCK.lock().await;
+    let _g = turn().await;
     let out = run(t, &["--capture-preview", "--stdout"], Duration::from_secs(20)).await?;
     if out.starts_with(&[0xFF, 0xD8]) {
         Ok(out)
@@ -351,7 +410,7 @@ fn no_settings() -> String {
 
 /// Impostazioni di scatto attuali (vuoto se la fotocamera non ne offre).
 pub async fn settings(t: &Target) -> Result<Vec<Setting>, String> {
-    let _g = LOCK.lock().await;
+    let _g = turn().await;
     match run(t, &["--list-all-config"], Duration::from_secs(40)).await {
         Ok(out) => Ok(parse_config(&String::from_utf8_lossy(&out))),
         Err(e) if e == no_settings() => Ok(Vec::new()),
@@ -363,7 +422,7 @@ pub async fn settings(t: &Target) -> Result<Vec<Setting>, String> {
 /// solo i nomi di [`SETTINGS`] e, dove la fotocamera dà un elenco, solo i
 /// suoi valori.
 pub async fn set_settings(t: &Target, changes: &std::collections::BTreeMap<String, String>) -> Result<Vec<Setting>, String> {
-    let _g = LOCK.lock().await;
+    let _g = turn().await;
     let now = parse_config(&String::from_utf8_lossy(&run(t, &["--list-all-config"], Duration::from_secs(40)).await?));
     let mut args: Vec<String> = Vec::new();
     for (name, value) in changes {

@@ -209,6 +209,7 @@ pub struct Server {
     desk: Arc<crate::desk::hub::Hub>,
     /// Porte seriali aperte in AutoShare.
     serial: crate::serialmon::Ports,
+    tether: crate::tether::Tether,
     /// Stampanti senza coda: ultimo tentativo di trovarla da soli.
     queue_probe: Mutex<HashMap<DeviceKey, std::time::Instant>>,
     /// Code di stampa del sistema: lavori fermi, ripartenze, «Stampa immagini».
@@ -301,6 +302,7 @@ impl Server {
         let jobs = crate::jobs::JobsService::new(&cfg.data_dir, cfg.scanner.clone(), cfg.print_sink.clone())?;
         Ok(Arc::new(Self {
             jobs,
+            tether: crate::tether::Tether::new(&cfg.data_dir),
             video: Arc::new(crate::video::VideoHubs::default()),
             audio: Arc::new(crate::audio::AudioHubs::default()),
             images: Arc::new(crate::device_image::DeviceImages::new(&cfg.data_dir)),
@@ -394,6 +396,8 @@ impl Server {
             .route("/api/v1/devices/{key}/print-queue/unblock", post(print_queue_unblock))
             .route("/api/v1/devices/{key}/print-queue/{id}", axum::routing::delete(print_queue_delete))
             .route("/api/v1/devices/{key}/camera", get(camera_info))
+            .route("/api/v1/devices/{key}/camera/studio", get(studio_page).post(studio_start).delete(studio_stop))
+            .route("/api/v1/devices/{key}/camera/studio/{name}", get(studio_file).delete(studio_remove))
             .route("/api/v1/devices/{key}/camera/file", get(camera_file))
             .route("/api/v1/devices/{key}/camera/capture", post(camera_capture))
             .route("/api/v1/devices/{key}/camera/preview", get(camera_preview))
@@ -796,6 +800,7 @@ impl Server {
             let b = &self.cfg.backend;
             if let Effect::Share(busid) = &eff {
                 self.serial.free(busid);
+                self.tether.free(busid);
                 self.release_disk(busid);
             }
             let res = match &eff {
@@ -1164,7 +1169,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "motion", "guests", "serial", "reprint"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "motion", "guests", "serial", "reprint", "tether"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -3528,6 +3533,9 @@ async fn camera_live(State(s): State<Arc<Server>>, who: Option<axum::Extension<A
     if !crate::camera::installed().await {
         return camera_fail(crate::camera::missing());
     }
+    if s.tether.is_on(&key) {
+        return camera_fail(lanusb_core::tr!("la fotocamera è in uso per lo scatto in studio", "the camera is in use for studio shooting").into());
+    }
     let mut viewer = match s.video.watch(&format!("ptp:{key}"), || Ok(crate::camera::live_source(&t))) {
         Ok(v) => v,
         Err(e) => return camera_fail(e),
@@ -3543,6 +3551,9 @@ async fn camera_live(State(s): State<Arc<Server>>, who: Option<axum::Extension<A
 
 async fn camera_info(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<CameraQuery>) -> ApiResult<crate::camera::CameraInfo> {
     let t = s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref())?;
+    if let Some(i) = s.tether.as_camera(&key) {
+        return Ok(Json(i));
+    }
     camera_free(&s, &key).await?;
     Ok(Json(crate::camera::info(&t).await))
 }
@@ -3589,11 +3600,15 @@ fn attachment(name: &str) -> String {
     format!("attachment; filename=\"{safe}\"")
 }
 
-async fn camera_file(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<CameraQuery>) -> axum::response::Response {
+async fn camera_file(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<CameraQuery>, headers: axum::http::HeaderMap) -> axum::response::Response {
     let t = match s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref()) {
         Ok(t) => t,
         Err(e) => return e.into_response(),
     };
+    if let Some(p) = s.tether.here(&key, &q.path) {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        return crate::transfer::serve_file(&p, &name, None, &headers, false).await;
+    }
     if let Err(e) = camera_free(&s, &key).await {
         return e.into_response();
     }
@@ -3614,11 +3629,69 @@ async fn camera_capture(State(s): State<Arc<Server>>, who: Option<axum::Extensio
     }
     match crate::camera::capture(&t).await {
         Ok((bytes, name)) => {
+            s.tether.push(&key, &name, &bytes);
             tracing::info!("fotocamera {key}: scatto per {} ({name}, {} byte)", client.as_deref().unwrap_or("?"), bytes.len());
             ([(axum::http::header::CONTENT_TYPE, crate::camera::mime_for(&name).to_string()), (axum::http::header::CONTENT_DISPOSITION, attachment(&name))], bytes).into_response()
         }
         Err(e) => camera_fail(e),
     }
+}
+
+#[derive(serde::Deserialize, Default)]
+struct StudioQuery {
+    #[serde(default)]
+    client: Option<String>,
+    #[serde(default)]
+    rev: u64,
+    #[serde(default)]
+    wait: u64,
+    /// Sessione nuova, senza le foto di prima.
+    #[serde(default, deserialize_with = "flag")]
+    fresh: bool,
+    /// Miniatura (1) o foto intera anche dai negativi digitali (2).
+    thumb: Option<u8>,
+}
+
+/// Scatto in studio (dalla 0.4.4): comincia, segue, smette.
+async fn studio_start(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<StudioQuery>) -> ApiResult<crate::tether::Page> {
+    let client = requester(&who, q.client.as_deref());
+    let t = s.camera_target(&key, client.as_deref())?;
+    if !crate::camera::installed().await {
+        return err(StatusCode::SERVICE_UNAVAILABLE, crate::camera::missing());
+    }
+    camera_free(&s, &key).await?;
+    let was = s.tether.is_on(&key);
+    let busid = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).devices.get(&DeviceKey(key.clone())).map(|e| e.info.busid.clone()).unwrap_or_default();
+    s.tether.start(&key, &busid, t, q.fresh).map_err(|e| api_err(StatusCode::CONFLICT, e))?;
+    if !was {
+        tracing::info!("fotocamera {key}: scatto in studio aperto da {}", client.as_deref().unwrap_or("?"));
+    }
+    Ok(Json(s.tether.page(&key, 0, Duration::ZERO).await))
+}
+
+async fn studio_page(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<StudioQuery>) -> ApiResult<crate::tether::Page> {
+    s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref())?;
+    Ok(Json(s.tether.page(&key, q.rev, Duration::from_secs(q.wait.min(25))).await))
+}
+
+async fn studio_stop(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<StudioQuery>) -> ApiResult<bool> {
+    s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref())?;
+    s.tether.stop(&key);
+    Ok(Json(true))
+}
+
+async fn studio_file(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((key, name)): Path<(String, String)>, Query(q): Query<StudioQuery>, headers: axum::http::HeaderMap) -> Result<axum::response::Response, ApiErr> {
+    s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref())?;
+    let p = s.tether.file(&key, &name).ok_or_else(|| api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("foto non trovata", "photo not found")))?;
+    Ok(match q.thumb {
+        Some(l) => crate::thumb::serve(p, l).await,
+        None => crate::transfer::serve_file(&p, &name, None, &headers, true).await,
+    })
+}
+
+async fn studio_remove(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((key, name)): Path<(String, String)>, Query(q): Query<StudioQuery>) -> ApiResult<bool> {
+    s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref())?;
+    Ok(Json(s.tether.remove(&key, &name)))
 }
 
 async fn camera_preview(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<CameraQuery>) -> axum::response::Response {
@@ -4760,6 +4833,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
             let _ = tokio::task::spawn_blocking(move || {
                 g.guests().sweep();
                 g.jobs.reprints.sweep();
+                g.tether.sweep();
             })
             .await;
             tokio::time::sleep(Duration::from_secs(900)).await;

@@ -264,7 +264,7 @@ function needServer(main) {
 
 // ------------------------------------------------------------ navigazione
 
-const PAGES = { clienti: pageGuests, etichette: pageLabels, cabina: pageBooth, condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, invia: pageSendFiles, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
+const PAGES = { scatto: pageTether, clienti: pageGuests, etichette: pageLabels, cabina: pageBooth, condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, invia: pageSendFiles, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -1044,6 +1044,7 @@ function deviceCard(d, own, manage = own) {
     if (sv.includes('serial') && !mine) live.push(`<button class="btn" type="button" data-act="serial-net" data-key="${k}" title="${L('Dati dal vivo, grafico e comandi, senza driver su questo PC: la porta resta sul server e la vedono più PC insieme', 'Live data, chart and commands, no driver on this PC: the port stays on the server and several PCs see it together')}">${L('Console seriale', 'Serial console')}</button>`);
     as.push(...live, ...virt, ...web);
     if (sv.includes('camera')) {
+      if (d.online && S.features && S.features.includes('tether')) as.push(`<a class="btn" href="#/scatto/${k}" title="${L('Ogni foto scattata compare subito grande su questo schermo: si sceglie, si salva e si stampa', 'Every photo you take shows up large on this screen at once: choose, save and print')}">${L('Scatto in studio', 'Studio shooting')}</a>`);
       as.push(`<button class="btn" type="button" data-act="camera" data-key="${k}" title="${L('Foto sulla scheda, scatto e anteprima, dal server (serve gphoto2 sul server)', 'Photos on the card, shooting and preview, from the server (needs gphoto2 on the server)')}">${L('Foto e scatto…', 'Photos and shooting…')}</button>`);
     }
     if (sv.includes('files')) {

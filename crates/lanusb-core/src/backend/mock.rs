@@ -43,6 +43,9 @@ impl MockBackend {
         if std::env::var_os("LANUSB_MOCK_SERIAL").is_some() {
             list.push(d("1-7", 0x1a86, 0x7523, None, "USB Serial CH340", &[0xff]));
         }
+        if std::env::var_os("LANUSB_MOCK_CAMERA").is_some() {
+            list.push(d("1-8", 0x04b0, 0x0428, Some("DEMO7000"), "Nikon DSC D7000", &[0x06]));
+        }
         Self::new(list)
     }
 

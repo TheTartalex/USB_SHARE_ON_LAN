@@ -53,6 +53,7 @@ pub mod restart;
 pub mod serial;
 pub mod reprint;
 pub mod serialmon;
+pub mod tether;
 pub mod server;
 pub mod server_admin;
 pub mod single;

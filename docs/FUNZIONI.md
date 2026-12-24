@@ -65,6 +65,25 @@ Si esce con Esc.
 Per avere le due strisce già separate, sulle DNP e simili si accende il taglio
 a metà («2 inch cut») nelle preferenze del driver.
 
+## Scatto in studio
+
+La reflex o la mirrorless resta collegata al server con il cavo; si scatta con il
+suo pulsante e **la foto compare subito grande sullo schermo** di uno o più PC.
+Dalla scheda della fotocamera → **Scatto in studio**.
+
+- Istogramma, zone bruciate segnate in rosso e nere in blu, griglia, clic per
+  ingrandire al 100%.
+- **Stella** (tasto S) sulle foto buone, poi **Stampa le scelte**: si apre
+  l'impaginazione, fototessere comprese.
+- **Salva tutte in una cartella**: ogni nuovo scatto finisce da solo su quel PC.
+- Si scatta anche dal PC (barra spaziatrice) e si cambiano ISO, tempo, diaframma
+  e bilanciamento del bianco, se la fotocamera lo permette.
+- Negativo e JPEG dello stesso scatto contano come una foto sola.
+
+Serve `gphoto2` sul server (`sudo apt install gphoto2`; su Windows non c'è, lì
+la fotocamera si usa in USB fisico). Le foto restano anche sulla scheda della
+macchina, se lei le salva lì; sul server si tengono al massimo sette giorni.
+
 ## Clienti con il telefono
 
 In **Condivisi → Foto dei clienti** (o Ctrl+K, «clienti»). Il cliente inquadra un
