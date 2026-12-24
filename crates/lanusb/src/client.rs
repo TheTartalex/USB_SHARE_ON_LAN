@@ -1270,6 +1270,12 @@ impl ApiClient {
         Ok(serde_json::from_value(v["macs"].clone())?)
     }
 
+    /// Come staccare e riattaccare il cavo del dispositivo sul server.
+    pub async fn restart(&self, key: &str, client: &str) -> anyhow::Result<String> {
+        let r: serde_json::Value = Self::decode(self.send(self.http.post(self.url(&format!("/devices/{}/restart", enc(key)))).query(&[("client", client)]).timeout(Duration::from_secs(60))).await?).await?;
+        Ok(r["done"].as_str().unwrap_or_default().to_string())
+    }
+
     pub async fn wake_pc(&self, name: &str) -> anyhow::Result<()> {
         Self::decode::<serde_json::Value>(self.send(self.http.post(self.url("/wake")).json(&serde_json::json!({ "name": name }))).await?).await.map(drop)
     }

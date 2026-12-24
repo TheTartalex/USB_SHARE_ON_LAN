@@ -399,6 +399,7 @@ function paletteItems() {
     if (sv.includes('files')) out.push({ icon: '🛟', name: `${L('Copia di sicurezza su', 'Back up to')} ${d.name}`, more: more + ' backup salva cartella', hint: L('Dispositivo', 'Device'), dev: 1, run: async () => { const i = await srv(`/devices/${enc(d.key)}/storage?client=${enc(S.me.name)}`); await backupDialog(d, 0, i.volumes[0]); } });
     if (sv.includes('files')) out.push({ icon: '📥', name: `${L('Importa foto da', 'Import photos from')} ${d.name}`, more: more + ' ' + L('scheda sd copia', 'sd card copy'), hint: L('Dispositivo', 'Device'), dev: 1, run: () => importDialog(d) });
     a(using ? '⏏️' : '🔌', using ? L('Rilascia', 'Release') : L('Usa in USB fisico', 'Use as physical USB'), using ? 'release' : 'use', L('collega connetti', 'connect'));
+    if (d.online && (S.features || []).includes('restart')) a('🔁', L('Riavvia', 'Restart'), 'restart', L('stacca riattacca cavo bloccato incantato', 'unplug replug cable stuck'));
     a('⚙️', L('Impostazioni di', 'Settings of'), 'settings', '');
   }
   page('🖥️', L('Dispositivi', 'Devices'), 'usb', '#/dispositivi');

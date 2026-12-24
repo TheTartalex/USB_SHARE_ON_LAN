@@ -97,7 +97,7 @@ h2 { margin: 8px 0 0; font-size: 16px; font-weight: 600; }
 .btns > .btn { width: 100%; min-width: 0; justify-content: center; text-align: center; white-space: normal; }
 .btns > .btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .pill.state b { text-transform: uppercase; letter-spacing: .02em; }
-.btns.foot { border-top: 1px solid var(--line); padding-top: 10px; }
+.btns.foot { display: flex; align-items: flex-end; border-top: 1px solid var(--line); padding-top: 10px; }
 .btns.foot label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .btns.foot select { width: 100%; }
 
@@ -718,3 +718,6 @@ dialog.lbx { width: min(96vw, 1500px); max-width: none; } .lb { outline: none; }
 /* Copia di sicurezza */
 dialog.dlg-bk { width: min(700px, 96vw); } .bk { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); } .bk-i { display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; } .bk-i .grow { flex: 1; min-width: 0; } .bk-i b, .bk-i small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .bk-i small { color: var(--muted); }
 .bk-s { margin-top: 5px; font-size: 13px; } .bk-s .meta { overflow-wrap: anywhere; } .bk-b { display: grid; gap: 6px; flex: none; grid-template-columns: 1fr 1fr; } .bk-b select { grid-column: 1 / -1; } .bk-new { display: grid; gap: 10px; padding: 12px 14px; margin: 0; box-shadow: none; } .bk-new .grow { flex: 1; } .bk-new .row { align-items: end; } .btn.small { padding: 5px 10px; font-size: 13px; }
+
+.btns.foot > :not(.ic) { flex: 1; min-width: 0; } .btns.foot > .ic { margin-left: auto; flex: none; }
+.btn.ic { padding: 0; width: 34px; height: 34px; display: inline-grid; place-items: center; } .btn.ic svg { width: 17px; height: 17px; }

@@ -274,3 +274,24 @@ async function backupDialog(d, vol, v) {
   } });
   clearTimeout(timer);
 }
+
+// ------------------------------------------------------------ riavvio di un dispositivo
+
+/** Come staccare e riattaccare il cavo. Se lo sto usando io: rilascio, riavvio, riprendo. */
+async function restartDevice(d) {
+  const seen = () => srv('/devices').then((r) => (r.devices || r).find((x) => x.key === d.key)).catch(() => null);
+  const mine = S.uses.some((u) => u.key === d.key && u.running), pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (!confirm(L(`Riavviare ${d.name}? È come staccare e riattaccare il cavo: resta fermo per qualche secondo.`, `Restart ${d.name}? It is like unplugging the cable and plugging it back in: it stops for a few seconds.`) + (mine ? L('\n\nLo stai usando: viene rilasciato e poi ripreso da solo.', '\n\nYou are using it: it is released and then taken back by itself.') : ''))) return;
+  toast(L(`${d.name}: riavvio in corso…`, `${d.name}: restarting…`));
+  if (mine) {
+    if ((await act(() => call(`/api/use/${enc(d.key)}`, { method: 'DELETE' }).then(() => true))) === null) return;
+    for (let i = 0; i < 20; i++) { await pause(500); const n = (await seen()); if (!n || !holderOf(n)) break; }
+  }
+  const done = await act(() => srv(`/devices/${enc(d.key)}/restart?client=${enc(S.me.name)}`, { method: 'POST' }));
+  let back = false;
+  // Torna quando il server lo riconosce di nuovo.
+  for (let i = 0; i < 30 && done && !back; i++) { await pause(700); const n = await seen(); back = !!(n && n.online); }
+  if (done) toast(back ? L(`${d.name}: riavviato`, `${d.name}: restarted`) : L(`${d.name}: riavviato, ma il server non lo vede ancora`, `${d.name}: restarted, but the server does not see it yet`), !back);
+  if (mine) await act(() => call(`/api/use/${enc(d.key)}`, { method: 'POST', json: { name: d.name } }));
+  if ($('#devs') && S.redraw) S.redraw();
+}

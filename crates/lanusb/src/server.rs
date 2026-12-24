@@ -399,6 +399,7 @@ impl Server {
             .route("/api/v1/devices/{key}/recordings/{id}", axum::routing::delete(recording_delete))
             .route("/api/v1/devices/{key}/audio", get(audio_stream))
             .route("/api/v1/devices/{key}/audio/info", get(audio_info))
+            .route("/api/v1/devices/{key}/restart", post(restart_device))
             .route("/api/v1/devices/{key}/storage", get(storage_info))
             .route("/api/v1/devices/{key}/files", get(storage_list))
             .route("/api/v1/devices/{key}/file", get(storage_get).put(storage_put).delete(storage_delete).layer(axum::extract::DefaultBodyLimit::disable()))
@@ -1142,7 +1143,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -2810,6 +2811,59 @@ impl Server {
         })?;
         let p = crate::storage::resolve(&vol.mount, rel.unwrap_or(&q.path), must_exist).ok_or_else(|| api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("percorso non trovato", "path not found")))?;
         Ok((vol.mount.clone(), p))
+    }
+}
+
+/// Come staccare e riattaccare il cavo (vedi [`crate::restart`]). Solo se
+/// nessuno lo tiene in USB fisico: chi lo usa perderebbe il lavoro.
+async fn restart_device(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> Result<Json<serde_json::Value>, ApiErr> {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let by = requester(&who, q.client.as_deref());
+    let _turn = ONE.try_lock().map_err(|_| api_err(StatusCode::CONFLICT, lanusb_core::tr!("un altro riavvio è già in corso", "another restart is already running")))?;
+    let (info, kind, name) = {
+        let now = s.now();
+        let g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let e = g.devices.get(&DeviceKey(key.clone())).ok_or_else(|| api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device")))?;
+        if !e.online {
+            return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è collegato al server", "the device is not plugged into the server")));
+        }
+        if let Some(c) = by.as_deref() {
+            if e.settings.mode == Mode::Disabled || !e.settings.is_allowed(c) {
+                return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("questo client non può usare il dispositivo", "this client cannot use the device")));
+            }
+        }
+        if let Some(h) = e.arbiter.snapshot(now).holder {
+            return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!(format!("lo sta usando {}: va prima rilasciato", h.client), format!("{} is using it: release it first", h.client))));
+        }
+        (e.info.clone(), e.kind, e.settings.display_name.clone().unwrap_or_else(|| e.info.description.clone()))
+    };
+    if !s.cfg.gather_facts {
+        return Ok(Json(serde_json::json!({ "done": "mock" })));
+    }
+    let me = s.clone();
+    let done = tokio::task::spawn_blocking(move || {
+        let id = crate::storage::Ident::host(&info);
+        if kind == DeviceKind::Storage {
+            // Prima si scrivono i dati in sospeso: con file aperti ci si ferma.
+            crate::storage::eject(&id, false)?;
+        }
+        // Non insieme ai comandi che condividono i dispositivi.
+        let _turn = me.apply_turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::restart::restart(&id)
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    s.volumes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&key);
+    let by = by.unwrap_or_else(|| lanusb_core::tr!("operatore del server", "server operator").into());
+    match done {
+        Ok(d) => {
+            tracing::info!("{name}: riavviato da {by}: {d}");
+            Ok(Json(serde_json::json!({ "done": d })))
+        }
+        Err(e) => {
+            tracing::warn!("{name}: riavvio chiesto da {by} non riuscito: {e}");
+            Err(api_err(StatusCode::CONFLICT, e))
+        }
     }
 }
 

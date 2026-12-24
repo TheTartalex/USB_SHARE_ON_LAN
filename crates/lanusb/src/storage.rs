@@ -242,6 +242,12 @@ pub fn eject(id: &Ident, power_off: bool) -> Result<String, String> {
     }
 }
 
+/// Istanze di Windows del dispositivo USB (di solito una).
+#[cfg(windows)]
+pub fn instances(id: &Ident) -> Vec<String> {
+    win::find(id).into_iter().map(|f| f.usb).collect()
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;

@@ -338,7 +338,8 @@ async function pageDevices(main, _arg, alive) {
   // Client: le impostazioni dei dispositivi sono quelle del server, aperte a
   // distanza (dalla 0.4.3, se il server lo permette).
   S.featuresAt = null;
-  const manage = own || (await features()).includes('manage');
+  const feats = await features();
+  const manage = own || feats.includes('manage');
   let blocked = false, painted = '';
   async function draw() {
     let devs;
@@ -1063,12 +1064,13 @@ function deviceCard(d, own, manage = own) {
   const cur = isShared(d) ? 'auto_share' : 'disabled';
   // Fotocamera e microfono di un telefono (pagina web): niente impostazioni USB.
   const phone = d.key.startsWith('tel-');
+  const redo = !phone && d.online && isShared(d) && (S.features || []).includes('restart') ? `<button class="btn ic" type="button" data-act="restart" data-key="${k}" title="${L('Riavvia il dispositivo: come staccare e riattaccare il cavo, da qui', 'Restart the device: like unplugging the cable and plugging it back in, from here')}" aria-label="${L('Riavvia il dispositivo', 'Restart the device')}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v8"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/></svg></button>` : '';
   const modeSel = own && !phone
     ? `<div class="btns foot"><label class="meta">${L('Sul server', 'On the server')} <select data-mode="${k}">${SHARE_OPTS().map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-       <button class="btn" type="button" data-act="settings" data-key="${k}">${L('Impostazioni…', 'Settings…')}</button></div>`
+       <button class="btn" type="button" data-act="settings" data-key="${k}">${L('Impostazioni…', 'Settings…')}</button>${redo}</div>`
     : manage && !phone
-      ? `<div class="btns foot"><button class="btn" type="button" data-act="settings" data-key="${k}" title="${L('Le impostazioni del dispositivo sul server, valide per tutti', 'The device settings on the server, valid for everyone')}">${L('Impostazioni…', 'Settings…')}</button></div>`
-      : '';
+      ? `<div class="btns foot"><button class="btn" type="button" data-act="settings" data-key="${k}" title="${L('Le impostazioni del dispositivo sul server, valide per tutti', 'The device settings on the server, valid for everyone')}">${L('Impostazioni…', 'Settings…')}</button>${redo}</div>`
+      : redo ? `<div class="btns foot">${redo}</div>` : '';
   return `<div class="card ${using || mine ? 'hl' : ''} ${!isShared(d) || !d.online ? 'off' : ''}" data-card="${k}">
     <div class="row">${deviceIcon(d)}
       <div style="flex:1;min-width:0"><div class="name" title="${esc(d.name)}">${esc(d.name)}</div><div class="meta">${esc(kindText(d))} · ${phone ? L('📱 telefono o tablet', '📱 phone or tablet') : 'USB ' + esc(d.busid)}</div></div></div>
@@ -1112,6 +1114,7 @@ async function deviceAction(a, key) {
   else if (a === 'mic-stop') await act(() => call(`/api/use/${enc('mic:' + key)}`, { method: 'DELETE' }), L('Microfono virtuale fermato', 'Virtual microphone stopped'));
   else if (a === 'aobs') await act(() => call(`/api/use/${enc('aobs:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: webserver attivo (indirizzo nella scheda del dispositivo)`, `${d.name}: web server on (address on the device card)`));
   else if (a === 'aobs-stop') await act(() => call(`/api/use/${enc('aobs:' + key)}`, { method: 'DELETE' }), L('Webserver fermato', 'Web server stopped'));
+  else if (a === 'restart') return restartDevice(d);
   else if (a === 'camera') return cameraDialog(d);
   else if (a === 'settings') return settingsDialog(d);
   else if (a === 'files') { location.hash = '#/disco/' + enc(key); return; }

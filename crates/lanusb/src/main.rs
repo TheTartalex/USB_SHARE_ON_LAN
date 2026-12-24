@@ -491,6 +491,14 @@ enum Cmd {
         #[arg(long)]
         server: Option<String>,
     },
+    /// Riavvia un dispositivo del server, come staccare e riattaccare il cavo.
+    Restart {
+        /// Dispositivo (nome, anche parziale, o chiave).
+        device: String,
+        /// Server (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+    },
     /// Importa le foto e i video di una scheda o di una chiavetta del
     /// server in cartelle per giorno, senza doppioni.
     Import {
@@ -940,6 +948,8 @@ mod cli_en {
         ("Manda file o un testo a un altro PC abbinato (arrivano nella sua cartella Download, con una notifica)", "Sends files or a text to another paired PC (they arrive in its Downloads folder, with a notification)"),
         ("Nome del PC (più di uno separati da virgole)", "PC name (several separated by commas)"),
         ("Testo da mandare al posto dei file", "Text to send instead of files"),
+        ("Riavvia un dispositivo del server, come staccare e riattaccare il cavo", "Restarts a device of the server, like unplugging the cable and plugging it back in"),
+        ("Dispositivo (nome, anche parziale, o chiave)", "Device (name, even partial, or key)"),
         ("Importa le foto e i video di una scheda o di una chiavetta del server in cartelle per giorno, senza doppioni", "Imports the photos and videos of a card or USB drive of the server into folders by day, without duplicates"),
         ("Disco o lettore (nome, anche parziale, o chiave)", "Disk or reader (name, even partial, or key)"),
         ("Cartella di destinazione (predefinita: Immagini/LanUSB)", "Destination folder (default: Pictures/LanUSB)"),
@@ -1764,6 +1774,13 @@ async fn run() -> anyhow::Result<()> {
                 let p = api.post_send(&me, &to, Ok(f), |_, _| {}).await.with_context(|| f.display().to_string())?;
                 lanusb_core::tr!(println!("«{}» mandato a {}.", p.name, to.join(", ")), println!("«{}» sent to {}.", p.name, to.join(", ")));
             }
+        }
+
+        Cmd::Restart { device, server } => {
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let devices = api.devices().await?;
+            let d = client::find_device(&devices, &device)?;
+            println!("{}: {}", d.name, api.restart(&d.key.0, &client::default_client_name()).await?);
         }
 
         Cmd::Import { device, to, all, flat, eject, server } => {

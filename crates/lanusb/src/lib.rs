@@ -47,6 +47,7 @@ pub mod logpack;
 pub mod record;
 pub mod camctl;
 pub mod remote;
+pub mod restart;
 pub mod serial;
 pub mod server;
 pub mod server_admin;
