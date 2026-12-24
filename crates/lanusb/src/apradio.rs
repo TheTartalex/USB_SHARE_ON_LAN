@@ -304,11 +304,6 @@ mod imp {
                 #[cfg(debug_assertions)]
                 fake: None,
             };
-            // Hotspot mobile di Windows già acceso da qualcuno: si usa quello.
-            if before.contains(&USUAL) {
-                tracing::info!("rete dei clienti: uso l'hotspot di Windows già acceso");
-                return Ok(me(None, None));
-            }
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let args = vec![HELPER.to_string(), n.ssid.clone(), n.password.clone()];
             let tied = [args.clone(), vec!["--tied".into()]].concat();
@@ -317,10 +312,17 @@ mod imp {
                 Err(e) => e,
             };
             // Il servizio di sistema non ci riesce: nella sessione dell'utente.
-            match crate::usersession::wrap(&exe, &args) {
-                Some((exe, args)) => launch(exe, args).map(|(c, l)| me(Some(c), Some(l))).map_err(|e| if e == first { e } else { format!("{e} · {first}") }),
-                None => Err(first),
+            let error = match crate::usersession::wrap(&exe, &args).map(|(exe, args)| launch(exe, args)) {
+                Some(Ok((c, l))) => return Ok(me(Some(c), Some(l))),
+                Some(Err(e)) if e != first => format!("{e} · {first}"),
+                _ => first,
+            };
+            // Hotspot mobile di Windows già acceso da qualcuno: si usa quello.
+            if before.contains(&USUAL) && ips().contains(&USUAL) {
+                tracing::info!("rete dei clienti: uso l'hotspot di Windows già acceso ({error})");
+                return Ok(me(None, None));
             }
+            Err(error)
         }
 
         pub fn ip(&self) -> Option<Ipv4Addr> {
