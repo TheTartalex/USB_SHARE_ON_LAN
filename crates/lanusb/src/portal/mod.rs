@@ -453,6 +453,10 @@ impl Portal {
                     special: None,
                     usage: Default::default(),
                     image: None,
+                    group: None,
+                    note: None,
+                    hours: None,
+                    closed: false,
                 }
             })
             .collect()
@@ -550,6 +554,7 @@ pub fn api_routes() -> axum::Router<Arc<Server>> {
         .route("/api/v1/m/me", get(me))
         .route("/api/v1/m/logout", post(logout))
         .route("/api/v1/m/sources", get(sources))
+        .route("/api/v1/m/state", get(state))
         .route("/api/v1/m/studio", get(studio))
         .route("/api/v1/m/studio/{name}", get(studio_photo).put(studio_pick))
         .route("/api/v1/m/files", get(files_list))
@@ -677,6 +682,12 @@ async fn sources(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthC
     let mut v = s.portal_sources(me.as_deref());
     v["studio"] = me.and_then(|m| s.portal_studio(&m)).map(|x| x.1).into();
     Json(v)
+}
+
+/// Chi usa cosa, per la pagina «Guarda» (dalla 0.4.5).
+async fn state(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>) -> Json<Vec<serde_json::Value>> {
+    let me = who.map(|w| w.0.name.clone());
+    Json(s.portal_status(me.as_deref()))
 }
 
 #[derive(Deserialize, Default)]

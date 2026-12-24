@@ -59,6 +59,16 @@ pub struct DeviceView {
     /// l'immagine, da `GET /api/v1/devices/{key}/image`; None se non c'è.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// Gruppo, nota e orari scelti sul server (dalla 0.4.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hours: Option<crate::settings::Hours>,
+    /// Fuori orario: le richieste nuove vengono rifiutate.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

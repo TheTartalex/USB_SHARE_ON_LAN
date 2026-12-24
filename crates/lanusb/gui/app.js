@@ -154,17 +154,17 @@ const deviceIcon = (d) => d.image
   : `<div class="ico model">${M3.html(d)}</div>`;
 // Gaming e maker (dalla 0.3.7): categoria riconosciuta e uso.
 const SPECIAL = IT
-  ? { controller: '🎮 Controller', sim_rig: '🏎 Volante/simulatore', vr: '🥽 VR', printer3d: '🧱 Stampante 3D', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Porta seriale', license_key: '🔑 Chiave di licenza' }
-  : { controller: '🎮 Controller', sim_rig: '🏎 Wheel/sim gear', vr: '🥽 VR', printer3d: '🧱 3D printer', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Serial port', license_key: '🔑 License key' };
+  ? { midi: '🎹 MIDI', tablet: '✏️ Tavoletta grafica', deck: '🎛 Tastierino', barcode: '🏷 Lettore di codici', ups: '🔋 Gruppo di continuità', radio: '📡 Radio', controller: '🎮 Controller', sim_rig: '🏎 Volante/simulatore', vr: '🥽 VR', printer3d: '🧱 Stampante 3D', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Porta seriale', license_key: '🔑 Chiave di licenza' }
+  : { midi: '🎹 MIDI', tablet: '✏️ Drawing tablet', deck: '🎛 Macro keypad', barcode: '🏷 Barcode reader', ups: '🔋 UPS', radio: '📡 Radio', controller: '🎮 Controller', sim_rig: '🏎 Wheel/sim gear', vr: '🥽 VR', printer3d: '🧱 3D printer', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Serial port', license_key: '🔑 License key' };
 const USAGE_OPTS = () => [
   ['', L('Automatico', 'Automatic')],
   ['standard', L('Normale', 'Standard')],
-  ['gaming', 'Gaming'],
+  ['gaming', L('Sempre pronto (gaming, MIDI, tavolette)', 'Always ready (gaming, MIDI, tablets)')],
   ['long_jobs', L('Lavori lunghi', 'Long jobs')],
   ['license', L('Chiave di licenza', 'License key')],
 ];
 const USAGE_HINT = {
-  gaming: () => L('Gaming: non viene rilasciato per inattività; sul server Linux niente sospensione USB.', 'Gaming: not released for inactivity; no USB suspend on a Linux server.'),
+  gaming: () => L('Sempre pronto: non viene rilasciato per inattività; sul server Linux niente sospensione USB.', 'Always ready: not released for inactivity; no USB suspend on a Linux server.'),
   long_jobs: () => L('Lavori lunghi: finché passano dati il lavoro non viene interrotto (fino a 48 ore).', 'Long jobs: while data flows the job is not interrupted (up to 48 hours).'),
   license: () => L('Chiave di licenza: un PC alla volta in USB fisico; non viene mai rilasciata per inattività e a chi la chiede passa solo dopo almeno 5 minuti di preavviso.', 'License key: one PC at a time over physical USB; never released for inactivity and handed over only after at least 5 minutes of notice.'),
 };
@@ -379,7 +379,7 @@ async function pageDevices(main, _arg, alive) {
     $('#dev-fav').innerHTML = S.fav && S.fav.paused && S.fav.favorites.length ? `<button class="btn p" type="button" id="dev-resume">${L('Riprendi i preferiti', 'Resume favorites')}</button>` : '';
     if ($('#dev-resume')) $('#dev-resume').onclick = async () => { await act(() => call('/api/favorites', { method: 'POST', json: { key: '', on: false, resume: true } }), L('Preferiti ripresi', 'Favorites resumed')); draw(); };
     // Uguale a prima: non si tocca, così i movimenti non ripartono.
-    const html = shown.map((d) => deviceCard(d, own, manage)).join('');
+    const html = groupedCards(shown, (d) => deviceCard(d, own, manage));
     if (html === painted) return;
     painted = html;
     const move = fxPlaces($('#devs'));
@@ -387,6 +387,7 @@ async function pageDevices(main, _arg, alive) {
     move();
     fxAttach();
     $('#devs').querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => fxAction(b).catch((e) => toast(e.message || String(e), true))));
+    $('#devs').querySelectorAll('[data-grp]').forEach((b) => { b.onclick = () => { const off = new Set(jsonOf('lanusb-groups-shut', [])), n = b.dataset.grp; if (!off.delete(n)) off.add(n); localStorage.setItem('lanusb-groups-shut', JSON.stringify([...off])); draw(); }; });
     $('#devs').querySelectorAll('select[data-mode]').forEach((s) => (s.onchange = () => setMode(s.dataset.mode, s.value)));
   }
   // Attività recente: chi ha preso o lasciato cosa, ultime tre.
@@ -954,6 +955,22 @@ document.addEventListener('click', (e) => {
   setTimeout(() => { if (a.isConnected && a.matches(':hover')) hideHref(a); }, 0);
 }, true);
 
+/** Schede divise per gruppo, se il server ne ha; ogni gruppo si può chiudere. */
+function groupedCards(list, card) {
+  const names = [...new Set(list.map((d) => d.group || ''))].sort((a, b) => !a - !b || a.localeCompare(b, undefined, { numeric: true }));
+  if (names.length < 2 && !names[0]) return list.map(card).join('');
+  const shut = jsonOf('lanusb-groups-shut', []);
+  return names.map((n) => {
+    const l = list.filter((d) => (d.group || '') === n), off = shut.includes(n), used = l.filter((d) => holderOf(d)).length;
+    return `<h2 class="grp"><button type="button" data-grp="${esc(n)}" aria-expanded="${!off}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>${esc(n || L('Senza gruppo', 'No group'))}<small>${l.length === 1 ? L('1 dispositivo', '1 device') : L(`${l.length} dispositivi`, `${l.length} devices`)}${used ? L(`, ${used} in uso`, `, ${used} in use`) : ''}</small></button></h2>${off ? '' : l.map(card).join('')}`;
+  }).join('');
+}
+/** «lun–ven 09:00–18:00». */
+function hoursText(h) {
+  const n = IT ? ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'] : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], d = h.days & 127;
+  return `${{ 127: L('ogni giorno', 'every day'), 31: `${n[0]}–${n[4]}`, 63: `${n[0]}–${n[5]}` }[d] || n.filter((_, i) => d & (1 << i)).join(' ')} ${hm(h.from)}–${hm(h.to)}`;
+}
+
 function deviceCard(d, own, manage = own) {
   const st = d.state || {};
   const holder = st.holder && st.holder.client;
@@ -974,7 +991,9 @@ function deviceCard(d, own, manage = own) {
   if (!d.online) state('bad', L('Non disponibile', 'Unavailable'), L('scollegato dal server', 'unplugged from the server'));
   else if (!isShared(d)) state('bad', L('Non disponibile', 'Unavailable'), L('bloccato dal server', 'blocked by the server'));
   else if (holder) state(mine ? 'ok' : 'warn', L('In uso', 'In use'), mine ? L('questo PC', 'this PC') : esc(holder));
+  else if (d.closed) state('warn', L('Fuori orario', 'Closed'), esc(hoursText(d.hours)));
   else state('ok', L('Libero', 'Free'), L('in locale', 'local'));
+  if (d.hours && !d.closed && isShared(d)) pills.push(`<span class="pill" title="${L('Il server lo condivide solo in questi orari', 'The server shares it only at these times')}">${esc(hoursText(d.hours))}</span>`);
   const fav = isFav(d);
   const favStream = fav && favOf(d).when === 'stream';
   if (fav && favStream) {
@@ -987,6 +1006,8 @@ function deviceCard(d, own, manage = own) {
 
   if (!isShared(d)) {
     text = own ? L('I client non lo vedono tra quelli da usare e le loro richieste vengono rifiutate. Per sbloccarlo: «Sul server» → «Condiviso».', 'Clients do not get it among the usable devices and their requests are refused. To unblock it: «On the server» → «Shared».') : '';
+  } else if (d.closed && !own && !mine && !using) {
+    text = L(`Il server lo condivide <b>${esc(hoursText(d.hours))}</b>.`, `The server shares it <b>${esc(hoursText(d.hours))}</b>.`);
   } else {
     // USB fisico: intero su questo PC, uno alla volta, con passaggio automatico.
     if (sv.includes('physical')) {
@@ -1003,7 +1024,8 @@ function deviceCard(d, own, manage = own) {
       btn.push(`<button class="btn" type="button" data-act="when" data-key="${k}" title="${fav ? esc(favWhen(favOf(d))) + ' · ' : ''}${L('Questo PC lo collega da solo: sempre, quando apri un programma, in certi orari o durante lo streaming', 'This PC connects it by itself: always, when you open a program, at certain times or while streaming')}">${fav ? `<span class="cut">★ ${esc(favWhen(favOf(d), true))}</span>` : L('☆ Automatico…', '☆ Automatic…')}</button>`);
       if (mine && using && ['controller', 'sim_rig'].includes(d.special)) btn.push(`<button class="btn" type="button" data-act="pad" data-key="${k}" title="${L('Pulsanti, levette, grilletti, vibrazione e frequenza di risposta', 'Buttons, sticks, triggers, vibration and response rate')}">${L('Prova', 'Test')}</button>`);
       if (mine && using && (d.usage === 'long_jobs' || (use.log || []).some((l) => /serial/i.test(l)))) btn.push(`<button class="btn" type="button" data-act="serial" data-key="${k}" title="${L('Messaggi della scheda o della stampante 3D, e invio di comandi', 'Messages of the board or 3D printer, and sending commands')}">${L('Console seriale', 'Serial console')}</button>`);
-      if (d.usage === 'long_jobs' && mine) text += `<br><span class="meta">${L('Lavoro lungo: finché passano dati non viene tolto a questo PC. Nel programma (LightBurn, PrusaSlicer, OctoPrint) scegli la porta seriale indicata sotto.', 'Long job: while data flows it is not taken from this PC. In your program (LightBurn, PrusaSlicer, OctoPrint) choose the serial port shown below.')}</span>`;
+      if (d.special === 'radio' && mine) text += `<br><span class="meta">${L('Radio: resta a questo PC finché la usi. In Home Assistant, Zigbee2MQTT o nel programma SDR scegli la porta o il ricevitore indicato sotto.', 'Radio: it stays with this PC while you use it. In Home Assistant, Zigbee2MQTT or your SDR program choose the port or receiver shown below.')}</span>`;
+      else if (d.usage === 'long_jobs' && mine) text += `<br><span class="meta">${L('Lavoro lungo: finché passano dati non viene tolto a questo PC. Nel programma (LightBurn, PrusaSlicer, OctoPrint) scegli la porta seriale indicata sotto.', 'Long job: while data flows it is not taken from this PC. In your program (LightBurn, PrusaSlicer, OctoPrint) choose the serial port shown below.')}</span>`;
     }
     // AutoShare: il server tiene il dispositivo e lo usano tutti insieme.
     const as = [];
@@ -1086,6 +1108,7 @@ function deviceCard(d, own, manage = own) {
     <div class="row">${deviceIcon(d)}
       <div style="flex:1;min-width:0"><div class="name" title="${esc(d.name)}">${esc(d.name)}</div><div class="meta">${esc(kindText(d))} · ${phone ? L('📱 telefono o tablet', '📱 phone or tablet') : 'USB ' + esc(d.busid)}</div></div></div>
     <div class="pills">${pills.join('')}</div>
+    ${d.note ? `<div class="dnote">${esc(d.note)}</div>` : ''}
     ${text ? `<div class="text">${text}</div>` : ''}
     <div class="card-bottom">
       ${shared.length ? `<div class="btns">${shared.join('')}</div>` : ''}
@@ -1286,13 +1309,18 @@ async function settingsDialog(d) {
     more.push(setRow(L('Scanner', 'Scanner'), `<input name="scanner_id" value="${esc(st.scanner_id || '')}" placeholder="${L('riconosciuto da solo', 'detected automatically')}">`, '', 'scanner'));
   }
   if (d.kind === 'storage') special.push(`<section class="set"><h4>${L('File', 'Files')}</h4>${setSw(L('Solo lettura', 'Read only'), 'read_only', st.read_only, 'ro')}</section>`);
+  const feats2 = await features(), hrs = st.hours || { from: 540, to: 1080, days: 31 };
   const nApps = progs.length + (st.remote_apps || []).length + (st.busy_processes || []).length;
   const v = await dialog(`<h3>${esc(d.name)}</h3>
     ${own ? '' : `<p class="meta">${L(`Impostazioni su <b>${esc(S.current.name)}</b>: valgono per tutti i client.`, `Settings on <b>${esc(S.current.name)}</b>: they apply to every client.`)}</p>`}
     <section class="set"><h4>${L('Generale', 'General')}</h4>
       ${setRow(L('Nome', 'Name'), `<input name="display_name" value="${esc(st.display_name || '')}" placeholder="${esc(d.name)}">`, '', 'name')}
+      ${feats2.includes('groups') ? setRow(L('Gruppo', 'Group'), `<input name="group" maxlength="40" list="dv-groups" value="${esc(st.group || '')}" placeholder="${L('es. Sala 1, Laboratorio', 'e.g. Room 1, Workshop')}"><datalist id="dv-groups">${[...new Set(S.devices.map((x) => x.group).filter(Boolean))].map((g) => `<option value="${esc(g)}">`).join('')}</datalist>`)
+        + setRow(L('Nota per tutti', 'Note for everyone'), `<input name="note" maxlength="140" value="${esc(st.note || '')}" placeholder="${L('es. carta 15 × 20 caricata', 'e.g. 6 × 8 in paper loaded')}">`) : ''}
       ${setRow(L('Condivisione', 'Sharing'), sel('mode', SHARE_OPTS(), st.mode === 'disabled' ? 'disabled' : 'auto_share'), '', 'share')}
       ${setSw(L('Si può prendere in USB fisico', 'Can be taken as physical USB'), 'borrow', p.allow_exclusive_borrow, 'borrow')}
+      ${feats2.includes('groups') ? setSw(L('Solo in certi orari', 'Only at certain times'), 'timed', !!st.hours, '', L('Fuori orario le richieste nuove vengono rifiutate; chi lo sta usando finisce.', 'Outside these times new requests are refused; whoever is using it can finish.'))
+        + `<div class="set-hours" ${st.hours ? '' : 'hidden'}><input type="time" name="hfrom" aria-label="${L('Dalle', 'From')}" value="${hm(hrs.from)}"> – <input type="time" name="hto" aria-label="${L('Alle', 'To')}" value="${hm(hrs.to)}"><div class="days">${DAYS().map((n, i) => `<label><input type="checkbox" data-hday="${i}" ${hrs.days & (1 << i) ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div></div>` : ''}
     </section>
     ${d.special === 'license_key' ? `<div class="notice">${L('Chiave di licenza: un PC alla volta, solo in USB fisico. Chi la usa ha almeno 5 minuti per salvare prima che passi a un altro. Quelle di rete (es. Sentinel HL Net) i programmi le trovano da soli.', 'License key: one PC at a time, physical USB only. Whoever uses it has at least 5 minutes to save before it moves on. Network keys (e.g. Sentinel HL Net) are found by the programs themselves.')}</div>` : ''}
     ${special.join('')}
@@ -1333,6 +1361,7 @@ async function settingsDialog(d) {
       if ($('#ra-add')) $('#ra-add').onclick = () => { $('#ra-list').insertAdjacentHTML('beforeend', appRow()); bindDel(); };
       bindDel();
       programsSection(d, progs, hidden);
+      const timed = $('#dlg-form').elements.timed; if (timed) timed.onchange = () => { dlg.querySelector('.set-hours').hidden = !timed.checked; };
       $('#pol-def').onclick = () => {
         // Gli stessi di HandoffPolicy::for_kind.
         const k = $('#dlg-form').elements.kind.value || d.kind;
@@ -1366,6 +1395,13 @@ async function settingsDialog(d) {
   const secs = (n) => Math.max(0, Math.round((+val(n) || 0) * (+val(n + '_unit') || 1)));
   st.display_name = val('display_name') || null;
   st.kind_override = val('kind') || null;
+  if (f.elements.group) {
+    st.group = val('group') || null; st.note = val('note') || null;
+    const mins = (t) => { const [a, b] = t.split(':'); return +a * 60 + +b; }, days = [...f.querySelectorAll('[data-hday]:checked')].reduce((n, x) => n | (1 << +x.dataset.hday), 0);
+    if (!f.elements.timed.checked) st.hours = null;
+    else if (!val('hfrom') || !val('hto') || !days || val('hfrom') === val('hto')) toast(L('Orari non cambiati: scegli inizio, fine e almeno un giorno.', 'Times not changed: choose start, end and at least one day.'), true);
+    else st.hours = { from: mins(val('hfrom')), to: mins(val('hto')), days };
+  }
   st.mode = val('mode');
   st.usage = val('usage') || null;
   if (f.elements.printer_queue) st.printer_queue = val('printer_queue') || null;

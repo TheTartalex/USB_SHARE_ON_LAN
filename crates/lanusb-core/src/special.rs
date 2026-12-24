@@ -46,6 +46,18 @@ pub enum Special {
     Serial,
     /// Chiave hardware di licenza (dongle): Sentinel/HASP, CodeMeter, ROCKEY.
     LicenseKey,
+    /// Tastiera, pad o superficie MIDI (dalla 0.4.5, come le seguenti).
+    Midi,
+    /// Tavoletta grafica o display con penna (Wacom, XP-Pen, Huion).
+    Tablet,
+    /// Tastierino programmabile (Stream Deck).
+    Deck,
+    /// Lettore di codici a barre.
+    Barcode,
+    /// Gruppo di continuità: il programma lo controlla di continuo.
+    Ups,
+    /// Radio USB: coordinatori Zigbee e Z-Wave, ricevitori SDR.
+    Radio,
     /// Categoria di una versione più nuova.
     #[serde(other)]
     Unknown,
@@ -68,8 +80,8 @@ pub enum Usage {
 impl Special {
     pub fn usage(self) -> Usage {
         match self {
-            Special::Controller | Special::SimRig | Special::Vr => Usage::Gaming,
-            Special::Printer3d | Special::Laser | Special::Cnc | Special::Serial => Usage::LongJobs,
+            Special::Controller | Special::SimRig | Special::Vr | Special::Midi | Special::Tablet | Special::Deck | Special::Barcode | Special::Ups => Usage::Gaming,
+            Special::Printer3d | Special::Laser | Special::Cnc | Special::Serial | Special::Radio => Usage::LongJobs,
             Special::LicenseKey => Usage::License,
             Special::Unknown => Usage::Standard,
         }
@@ -85,6 +97,12 @@ impl Special {
             Special::Cnc => "CNC",
             Special::Serial => crate::tr!("Porta seriale (stampante 3D, laser, CNC)", "Serial port (3D printer, laser, CNC)"),
             Special::LicenseKey => crate::tr!("Chiave di licenza", "License key"),
+            Special::Midi => crate::tr!("Strumento MIDI", "MIDI instrument"),
+            Special::Tablet => crate::tr!("Tavoletta grafica", "Drawing tablet"),
+            Special::Deck => crate::tr!("Tastierino programmabile", "Macro keypad"),
+            Special::Barcode => crate::tr!("Lettore di codici", "Barcode reader"),
+            Special::Ups => crate::tr!("Gruppo di continuità", "UPS"),
+            Special::Radio => crate::tr!("Radio (Zigbee, Z-Wave, SDR)", "Radio (Zigbee, Z-Wave, SDR)"),
             Special::Unknown => crate::tr!("Altro", "Other"),
         }
     }
@@ -94,7 +112,7 @@ impl Usage {
     pub fn label(self) -> &'static str {
         match self {
             Usage::Standard => crate::tr!("Normale", "Standard"),
-            Usage::Gaming => crate::tr!("Gaming (sempre pronto)", "Gaming (always ready)"),
+            Usage::Gaming => crate::tr!("Sempre pronto (gaming, MIDI, tavolette)", "Always ready (gaming, MIDI, tablets)"),
             Usage::LongJobs => crate::tr!("Lavori lunghi (stampa 3D, laser, CNC)", "Long jobs (3D printing, laser, CNC)"),
             Usage::License => crate::tr!("Chiave di licenza (passa solo con preavviso)", "License key (handed over only with notice)"),
         }
@@ -251,6 +269,25 @@ const IDS: &[(u16, Option<u16>, Special)] = &[
     (0x16c0, Some(0x0483), Special::Serial), // Teensy
     (0x2341, None, Special::Serial),         // Arduino
     (0x2a03, None, Special::Serial),         // Arduino.org
+    // Tavolette grafiche.
+    (0x056a, None, Special::Tablet), // Wacom
+    (0x28bd, None, Special::Tablet), // XP-Pen
+    (0x256c, None, Special::Tablet), // Huion
+    // Lettori di codici (marche che fanno solo quello, collegati via USB).
+    (0x0c2e, None, Special::Barcode), // Honeywell / Metrologic
+    (0x05e0, None, Special::Barcode), // Symbol / Zebra
+    (0x05f9, None, Special::Barcode), // Datalogic / PSC
+    // Gruppi di continuità.
+    (0x051d, None, Special::Ups), // APC
+    (0x0764, None, Special::Ups), // CyberPower
+    (0x0463, None, Special::Ups), // Eaton / MGE
+    // Radio: Zigbee, Z-Wave, SDR.
+    (0x1cf1, Some(0x0030), Special::Radio), // ConBee II
+    (0x0658, Some(0x0200), Special::Radio), // Aeotec Z-Stick, UZB
+    (0x0451, Some(0x16a8), Special::Radio), // CC2531
+    (0x0bda, Some(0x2832), Special::Radio), // RTL2832U
+    (0x0bda, Some(0x2838), Special::Radio), // RTL2838
+    (0x1df7, None, Special::Radio),         // SDRplay
 ];
 
 const PRINTER_WORDS: &[&str] = &["3d printer", "stampante 3d", "prusa", "creality", "ender", "marlin", "klipper", "anycubic", "elegoo", "voron", "bambu", "artillery", "sovol", "flashforge"];
@@ -259,6 +296,9 @@ const CNC_WORDS: &[&str] = &["cnc", "router", "spindle", "mill", "fresa", "shape
 const SIM_WORDS: &[&str] = &["wheel", "volante", "pedal", "shifter", "hotas", "throttle", "joystick", "button box", "rudder", "yoke", "racing", "flight"];
 const PAD_WORDS: &[&str] = &["gamepad", "game controller", "controller", "dualsense", "dualshock", "xbox", "joy-con", "pro controller"];
 const VR_WORDS: &[&str] = &["vive", "valve index", "pimax", "lighthouse", "watchman", "oculus", "quest", "vr tracker", "facial tracker", "bigscreen beyond"];
+
+const RADIO_WORDS: &[&str] = &["zigbee", "z-wave", "zwave", "conbee", "skyconnect", "thread dongle", "rtl2838", "rtl-sdr", "airspy", "hackrf"];
+const BARCODE_WORDS: &[&str] = &["barcode", "bar code", "code reader", "qr reader", "handheld scanner"];
 
 /// Classe USB «Communications» (CDC) e «CDC Data»: porta seriale.
 const CLASS_CDC: u8 = 0x02;
@@ -292,6 +332,10 @@ pub fn detect(dev: &UsbDeviceInfo, kind: DeviceKind) -> Option<Special> {
             base
         }
     };
+    // Molte radio hanno un convertitore seriale comune: lo dice il nome.
+    if has(RADIO_WORDS) {
+        return Some(Special::Radio);
+    }
     match by_id {
         Some(Special::Serial) => return Some(maker(Special::Serial)),
         Some(s) => return Some(s),
@@ -299,6 +343,19 @@ pub fn detect(dev: &UsbDeviceInfo, kind: DeviceKind) -> Option<Special> {
     }
     if has(VR_WORDS) {
         return Some(Special::Vr);
+    }
+    // Audio con la sola parte MIDI (1/3) e nessun flusso sonoro (1/2):
+    // tastiere, pad e superfici. Le schede audio con il MIDI restano audio.
+    if dev.interfaces.iter().any(|i| i.class == 1 && i.subclass == 3) && !dev.interfaces.iter().any(|i| i.class == 1 && i.subclass == 2) {
+        return Some(Special::Midi);
+    }
+    if kind == DeviceKind::Input {
+        if text.contains("stream deck") {
+            return Some(Special::Deck);
+        }
+        if has(BARCODE_WORDS) {
+            return Some(Special::Barcode);
+        }
     }
     if kind == DeviceKind::Input {
         if has(SIM_WORDS) {
@@ -352,6 +409,27 @@ mod tests {
         assert_eq!(detect(&dev(0x9999, 0x0001, "Generic CDC device", &[2, 0x0a]), DeviceKind::Other), Some(Special::Serial));
         assert_eq!(detect(&dev(0x9999, 0x0001, "Ruida RDC6445 controller", &[0xff]), DeviceKind::Other), Some(Special::Laser));
         assert_eq!(detect(&dev(0x9999, 0x0001, "Mass storage", &[8]), DeviceKind::Storage), None);
+    }
+
+    #[test]
+    fn studio_shop_and_home_devices() {
+        use crate::model::UsbInterface;
+        let face = |class, subclass| UsbInterface { class, subclass, ..Default::default() };
+        let with = |d: UsbDeviceInfo, i: &[(u8, u8)]| UsbDeviceInfo { interfaces: i.iter().map(|(c, s)| face(*c, *s)).collect(), ..d };
+        assert_eq!(detect(&with(dev(0x09e8, 0x0032, "AKAI MPK Mini", &[1, 1]), &[(1, 1), (1, 3)]), DeviceKind::Audio), Some(Special::Midi));
+        // Una scheda audio con le porte MIDI resta una scheda audio.
+        assert_eq!(detect(&with(dev(0x1235, 0x8211, "Scarlett Solo USB", &[1, 1, 1]), &[(1, 1), (1, 2), (1, 3)]), DeviceKind::Audio), None);
+        assert_eq!(detect(&dev(0x056a, 0x0374, "Wacom Intuos S", &[3]), DeviceKind::Input), Some(Special::Tablet));
+        assert_eq!(detect(&dev(0x0fd9, 0x006d, "Elgato Stream Deck", &[3]), DeviceKind::Input), Some(Special::Deck));
+        // Le schede di acquisizione della stessa marca no.
+        assert_eq!(detect(&dev(0x0fd9, 0x0066, "Elgato Cam Link 4K", &[0x0e]), DeviceKind::Webcam), None);
+        assert_eq!(detect(&dev(0x05e0, 0x1200, "Symbol Bar Code Scanner", &[3]), DeviceKind::Input), Some(Special::Barcode));
+        assert_eq!(detect(&dev(0x051d, 0x0002, "APC Back-UPS", &[3]), DeviceKind::Input), Some(Special::Ups));
+        assert_eq!(detect(&dev(0x10c4, 0xea60, "ITead Sonoff Zigbee 3.0 USB Dongle Plus", &[0xff]), DeviceKind::Other), Some(Special::Radio));
+        assert_eq!(detect(&dev(0x10c4, 0xea60, "CP2102 USB to UART", &[0xff]), DeviceKind::Other), Some(Special::Serial));
+        assert_eq!(Special::Midi.usage(), Usage::Gaming);
+        assert_eq!(Special::Radio.usage(), Usage::LongJobs);
+        assert_eq!(serde_json::to_string(&Special::Barcode).unwrap(), "\"barcode\"");
     }
 
     #[test]

@@ -73,6 +73,16 @@ pub struct DeviceSettings {
     /// (eSCL, scansione di rete standard) per Windows, macOS, Linux e telefoni (dalla 0.3.9).
     #[serde(default)]
     pub escl: bool,
+    /// Gruppo della pagina «Dispositivi» («Sala 1», «Laboratorio»; dalla 0.4.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Nota per chi lo usa («carta 15 × 20 caricata»), sulla scheda di tutti.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Orari in cui è condiviso (vuoto = sempre). Chi lo sta già usando
+    /// finisce; le richieste nuove aspettano l'apertura.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hours: Option<Hours>,
     /// Versione delle regole predefinite con cui è stato salvato (0 = prima
     /// della 0.4.3), per aggiornare solo i valori mai scelti a mano.
     #[serde(default)]
@@ -132,6 +142,9 @@ impl DeviceSettings {
             programs: Vec::new(),
             hidden_programs: Vec::new(),
             escl: false,
+            group: None,
+            note: None,
+            hours: None,
             policy_rev: POLICY_REV,
         }
     }
@@ -142,6 +155,48 @@ impl DeviceSettings {
 
     pub fn is_allowed(&self, client: &str) -> bool {
         self.allowed_clients.is_empty() || self.allowed_clients.iter().any(|c| c == client)
+    }
+
+    /// Condiviso adesso? `clock`: giorno (0 = lunedì) e minuto del server.
+    pub fn open_at(&self, clock: (u8, u16)) -> bool {
+        self.hours.is_none_or(|h| h.contains(clock.0, clock.1))
+    }
+}
+
+/// Dalle… alle… (minuti dalla mezzanotte), nei giorni scelti.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hours {
+    pub from: u16,
+    pub to: u16,
+    /// Un bit per giorno, lunedì = 1.
+    pub days: u8,
+}
+
+impl Hours {
+    /// `day`: 0 = lunedì. Un orario che passa la mezzanotte (22–6) vale per
+    /// la sera del giorno scelto e la mattina dopo.
+    pub fn contains(&self, day: u8, minute: u16) -> bool {
+        let on = |d: u8| self.days & (1 << (d % 7)) != 0;
+        if self.from <= self.to {
+            on(day) && (self.from..self.to).contains(&minute)
+        } else {
+            (on(day) && minute >= self.from) || (on(day + 6) && minute < self.to)
+        }
+    }
+}
+
+impl Hours {
+    /// «lun mar mer · 09:00–18:00», nella lingua del programma.
+    pub fn text(&self) -> String {
+        let names = crate::tr!(["lun", "mar", "mer", "gio", "ven", "sab", "dom"], ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
+        let days: Vec<&str> = names.iter().enumerate().filter(|(i, _)| self.days & (1 << i) != 0).map(|(_, n)| *n).collect();
+        let days = match self.days & 0x7f {
+            0x7f => crate::tr!("ogni giorno", "every day").to_string(),
+            0x1f => crate::tr!("lun–ven", "Mon–Fri").to_string(),
+            0x3f => crate::tr!("lun–sab", "Mon–Sat").to_string(),
+            _ => days.join(" "),
+        };
+        format!("{days} {:02}:{:02}–{:02}:{:02}", self.from / 60, self.from % 60, self.to / 60, self.to % 60)
     }
 }
 
