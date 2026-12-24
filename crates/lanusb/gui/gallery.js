@@ -132,7 +132,8 @@ async function printFromDisk(photos, o) {
       const r = await fetch(isRaw(f.name) ? o.thumb(f, 2) : o.url(f.name), { credentials: 'same-origin' });
       if (!r.ok) throw new Error(`${f.name}: ${L('non leggibile', 'not readable')}`);
       out.push(new File([await r.blob()], isRaw(f.name) ? f.name.replace(/\.\w+$/, '.jpg') : f.name, { type: isRaw(f.name) ? 'image/jpeg' : mimeOf(f.name) }));
+      if (f.copies) out[i].copies = f.copies;
     }
   } finally { bar(''); }
-  await printStudio(d, out);
+  await printStudio(d, out, { preset: o.preset });
 }

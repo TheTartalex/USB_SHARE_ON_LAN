@@ -203,7 +203,8 @@ function levelsFilter(p) {
 const LOGO_AT = () => [['br', L('In basso a destra', 'Bottom right')], ['bl', L('In basso a sinistra', 'Bottom left')], ['tr', L('In alto a destra', 'Top right')], ['tl', L('In alto a sinistra', 'Top left')], ['c', L('Al centro, leggero', 'Centre, faint')]];
 const jsonOf = (k, def) => { try { return JSON.parse(localStorage.getItem(k)) || def; } catch (_) { return def; } };
 
-async function printStudio(d, files = []) {
+/** `o.preset`: nome del formato salvato da usare, se c'è. `file.copies`: quante. */
+async function printStudio(d, files = [], { preset = '' } = {}) {
   const feats = await features();
   const capsWait = feats.includes('print-caps') ? srv(`/devices/${enc(d.key)}/print-caps?client=${enc(S.me.name)}`).catch(() => null) : Promise.resolve(null);
   const memKey = `lanusb-print:${d.key}`;
@@ -328,7 +329,7 @@ async function printStudio(d, files = []) {
       try {
         const b = await createImageBitmap(f); const k = Math.min(1, 1500 / Math.max(b.width, b.height));
         const small = k < 1 ? await createImageBitmap(b, { resizeWidth: Math.round(b.width * k), resizeHeight: Math.round(b.height * k), resizeQuality: 'medium' }) : b;
-        photos.push({ file: f, name: f.name || 'foto.jpg', w: b.width, h: b.height, small, count: 1, rot: 0, zoom: 1, dx: 0, dy: 0 });
+        photos.push({ file: f, name: f.name || 'foto.jpg', w: b.width, h: b.height, small, count: Math.min(200, f.copies || 1), rot: 0, zoom: 1, dx: 0, dy: 0 });
         if (small !== b) b.close();
       } catch (e) { if (/tiff?$/i.test(f.name) || /tiff/.test(f.type)) direct.push(f); else toast(L(`${f.name}: immagine non leggibile`, `${f.name}: unreadable image`), true); }
       if (n % 4 === 0) { thumbs(); draw(); }
@@ -382,6 +383,11 @@ async function printStudio(d, files = []) {
   el.logoSize.oninput = () => { o.logoSize = +el.logoSize.value; form.querySelector('[data-sv="logoSize"]').textContent = o.logoSize + '%'; paint(); };
   el.auto.onchange = () => { o.auto = el.auto.checked; draw(); };
   drawPresets(); if (localStorage.getItem('lanusb-print-logo')) setLogo(localStorage.getItem('lanusb-print-logo'));
+  if (preset) capsWait.then(() => {
+    if (!document.contains(view)) return;
+    const k = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '').replace(/(\d)x(?=\d)/g, '$1'), i = presets().findIndex((x) => k(x.name) === k(preset)), b = i >= 0 && $(`#st-pre [data-pr="${i}"]`);
+    if (b) { b.click(); msg(L(`Formato «${preset}» impostato.`, `Format “${preset}” set.`)); } else msg(L(`Ordinate in «${preset}»: scegli carta e impaginazione. Se le salvi con «Salva formato» con questo nome, la prossima volta si impostano da sole.`, `Ordered as “${preset}”: choose paper and layout. If you save them with “Save format” under this name, next time they are set by themselves.`));
+  });
   // Foto copiate (Ctrl+C da qualunque programma, anche su un altro PC).
   const paste = (e) => { const f = [...(e.clipboardData ? e.clipboardData.files : [])].filter((x) => /^image\//.test(x.type)); if (f.length) { e.preventDefault(); add(f.map((x, i) => (x.name && x.name !== 'image.png' ? x : new File([x], L('incollata', 'pasted') + (photos.length + i + 1) + '.png', { type: x.type })))); } };
   document.addEventListener('paste', paste);

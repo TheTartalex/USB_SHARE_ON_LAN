@@ -7,7 +7,8 @@ dispositivi e comandi.
 Client e server vanno aggiornati tutti e due: una funzione che il server non
 conosce ancora semplicemente non compare.
 
-- [Stampare](#stampare) · [Cabina foto](#cabina-foto) · [Etichette](#etichette)
+- [Stampare](#stampare) · [Cabina foto](#cabina-foto) ·
+  [Clienti con il telefono](#clienti-con-il-telefono) · [Etichette](#etichette)
 - [Scanner](#scanner) · [Webcam](#webcam) · [Dischi e schede](#dischi-e-schede)
 - [Tra i PC](#tra-i-pc): invio di file, appunti condivisi, un mouse per più PC
 - [Prove e diagnosi](#prove-e-diagnosi) · [Avvisi ad altri programmi](#avvisi-ad-altri-programmi)
@@ -62,6 +63,12 @@ QR con la fotocamera: nessuna app, nessun abbinamento, pagina nella sua lingua
   scrive nome e richieste, preme «Ho finito». Al PC che ha creato il QR arriva
   un avviso; le foto sono divise per cliente, con **Stampa…** e **Scarica**. Se
   il Wi‑Fi cade un momento, l'invio riprende da dove era.
+- **Ordine**: scrivi i formati, uno per riga, anche con il prezzo («10×15 = 0,30»).
+  Il cliente sceglie formato e copie, per tutte o foto per foto, e vede il totale
+  da pagare al banco (LanUSB non incassa niente). Sul PC l'ordine è diviso per
+  formato: **Stampa…** apre la stampa con le copie già impostate. Se tra i tuoi
+  formati salvati ce n'è uno con lo stesso nome, imposta anche carta e
+  impaginazione.
 - **Consegna foto**: scegli le foto dal PC, o dalla galleria di una scheda con «A
   un cliente…». Il cliente le guarda, segna con il cuore quelle che vuole e, se
   lo permetti, scarica gli originali; altrimenti vede solo anteprime piccole.
@@ -74,7 +81,9 @@ accettano solo foto, video e PDF, fino a 2 GB l'uno. Le foto ricevute si
 cancellano da sole dopo i giorni che scegli (la pagina lo dice al cliente),
 quelle consegnate alla scadenza del QR. La pagina viaggia in HTTP, senza
 cifratura, come quella dei telefoni sulla porta 7340: usa un Wi‑Fi protetto da
-password. Le foto HEIC si scaricano, ma dal browser non si stampano.
+password. Le foto HEIC degli
+iPhone diventano JPEG sul telefono quando il browser lo permette; le altre si
+scaricano, ma dal browser non si stampano.
 
 ## Etichette
 

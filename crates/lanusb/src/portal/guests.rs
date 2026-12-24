@@ -55,6 +55,38 @@ pub struct Link {
     #[serde(default)]
     pub choose: bool,
     pub keep_days: u32,
+    /// Formati tra cui scegliere, con il prezzo se il negozio lo scrive.
+    #[serde(default)]
+    pub formats: Vec<Format>,
+    #[serde(default)]
+    pub currency: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Format {
+    pub name: String,
+    /// Centesimi per copia.
+    #[serde(default)]
+    pub price: Option<u32>,
+}
+
+/// Una riga dell'ordine: quella foto, in quel formato, quante copie.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Line {
+    pub file: String,
+    pub format: String,
+    pub copies: u32,
+}
+
+/// Solo righe possibili: foto che ci sono, formati del negozio.
+fn order(lines: Vec<Line>, have: &[Item], formats: &[Format]) -> Vec<Line> {
+    let mut out: Vec<Line> = Vec::new();
+    for l in lines {
+        if have.iter().any(|f| f.name == l.file) && formats.iter().any(|f| f.name == l.format) && !out.iter().any(|o| o.file == l.file && o.format == l.format) {
+            out.push(Line { copies: l.copies.clamp(1, 99), ..l });
+        }
+    }
+    out
 }
 
 /// Un cliente: quello che ha scritto e quello che ha scelto.
@@ -71,6 +103,8 @@ pub struct Visitor {
     /// Le foto scelte.
     #[serde(default)]
     pub picks: Vec<String>,
+    #[serde(default)]
+    pub order: Vec<Line>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -287,7 +321,7 @@ async fn c_info(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInf
     let files = if l.kind == Kind::Give { items(&s.guests().folder(&id, "").ok_or_else(gone)?) } else { vec![] };
     Ok(Json(serde_json::json!({
         "kind": l.kind, "title": l.title, "server": s.name(), "expires": l.expires, "download": l.download, "choose": l.choose,
-        "keep_days": l.keep_days, "files": files, "max_chunk": MAX_CHUNK, "max_file": MAX_FILE, "types": TYPES,
+        "keep_days": l.keep_days, "formats": l.formats, "currency": l.currency, "files": files, "max_chunk": MAX_CHUNK, "max_file": MAX_FILE, "types": TYPES,
     })))
 }
 
@@ -398,6 +432,8 @@ struct Done {
     note: String,
     #[serde(default)]
     picks: Vec<String>,
+    #[serde(default)]
+    order: Vec<Line>,
 }
 
 async fn c_done(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>, ConnectInfo(a): ConnectInfo<SocketAddr>, h: HeaderMap, Json(b): Json<Done>) -> Result<StatusCode, ApiErr> {
@@ -409,6 +445,10 @@ async fn c_done(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, Str
     if n == 0 {
         return Err(fail(StatusCode::BAD_REQUEST, tr!("non c'è ancora nessuna foto", "there are no photos yet")));
     }
+    let mut order = order(b.order, &have, &l.formats);
+    if l.kind == Kind::Give {
+        order.retain(|o| picks.contains(&o.file));
+    }
     let name = short(&b.name, 60);
     let v = s
         .guests()
@@ -417,6 +457,7 @@ async fn c_done(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, Str
             v.note = short(&b.note, 1000);
             v.done = true;
             v.picks = picks;
+            v.order = order;
         })
         .ok_or_else(|| fail(StatusCode::BAD_REQUEST, "who"))?;
     tracing::info!("clienti: «{}», {n} foto", l.title);
@@ -441,6 +482,10 @@ struct NewLink {
     keep_days: Option<u32>,
     #[serde(default)]
     client: String,
+    #[serde(default)]
+    formats: Vec<Format>,
+    #[serde(default)]
+    currency: String,
 }
 
 async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
@@ -457,7 +502,7 @@ async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
                     .into_iter()
                     .map(|v| {
                         let f = if l.kind == Kind::Take { items(&g.folder(&l.id, &v.id).unwrap_or_default()) } else { vec![] };
-                        serde_json::json!({ "id": v.id, "name": v.name, "note": v.note, "at": v.at, "done": v.done, "picks": v.picks, "files": f })
+                        serde_json::json!({ "id": v.id, "name": v.name, "note": v.note, "at": v.at, "done": v.done, "picks": v.picks, "order": v.order, "files": f })
                     })
                     .collect();
                 serde_json::json!({ "link": l, "files": files, "visitors": who })
@@ -477,9 +522,18 @@ async fn create(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthCl
     let hours = b.hours.map(|h| u64::from(h.clamp(1, 24 * 90)));
     // Le copie preparate non restano in giro per sempre.
     let hours = hours.or((b.kind == Kind::Give).then_some(24 * 7));
+    let mut formats: Vec<Format> = Vec::new();
+    for f in b.formats.into_iter().take(30) {
+        let name = short(&f.name.replace('\n', " "), 40);
+        if !name.is_empty() && !formats.iter().any(|x| x.name == name) {
+            formats.push(Format { name, ..f });
+        }
+    }
     let l = Link {
         id: String::new(),
         kind: b.kind,
+        formats,
+        currency: short(&b.currency, 4),
         title: if title.is_empty() { tr!("Foto", "Photos").into() } else { title },
         by: who.map(|w| w.0.name).unwrap_or(b.client),
         created: 0,
@@ -533,7 +587,7 @@ mod tests {
     use super::*;
 
     fn link(kind: Kind, expires: Option<u64>) -> Link {
-        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7 }
+        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], currency: String::new() }
     }
 
     #[test]
@@ -574,6 +628,15 @@ mod tests {
         assert!(dir.join("a.jpg").exists());
         g.sweep_at(t0 + 8 * 86400);
         assert!(g.get(&take.id).is_none() && !dir.exists());
+    }
+
+    #[test]
+    fn orders_only_what_exists() {
+        let have = [Item { name: "a.jpg".into(), size: 1 }, Item { name: "b.jpg".into(), size: 1 }];
+        let f = [Format { name: "10×15".into(), price: Some(30) }];
+        let l = |file: &str, format: &str, copies| Line { file: file.into(), format: format.into(), copies };
+        let o = order(vec![l("a.jpg", "10×15", 2), l("a.jpg", "10×15", 5), l("x.jpg", "10×15", 1), l("b.jpg", "50×70", 1), l("b.jpg", "10×15", 5000)], &have, &f);
+        assert_eq!(o, [l("a.jpg", "10×15", 2), l("b.jpg", "10×15", 99)]);
     }
 
     #[test]

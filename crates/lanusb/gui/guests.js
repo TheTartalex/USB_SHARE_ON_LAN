@@ -27,6 +27,14 @@ async function giveFiles(id, files, bar) {
   bar('');
 }
 
+/** «10×15 = 0,30» → { name, price in centesimi }, e il simbolo usato. */
+function parseFormats(t) {
+  let currency = '€';
+  const formats = t.split('\n').map((l) => { const m = l.trim().match(/^(.+?)(?:\s*[=:;\t]\s*([€$£]|CHF)?\s*(\d+(?:[.,]\d{1,2})?)\s*([€$£]|CHF)?)?$/); if (!m) return null; if (m[2] || m[4]) currency = m[2] || m[4]; return { name: m[1].trim().slice(0, 40), price: m[3] ? Math.round(parseFloat(m[3].replace(',', '.')) * 100) : null }; }).filter(Boolean);
+  return { formats, currency };
+}
+const money = (c, cur) => `${(c / 100).toLocaleString(IT ? 'it-IT' : 'en-GB', { minimumFractionDigits: 2 })} ${cur || '€'}`;
+
 /** Domande per un collegamento nuovo; torna quello creato, o `null`. */
 async function newGuestLink(kind, title = '') {
   const give = kind === 'give', o = (v, t, on) => `<option value="${v}" ${on ? 'selected' : ''}>${t}</option>`; let b = null;
@@ -36,10 +44,12 @@ async function newGuestLink(kind, title = '') {
     <div class="fields"><label class="field">${L('Funziona per', 'Works for')} <select name="hours">${give ? '' : o('', L('sempre (cartello fisso)', 'always (fixed sign)'), true)}${o(2, L('2 ore', '2 hours'))}${o(24, L('un giorno', 'one day'))}${o(168, L('una settimana', 'one week'), give)}${o(720, L('un mese', 'one month'))}</select></label>
     ${give ? '' : `<label class="field">${L('Tieni le foto per', 'Keep photos for')} <select name="keep">${o(1, L('un giorno', 'one day'))}${o(3, L('3 giorni', '3 days'))}${o(7, L('una settimana', 'one week'), true)}${o(30, L('un mese', 'one month'))}</select></label>`}</div>
     ${give ? `<label class="chk"><input type="checkbox" name="choose" checked> ${L('Può segnare le foto che vuole', 'Can mark the photos they want')}</label><label class="chk"><input type="checkbox" name="download"> ${L('Può scaricare gli originali (altrimenti vede solo anteprime piccole)', 'Can download the originals (otherwise only small previews)')}</label>` : ''}
+    <label class="field">${L('Formati da far scegliere, uno per riga, con il prezzo se vuoi (facoltativo)', 'Formats to choose from, one per line, with the price if you like (optional)')} <textarea name="formats" rows="3" spellcheck="false" placeholder="10×15 = 0,30&#10;13×18 = 0,60&#10;20×30">${esc(localStorage.getItem('lanusb-gformats') || '')}</textarea></label>
     <p class="meta">${L('Lo apre solo chi inquadra il QR, dalla tua rete. Ognuno vede solo le sue cose.', 'Only people who scan the QR code can open it, from your network. Everyone sees only their own things.')}</p>
     <div class="actions"><button class="btn" value="">${L('Annulla', 'Cancel')}</button><button class="btn p" value="ok">${L('Crea il QR', 'Create the QR code')}</button></div>`, { onOpen: (d) => { b = d; d.querySelector('[name=title]').focus(); } });
   if (ok !== 'ok') return null;
-  const v = (n) => b.querySelector(`[name=${n}]`), body = { kind, title: v('title').value, hours: v('hours').value ? +v('hours').value : null, client: S.me.name };
+  const v = (n) => b.querySelector(`[name=${n}]`), body = { kind, title: v('title').value, hours: v('hours').value ? +v('hours').value : null, client: S.me.name, ...parseFormats(v('formats').value) };
+  localStorage.setItem('lanusb-gformats', v('formats').value);
   if (give) { body.choose = v('choose').checked; body.download = v('download').checked; } else body.keep_days = +v('keep').value;
   return act(() => srv('/guests', { method: 'POST', json: body }));
 }
@@ -91,9 +101,12 @@ async function pageGuests(main, _arg, alive) {
   const by = (x, v) => (x.link.kind === 'take' ? v.files : x.files.filter((f) => v.picks.includes(f.name)));
   const guest = (x, v) => {
     const f = by(x, v), who = x.link.kind === 'take' ? v.id : '', b = f.reduce((a, y) => a + y.size, 0);
+    // L'ordine, formato per formato: ognuno si stampa con le sue copie.
+    const groups = x.link.formats.map((m) => { const o = v.order.filter((y) => y.format === m.name), n = o.reduce((a, y) => a + y.copies, 0); return o.length ? { m, n, o } : null; }).filter(Boolean), sum = groups.reduce((a, g) => a + (g.m.price || 0) * g.n, 0);
+    const ord = groups.length ? `<div class="gb-o">${groups.map((g) => `<div><b>${esc(g.m.name)}</b><span class="meta">${L(`${g.o.length} foto, ${g.n} ${g.n === 1 ? 'copia' : 'copie'}`, `${g.o.length} photos, ${g.n} ${g.n === 1 ? 'copy' : 'copies'}`)}${g.m.price ? ` · ${money(g.m.price * g.n, x.link.currency)}` : ''}</span><button class="btn p" type="button" data-print="${x.link.id} ${v.id} ${x.link.formats.indexOf(g.m)}">${L('Stampa…', 'Print…')}</button></div>`).join('')}${sum ? `<div class="tot"><span class="meta">${L('Totale', 'Total')}</span><b>${money(sum, x.link.currency)}</b></div>` : ''}</div>` : '';
     return `<div class="gb-v"><div class="row"><b>${esc(v.name || L('Senza nome', 'No name'))}</b>${v.done ? '' : `<span class="pill warn">${L('sta mandando…', 'sending…')}</span>`}<span class="meta">${x.link.kind === 'take' ? L(`${f.length} file · ${size(b)}`, `${f.length} files · ${size(b)}`) : L(`${f.length} scelte`, `${f.length} chosen`)} · ${ago(v.at)}</span><span class="grow"></span>
-      ${f.some((y) => isPhoto(y.name)) ? `<button class="btn p" type="button" data-print="${x.link.id} ${v.id}">${L('Stampa…', 'Print…')}</button>` : ''}${f.length ? `<button class="btn" type="button" data-zip="${x.link.id} ${v.id}">${L('Scarica', 'Download')}</button>` : ''}<button class="btn danger" type="button" data-dv="${x.link.id} ${v.id}">${L('Elimina', 'Delete')}</button></div>
-      ${v.note ? `<p class="gb-note">“${esc(v.note)}”</p>` : ''}${strip(x.link.id, who, f)}</div>`;
+      ${!groups.length && f.some((y) => isPhoto(y.name)) ? `<button class="btn p" type="button" data-print="${x.link.id} ${v.id}">${L('Stampa…', 'Print…')}</button>` : ''}${f.length ? `<button class="btn" type="button" data-zip="${x.link.id} ${v.id}">${L('Scarica', 'Download')}</button>` : ''}<button class="btn danger" type="button" data-dv="${x.link.id} ${v.id}">${L('Elimina', 'Delete')}</button></div>
+      ${v.note ? `<p class="gb-note">“${esc(v.note)}”</p>` : ''}${ord}${strip(x.link.id, who, f)}</div>`;
   };
   async function draw() {
     const r = await srv('/guests', { fresh: true }); if (!alive()) return; data = r;
@@ -118,7 +131,7 @@ async function pageGuests(main, _arg, alive) {
     each('dl', async (id) => { const [x] = find(id); if (!x || !confirm(L(`Eliminare «${x.link.title}» con tutte le foto che contiene? Il QR smette di funzionare.`, `Delete “${x.link.title}” with all its photos? The QR code stops working.`))) return; await act(() => srv('/guests/' + id, { method: 'DELETE' })); again(); });
     each('dv', async (s) => { const [x, v] = find(s); if (!v || !confirm(L(`Eliminare quello che ha mandato ${v.name || 'questo cliente'}?`, `Delete what ${v.name || 'this customer'} sent?`))) return; await act(() => srv(`/guests/${x.link.id}/v/${v.id}`, { method: 'DELETE' })); again(); });
     each('zip', (s) => { const [x, v] = find(s); if (!v) return; const f = by(x, v), who = x.link.kind === 'take' ? v.id : ''; downloadUrl(f.length === 1 ? gbUrl(x.link.id, f[0].name, who) : `/api/p/s/guests/${x.link.id}/zip?who=${who}${who ? '' : `&only=${enc(v.picks.join('\n'))}`}`, f.length === 1 ? f[0].name : `${v.name || L('foto', 'photos')}.zip`); });
-    each('print', (s, b) => { const [x, v] = find(s); if (!v) return; const who = x.link.kind === 'take' ? v.id : '', t = b.textContent; printFromDisk(by(x, v).filter((f) => isPhoto(f.name)), { url: (n) => gbUrl(x.link.id, n, who), thumb: (f, lv) => gbUrl(x.link.id, f.name, who, `&thumb=${lv}`), bar: (m) => { b.disabled = !!m; b.textContent = m || t; } }).catch((e) => toast(e.message, true)); });
+    each('print', (s, b) => { const [x, v] = find(s); if (!v) return; const who = x.link.kind === 'take' ? v.id : '', t = b.textContent; const m = x.link.formats[s.split(' ')[2]], ls = m && v.order.filter((o) => o.format === m.name), fs = by(x, v).filter((f) => isPhoto(f.name)); printFromDisk(ls ? ls.map((o) => ({ ...(fs.find((f) => f.name === o.file) || {}), copies: o.copies })).filter((f) => f.name) : fs, { preset: m && m.name, url: (n) => gbUrl(x.link.id, n, who), thumb: (f, lv) => gbUrl(x.link.id, f.name, who, `&thumb=${lv}`), bar: (m) => { b.disabled = !!m; b.textContent = m || t; } }).catch((e) => toast(e.message, true)); });
   }
   const fresh = () => { shown = ''; return draw(); };
   const add = async (id, files) => { if (files.length) await giveFiles(id, files, (t) => { const b = $(`[data-bar="${id}"]`); if (b && t) b.textContent = t; }).catch((e) => toast(e.message, true)); if (alive()) fresh(); };
