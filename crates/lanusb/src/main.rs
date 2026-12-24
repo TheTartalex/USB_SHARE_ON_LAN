@@ -247,7 +247,7 @@ enum Cmd {
         #[arg(long, hide = true)]
         show_flags: bool,
     },
-    /// AutoShare: scansione dallo scanner del server (in coda con le
+    /// AutoShare: scansione dallo scanner del server (in coda con gli
     /// altri client). Il file arriva su questo PC.
     Scan {
         device: String,
@@ -452,7 +452,7 @@ enum Cmd {
     /// Cerca i server LanUSB nella rete.
     Discover,
     /// Abbina questo client a un server: il server deve
-    /// approvarla (stesso codice a 6 cifre sui due PC).
+    /// approvarlo (stesso codice a 6 cifre sui due PC).
     Pair {
         /// Nome, identificativo o indirizzo (vuoto = l'unico trovato in rete).
         server: Option<String>,
@@ -490,6 +490,19 @@ enum Cmd {
         /// Server (predefinito: quello usato per ultimo).
         #[arg(long)]
         server: Option<String>,
+    },
+    /// Appunti condivisi: quello che copi qui si incolla sugli altri PC
+    /// scelti, e viceversa (testo, immagini, file).
+    Clipboard {
+        /// `on`, `off` o `status`.
+        #[arg(default_value = "status", value_parser = ["on", "off", "status"])]
+        what: String,
+        /// Con quali PC o telefoni, separati da virgole (predefinito: tutti i PC).
+        #[arg(long)]
+        with: Option<String>,
+        /// Misura massima dei file copiati, in MB.
+        #[arg(long)]
+        max_mb: Option<u32>,
     },
     /// Prova la rete verso il server: ritardo, stabilità e velocità.
     Nettest {
@@ -906,6 +919,10 @@ mod cli_en {
         ("Manda file o un testo a un altro PC abbinato (arrivano nella sua cartella Download, con una notifica)", "Sends files or a text to another paired PC (they arrive in its Downloads folder, with a notification)"),
         ("Nome del PC (più di uno separati da virgole)", "PC name (several separated by commas)"),
         ("Testo da mandare al posto dei file", "Text to send instead of files"),
+        ("Appunti condivisi: quello che copi qui si incolla sugli altri PC scelti, e viceversa (testo, immagini, file)", "Shared clipboard: what you copy here can be pasted on the other chosen PCs, and vice versa (text, pictures, files)"),
+        ("`on`, `off` o `status`", "`on`, `off` or `status`"),
+        ("Con quali PC o telefoni, separati da virgole (predefinito: tutti i PC)", "Which PCs or phones, comma separated (default: all PCs)"),
+        ("Misura massima dei file copiati, in MB", "Largest size of the copied files, in MB"),
         ("Prova la rete verso il server: ritardo, stabilità e velocità", "Tests the network to the server: latency, stability and speed"),
         ("Accende a distanza un PC abbinato o il server (Wake on LAN)", "Turns on a paired PC or the server remotely (Wake on LAN)"),
         ("Nome del PC o del server", "Name of the PC or server"),
@@ -1041,7 +1058,6 @@ mod cli_en {
         ("Non aprire la finestra: stampa l'indirizzo", "Do not open the window: print the address"),
         ("Apri la pagina di stampa con questi file (menu «Stampa con LanUSB»)", "Open the print page with these files (\"Print with LanUSB\" menu)"),
         ("Apri «Invia a un PC» con questi file (menu «Invia a» di Windows)", "Open \"Send to a PC\" with these files (Windows \"Send to\" menu)"),
-        ("AutoShare: scansione dallo scanner del server (in coda con gli altri client). Il file arriva su questo PC", "AutoShare: scan with the server's scanner (queued with the other clients). The file reaches this PC"),
         ("Più foto sul vetro: ognuna trovata, raddrizzata e salvata a parte (con --out: la cartella dove metterle)", "Several photos on the glass: each one found, straightened and saved separately (with --out: the folder to put them in)"),
         ("Per OBS e programmi di registrazione: pagina e indirizzo locali (http://127.0.0.1:PORTA/ e /video.mjpeg). Porta facoltativa", "For OBS and recording programs: local page and address (http://127.0.0.1:PORT/ and /video.mjpeg). Port optional"),
         ("Audio in rete: il microfono, la scheda audio o la scheda di acquisizione del server su questo PC", "Network audio: the server's microphone, sound card or capture card on this PC"),
@@ -1049,7 +1065,6 @@ mod cli_en {
         ("Per OBS e VLC: indirizzo locale http://127.0.0.1:PORTA/audio.wav", "For OBS and VLC: local address http://127.0.0.1:PORT/audio.wav"),
         ("Campioni al secondo (predefinito 48000)", "Samples per second (default 48000)"),
         ("Canali (predefinito 2)", "Channels (default 2)"),
-        ("Abbina questo client a un server: il server deve approvarlo (stesso codice a 6 cifre sui due PC)", "Pair this client with a server: the server must approve it (same 6-digit code on both PCs)"),
         ("Pacchetto dei log di tutti i PC, e dove inviarlo", "Log package of all PCs, and where to send it"),
         ("Raccoglie i log del server e dei client accesi in un file ZIP", "Collect the logs of the server and of the running clients in a ZIP file"),
         ("File (o cartella) dove salvarlo", "File (or folder) to save it to"),
@@ -1714,6 +1729,43 @@ async fn run() -> anyhow::Result<()> {
             for f in &files {
                 let p = api.post_send(&me, &to, Ok(f), |_, _| {}).await.with_context(|| f.display().to_string())?;
                 lanusb_core::tr!(println!("«{}» mandato a {}.", p.name, to.join(", ")), println!("«{}» sent to {}.", p.name, to.join(", ")));
+            }
+        }
+
+        Cmd::Clipboard { what, with, max_mb } => {
+            let mut s = lanusb::clip::load();
+            if what != "status" || with.is_some() || max_mb.is_some() {
+                if what != "status" {
+                    s.on = what == "on";
+                }
+                if let Some(w) = with {
+                    s.with = w.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+                    if s.with.iter().any(|x| x.eq_ignore_ascii_case("tutti") || x.eq_ignore_ascii_case("all")) {
+                        s.with = vec![lanusb::clip::ALL.into()];
+                    }
+                }
+                s.max_mb = max_mb.unwrap_or(s.max_mb).clamp(1, 20_000);
+                lanusb::clip::save(&s)?;
+            }
+            let all = s.with.iter().any(|w| w == lanusb::clip::ALL);
+            let who = if all { lanusb_core::tr!("tutti i PC", "all PCs").to_string() } else { s.with.join(", ") };
+            if !s.on {
+                lanusb_core::tr!(println!("Appunti condivisi: spenti."), println!("Shared clipboard: off."));
+            } else {
+                lanusb_core::tr!(println!("Appunti condivisi: accesi, con {who} (file fino a {} MB).", s.max_mb), println!("Shared clipboard: on, with {who} (files up to {} MB).", s.max_mb));
+                let st = lanusb::clip::state();
+                if !lanusb::single::running("agente") {
+                    lanusb_core::tr!(println!("L'agente di LanUSB (icona vicino all'orologio) non è attivo: senza, non passa niente."), println!("The LanUSB agent (icon near the clock) is not running: without it nothing is shared."));
+                } else if what == "status" {
+                    if st.who.is_empty() {
+                        lanusb_core::tr!(println!("Nessun altro PC li ha accesi in questo momento."), println!("No other PC has it on right now."));
+                    } else {
+                        lanusb_core::tr!(println!("In questo momento con: {}.", st.who.join(", ")), println!("Right now with: {}.", st.who.join(", ")));
+                    }
+                    if !st.error.is_empty() {
+                        println!("{}", st.error);
+                    }
+                }
             }
         }
 
@@ -2421,6 +2473,9 @@ async fn run_agent() -> anyhow::Result<()> {
     // «Invia a un PC»: file e messaggi per questo PC, da tutti i server.
     if serve || work {
         tokio::spawn(lanusb::post::run(name.clone(), serve));
+        // Appunti condivisi, se accesi su questo PC. Il server può essere
+        // stato avviato a mano: si prova comunque anche qui.
+        tokio::spawn(lanusb::clip::run(true));
     }
 
     // Principale: apre i programmi chiesti dalle postazioni in questa sessione.

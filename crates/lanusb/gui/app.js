@@ -2942,10 +2942,12 @@ const JOB_STATE = { queued: [L('In coda', 'Queued'), ''], waiting_confirm: [L("T
 // File condivisi del server con i telefoni e le altre postazioni (dalla 0.4).
 async function pageShared(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
-  main.innerHTML = `<div class="head"><div><h1>${L('Condivisi', 'Shared')}</h1><p class="sub">${L(`File su ${esc(S.current.name)} che vedono tutte le postazioni e i telefoni autorizzati.`, `Files on ${esc(S.current.name)} seen by every authorised PC and phone.`)}</p></div>
+  main.innerHTML = `<div class="head"><div><h1>${L('Condivisi', 'Shared')}</h1><p class="sub">${L('Quello che passa tra i tuoi PC e i telefoni.', 'What goes between your PCs and phones.')}</p></div></div>
+    <div id="sd"></div><div id="cb"></div>
+    <div class="head sub-h"><div><h2>${L('File in comune', 'Common files')}</h2><p class="sub">${L(`Su ${esc(S.current.name)}: li vedono tutti i PC e i telefoni autorizzati.`, `On ${esc(S.current.name)}: every authorised PC and phone sees them.`)}</p></div>
     <div class="btns"><label class="btn p">${L('Carica file…', 'Upload files…')}<input type="file" id="sh-pick" multiple hidden></label></div></div>
     <div id="sh-up"></div><div id="sh-list"><div class="empty">…</div></div>`;
-  main.insertAdjacentHTML('afterbegin', '<div id="sd"></div>');
+  clipBox($('#cb'), alive).catch(() => {});
   const drawSend = await sendBox($('#sd'), alive);
   if (!alive()) return;
   const url = (n) => '/m/files/' + enc(n);

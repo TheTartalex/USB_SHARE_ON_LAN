@@ -544,6 +544,8 @@ pub fn api_routes() -> axum::Router<Arc<Server>> {
         .route("/api/v1/m/post/{id}", axum::routing::put(post_put).layer(axum::extract::DefaultBodyLimit::max(MAX_CHUNK + 4096)))
         .route("/api/v1/m/post/{id}/file", get(post_file))
         .route("/api/v1/m/post/{id}/done", post(post_done))
+        .route("/api/v1/m/clip", post(clip_send).layer(axum::extract::DefaultBodyLimit::max(MAX_CLIP)))
+        .route("/api/v1/m/clip/image", get(clip_image))
         .route("/api/v1/m/print/{key}", post(print).layer(axum::extract::DefaultBodyLimit::max(MAX_PHOTO)))
         .route("/api/v1/m/jobs/{id}", get(job))
         .route("/api/v1/m/live/video", get(live_video))
@@ -645,6 +647,7 @@ fn forget(s: &Server, id: &str) {
     s.portal().remove(id);
     if let Some(n) = name {
         s.post().drop_person(&n);
+        s.clip().drop_phone(&n);
     }
 }
 
@@ -798,8 +801,35 @@ async fn post_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<Auth
     s.post().touch(&me);
     let mail = s.post().get(&me, std::time::Duration::ZERO).await;
     let people: Vec<serde_json::Value> = s.post_people().into_iter().map(|(n, on)| serde_json::json!({ "name": n, "online": on })).collect();
+    // Appunti condivisi: solo dai PC che hanno scelto questo telefono.
+    let clip = s.clip().latest(&me).map(|k| serde_json::json!({ "id": k.id, "from": k.from, "at": k.at, "text": k.text, "image": k.image.is_some() }));
+    let clip = serde_json::json!({ "with": s.clip().for_phone(&me), "last": clip });
     let sent: Vec<&crate::post::Parcel> = mail.sent.iter().take(8).collect();
-    Ok(Json(serde_json::json!({ "inbox": mail.inbox, "sent": sent, "people": people, "printers": s.portal_printers(&name), "max_chunk": MAX_CHUNK })))
+    Ok(Json(serde_json::json!({ "inbox": mail.inbox, "sent": sent, "people": people, "printers": s.portal_printers(&name), "clip": clip, "max_chunk": MAX_CHUNK })))
+}
+
+/// Testo o immagine PNG che un telefono mette negli appunti dei PC.
+const MAX_CLIP: usize = 24 << 20;
+
+async fn clip_send(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, headers: HeaderMap, body: Bytes) -> Result<Json<serde_json::Value>, ApiErr> {
+    let (me, _) = mailbox(&who)?;
+    let png = body.starts_with(b"\x89PNG\r\n");
+    let image = headers.get(axum::http::header::CONTENT_TYPE).is_some_and(|t| t.as_bytes().starts_with(b"image/"));
+    if body.is_empty() || image != png || !png && std::str::from_utf8(&body).is_err() {
+        return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("si mandano testi e immagini PNG", "only texts and PNG pictures can be sent")));
+    }
+    let to = s.clip().from_phone(&me, if png { crate::clip::PNG } else { crate::clip::TEXT }, &body).await;
+    if to.is_empty() {
+        return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("nessun PC acceso condivide gli appunti con questo telefono", "no PC that is on shares its clipboard with this phone")));
+    }
+    Ok(Json(serde_json::json!({ "to": to })))
+}
+
+async fn clip_image(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>) -> Response {
+    match mailbox(&who).ok().and_then(|(me, _)| s.clip().latest(&me)).and_then(|k| k.image) {
+        Some(b) => ([(axum::http::header::CONTENT_TYPE, "image/png"), (axum::http::header::CACHE_CONTROL, "no-store")], b).into_response(),
+        None => fail(StatusCode::NOT_FOUND, "clip").into_response(),
+    }
 }
 
 async fn post_new(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Json(n): Json<crate::post::NewParcel>) -> Result<Json<crate::post::Parcel>, ApiErr> {
@@ -1008,6 +1038,7 @@ async fn admin_rename(State(s): State<Arc<Server>>, who: Option<axum::Extension<
         // La posta per il nome di prima non deve andare a un altro telefono.
         if let Some(n) = before.filter(|n| *n != b.name.trim()) {
             s.post().drop_person(&Portal::mail_name(&n));
+            s.clip().drop_phone(&Portal::mail_name(&n));
         }
         Ok(StatusCode::NO_CONTENT)
     } else {

@@ -1253,6 +1253,14 @@ impl ApiClient {
         Ok(())
     }
 
+    /// Appunti condivisi: indirizzo del canale cifrato.
+    pub async fn clip_addr(&self) -> anyhow::Result<String> {
+        let v: serde_json::Value = Self::decode(self.send(self.http.get(self.url("/clip")).timeout(Duration::from_secs(5))).await?).await?;
+        let port = v["port"].as_u64().context("il server non ha il canale cifrato")?;
+        let host = self.host();
+        Ok(if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") })
+    }
+
     /// Schede di rete del server.
     pub async fn wake_info(&self) -> anyhow::Result<Vec<String>> {
         let v: serde_json::Value = Self::decode(self.send(self.http.get(self.url("/wake")).timeout(Duration::from_secs(5))).await?).await?;

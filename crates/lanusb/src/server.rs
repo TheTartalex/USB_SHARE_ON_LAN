@@ -200,6 +200,8 @@ pub struct Server {
     volumes: Mutex<HashMap<String, (std::time::Instant, Vec<crate::storage::Volume>)>>,
     /// Porta del tunnel USB/IP cifrato, se attivo (0 = spento).
     tunnel_port: std::sync::atomic::AtomicU16,
+    /// Appunti condivisi tra i PC.
+    clip: Arc<crate::clip::hub::Hub>,
     /// Stampanti senza coda: ultimo tentativo di trovarla da soli.
     queue_probe: Mutex<HashMap<DeviceKey, std::time::Instant>>,
     /// Code di stampa del sistema: lavori fermi, ripartenze, «Stampa immagini».
@@ -320,6 +322,7 @@ impl Server {
             launches: Mutex::new(Launches::default()),
             volumes: Mutex::new(HashMap::new()),
             tunnel_port: std::sync::atomic::AtomicU16::new(0),
+            clip: Arc::default(),
             queue_probe: Mutex::new(HashMap::new()),
             print_watch: Mutex::new(Default::default()),
             paused: Mutex::new(crate::printq::PausedQueues::open(&cfg.data_dir)),
@@ -450,6 +453,7 @@ impl Server {
             .route("/api/v1/logs/{id}/file", get(log_file))
             .route("/api/v1/clients/names", get(client_names))
             .route("/api/v1/post", get(post_get).post(post_new))
+            .route("/api/v1/clip", get(clip_info))
             .route("/api/v1/post/{id}", axum::routing::put(post_put).delete(post_cancel).layer(axum::extract::DefaultBodyLimit::max(crate::post::MAX_CHUNK)))
             .route("/api/v1/post/{id}/file", get(post_file))
             .route("/api/v1/post/{id}/done", post(post_done))
@@ -1137,7 +1141,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -1933,6 +1937,10 @@ impl Server {
 
     pub fn post(&self) -> &Arc<crate::post::PostOffice> {
         &self.post
+    }
+
+    pub fn clip(&self) -> &Arc<crate::clip::hub::Hub> {
+        &self.clip
     }
 
     /// PC a cui un telefono può mandare qualcosa (e se sono accesi).
@@ -4085,6 +4093,11 @@ fn sender(who: &Option<axum::Extension<AuthClient>>, declared: Option<&str>) -> 
 }
 
 /// Posta di chi chiede, e a chi può scrivere.
+/// Appunti condivisi: dove collegarsi e chi li ha accesi.
+async fn clip_info(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "port": s.tunnel_port(), "online": s.clip.online() }))
+}
+
 async fn post_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Query(q): Query<PostQuery>) -> ApiResult<serde_json::Value> {
     let me = sender(&who, q.client.as_deref())?;
     if let Some(m) = &q.macs {
@@ -4310,6 +4323,7 @@ async fn remove_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
     let mut a = s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     a.registry.remove(&id);
     Server::revoke_tokens(&mut a, &id);
+    s.clip.kick(&id);
     tracing::info!("client {id} dimenticato");
     StatusCode::NO_CONTENT
 }
@@ -4328,6 +4342,8 @@ async fn rename_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
     }
     let Ok(id) = find_client(&s, &q) else { return StatusCode::NOT_FOUND };
     s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner).registry.rename(&id, &r.name);
+    // Si ricollega con il nome nuovo.
+    s.clip.kick(&id);
     StatusCode::NO_CONTENT
 }
 
@@ -4354,6 +4370,21 @@ pub async fn serve_tunnel(server: Arc<Server>, listener: tokio::net::TcpListener
 
 struct TunnelGate(Arc<Server>);
 
+impl TunnelGate {
+    /// Nome della postazione, se è approvata e la firma è sua.
+    fn approved(&self, p: &crate::tunnel::ClientProof, hash: &[u8]) -> Result<String, String> {
+        let s = &self.0;
+        let a = s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rec = a.registry.get(&p.id).filter(|r| r.status == ClientStatus::Approved).ok_or_else(|| lanusb_core::tr!("client non abbinato o non approvato", "client not paired or not approved").to_string())?;
+        let key = identity::public_from_hex(&rec.public_key).ok_or("chiave del client non valida")?;
+        let msg = crate::tunnel::client_message(&s.identity.id(), &p.id, &p.session, &p.busid, hash);
+        if !identity::verify(&key, &msg, &p.sig) {
+            return Err(lanusb_core::tr!("firma del client non valida", "invalid client signature").into());
+        }
+        Ok(rec.name.clone())
+    }
+}
+
 struct TunnelGuard {
     server: Arc<Server>,
     busid: String,
@@ -4377,19 +4408,22 @@ impl crate::tunnel::Gate for TunnelGate {
         &self.0.identity
     }
 
+    fn clip(&self, p: &crate::tunnel::ClientProof, hash: &[u8], peer: IpAddr) -> Result<(Arc<crate::clip::hub::Hub>, String, String), String> {
+        let s = &self.0;
+        if let Some(n) = p.busid.strip_prefix(crate::tunnel::CLIP_LOCAL) {
+            // Agente di questo PC (chi è qui può già comandare il server).
+            if !peer.is_loopback() || n.is_empty() || n.len() > 64 {
+                return Err("solo da questo PC".into());
+            }
+            return Ok((s.clip.clone(), String::new(), n.into()));
+        }
+        Ok((s.clip.clone(), p.id.clone(), self.approved(p, hash)?))
+    }
+
     fn admit(&self, p: &crate::tunnel::ClientProof, hash: &[u8], peer: IpAddr) -> Result<crate::tunnel::Admission, String> {
         let s = &self.0;
         // Chi è: postazione approvata, firma con la chiave dell'abbinamento.
-        let name = {
-            let a = s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let rec = a.registry.get(&p.id).filter(|r| r.status == ClientStatus::Approved).ok_or_else(|| lanusb_core::tr!("client non abbinato o non approvato", "client not paired or not approved").to_string())?;
-            let key = identity::public_from_hex(&rec.public_key).ok_or("chiave del client non valida")?;
-            let msg = crate::tunnel::client_message(&s.identity.id(), &p.id, &p.session, &p.busid, hash);
-            if !identity::verify(&key, &msg, &p.sig) {
-                return Err(lanusb_core::tr!("firma del client non valida", "invalid client signature").into());
-            }
-            rec.name.clone()
-        };
+        let name = self.approved(p, hash)?;
         // Cosa: il dispositivo deve essere suo in questo momento.
         let mut g = s.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let inner = &mut *g;

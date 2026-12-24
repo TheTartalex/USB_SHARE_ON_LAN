@@ -353,6 +353,7 @@ function tabPost() {
   const to = (state.to = state.to || new Set());
   main.innerHTML = `
     <div id="inbox"></div>
+    <div id="clipbox"></div>
     <h2>${T('Manda a un PC', 'Send to a PC')}</h2>
     <div class="card stack">
       <div class="seg" id="people"><span class="muted small">…</span></div>
@@ -394,7 +395,42 @@ function drawMail() {
   $('#inbox').querySelectorAll('[data-done]').forEach((b) => { b.onclick = async () => { b.disabled = true; await api(mailUrl(b.dataset.done) + '/done', { method: 'POST' }).catch((e) => toast(e.message)); checkMail(); }; });
   $('#inbox').querySelectorAll('[data-copy]').forEach((b) => { b.onclick = () => copyText(m.inbox.find((p) => p.id === b.dataset.copy).text); });
   drawPrint(m.printers);
+  drawClip(m.clip);
   $('#sent').innerHTML = m.sent.length ? `<h3>${T('Mandati', 'Sent')}</h3><div class="card"><ul class="list">${m.sent.map((p) => `<li><div class="grow"><div class="name">${esc(p.name || (p.text ? p.text.slice(0, 60) : T('Testo', 'Text')))}</div><div class="meta">${esc(p.to.map(plainName).join(', '))} · ${when(p.at)}</div></div><span class="chip${p.got.length < p.to.length ? ' warn' : ''}">${p.got.length < p.to.length ? T('in attesa', 'waiting') : T('arrivato', 'delivered')}</span></li>`).join('')}</ul></div>` : '';
+}
+
+/** Appunti condivisi: solo se un PC ha scelto questo telefono. */
+function drawClip(c) {
+  const box = $('#clipbox'), l = c && c.last;
+  if (!c || (!c.with.length && !l)) { box.innerHTML = ''; return; }
+  const read = isSecureContext && navigator.clipboard && navigator.clipboard.read;
+  box.innerHTML = `<h2>${T('Appunti condivisi', 'Shared clipboard')}</h2><div class="card stack">
+    ${l ? `<div class="mail">${l.image ? `<img class="clip-img" alt="${T('Immagine copiata', 'Copied picture')}" src="/api/v1/m/clip/image?${esc(l.id)}">` : `<div class="msg">${esc(l.text.length > 600 ? l.text.slice(0, 600) + '…' : l.text)}</div>`}<div class="meta">${T('copiato su', 'copied on')} ${esc(l.from)} · ${when(l.at)}</div></div>
+      <button class="btn primary block" id="cl-copy">${T('Copia sul telefono', 'Copy to this phone')}</button>` : `<p class="muted small">${T(`Quello che copi su ${esc(c.with.join(', '))} compare qui.`, `What you copy on ${esc(c.with.join(', '))} shows up here.`)}</p>`}
+    ${c.with.length ? `<button class="btn block" id="cl-send">${T(`Manda gli appunti del telefono a ${esc(c.with.join(', '))}`, `Send this phone's clipboard to ${esc(c.with.join(', '))}`)}</button>` : ''}</div>`;
+  if (l) $('#cl-copy').onclick = async () => {
+    if (!l.image) return copyText(l.text);
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': fetch('/api/v1/m/clip/image').then((r) => r.blob()) })]);
+      toast(T('Copiata', 'Copied'));
+    } catch (_) { toast(T('Tieni premuto sull\'immagine per copiarla', 'Press and hold the picture to copy it')); }
+  };
+  const push = async (body, type) => { const r = await api('/api/v1/m/clip', { method: 'POST', body, headers: { 'content-type': type } }); toast(T(`Ora puoi incollare su ${r.to.join(', ')}`, `Now you can paste on ${r.to.join(', ')}`)); };
+  if ($('#cl-send')) $('#cl-send').onclick = async () => {
+    try {
+      if (read) {
+        for (const it of await navigator.clipboard.read()) {
+          if (it.types.includes('image/png')) return await push(await it.getType('image/png'), 'image/png');
+          if (it.types.includes('text/plain')) return await push(await (await it.getType('text/plain')).text(), 'text/plain');
+        }
+        return toast(T('Gli appunti sono vuoti', 'The clipboard is empty'));
+      }
+    } catch (e) { if (e.status) return toast(e.message); }
+    // Il browser non lascia leggere gli appunti: si incolla a mano.
+    const t = $('#ptext').value.trim();
+    if (!t) { $('#ptext').focus(); return toast(T('Incolla qui sotto, poi tocca di nuovo', 'Paste below, then tap again')); }
+    push(t, 'text/plain').catch((e) => toast(e.message));
+  };
 }
 
 async function copyText(t) {

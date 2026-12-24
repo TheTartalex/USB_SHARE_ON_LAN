@@ -39,6 +39,7 @@ const MODELS_JS: &str = include_str!("../gui/models.js");
 const LIVE_JS: &str = include_str!("../gui/live.js");
 const EXTRA_JS: &str = include_str!("../gui/extra.js");
 const TOOLS_JS: &str = include_str!("../gui/tools.js");
+const CLIP_JS: &str = include_str!("../gui/clip.js");
 const SCAN_JS: &str = include_str!("../gui/scan.js");
 const STUDIO_JS: &str = include_str!("../gui/studio.js");
 /// Modellini 3D: (nome, da fermo, giro completo). Vedi packaging/grafica.
@@ -325,6 +326,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/shortcuts", get(get_shortcuts).post(set_shortcuts))
         .route("/api/float", post(open_float))
         .route("/api/received", get(received).post(received_act))
+        .route("/api/clip", get(clip_get).put(clip_put))
         .route("/api/nettest", post(nettest))
         .route("/api/wake", get(wake_known).post(wake_server))
         .route("/api/stage", post(stage_file))
@@ -345,6 +347,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/live.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], LIVE_JS) }))
         .route("/extra.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], EXTRA_JS) }))
         .route("/tools.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], TOOLS_JS) }))
+        .route("/clip.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], CLIP_JS) }))
         .route("/scan.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], SCAN_JS) }))
         .route("/studio.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STUDIO_JS) }))
         .route("/m3/{file}", get(|Path(file): Path<String>| async move {
@@ -586,6 +589,21 @@ async fn internet_set(State(g): State<Arc<Gui>>, Json(r): Json<InternetSet>) -> 
     };
     match res {
         Ok(()) => Json(serde_json::json!({ "current": crate::internet::sysproxy::current() })).into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// Appunti condivisi di questo PC: scelte e come sta andando.
+async fn clip_get() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "settings": crate::clip::load(), "state": crate::clip::state(), "agent": crate::single::running("agente") }))
+}
+
+async fn clip_put(Json(mut s): Json<crate::clip::Settings>) -> Response {
+    s.with.retain(|w| !w.trim().is_empty());
+    s.with.truncate(200);
+    s.max_mb = s.max_mb.clamp(1, 20_000);
+    match crate::clip::save(&s) {
+        Ok(()) => Json(s).into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }

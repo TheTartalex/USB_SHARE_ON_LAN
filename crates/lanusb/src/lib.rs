@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod automation;
 pub mod client;
+pub mod clip;
 pub mod config;
 pub mod device_image;
 pub mod discovery;

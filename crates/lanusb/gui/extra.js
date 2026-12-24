@@ -413,6 +413,7 @@ function paletteItems() {
   if (S.current) out.push({ icon: '⚡', name: L('Prova la rete', 'Test the network'), more: L('velocità ritardo ping', 'speed latency ping'), hint: L('Azione', 'Action'), run: netTestDialog });
   out.push({ icon: '🎮', name: L('Prova un controller', 'Test a controller'), more: L('gamepad joystick levette vibrazione deriva', 'gamepad joystick sticks rumble drift'), hint: L('Strumento', 'Tool'), run: padDialog });
   out.push({ icon: '⌨️', name: L('Console seriale', 'Serial console'), more: L('com arduino esp32 stampante 3d gcode terminale', 'com arduino esp32 3d printer gcode terminal'), hint: L('Strumento', 'Tool'), run: () => serialDialog(null) });
+  if (S.current) page('📋', L('Appunti condivisi', 'Shared clipboard'), L('copia incolla sincronizza ctrl+c', 'copy paste sync ctrl+c'), '#/condivisi');
   out.push({ icon: '⏏️', name: L('Scollega tutto da questo PC', 'Disconnect everything from this PC'), more: L('rilascia', 'release'), hint: L('Azione', 'Action'), run: () => act(() => call('/api/disconnect-all', { method: 'POST' }), L('Scollegato tutto', 'Everything disconnected')).then(() => route()) });
   return out;
 }

@@ -55,6 +55,7 @@ mod imp {
     const CMD_OPEN: usize = 1;
     const CMD_DOCTOR: usize = 2;
     const CMD_SETTINGS: usize = 3;
+    const CMD_CLIP: usize = 90;
     const CMD_DISCONNECT_ALL: usize = 4;
     const HOTKEY_DISCONNECT_ALL: i32 = 1;
 
@@ -163,12 +164,15 @@ mod imp {
         let items = [
             (CMD_OPEN, lanusb_core::tr!("Apri LanUSB", "Open LanUSB").to_string()),
             (CMD_DISCONNECT_ALL, disconnect),
+            (CMD_CLIP, lanusb_core::tr!("Appunti condivisi", "Shared clipboard").to_string()),
             (CMD_DOCTOR, lanusb_core::tr!("Diagnostica", "Diagnostics").to_string()),
             (CMD_SETTINGS, lanusb_core::tr!("Impostazioni", "Settings").to_string()),
         ];
         for (id, label) in items {
             let t = w(&label);
-            AppendMenuW(m, MF_STRING, id, t.as_ptr());
+            // La spunta dice se gli appunti condivisi sono accesi.
+            let tick = if id == CMD_CLIP && crate::clip::load().on { MF_CHECKED } else { 0 };
+            AppendMenuW(m, MF_STRING | tick, id, t.as_ptr());
         }
         SetMenuDefaultItem(m, CMD_OPEN as u32, 0);
         let mut pt = POINT { x: 0, y: 0 };
@@ -183,6 +187,13 @@ mod imp {
             CMD_DOCTOR => open("diagnostica"),
             CMD_SETTINGS => open("impostazioni"),
             CMD_DISCONNECT_ALL => disconnect_all(),
+            CMD_CLIP => {
+                let mut s = crate::clip::load();
+                s.on = !s.on;
+                if let Err(e) = crate::clip::save(&s) {
+                    tracing::warn!("appunti condivisi: {e}");
+                }
+            }
             _ => {}
         }
     }
