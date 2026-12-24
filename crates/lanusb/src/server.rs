@@ -397,7 +397,7 @@ impl Server {
             .route("/api/v1/devices/{key}/print-queue/{id}", axum::routing::delete(print_queue_delete))
             .route("/api/v1/devices/{key}/camera", get(camera_info))
             .route("/api/v1/devices/{key}/camera/studio", get(studio_page).post(studio_start).delete(studio_stop))
-            .route("/api/v1/devices/{key}/camera/studio/{name}", get(studio_file).delete(studio_remove))
+            .route("/api/v1/devices/{key}/camera/studio/{name}", get(studio_file).put(studio_pick).delete(studio_remove))
             .route("/api/v1/devices/{key}/camera/file", get(camera_file))
             .route("/api/v1/devices/{key}/camera/capture", post(camera_capture))
             .route("/api/v1/devices/{key}/camera/preview", get(camera_preview))
@@ -1965,6 +1965,20 @@ impl Server {
 
     pub fn post(&self) -> &Arc<crate::post::PostOffice> {
         &self.post
+    }
+
+    /// Scatto in studio visto da un telefono o tablet ammesso alla fotocamera:
+    /// (chiave, nome della fotocamera).
+    pub fn portal_studio(&self, client: &str) -> Option<(String, String)> {
+        let key = self.tether.open_key()?;
+        self.camera_target(&key, Some(client)).ok()?;
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let e = g.devices.get(&DeviceKey(key.clone()))?;
+        Some((key, e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone())))
+    }
+
+    pub fn tether(&self) -> &crate::tether::Tether {
+        &self.tether
     }
 
     pub fn clip(&self) -> &Arc<crate::clip::hub::Hub> {
@@ -3687,6 +3701,12 @@ async fn studio_file(State(s): State<Arc<Server>>, who: Option<axum::Extension<A
         Some(l) => crate::thumb::serve(p, l).await,
         None => crate::transfer::serve_file(&p, &name, None, &headers, true).await,
     })
+}
+
+/// Sceglie una foto, o toglie la scelta (`true`/`false`).
+async fn studio_pick(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((key, name)): Path<(String, String)>, Query(q): Query<StudioQuery>, Json(on): Json<bool>) -> ApiResult<bool> {
+    s.camera_target(&key, requester(&who, q.client.as_deref()).as_deref())?;
+    Ok(Json(s.tether.pick(&key, &name, on)))
 }
 
 async fn studio_remove(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path((key, name)): Path<(String, String)>, Query(q): Query<StudioQuery>) -> ApiResult<bool> {

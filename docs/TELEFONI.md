@@ -47,6 +47,10 @@ l'accesso subito.
 - **Invia**: file, foto e testi a un PC preciso, e quelli che un PC manda al
   telefono; stampa delle foto; appunti condivisi con i PC che hanno scelto
   questo telefono.
+- **Guarda → Foto in studio**: mentre si scatta con la fotocamera collegata al
+  server, ogni foto compare a tutto schermo sul tablet del cliente, che mette il
+  cuore a quelle che vuole (vedi
+  [Scatto in studio](FUNZIONI.md#scatto-in-studio)).
 - **Comanda**: il telefono fa da mouse e tastiera per un PC. Un dito muove il
   puntatore, un tocco è un clic, due dita sono la rotella o il tasto destro. Ci
   sono i tasti per presentazioni e musica e una casella per scrivere, anche

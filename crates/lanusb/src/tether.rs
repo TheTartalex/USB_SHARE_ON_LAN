@@ -32,6 +32,16 @@ pub struct Shot {
     pub size: u64,
     /// ms dal 1970.
     pub at: u64,
+    /// Scelta, da un PC o dal cliente sul tablet.
+    pub star: bool,
+}
+
+/// Le scelte, nella cartella della sessione: restano anche dopo una pausa.
+const PICKS: &str = ".scelte.json";
+
+/// Negativo e JPEG dello stesso scatto hanno lo stesso nome.
+fn stem(name: &str) -> String {
+    name.rsplit_once('.').map_or(name, |x| x.0).to_lowercase()
 }
 
 #[derive(Default)]
@@ -105,7 +115,8 @@ impl Session {
         let size = std::fs::metadata(self.dir.join(&name))?.len();
         self.touch(|s| {
             let n = s.shots.last().map_or(1, |x| x.n + 1);
-            s.shots.push(Shot { n, name: name.clone(), size, at: ms(SystemTime::now()) });
+            let star = s.shots.iter().any(|x| x.star && stem(&x.name) == stem(&name));
+            s.shots.push(Shot { n, name: name.clone(), size, at: ms(SystemTime::now()), star });
             s.error = None;
         });
         Ok(name)
@@ -255,8 +266,10 @@ impl Tether {
                 Some((ms(m.modified().ok()?), e.file_name().to_string_lossy().into_owned(), m.len()))
             })
             .collect();
+        old.retain(|x| !x.1.starts_with('.'));
         old.sort();
-        let shots = old.into_iter().zip(1..).map(|((at, name, size), n)| Shot { n, name, size, at }).collect();
+        let picks: Vec<String> = std::fs::read(dir.join(PICKS)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let shots = old.into_iter().zip(1..).map(|((at, name, size), n)| Shot { n, star: picks.contains(&stem(&name)), name, size, at }).collect();
         let s = Arc::new(Session { key: key.into(), busid: busid.into(), dir, st: Mutex::new(State { on: true, shots, rev: 1, seen: Some(Instant::now()), ..State::default() }), changed: tokio::sync::Notify::new() });
         tokio::spawn(s.clone().run(t));
         *cur = Some(s);
@@ -312,6 +325,24 @@ impl Tether {
         let s = self.session(key)?;
         let ok = s.st().shots.iter().any(|x| x.name == name);
         ok.then(|| s.dir.join(name))
+    }
+
+    /// Sceglie (o no) una foto, con il suo negativo.
+    pub fn pick(&self, key: &str, name: &str, on: bool) -> bool {
+        let Some(s) = self.session(key).filter(|_| self.file(key, name).is_some()) else { return false };
+        let k = stem(name);
+        s.touch(|x| x.shots.iter_mut().filter(|y| stem(&y.name) == k).for_each(|y| y.star = on));
+        let mut all: Vec<String> = s.st().shots.iter().filter(|y| y.star).map(|y| stem(&y.name)).collect();
+        all.dedup();
+        if let Err(e) = lanusb_core::fsutil::write_atomic(&s.dir.join(PICKS), &serde_json::to_vec(&all).unwrap_or_default()) {
+            tracing::warn!("scatto in studio: scelte non salvate ({e})");
+        }
+        true
+    }
+
+    /// La sessione aperta adesso: chiave del dispositivo.
+    pub fn open_key(&self) -> Option<String> {
+        self.cur().as_ref().filter(|s| s.st().on).map(|s| s.key.clone())
     }
 
     pub fn remove(&self, key: &str, name: &str) -> bool {
@@ -375,6 +406,13 @@ mod tests {
         assert_eq!(i.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["DSC_0001.JPG", "capt0000-2.jpg", "capt0000.jpg"]);
         assert_eq!(std::fs::read(t.here("k", &i.files[0].path).unwrap()).unwrap(), b"tre");
         assert!(t.file("k", "../../fuori").is_none());
+        // Il negativo segue la scelta del suo JPEG.
+        std::fs::write(inbox.join("DSC_0001.NEF"), b"grezzo").unwrap();
+        assert!(t.pick("k", "DSC_0001.JPG", true) && !t.pick("k", "altro.jpg", true));
+        s.collect(&inbox);
+        assert_eq!(s.st().shots.iter().filter(|x| x.star).count(), 2);
+        assert_eq!(std::fs::read(dir.join(PICKS)).unwrap(), br#"["dsc_0001"]"#);
+        assert!(t.remove("k", "DSC_0001.NEF"));
         assert!(t.remove("k", "DSC_0001.JPG") && !t.remove("k", "DSC_0001.JPG"));
         assert_eq!(s.st().shots.len(), 2);
     }

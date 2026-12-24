@@ -12,6 +12,8 @@ use std::path::Path;
 
 /// Lato lungo delle miniature nitide.
 const SIDE: usize = 480;
+/// Lato lungo per lo schermo di un tablet.
+const SCREEN: usize = 2048;
 /// Anteprima più grande che si accetta da un negativo digitale.
 const MAX_EMBED: u64 = 64 << 20;
 
@@ -23,6 +25,8 @@ pub enum Want {
     Sharp,
     /// L'anteprima intera di un negativo digitale.
     Full,
+    /// Per lo schermo di un tablet, `SCREEN` pixel.
+    Screen,
 }
 
 fn ext(p: &Path) -> String {
@@ -44,12 +48,13 @@ pub fn make(path: &Path, want: Want) -> Option<Vec<u8>> {
             Want::Quick => list.iter().find(|x| x.1 > 2000),
             // La più piccola che basta: le anteprime medie pesano 100–800 KB.
             Want::Sharp => list.iter().find(|x| x.1 > 60_000).or(list.last()),
-            Want::Full => list.last(),
+            Want::Full | Want::Screen => list.last(),
         }?;
         let jpg = read_at(&mut f, pick.0, pick.1)?;
         // Alcuni negativi hanno lì dentro i dati grezzi (JPEG senza perdita).
         return match want {
-            Want::Sharp if jpg.len() > 60_000 => shrink(&jpg).map(|j| oriented(j, o)),
+            Want::Sharp if jpg.len() > 60_000 => shrink(&jpg, SIDE).map(|j| oriented(j, o)),
+            Want::Screen if jpg.len() > 1_500_000 => shrink(&jpg, SCREEN).map(|j| oriented(j, o)),
             _ => jpeg_decoder::Decoder::new(&jpg[..]).read_info().ok().map(|_| oriented(jpg, o)),
         };
     }
@@ -71,7 +76,7 @@ pub fn make(path: &Path, want: Want) -> Option<Vec<u8>> {
             f.seek(SeekFrom::Start(0)).ok()?;
             let mut all = Vec::with_capacity(len as usize);
             f.read_to_end(&mut all).ok()?;
-            shrink(&all).map(|j| oriented(j, o))
+            shrink(&all, if want == Want::Screen { SCREEN } else { SIDE }).map(|j| oriented(j, o))
         }
         "png" => {
             let mut d = png::Decoder::new_with_limits(std::io::BufReader::new(f), png::Limits { bytes: 256 << 20 });
@@ -93,13 +98,13 @@ pub fn make(path: &Path, want: Want) -> Option<Vec<u8>> {
                     if ch < 3 { [m(p[0]); 3] } else { [m(p[0]), m(p[1]), m(p[2])] }
                 })
                 .collect();
-            encode(&rgb, i.width as usize, i.height as usize, 3)
+            encode(&rgb, i.width as usize, i.height as usize, 3, if want == Want::Screen { SCREEN } else { SIDE })
         }
         _ => None,
     }
 }
 
-/// La miniatura come risposta: `level` 0 = subito, 1 = nitida, 2 = intera.
+/// La miniatura come risposta: `level` 0 = subito, 1 = nitida, 2 = intera, 3 = per lo schermo.
 /// 404 se il file non ne ha e non si sa leggere: chi guarda mostra l'icona.
 pub async fn serve(path: std::path::PathBuf, level: u8) -> axum::response::Response {
     use axum::http::{header, StatusCode};
@@ -109,6 +114,7 @@ pub async fn serve(path: std::path::PathBuf, level: u8) -> axum::response::Respo
     let want = match level {
         0 => Want::Quick,
         1 => Want::Sharp,
+        3 => Want::Screen,
         _ => Want::Full,
     };
     let _turn = HEAVY.acquire().await;
@@ -141,13 +147,13 @@ fn read_at(f: &mut File, off: u64, len: u64) -> Option<Vec<u8>> {
 }
 
 /// JPEG → JPEG piccolo, decodificando solo quello che serve.
-fn shrink(jpg: &[u8]) -> Option<Vec<u8>> {
+fn shrink(jpg: &[u8], to: usize) -> Option<Vec<u8>> {
     let mut d = jpeg_decoder::Decoder::new(jpg);
     d.set_max_decoding_buffer_size(400 << 20);
     d.read_info().ok()?;
     let i = d.info()?;
     let side = usize::from(i.width.max(i.height));
-    if let Some(k) = [8usize, 4, 2].into_iter().find(|k| side / k >= SIDE) {
+    if let Some(k) = [8usize, 4, 2].into_iter().find(|k| side / k >= to) {
         d.scale((usize::from(i.width) / k) as u16, (usize::from(i.height) / k) as u16).ok()?;
     }
     let px = d.decode().ok()?;
@@ -157,15 +163,15 @@ fn shrink(jpg: &[u8]) -> Option<Vec<u8>> {
         jpeg_decoder::PixelFormat::L8 => 1,
         _ => return None,
     };
-    encode(&px, usize::from(i.width), usize::from(i.height), ch)
+    encode(&px, usize::from(i.width), usize::from(i.height), ch, to)
 }
 
 /// Riduce facendo la media dei pixel e comprime.
-fn encode(px: &[u8], w: usize, h: usize, ch: usize) -> Option<Vec<u8>> {
+fn encode(px: &[u8], w: usize, h: usize, ch: usize, to: usize) -> Option<Vec<u8>> {
     if w == 0 || h == 0 || px.len() < w * h * ch {
         return None;
     }
-    let k = (SIDE as f64 / w.max(h) as f64).min(1.0);
+    let k = (to as f64 / w.max(h) as f64).min(1.0);
     let (tw, th) = (((w as f64 * k).round() as usize).max(1), ((h as f64 * k).round() as usize).max(1));
     let mut out = Vec::with_capacity(tw * th * 3);
     for y in 0..th {

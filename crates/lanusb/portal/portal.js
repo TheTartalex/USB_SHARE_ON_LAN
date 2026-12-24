@@ -640,11 +640,87 @@ async function tabWatch() {
   }
   const item = (x, kind) => `<li><span class="ic">${x.phone ? '📱' : kind === 'video' ? '🎥' : '🎙️'}</span><div class="grow name">${esc(x.name)}</div><button class="btn small primary" data-${kind}="${esc(x.key)}" data-name="${esc(x.name)}">${kind === 'video' ? T('Guarda', 'Watch') : T('Ascolta', 'Listen')}</button></li>`;
   const none = `<li class="muted">${T('Nessuno condiviso adesso.', 'None shared right now.')}</li>`;
-  $('#srcs').innerHTML = `
+  const st = s.studio ? `<div class="card"><h3>${T('Foto in studio', 'Studio photos')}</h3><ul class="list"><li><span class="ic">📸</span><div class="grow name">${esc(s.studio)}</div><button class="btn small primary" id="gostudio">${T('Guarda e scegli', 'Look and choose')}</button></li></ul></div>` : '';
+  $('#srcs').innerHTML = `${st}
     <div class="card"><h3>${T('Video', 'Video')}</h3><ul class="list">${s.video.map((x) => item(x, 'video')).join('') || none}</ul></div>
     <div class="card"><h3>${T('Audio', 'Audio')}</h3><ul class="list">${s.audio.map((x) => item(x, 'audio')).join('') || none}</ul></div>`;
+  if (st) $('#gostudio').onclick = watchStudio;
   main.querySelectorAll('[data-video]').forEach((b) => (b.onclick = () => watchVideo(b.dataset.video, b.dataset.name)));
   main.querySelectorAll('[data-audio]').forEach((b) => (b.onclick = () => listenAudio(b.dataset.audio, b.dataset.name)));
+}
+
+/** Le foto dello scatto in studio, a tutto schermo, con il cuore a quelle scelte. */
+function watchStudio() {
+  const box = document.createElement('div');
+  box.className = 'stu';
+  box.innerHTML = `<div class="stu-ph"><img alt="" hidden><p>${T('La prima foto compare qui.', 'The first photo shows up here.')}</p></div>
+    <div class="stu-top"><button data-a="close" aria-label="${T('Chiudi', 'Close')}">✕</button><span></span><button data-a="mine" aria-pressed="false">♥ <b>0</b></button></div>
+    <button class="stu-new" data-a="last" hidden>${T('Nuova foto', 'New photo')} ›</button>
+    <div class="stu-bot"><button data-a="prev" aria-label="${T('Prima', 'Previous')}">‹</button><button data-a="heart" aria-pressed="false" aria-label="${T('Mi piace', 'I like it')}">♡</button><button data-a="next" aria-label="${T('Dopo', 'Next')}">›</button></div>`;
+  document.body.append(box);
+  const el = (a) => box.querySelector(`[data-a=${a}]`), img = box.querySelector('img');
+  let shots = [], cur = null, mine = false, rev = 0, live = true, turn = 0;
+  const url = (n, t) => `/api/v1/m/studio/${encodeURIComponent(n)}?thumb=${t}`;
+  const list = () => (mine ? shots.filter((s) => s.star) : shots);
+  const paint = () => {
+    const l = list(), i = l.findIndex((s) => cur && s.k === cur.k);
+    box.querySelector('.stu-top span').textContent = l.length ? `${i + 1} ${T('di', 'of')} ${l.length}` : '';
+    el('mine').querySelector('b').textContent = shots.filter((s) => s.star).length;
+    el('heart').textContent = cur && cur.star ? '♥' : '♡';
+    el('heart').setAttribute('aria-pressed', !!(cur && cur.star));
+    el('prev').disabled = i <= 0; el('next').disabled = i < 0 || i >= l.length - 1; el('heart').disabled = !cur;
+  };
+  const show = (s) => {
+    cur = s || null; paint();
+    img.hidden = !cur; box.querySelector('p').hidden = !!cur;
+    if (!cur) return;
+    if (cur === shots[shots.length - 1]) el('last').hidden = true;
+    const me = ++turn, big = new Image();
+    big.onload = () => { if (me === turn) img.src = big.src; };
+    big.src = url(cur.show, 3);
+    if (!img.src || !big.complete) img.src = url(cur.show, 1);
+  };
+  const move = (d) => { const l = list(), i = l.findIndex((s) => cur && s.k === cur.k), t = l[i + d]; if (t) show(t); };
+  const heart = async () => {
+    if (!cur) return;
+    const s = cur; s.star = !s.star; paint();
+    el('heart').classList.remove('pop'); void el('heart').offsetWidth; el('heart').classList.add('pop');
+    if (navigator.vibrate) navigator.vibrate(12);
+    await api(`/api/v1/m/studio/${encodeURIComponent(s.show)}`, { method: 'PUT', json: s.star }).catch((e) => { s.star = !s.star; paint(); toast(e.message); });
+  };
+  const close = () => { live = false; box.remove(); };
+  box.onclick = (e) => {
+    const b = e.target.closest('[data-a]'); if (!b) return;
+    ({ close, prev: () => move(-1), next: () => move(1), heart, last: () => show(shots[shots.length - 1]), mine: () => { mine = !mine; b.setAttribute('aria-pressed', mine); show(list().find((s) => cur && s.k === cur.k) || list()[0] || (mine ? null : shots[shots.length - 1])); } })[b.dataset.a]();
+  };
+  // Si scorre con il dito, due tocchi per il cuore.
+  let x0 = null, tap = 0;
+  const ph = box.querySelector('.stu-ph');
+  ph.onpointerdown = (e) => { x0 = e.clientX; };
+  ph.onpointerup = (e) => { if (x0 === null) return; const d = e.clientX - x0; x0 = null; if (Math.abs(d) > 45) move(d < 0 ? 1 : -1); else { const t = Date.now(); if (t - tap < 320) { heart(); tap = 0; } else tap = t; } };
+  (async () => {
+    let bad = 0;
+    while (live && box.isConnected) {
+      try {
+        const r = await api(`/api/v1/m/studio?rev=${rev}&wait=${rev ? 20 : 0}`);
+        bad = 0;
+        if (!live) return;
+        if (!r.on) { toast(T('Lo scatto in studio è finito.', 'The studio session is over.')); close(); tabWatch(); return; }
+        rev = r.rev;
+        const m = new Map(), was = shots.length, last = shots[was - 1];
+        for (const s of r.shots) { const k = s.name.replace(/\.[^.]+$/, '').toLowerCase(), g = m.get(k) || { k, show: s.name, star: false }; if (/\.jpe?g$/i.test(s.name)) g.show = s.name; g.star = g.star || s.star; m.set(k, g); }
+        const atEnd = !cur || (last && cur.k === last.k);
+        shots = [...m.values()];
+        const end = shots[shots.length - 1], fresh = end && (!last || end.k !== last.k);
+        const same = cur && shots.find((s) => s.k === cur.k);
+        if (fresh && atEnd && !mine) show(end);
+        else { if (fresh && was) el('last').hidden = false; if (same && same.show === cur.show) { cur = same; paint(); } else show(same || end); }
+      } catch (e) {
+        if (++bad > 4) { toast(e.message); close(); return; }
+        await new Promise((ok) => setTimeout(ok, 1200));
+      }
+    }
+  })();
 }
 
 function watchVideo(key, name) {

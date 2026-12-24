@@ -548,6 +548,8 @@ pub fn api_routes() -> axum::Router<Arc<Server>> {
         .route("/api/v1/m/me", get(me))
         .route("/api/v1/m/logout", post(logout))
         .route("/api/v1/m/sources", get(sources))
+        .route("/api/v1/m/studio", get(studio))
+        .route("/api/v1/m/studio/{name}", get(studio_photo).put(studio_pick))
         .route("/api/v1/m/files", get(files_list))
         .route("/api/v1/m/files/{name}", get(file_get).put(file_put).delete(file_delete).layer(axum::extract::DefaultBodyLimit::max(MAX_CHUNK + 4096)))
         .route("/api/v1/m/post", get(post_get).post(post_new))
@@ -670,7 +672,39 @@ fn phone(who: &Option<axum::Extension<AuthClient>>) -> Option<String> {
 
 async fn sources(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>) -> Json<serde_json::Value> {
     let me = who.as_ref().map(|w| w.0.name.clone());
-    Json(s.portal_sources(me.as_deref()))
+    let mut v = s.portal_sources(me.as_deref());
+    v["studio"] = me.and_then(|m| s.portal_studio(&m)).map(|x| x.1).into();
+    Json(v)
+}
+
+#[derive(Deserialize, Default)]
+struct StudioQuery {
+    #[serde(default)]
+    rev: u64,
+    #[serde(default)]
+    wait: u64,
+    #[serde(default)]
+    thumb: u8,
+}
+
+/// Le foto dello scatto in studio (dalla 0.4.4): il cliente le guarda su un
+/// tablet mentre si scatta e sceglie quelle che vuole.
+async fn studio(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Query(q): Query<StudioQuery>) -> Result<Json<serde_json::Value>, ApiErr> {
+    let (_, me) = mailbox(&who)?;
+    let Some((key, name)) = s.portal_studio(&me) else { return Ok(Json(serde_json::json!({ "on": false }))) };
+    let p = s.tether().page(&key, q.rev, std::time::Duration::from_secs(q.wait.min(25))).await;
+    Ok(Json(serde_json::json!({ "on": p.on, "name": name, "rev": p.rev, "shots": p.shots })))
+}
+
+async fn studio_photo(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(name): Path<String>, Query(q): Query<StudioQuery>) -> Result<Response, ApiErr> {
+    let (_, me) = mailbox(&who)?;
+    let file = s.portal_studio(&me).and_then(|(key, _)| s.tether().file(&key, &name)).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("foto non trovata", "photo not found")))?;
+    Ok(crate::thumb::serve(file, if q.thumb == 1 { 1 } else { 3 }).await)
+}
+
+async fn studio_pick(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(name): Path<String>, Json(on): Json<bool>) -> Result<Json<bool>, ApiErr> {
+    let (_, me) = mailbox(&who)?;
+    Ok(Json(s.portal_studio(&me).is_some_and(|(key, _)| s.tether().pick(&key, &name, on))))
 }
 
 // ------------------------------------------------------------- file

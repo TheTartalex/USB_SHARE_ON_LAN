@@ -74,11 +74,17 @@ Dalla scheda della fotocamera → **Scatto in studio**.
 - Istogramma, zone bruciate segnate in rosso e nere in blu, griglia, clic per
   ingrandire al 100%.
 - **Stella** (tasto S) sulle foto buone, poi **Stampa le scelte**: si apre
-  l'impaginazione, fototessere comprese.
+  l'impaginazione, fototessere comprese. **A un cliente…** gliele fa vedere e
+  scegliere sul telefono con un QR.
 - **Salva tutte in una cartella**: ogni nuovo scatto finisce da solo su quel PC.
 - Si scatta anche dal PC (barra spaziatrice) e si cambiano ISO, tempo, diaframma
   e bilanciamento del bianco, se la fotocamera lo permette.
 - Negativo e JPEG dello stesso scatto contano come una foto sola.
+
+**Il cliente guarda su un tablet**: sul tablet autorizzato, **Guarda → Foto in
+studio**. Ogni scatto compare da solo a tutto schermo; il cliente scorre con il
+dito e mette il **cuore** a quelle che vuole. I cuori sono le stelle sul PC, da
+stampare con un clic.
 
 Con la fotocamera collegata al server serve `gphoto2` (`sudo apt install gphoto2`,
 su Linux e Mac). Le foto restano anche sulla scheda della

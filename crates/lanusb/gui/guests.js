@@ -58,7 +58,7 @@ async function newGuestLink(kind, title = '') {
 async function giveFromDisk(photos, o) {
   const l = await newGuestLink('give'); if (!l) return;
   try {
-    await giveFiles(l.id, photos.map((f) => ({ name: isRaw(f.name) ? f.name.replace(/\.\w+$/, '.jpg') : f.name, get: async () => { const r = await fetch(isRaw(f.name) ? o.thumb(f, 2) : o.url(f.name), { credentials: 'same-origin' }); if (!r.ok) throw new Error(`${f.name}: ${L('non leggibile', 'not readable')}`); return r.blob(); } })), o.bar);
+    await giveFiles(l.id, photos.map((f) => ({ name: isRaw(f.name) ? f.name.replace(/\.\w+$/, '.jpg') : f.name, get: async () => { if (f.file) return f.file; const r = await fetch(isRaw(f.name) ? o.thumb(f, 2) : o.url(f.name), { credentials: 'same-origin' }); if (!r.ok) throw new Error(`${f.name}: ${L('non leggibile', 'not readable')}`); return r.blob(); } })), o.bar);
   } catch (e) { srv('/guests/' + l.id, { method: 'DELETE' }).catch(() => {}); throw e; } finally { o.bar(''); }
   location.hash = '#/clienti';
 }
