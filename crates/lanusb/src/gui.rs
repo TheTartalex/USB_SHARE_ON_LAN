@@ -41,6 +41,7 @@ const EXTRA_JS: &str = include_str!("../gui/extra.js");
 const TOOLS_JS: &str = include_str!("../gui/tools.js");
 const CLIP_JS: &str = include_str!("../gui/clip.js");
 const BOOTH_JS: &str = include_str!("../gui/booth.js");
+const LABELS_JS: &str = include_str!("../gui/labels.js");
 const DESK_JS: &str = include_str!("../gui/desk.js");
 const GALLERY_JS: &str = include_str!("../gui/gallery.js");
 const SCAN_JS: &str = include_str!("../gui/scan.js");
@@ -330,6 +331,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/float", post(open_float))
         .route("/api/received", get(received).post(received_act))
         .route("/api/clip", get(clip_get).put(clip_put))
+        .route("/api/qr", post(qr_many))
         .route("/api/desk", get(desk_get).put(desk_put))
         .route("/api/look", get(look_get).put(look_put))
         .route("/api/backup", get(backup_get).post(backup_post))
@@ -356,6 +358,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/tools.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], TOOLS_JS) }))
         .route("/clip.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], CLIP_JS) }))
         .route("/desk.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], DESK_JS) }))
+        .route("/labels.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], LABELS_JS) }))
         .route("/booth.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], BOOTH_JS) }))
         .route("/gallery.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], GALLERY_JS) }))
         .route("/scan.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], SCAN_JS) }))
@@ -616,6 +619,19 @@ async fn clip_put(Json(mut s): Json<crate::clip::Settings>) -> Response {
         Ok(()) => Json(s).into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
+}
+
+/// I moduli dei QR di una serie di etichette; `null` per i testi troppo lunghi.
+async fn qr_many(Json(texts): Json<Vec<String>>) -> Response {
+    if texts.len() > 500 {
+        return fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("troppi codici insieme", "too many codes at once"));
+    }
+    let one = |t: &String| {
+        let c = qrcode::QrCode::new(t.as_bytes()).ok()?;
+        let bits: String = c.to_colors().into_iter().map(|x| if x == qrcode::Color::Dark { '1' } else { '0' }).collect();
+        Some(serde_json::json!({ "n": c.width(), "bits": bits }))
+    };
+    Json(texts.iter().map(one).collect::<Vec<_>>()).into_response()
 }
 
 async fn desk_get() -> Json<serde_json::Value> {

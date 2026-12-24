@@ -262,7 +262,7 @@ function needServer(main) {
 
 // ------------------------------------------------------------ navigazione
 
-const PAGES = { cabina: pageBooth, condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, invia: pageSendFiles, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
+const PAGES = { etichette: pageLabels, cabina: pageBooth, condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, invia: pageSendFiles, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -329,7 +329,7 @@ const hotOf = (d) => (S.hot && S.current ? S.hot.find((h) => h.key === d.key && 
 
 async function pageDevices(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
-  main.innerHTML = `<div class="head"><div><h1>${L('Dispositivi', 'Devices')}</h1><p class="sub" id="dev-sub"></p></div><div class="actions"><span id="dev-fav"></span><a class="btn" id="dev-regia" href="#/regia" hidden title="${L('Tutte le webcam insieme', 'All the webcams together')}">${L('Regia', 'Control room')}</a><select id="dev-filter" aria-label="${L('Filtra', 'Filter')}">${[['', L('Tutti', 'All')], ['free', L('Liberi', 'Free')], ['mine', L('In uso qui', 'In use here')], ['printer', L('Stampanti', 'Printers')], ['scanner', L('Scanner', 'Scanners')], ['webcam', L('Webcam', 'Webcams')], ['storage', L('Dischi', 'Disks')], ['fav', L('Preferiti', 'Favorites')]].map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select><button class="btn" type="button" id="dev-disc" title="${L('Rilascia i dispositivi presi da questo PC e mette in pausa i preferiti (combinazione di tasti nelle Impostazioni)', 'Releases the devices taken by this PC and pauses favorites (key combination in Settings)')}">${L('Scollega tutto', 'Disconnect all')}</button><button class="btn" type="button" id="dev-refresh">${L('Aggiorna', 'Refresh')}</button></div></div><div class="grid" id="devs"></div><div class="recent" id="dev-recent" hidden></div>`;
+  main.innerHTML = `<div class="head"><div><h1>${L('Dispositivi', 'Devices')}</h1><p class="sub" id="dev-sub"></p></div><div class="actions"><span id="dev-fav"></span><a class="btn" id="dev-regia" href="#/regia" hidden title="${L('Tutte le webcam insieme', 'All the webcams together')}">${L('Regia', 'Control room')}</a><a class="btn" id="dev-booth" href="#/cabina" hidden>${L('Cabina foto', 'Photo booth')}</a><a class="btn" id="dev-labels" href="#/etichette" hidden>${L('Etichette', 'Labels')}</a><select id="dev-filter" aria-label="${L('Filtra', 'Filter')}">${[['', L('Tutti', 'All')], ['free', L('Liberi', 'Free')], ['mine', L('In uso qui', 'In use here')], ['printer', L('Stampanti', 'Printers')], ['scanner', L('Scanner', 'Scanners')], ['webcam', L('Webcam', 'Webcams')], ['storage', L('Dischi', 'Disks')], ['fav', L('Preferiti', 'Favorites')]].map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select><button class="btn" type="button" id="dev-disc" title="${L('Rilascia i dispositivi presi da questo PC e mette in pausa i preferiti (combinazione di tasti nelle Impostazioni)', 'Releases the devices taken by this PC and pauses favorites (key combination in Settings)')}">${L('Scollega tutto', 'Disconnect all')}</button><button class="btn" type="button" id="dev-refresh">${L('Aggiorna', 'Refresh')}</button></div></div><div class="grid" id="devs"></div><div class="recent" id="dev-recent" hidden></div>`;
   $('#dev-filter').value = S.filter || '';
   $('#dev-filter').onchange = (e) => { S.filter = e.target.value; draw(); };
   $('#dev-refresh').onclick = () => draw();
@@ -354,6 +354,7 @@ async function pageDevices(main, _arg, alive) {
     if (!alive()) return;
     S.devices = devs;
     refreshSupplies(devs);
+    { const can = (x) => devs.some((d) => d.online && isShared(d) && servicesOf(d).includes(x)); $('#dev-booth').hidden = !(can('video') && can('print')); $('#dev-labels').hidden = !can('print'); }
     $('#dev-regia').hidden = devs.filter((d) => d.online && isShared(d) && servicesOf(d).includes('video')).length < 2;
     const holderOf = (d) => (d.state && d.state.holder && d.state.holder.client) || '';
     // Appena rilasciato da qui: il server se ne accorge un attimo dopo.
