@@ -34,6 +34,7 @@ pub mod gui;
 pub mod backup;
 pub mod bluetooth;
 pub mod guard;
+pub mod guimem;
 pub mod ingest;
 pub mod internet;
 pub mod transfer;

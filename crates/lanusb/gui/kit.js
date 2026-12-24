@@ -8,6 +8,21 @@ const KIT_IC = {
   send: '<path d="M21 3L10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5z"/>', net: '<path d="M4 18a9 9 0 1 1 16 0M12 14l4-5"/><circle cx="12" cy="14.5" r="1.3"/>', pad: '<path d="M7 8h10a4 4 0 0 1 4 4.3l-.4 4a2.3 2.3 0 0 1-4.1 1.2L15 15.5H9l-1.5 2a2.3 2.3 0 0 1-4.1-1.2l-.4-4A4 4 0 0 1 7 8zM8 10.5v3M6.5 12h3M15.5 11h.01M17.5 13h.01"/>', keys: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 9.5h.01M9 9.5h.01M12 9.5h.01M15 9.5h.01M18 9.5h.01M6 12h.01M9 12h.01M12 12h.01M15 12h.01M18 12h.01M8.5 15h7"/>', serial: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5"/>',
 };
 
+// Novità di una versione: una riga in «Dispositivi» e un puntino sul menu, finché
+// non si apre la pagina o si chiude la riga. Una volta sola.
+const NEWS = '0.4.4';
+const newsNew = () => localStorage.getItem('lanusb-news') !== NEWS;
+function newsSeen() {
+  if (newsNew()) localStorage.setItem('lanusb-news', NEWS);
+  document.querySelectorAll('.nav .dot-new').forEach((x) => x.remove()); const l = $('#dev-news'); if (l) l.innerHTML = '';
+}
+function newsLine(box) {
+  if (!newsNew()) return;
+  const a = $('.nav a[data-r=strumenti]'); if (a && !a.querySelector('.dot-new')) a.insertAdjacentHTML('beforeend', `<i class="dot-new" title="${L('Novità', 'New')}"></i>`);
+  box.innerHTML = `<div class="news"><span class="kit a"><span class="kit-ic"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg></span></span><p><b>${L('Ci sono cose nuove da provare', 'There are new things to try')}</b><span>${L('Cabina foto, scatto in studio, clienti con il telefono, etichette, ristampa, appunti condivisi e un mouse per più PC.', 'Photo booth, studio shooting, customers with a phone, labels, reprint, shared clipboard and one mouse for several PCs.')}</span></p><a class="btn p" href="#/strumenti">${L('Vedi gli strumenti', 'See the tools')}</a><button class="btn x" type="button" aria-label="${L('Chiudi', 'Close')}">×</button></div>`;
+  box.querySelector('.x').onclick = newsSeen;
+}
+
 async function pageKit(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
   const [feats, devs] = await Promise.all([features(), srv('/devices').then((r) => r.devices || r).catch(() => [])]); if (!alive()) return; S.devices = devs;

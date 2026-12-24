@@ -113,6 +113,7 @@ pub struct Gui {
     hint: Option<String>,
     /// File da stampare scelti con «Stampa con LanUSB», per numero.
     staged: Mutex<HashMap<String, Staged>>,
+    memory: crate::guimem::Memory,
 }
 
 /// Dove si annota l'istanza in corso (per utente).
@@ -250,6 +251,7 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
         uses: tokio::sync::Mutex::new(HashMap::new()),
         hint: server,
         staged: Mutex::new(print_id.zip(print).map(|(id, f)| (id, Staged::new(f))).into_iter().collect()),
+        memory: crate::guimem::Memory::load(user_dir().join("gui-memory.json")),
     });
     let file = instance_file();
     if let Some(d) = file.parent() {
@@ -293,7 +295,7 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
     Ok(())
 }
 
-fn restrict_to_user(p: &std::path::Path) {
+pub(crate) fn restrict_to_user(p: &std::path::Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -338,6 +340,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/clip", get(clip_get).put(clip_put))
         .route("/api/qr", post(qr_many))
         .route("/api/desk", get(desk_get).put(desk_put))
+        .route("/api/memory", get(memory_get).put(memory_put).layer(axum::extract::DefaultBodyLimit::max(16 << 20)))
         .route("/api/look", get(look_get).put(look_put))
         .route("/api/backup", get(backup_get).post(backup_post))
         .route("/api/import", get(import_get).post(import_post))
@@ -661,6 +664,20 @@ struct LookKey {
 }
 
 /// Inquadratura della webcam virtuale di un dispositivo.
+/// Quello che la pagina si ricorda (vedi [`crate::guimem`]).
+async fn memory_get(State(g): State<Arc<Gui>>) -> Json<std::collections::BTreeMap<String, String>> {
+    Json(g.memory.all())
+}
+
+async fn memory_put(State(g): State<Arc<Gui>>, Json(set): Json<std::collections::BTreeMap<String, Option<String>>>) -> Result<StatusCode, (StatusCode, String)> {
+    tokio::task::spawn_blocking(move || g.memory.change(set))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r.map_err(|e| e.to_string()))
+        .map(|()| StatusCode::NO_CONTENT)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
 async fn look_get(Query(q): Query<LookKey>) -> Json<crate::look::Look> {
     Json(crate::look::load(&q.key))
 }
@@ -926,7 +943,7 @@ async fn client_log_note(Json(n): Json<LogNote>) -> StatusCode {
 fn operation(method: &axum::http::Method, path: &str) -> Option<String> {
     use axum::http::Method;
     let p = path.strip_prefix("/api/").unwrap_or(path);
-    let quiet = ["ping", "bye", "client-log"].contains(&p) || ["/video/feedback", "/heartbeat", "/poll"].iter().any(|e| p.ends_with(e));
+    let quiet = ["ping", "bye", "client-log", "memory"].contains(&p) || ["/serial/send", "/video/feedback", "/heartbeat", "/poll"].iter().any(|e| p.ends_with(e));
     let download = method == Method::GET && (p.ends_with("/file") || p.contains("/download"));
     if quiet || (matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) && !download) {
         return None;
@@ -945,6 +962,15 @@ fn operation(method: &axum::http::Method, path: &str) -> Option<String> {
         "received" => "file ricevuto da un altro PC",
         "nettest" => "prova della rete",
         "wake" => "accensione a distanza",
+        "clip" => "appunti condivisi",
+        "desk" => "un mouse e una tastiera per più PC",
+        "import" => "importazione delle foto",
+        "backup" => "copia di sicurezza",
+        _ if has("/camera/studio") => "scatto in studio",
+        _ if has("/storage/test") => "prova del disco",
+        _ if p.ends_with("/serial") => "console seriale",
+        _ if has("/prints") => "ristampa",
+        _ if has("/guests") => "clienti con il telefono",
         _ if has("/post") && del => "annulla un invio tra PC",
         _ if has("/post") => "invio a un altro PC",
         "logpack" => "crea il pacchetto dei log",

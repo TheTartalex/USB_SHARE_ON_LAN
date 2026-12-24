@@ -97,10 +97,11 @@ server non si raggiunge mostrano il motivo e riprovano da sole.
 [FUNZIONI.md](docs/FUNZIONI.md):
 
 - **Stampa**: fototessere, più foto per foglio, strisce, provini, poster,
-  correzione automatica, logo; più foto insieme dal tasto destro.
+  correzione automatica, logo; più foto insieme dal tasto destro; foglio di
+  prova con righelli e correzione della misura.
 - **Ristampa** delle ultime stampe con un clic, con le anteprime.
 - **Scatto in studio**: la fotocamera collegata al server e ogni foto subito
-  grande sullo schermo, da scegliere e stampare.
+  grande sullo schermo, e sul tablet del cliente che sceglie con un cuore.
 - **Cabina foto**: webcam, conto alla rovescia, striscia e stampa.
 - **Clienti con il telefono**: un QR sul banco e mandano le foto da stampare, o
   guardano e scelgono le loro. Niente app.
@@ -115,8 +116,10 @@ server non si raggiunge mostrano il motivo e riprovano da sole.
   time-lapse, registrazione solo dei movimenti con avviso.
 - **Scanner**: anteprima con ritaglio, profili, PDF di più pagine.
 - **Dischi**: galleria con anteprime (anche RAW), importazione delle foto da una
-  scheda, copie di sicurezza con le versioni precedenti.
-- **Rete e dispositivi**: prova della rete, accensione a distanza, riavvio di un
+  scheda, copie di sicurezza con le versioni precedenti, prova della velocità e
+  della capacità vera (scopre le chiavette false).
+- **Rete e dispositivi**: prova della rete, di tastiere, mouse, lettori di
+  codici e controller, accensione a distanza, riavvio di un
   dispositivo, statistiche, avvisi ad altri programmi, ricerca con Ctrl+K.
 
 Nella stessa versione: **pacchetto dei log** di
