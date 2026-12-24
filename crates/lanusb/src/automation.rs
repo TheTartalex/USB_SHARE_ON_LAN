@@ -115,7 +115,7 @@ pub async fn serve(exe: PathBuf, client_name: String) -> anyhow::Result<u16> {
     save(&cfg)?;
     let api = Arc::new(Api { token: cfg.token.clone(), exe, client_name, uses: Mutex::default() });
     tokio::spawn(async move {
-        let _ = axum::serve(listener, router(api)).await;
+        let _ = axum::serve(crate::net::quick(listener), router(api)).await;
     });
     Ok(port)
 }

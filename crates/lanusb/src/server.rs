@@ -4453,7 +4453,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
         None
     };
     let app = server.router().into_make_service_with_connect_info::<SocketAddr>();
-    let res = axum::serve(listener, app).with_graceful_shutdown(shutdown).await;
+    let res = axum::serve(crate::net::quick(listener), app).with_graceful_shutdown(shutdown).await;
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     escl_task.abort();
     if let Some(t) = portal_task {

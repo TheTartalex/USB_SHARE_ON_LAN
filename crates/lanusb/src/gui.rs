@@ -268,7 +268,7 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
             }
         }
     };
-    axum::serve(listener, router(gui.clone())).with_graceful_shutdown(quit).await?;
+    axum::serve(crate::net::quick(listener), router(gui.clone())).with_graceful_shutdown(quit).await?;
     // Chiusa l'interfaccia: si rilasciano i dispositivi presi da qui.
     let mut uses = gui.uses.lock().await;
     for u in uses.values_mut() {
