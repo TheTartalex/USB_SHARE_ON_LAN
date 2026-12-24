@@ -37,6 +37,7 @@ pub const PLAYER_JS: &str = include_str!("../gui/player.js");
 const STYLE: &str = include_str!("../gui/style.css");
 const MODELS_JS: &str = include_str!("../gui/models.js");
 const LIVE_JS: &str = include_str!("../gui/live.js");
+const EXTRA_JS: &str = include_str!("../gui/extra.js");
 const SCAN_JS: &str = include_str!("../gui/scan.js");
 const STUDIO_JS: &str = include_str!("../gui/studio.js");
 /// Modellini 3D: (nome, da fermo, giro completo). Vedi packaging/grafica.
@@ -332,6 +333,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], themed(STYLE, theme())) }))
         .route("/models.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], MODELS_JS) }))
         .route("/live.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], LIVE_JS) }))
+        .route("/extra.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], EXTRA_JS) }))
         .route("/scan.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], SCAN_JS) }))
         .route("/studio.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STUDIO_JS) }))
         .route("/m3/{file}", get(|Path(file): Path<String>| async move {
@@ -759,6 +761,11 @@ fn operation(method: &axum::http::Method, path: &str) -> Option<String> {
         "favorites" => "preferiti",
         "hot-folders" => "stampa automatica da una cartella",
         "shortcuts" => "scorciatoie",
+        "received" => "file ricevuto da un altro PC",
+        "nettest" => "prova della rete",
+        "wake" => "accensione a distanza",
+        _ if has("/post") && del => "annulla un invio tra PC",
+        _ if has("/post") => "invio a un altro PC",
         "logpack" => "crea il pacchetto dei log",
         _ if p.ends_with("/settings") && has("/devices/") => "cambia le impostazioni del dispositivo sul server",
         "doctor/fix" => "riparazione",

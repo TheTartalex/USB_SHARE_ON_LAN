@@ -257,11 +257,12 @@ function needServer(main) {
   main.innerHTML = `<div class="head"><div><h1>${L('Nessun server', 'No server')}</h1><p class="sub">${esc(why)}</p></div></div>
     <div class="actions"><a class="btn p" href="#/principali">${L('Cerca e abbina un server', 'Find and pair a server')}</a><button class="btn" type="button" id="retry">${L('Riprova', 'Retry')}</button></div>`;
   $('#retry').onclick = () => route();
+  wakeOffer(main.querySelector('.actions'));
 }
 
 // ------------------------------------------------------------ navigazione
 
-const PAGES = { condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia };
+const PAGES = { condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -989,8 +990,7 @@ function deviceCard(d, own, manage = own) {
         btn.push(`<button class="btn p" type="button" data-act="use" data-key="${k}" title="${L('Il dispositivo intero passa a questo PC, come se fosse collegato qui', 'The whole device passes to this PC, as if it were plugged in here')}">${L('Usa in USB fisico', 'Use as physical USB')}</button>`);
         if (holder && !mine) btn.push(`<button class="btn" type="button" data-act="urgent" data-key="${k}">${L('Urgente', 'Urgent')}</button>`);
       }
-      btn.push(`<button class="btn" type="button" data-act="${fav ? 'unfav' : 'fav'}" data-key="${k}" title="${L('Preferito: questo PC lo collega in USB fisico a ogni accesso e lo ricollega se cade', 'Favorite: this PC connects it as physical USB at every sign-in and reconnects it if it drops')}">${fav ? L('★ Togli dai preferiti', '★ Remove from favorites') : L('☆ Preferito', '☆ Favorite')}</button>`);
-      if (!fav && d.usage === 'gaming') btn.push(`<button class="btn" type="button" data-act="fav-stream" data-key="${k}" title="${L('Si collega da solo quando inizia lo streaming (Sunshine, Apollo, Parsec con «lanusb stream on») e torna libero quando finisce', 'Connects by itself when streaming starts (Sunshine, Apollo, Parsec with «lanusb stream on») and is freed when it ends')}">${L('☆ Solo in streaming', '☆ Only while streaming')}</button>`);
+      btn.push(`<button class="btn" type="button" data-act="when" data-key="${k}" title="${L('Questo PC lo collega da solo: sempre, quando apri un programma, in certi orari o durante lo streaming', 'This PC connects it by itself: always, when you open a program, at certain times or while streaming')}">${fav ? `★ ${esc(favWhen(fav))}` : L('☆ Collega da solo…', '☆ Connect by itself…')}</button>`);
       if (d.usage === 'long_jobs' && mine) text += `<br><span class="meta">${L('Lavoro lungo: finché passano dati non viene tolto a questo PC. Nel programma (LightBurn, PrusaSlicer, OctoPrint) scegli la porta seriale indicata sotto.', 'Long job: while data flows it is not taken from this PC. In your program (LightBurn, PrusaSlicer, OctoPrint) choose the serial port shown below.')}</span>`;
     }
     // AutoShare: il server tiene il dispositivo e lo usano tutti insieme.
@@ -1101,6 +1101,7 @@ async function deviceAction(a, key) {
   } else if (a === 'scan') return scanDialog(d);
   else if (a === 'print') return printStudio(d);
   else if (a === 'hot') return hotDialog(d);
+  else if (a === 'when') await whenDialog(d);
   else if (a === 'watch') return webcamDialog(d);
   else if (a === 'listen') return audioDialog(d);
   else if (a === 'mic') await act(() => call(`/api/use/${enc('mic:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: microfono virtuale in avvio…`, `${d.name}: virtual microphone starting…`));
@@ -2905,6 +2906,9 @@ async function pageShared(main, _arg, alive) {
   main.innerHTML = `<div class="head"><div><h1>${L('Condivisi', 'Shared')}</h1><p class="sub">${L(`File su ${esc(S.current.name)} che vedono tutte le postazioni e i telefoni autorizzati.`, `Files on ${esc(S.current.name)} seen by every authorised PC and phone.`)}</p></div>
     <div class="btns"><label class="btn p">${L('Carica file…', 'Upload files…')}<input type="file" id="sh-pick" multiple hidden></label></div></div>
     <div id="sh-up"></div><div id="sh-list"><div class="empty">…</div></div>`;
+  main.insertAdjacentHTML('afterbegin', '<div id="sd"></div>');
+  const drawSend = await sendBox($('#sd'), alive);
+  if (!alive()) return;
   const url = (n) => '/m/files/' + enc(n);
   async function draw() {
     let r;
@@ -2956,7 +2960,7 @@ async function pageShared(main, _arg, alive) {
   main.ondragover = (e) => e.preventDefault();
   main.ondrop = async (e) => { e.preventDefault(); for (const f of [...e.dataTransfer.files]) await send(f); };
   await draw();
-  every(5000, () => { if (!document.hidden) draw().catch(() => {}); });
+  every(5000, () => { if (!document.hidden) { draw().catch(() => {}); drawSend().catch(() => {}); } });
 }
 
 async function pageActivity(main, _arg, alive) {
@@ -3549,9 +3553,11 @@ async function pageDoctor(main, _arg, alive) {
     <button class="btn" type="button" id="doc-log" title="${L('Operazioni eseguite ed errori comparsi su questo PC nelle ultime 72 ore', 'Operations and errors on this PC in the last 72 hours')}">${L('Registro del client', 'Client log')}</button>
     <button class="btn" type="button" id="doc-fixall" hidden></button>
     <button class="btn" type="button" id="doc-notify" title="${L('Mostra una notifica di prova e controlla che l\'agente (icona nell\'area di notifica) sia attivo', 'Shows a test notification and checks that the agent (notification area icon) is running')}">${L('Prova notifica', 'Test notification')}</button>
+    <button class="btn" type="button" id="doc-net" title="${L('Ritardo e velocità verso il server, e per che cosa bastano', 'Latency and speed to the server, and what they are enough for')}">${L('Prova la rete', 'Test the network')}</button>
     <button class="btn" type="button" id="doc-again">${L('Ripeti controlli', 'Run checks again')}</button></div></div><div id="doc"><p class="meta">${L('Controllo in corso (qualche secondo)…', 'Checking (a few seconds)…')}</p></div>`;
   $('#doc-again').onclick = () => { CACHE.delete('/api/doctor'); route(); };
   $('#doc-log').onclick = clientLog;
+  $('#doc-net').onclick = async () => { if (await ensureConnected()) netTestDialog(); else toast(L('Nessun server collegato.', 'No server connected.'), true); };
   $('#doc-notify').onclick = async () => {
     const r = await act(() => call('/api/notify-test', { method: 'POST' }));
     if (!r) return;
@@ -3776,6 +3782,7 @@ async function exportDoctor(list) {
 // ------------------------------------------------------------ avvio
 
 $('#conn').onclick = () => (location.hash = '#/principali');
+$('#qs').onclick = palette;
 window.addEventListener('hashchange', route);
 // Segni di vita di questa finestra; alla chiusura lo si dice subito, così
 // l'interfaccia non resta accesa e non si chiude mentre la finestra è solo

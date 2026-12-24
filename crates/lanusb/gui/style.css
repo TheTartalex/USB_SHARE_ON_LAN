@@ -598,3 +598,57 @@ dialog.dlg-studio { width: min(1080px, 96vw); max-width: none; }
 .pg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; } .pg-head .grow { flex: 1; }
 .pg { cursor: grab; } .pg img { height: 104px; transition: transform .2s; } .pg .st-raw { width: 74px; height: 104px; border: 1px solid var(--line); font-size: 12px; } .pg.into { outline: 2px dashed var(--accent); outline-offset: 2px; border-radius: 6px; }
 @media (prefers-reduced-motion: reduce) { .beam { animation-duration: 8s; } }
+
+/* Pulsanti a gruppo e ricerca veloce. */
+.seg { display: inline-flex; background: var(--grey-bg); border-radius: 8px; padding: 3px; gap: 2px; }
+.seg button { border: 0; background: none; padding: 5px 12px; border-radius: 6px; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; transition: background .15s, color .15s; }
+.seg button:hover { color: var(--text); } .seg button.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.16); }
+.qs { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 999px; height: 26px; padding: 0 10px; font-size: 12px; cursor: pointer; transition: border-color .15s, color .15s; }
+.qs:hover { border-color: var(--accent); color: var(--text); } .qs svg { width: 13px; height: 13px; }
+kbd { font: 600 10.5px/1 inherit; font-family: inherit; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 2px 5px; background: var(--bg); color: var(--muted); }
+#dlg.palette { width: min(600px, calc(100vw - 24px)); padding: 10px; margin-top: 12vh; }
+#pl-q { width: 100%; border: 0; border-bottom: 1px solid var(--line); background: none; font-size: 17px; padding: 10px 12px 14px; outline: none; }
+.pl-l { max-height: 52vh; overflow: auto; padding: 8px 0; } .pl-l > p { padding: 14px; margin: 0; }
+.pl-l button { display: flex; width: 100%; align-items: center; gap: 12px; padding: 9px 12px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
+.pl-l button > span { width: 24px; text-align: center; font-size: 16px; } .pl-l b { flex: 1; font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pl-l small { color: var(--muted); }
+.pl-l button.on { background: var(--accent-soft); } .pl-h { margin: 6px 12px 4px; }
+
+/* Invia a un PC */
+.send { margin-bottom: 22px; transition: box-shadow .15s; } .send h2, .send p { margin: 0; } .send.over { box-shadow: 0 0 0 2px var(--accent); }
+.people { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.person { display: inline-flex; border: 1.5px solid var(--line); border-radius: 10px; overflow: hidden; transition: border-color .15s, background .15s; } .person.on { border-color: var(--accent); background: var(--accent-soft); }
+.person button { border: 0; background: none; cursor: pointer; padding: 8px 12px; display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; text-align: left; font-weight: 600; }
+.person small { grid-column: 2; font-weight: 400; color: var(--muted); font-size: 11.5px; } .person .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line); box-shadow: inset 0 0 0 1px rgba(127,127,127,.6); } .person .dot.on { background: #2BA84A; box-shadow: 0 0 0 3px color-mix(in srgb, #2BA84A 25%, transparent); }
+.person .wake { display: block; border-left: 1px solid var(--line); color: var(--accent); font-weight: 500; } .person .wake:hover { background: var(--accent-soft); }
+.busy { opacity: .6; animation: busy 1s ease-in-out infinite alternate; } @keyframes busy { to { opacity: 1; } }
+.send-row { display: flex; gap: 10px; align-items: stretch; } .send-row textarea { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; resize: vertical; min-height: 76px; }
+.send-b { display: flex; flex-direction: column; gap: 8px; } .send-b .btn { justify-content: center; } .btn.off { opacity: .5; pointer-events: none; }
+.mail { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 6px 26px; } .mail h3 { font-size: 13px; margin: 16px 0 4px; color: var(--muted); font-weight: 600; } .mail ul { list-style: none; margin: 0; padding: 0; }
+.mail li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); } .mail li:first-child { border-top: 0; } .mi { font-size: 18px; width: 24px; text-align: center; flex: none; }
+.mt { flex: 1; min-width: 0; } .mt b { display: block; font-weight: 500; overflow-wrap: anywhere; } .mt small { color: var(--muted); } .okk { color: var(--ok); } .mb { display: flex; gap: 6px; flex: none; } .mb .btn { padding: 3px 10px; } .btn.x { padding: 3px 8px; }
+.plane { position: fixed; z-index: 90; color: var(--accent); pointer-events: none; animation: plane .8s cubic-bezier(.4,0,.7,.3) both; } .plane svg { width: 26px; height: 26px; }
+@keyframes plane { 0% { transform: scale(.4); opacity: 0; } 20% { transform: translate(-6px, 4px) scale(1.1); opacity: 1; } 100% { transform: translate(260px, -200px) scale(.6); opacity: 0; } }
+
+/* Prova della rete */
+#dlg.nettest { width: min(560px, calc(100vw - 24px)); }
+.nt { display: flex; align-items: center; gap: 22px; } .nt-g { position: relative; width: 240px; flex: none; } .nt-g > svg { width: 100%; height: auto; stroke: none; }
+.nt-bg, .nt-v { fill: none; stroke-width: 14; stroke-linecap: round; stroke: var(--grey-bg); } .nt-v { stroke: var(--accent); }
+.nt-g text { font-size: 10.5px; fill: var(--muted); text-anchor: middle; } .nt-n { position: absolute; inset: 86px 0 auto; text-align: center; } .nt-n b { display: block; font-size: 34px; line-height: 1.1; font-variant-numeric: tabular-nums; } .nt-n span { color: var(--muted); font-size: 12px; }
+.nt-s { list-style: none; margin: 0; padding: 0; flex: 1; } .nt-s li { display: flex; justify-content: space-between; padding: 10px 12px; border-radius: 8px; color: var(--muted); transition: background .2s; } .nt-s li b { color: var(--text); font-variant-numeric: tabular-nums; } .nt-s li.now { background: var(--accent-soft); color: var(--text); } .nt-s li.now b { animation: busy .5s ease-in-out infinite alternate; }
+.nt-r ul { list-style: none; margin: 0; padding: 0; } .nt-r li { display: grid; grid-template-columns: 26px 1fr auto; column-gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); animation: nt-in .3s ease-out calc(var(--i) * 45ms) both; } .nt-r li b { font-weight: 500; } .nt-r li small { grid-column: 2; grid-row: 2; color: var(--muted); } .nt-r li .pill { grid-column: 3; grid-row: 1 / 3; }
+@keyframes nt-in { from { opacity: 0; transform: translateY(8px); } } .tipb { background: var(--accent-soft); border-radius: 8px; padding: 9px 12px; margin: 10px 0 0; }
+@media (max-width: 560px) { .nt { flex-direction: column; } .nt-s { width: 100%; } .send-row { flex-direction: column; } .send-b { flex-direction: row; } }
+
+/* Statistiche */
+.us-f { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; margin-bottom: 4px; } .us-c { margin-top: 14px; } .us-c h2 { margin: 0 0 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .us-c h2 small { color: var(--muted); font-weight: 400; font-size: 12.5px; } .us-c h2 .seg { margin-left: auto; }
+.us-p { position: relative; } .us-p > svg { width: 100%; height: auto; stroke: none; overflow: visible; } .us-p text { font-size: 12px; fill: var(--muted); } .us-p .gl { stroke: var(--line); stroke-width: 1; } .us-p .bl { stroke: var(--muted); stroke-width: 1; opacity: .5; }
+.col { fill: var(--accent); transform-origin: 0 190px; animation: col .45s cubic-bezier(.2,.8,.2,1) calc(var(--i) * .25s) both; } .col.hov { fill: var(--accent-h); } .hit { fill: transparent; } @keyframes col { from { transform: scaleY(0); } }
+.us-t { position: absolute; top: -6px; transform: translate(-50%, -60%); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.2); padding: 6px 11px; font-size: 12.5px; pointer-events: none; white-space: nowrap; }
+.us-b { display: grid; gap: 2px; } .us-b button { display: grid; grid-template-columns: minmax(110px, 240px) 1fr 74px; align-items: center; gap: 12px; padding: 6px 8px; border: 0; background: none; border-radius: 6px; text-align: left; cursor: pointer; } .us-b button:disabled { cursor: default; } .us-b button:not(:disabled):hover, .us-b button.on { background: var(--accent-soft); }
+.us-b span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .us-b i b { display: block; height: 14px; border-radius: 0 4px 4px 0; background: var(--accent); transform-origin: left; animation: bar .4s cubic-bezier(.2,.8,.2,1) calc(var(--i) * 35ms) both; } .us-b em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; } @keyframes bar { from { transform: scaleX(0); } }
+.us-d { margin-top: 14px; } .us-d summary { cursor: pointer; padding: 6px 0; color: var(--accent); }
+
+/* Quando collegare */
+.opts { display: grid; gap: 8px; margin: 12px 0; } .opt { display: flex; gap: 10px; border: 1.5px solid var(--line); border-radius: 10px; padding: 11px 13px; cursor: pointer; transition: border-color .15s, background .15s; } .opt.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 45%, var(--panel)); } .opt > span { flex: 1; min-width: 0; } .opt b { display: block; } .opt small { color: var(--muted); }
+.sub-o { display: none; margin-top: 10px; } .opt.on .sub-o { display: block; } .sub-o input[type=text] { width: 100%; margin-bottom: 8px; } .days { display: inline-flex; gap: 4px; margin-left: 12px; } .days input { position: absolute; opacity: 0; } .days span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line); font-size: 12px; cursor: pointer; } .days :checked + span { background: var(--accent); color: var(--panel); border-color: var(--accent); font-weight: 600; } .days :focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .busy, .col, .us-b i b, .nt-r li, .nt-s li.now b { animation: none; } }
