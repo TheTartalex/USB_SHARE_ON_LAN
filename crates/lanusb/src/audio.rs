@@ -74,15 +74,26 @@ pub fn audio_source(description: &str, busid: &str, audio_id: Option<&str>, mock
         }
     };
     if cfg!(windows) {
-        let name = match audio_id {
-            Some(n) => n.to_string(),
-            None => {
-                let inputs = list_inputs(&exe, "dshow", "dummy");
-                core::pick_input(&inputs, description).ok_or_else(|| no_match(&inputs))?
-            }
+        let me = |inputs: &[String]| match audio_id {
+            Some(n) => inputs.iter().any(|x| x == n).then(|| n.to_string()),
+            None => core::pick_input(inputs, description),
         };
-        tracing::info!("audio «{description}»: ingresso DirectShow «{name}»");
-        Ok(Source::Ffmpeg { args: capture_args("dshow", &format!("audio={name}"), out), exe })
+        let inputs = list_inputs(&exe, "dshow", "dummy");
+        let args = |name: &str| capture_args("dshow", &format!("audio={name}"), out);
+        if let Some(name) = me(&inputs) {
+            tracing::info!("audio «{description}»: ingresso DirectShow «{name}»");
+            return Ok(Source::Ffmpeg { args: args(&name), exe });
+        }
+        // Il servizio non lo vede: dalla sessione dell'utente collegato.
+        if let Some((name, (e, a))) = me(&user_inputs(&exe)).and_then(|n| crate::usersession::wrap(&exe, &args(&n)).map(|w| (n, w))) {
+            tracing::info!("audio «{description}»: ingresso DirectShow «{name}», dalla sessione dell'utente");
+            return Ok(Source::Ffmpeg { args: a, exe: e });
+        }
+        match audio_id {
+            // Scelto a mano: si prova comunque.
+            Some(n) => Ok(Source::Ffmpeg { args: args(n), exe }),
+            None => Err(no_match(&inputs)),
+        }
     } else if cfg!(target_os = "macos") {
         let inputs = list_inputs(&exe, "avfoundation", "");
         let name = match audio_id {
@@ -111,11 +122,21 @@ pub fn list_inputs(exe: &Path, format: &str, input: &str) -> Vec<String> {
     inputs
 }
 
+/// Come `list_inputs`, con l'accesso dell'utente collegato (Windows).
+fn user_inputs(exe: &Path) -> Vec<String> {
+    let args = ["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"].map(String::from);
+    let Some((e, a)) = crate::usersession::wrap(exe, &args) else { return Vec::new() };
+    let l = core::parse_audio_list(&crate::video::ffmpeg_stderr(&e, &a.iter().map(String::as_str).collect::<Vec<_>>()));
+    tracing::info!("ingressi audio visti dalla sessione dell'utente: {l:?}");
+    l
+}
+
 /// Ingressi audio del principale, per le impostazioni del dispositivo.
 pub fn system_inputs() -> Vec<String> {
     let Some(exe) = crate::video::find_ffmpeg() else { return Vec::new() };
     if cfg!(windows) {
-        list_inputs(&exe, "dshow", "dummy")
+        let l = list_inputs(&exe, "dshow", "dummy");
+        if l.is_empty() { user_inputs(&exe) } else { l }
     } else if cfg!(target_os = "macos") {
         list_inputs(&exe, "avfoundation", "")
     } else {

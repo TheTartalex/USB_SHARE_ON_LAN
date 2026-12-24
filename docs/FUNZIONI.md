@@ -143,19 +143,38 @@ QR con la fotocamera: nessuna app, nessun abbinamento, pagina nella sua lingua
   formato: **Stampa…** apre la stampa con le copie già impostate. Se tra i tuoi
   formati salvati ce n'è uno con lo stesso nome, imposta anche carta e
   impaginazione.
-- **Numero e «Pronto»**: ogni ordine ha un numero, uguale sul telefono e sul PC.
-  Quando premi **Pronto**, la pagina del cliente dice che può ritirare.
+- **Numero e «Pronto»**: ogni ordine ha un numero di tre cifre a caso, uguale sul
+  telefono e sul PC. Due ordini non hanno mai lo stesso numero: torna libero dopo
+  48 ore. Quando premi **Pronto**, la pagina del cliente dice che può ritirare.
 - **Consegna foto**: scegli le foto dal PC, o dalla galleria di una scheda con «A
   un cliente…». Il cliente le guarda, segna con il cuore quelle che vuole e, se
   lo permetti, scarica gli originali; altrimenti vede solo anteprime piccole.
 - **Cartello**: un PDF A4 da mettere sul banco, con il QR della pagina e, se vuoi,
   quello per entrare nel Wi‑Fi.
+- **Modifica…**: titolo, formati, prezzi, scritta, permesso di scaricare e foto si
+  cambiano anche dopo: il codice resta lo stesso e chi ha già la pagina aperta
+  vede le novità da solo. Gli ordini già mandati tengono il prezzo che avevano.
+- **Foto troppo piccole**: se una foto ha pochissimi punti per il formato scelto, il
+  cliente lo legge prima di mandarla e tu la vedi segnata nell'ordine.
 
-Regole: il telefono deve stare sulla rete del server; apre solo chi ha il QR;
+**Il cartello stampato resta valido.** Il codice di un cartello senza scadenza non
+cambia mai, nemmeno dopo un aggiornamento o un ripristino dal backup. Lo rendono
+inutile solo due cose: eliminare quel cartello, oppure il server che cambia
+indirizzo di rete. Per la seconda, nel router si riserva al server sempre lo stesso
+indirizzo; LanUSB ricorda l'indirizzo stampato e avvisa se è cambiato.
+
+**Clienti senza il tuo Wi‑Fi.** Con un indirizzo pubblico il QR funziona anche con i
+dati del telefono, in HTTPS. Si imposta in «Clienti senza il tuo Wi‑Fi», è spento di
+serie e serve un servizio esterno sul server: **Cloudflare Tunnel** (con un dominio
+tuo) o **Tailscale Funnel** (per un negozio il piano gratuito non è previsto). Da
+fuori si raggiunge solo la pagina dei clienti: dispositivi, file e impostazioni no.
+
+Regole: senza l'indirizzo pubblico il telefono deve stare sulla rete del server;
+apre solo chi ha il QR;
 ogni cliente vede solo le sue cose e non può entrare nel resto di LanUSB; si
 accettano solo foto, video e PDF, fino a 2 GB l'uno. Le foto ricevute si
 cancellano da sole dopo i giorni che scegli (la pagina lo dice al cliente),
-quelle consegnate alla scadenza del QR. La pagina viaggia in HTTP, senza
+quelle consegnate alla scadenza del QR. Nella rete locale la pagina viaggia in HTTP, senza
 cifratura, come quella dei telefoni sulla porta 7340: usa un Wi‑Fi protetto da
 password. Le foto HEIC degli
 iPhone diventano JPEG sul telefono quando il browser lo permette; le altre si
@@ -166,7 +185,10 @@ scaricano, ma dal browser non si stampano.
 Se il cliente può soltanto guardare, si può mettere una **scritta sopra le
 anteprime** (per esempio il nome del negozio): la aggiunge il server, quindi non si
 toglie dal telefono, e in cambio le foto si vedono anche a tutto schermo. Gli
-originali restano puliti e non escono finché non lo si permette.
+originali restano puliti e non escono finché non lo si permette. Se il cliente non può
+scaricare, sopra ogni foto ci sono anche il suo nome e il numero dell'ordine, e la
+pagina si sfoca quando la lascia. Una pagina web non può vietare gli screenshot:
+questo serve a renderli inutili, non impossibili.
 
 **Schermo dei numeri**: su un monitor al banco, a tutto schermo, i numeri degli ordini
 in preparazione e quelli pronti da ritirare, senza nomi, con un suono quando ne arriva
@@ -237,7 +259,8 @@ spazio libero e alla fine cancella i suoi file; se la chiavetta serve ad altro
 
 ## Tra i PC
 
-Pagina **Condivisi**.
+**Invia a un PC** e **Appunti condivisi** sono nella pagina **Condivisi**; il mouse
+unico ha la sua pagina in **Strumenti**.
 
 **Invia a un PC**: file, foto, testi e link arrivano nella cartella
 Download → LanUSB dell'altro PC con una notifica. Se è spento li trova quando
@@ -253,7 +276,7 @@ partono, se il programma le segnala come riservate.
 
 ![Un mouse e una tastiera per più PC: chi sta da che parte](img/pc-mouse.png)
 
-**Un mouse e una tastiera per più PC**: spingi il puntatore contro il bordo
+**Un mouse e una tastiera per più PC** (in **Strumenti**): spingi il puntatore contro il bordo
 dello schermo e continui sul PC accanto.
 
 - Sul PC con il mouse accendi la voce e scegli chi gli sta a destra, a

@@ -393,6 +393,7 @@ impl Server {
             .route("/api/v1/update/package/{target}", get(update_package))
             .route("/api/v1/update/check", post(update_check))
             .route("/api/v1/update/install", post(update_install))
+            .route("/api/v1/update/back", post(update_back))
             .route("/api/v1/update/settings", axum::routing::put(update_settings))
             .route("/api/v1/devices/{key}/scan", post(submit_scan))
             .route("/api/v1/devices/{key}/print", post(submit_print).layer(axum::extract::DefaultBodyLimit::max(crate::jobs::MAX_PRINT_BYTES)))
@@ -1906,6 +1907,22 @@ async fn update_install(State(s): State<Arc<Server>>, ConnectInfo(addr): Connect
     let Some(u) = s.updater.clone() else { return no_updater() };
     match u.install_now() {
         Ok(()) => Ok(Json(u.status())),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")),
+    }
+}
+
+/// Da una versione di prova all'ultima ufficiale, dopo un backup completo.
+async fn update_back(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> ApiResult<serde_json::Value> {
+    loopback_only(&addr)?;
+    let Some(u) = s.updater.clone() else { return no_updater() };
+    let parts: Vec<String> = crate::server_admin::PARTS.iter().map(|(p, _)| p.to_string()).collect();
+    let (dir, manifest) = (s.cfg.data_dir.clone(), s.backup_manifest(&parts));
+    let saved = tokio::task::spawn_blocking(move || crate::server_admin::save_backup(&dir, manifest)).await.ok().flatten();
+    let Some(saved) = saved else {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, lanusb_core::tr!("il backup delle impostazioni non è riuscito: non cambio versione", "the settings backup failed: not changing version"));
+    };
+    match u.go_back() {
+        Ok(v) => Ok(Json(serde_json::json!({ "version": v, "backup": saved }))),
         Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")),
     }
 }
@@ -4193,7 +4210,13 @@ async fn require_auth(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let path = req.uri().path();
-    if PUBLIC_PATHS.contains(&path) || crate::portal::guests::public_path(path) || (s.cfg.trust_loopback && addr.ip().is_loopback() && !from_browser(req.headers())) {
+    // Un tunnel o un proxy su questo PC fa sembrare vicino chi è lontano: da
+    // lì niente fiducia, e la pagina dei clienti ha la sua porta.
+    let relayed = addr.ip().is_loopback() && crate::portal::guests::forwarded(req.headers());
+    if relayed && crate::portal::guests::public_path(path) {
+        return (StatusCode::FORBIDDEN, Json(ApiError { error: format!("http://127.0.0.1:{}", crate::portal::guests::OUTSIDE_PORT) })).into_response();
+    }
+    if PUBLIC_PATHS.contains(&path) || crate::portal::guests::public_path(path) || (s.cfg.trust_loopback && addr.ip().is_loopback() && !relayed && !from_browser(req.headers())) {
         return next.run(req).await;
     }
     // Telefono o tablet della pagina web: solo i suoi percorsi.
@@ -4969,6 +4992,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
         None => None,
     };
     let hooks_task = crate::hooks::spawn(server.clone(), stop.clone());
+    let guests_task = crate::portal::guests::outside(server.clone());
     let rec_cleaner = server.recordings.spawn_cleaner(stop.clone());
     let escl_task = tokio::spawn(crate::escl::announce(server.clone(), listener.local_addr()?.port(), stop.clone()));
     if server.cfg.gather_facts {
@@ -4986,6 +5010,7 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     let res = axum::serve(crate::net::quick(listener), app).with_graceful_shutdown(shutdown).await;
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     escl_task.abort();
+    guests_task.abort();
     if let Some(t) = portal_task {
         t.abort();
     }
@@ -5219,7 +5244,7 @@ impl Server {
         if usb {
             return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("questa postazione non è ammessa per la scheda Wi‑Fi del server", "this workstation is not allowed for the server's Wi‑Fi adapter")));
         }
-        Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il server non condivide la sua connessione: metti la scheda Wi‑Fi in condivisione o attiva «Condividi la connessione del server» sul server", "the server does not share its connection: share the Wi‑Fi adapter or turn on «Share the server's connection» on the server")))
+        Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il server non condivide la sua connessione: metti la scheda Wi‑Fi in condivisione o attiva «Condividi internet con i client» sul server, in Strumenti → Internet", "the server does not share its connection: share the Wi‑Fi adapter or turn on «Share internet with clients» on the server, in Tools → Internet")))
     }
 
     fn known_client_ip(&self, ip: IpAddr) -> bool {

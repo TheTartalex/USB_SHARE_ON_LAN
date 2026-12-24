@@ -1223,6 +1223,7 @@ async fn ctrl_c() {
 /// Il programma gira in un thread con una pila ampia: su Windows quella
 /// del thread server è di 1 MB e i comandi più ricchi la superano.
 pub fn main() -> anyhow::Result<()> {
+    lanusb::usersession::run_if_asked();
     const STACK: usize = 16 << 20;
     std::thread::Builder::new()
         .name("lanusb-main".into())
@@ -2758,13 +2759,13 @@ async fn run_agent() -> anyhow::Result<()> {
                             }
                             asked.insert(c.id.clone(), std::time::Instant::now());
                             let text = lanusb_core::tr!(format!(
-                                "Il client «{}» chiede di collegarsi a questo PC.\n\nIdentificativo: {}\nIndirizzo: {}\nCodice di abbinamento: {}\n\nAccettarlo? Il codice deve essere lo stesso mostrato sul client.\n(No = rifiutato: non potrà usare i dispositivi)",
+                                "Il client «{}» chiede di collegarsi a questo PC.\n\nIdentificativo: {}\nIndirizzo: {}\nCodice di abbinamento: {}\n\nAccettarlo? Il codice deve essere lo stesso mostrato sul client.\n(Se rifiuti non potrà usare i dispositivi)",
                                 c.name, c.id, c.last_ip, c.code
                             ), format!(
-                                "The client «{}» asks to connect to this PC.\n\nID: {}\nAddress: {}\nPairing code: {}\n\nAccept it? The code must be the same as the one shown on the client.\n(No = refused: it will not be able to use the devices)",
+                                "The client «{}» asks to connect to this PC.\n\nID: {}\nAddress: {}\nPairing code: {}\n\nAccept it? The code must be the same as the one shown on the client.\n(If you refuse, it will not be able to use the devices)",
                                 c.name, c.id, c.last_ip, c.code
                             ));
-                            let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask(lanusb_core::tr!("LanUSB · nuovo client", "LanUSB · new client"), &text, "Accetta", "Rifiuta")).await.ok().flatten();
+                            let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask(lanusb_core::tr!("LanUSB · nuovo client", "LanUSB · new client"), &text, lanusb_core::tr!("Accetta", "Accept"), lanusb_core::tr!("Rifiuta", "Refuse"))).await.ok().flatten();
                             let r = match answer {
                                 Some(true) => api.approve_client(&c.id).await.map(|_| ()),
                                 Some(false) => api.reject_client(&c.id).await,
@@ -2791,7 +2792,7 @@ async fn run_agent() -> anyhow::Result<()> {
                             ), format!(
                                 "The phone or tablet «{name}» asks to use the LanUSB page.\n\nModel: {agent}\nAddress: {ip}\nCode: {code}\n\nAccept it? The code must be the same as the one shown on the phone.\n(For time-limited guest access use the Clients page.)"
                             ));
-                            let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask(lanusb_core::tr!("LanUSB · nuovo telefono", "LanUSB · new phone"), &text, "Accetta", "Rifiuta")).await.ok().flatten();
+                            let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask(lanusb_core::tr!("LanUSB · nuovo telefono", "LanUSB · new phone"), &text, lanusb_core::tr!("Accetta", "Accept"), lanusb_core::tr!("Rifiuta", "Refuse"))).await.ok().flatten();
                             let r = match answer {
                                 Some(true) => api.approve_phone(&id).await,
                                 Some(false) => api.reject_phone(&id).await,

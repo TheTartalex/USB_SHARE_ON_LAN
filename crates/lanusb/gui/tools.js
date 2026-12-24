@@ -318,7 +318,7 @@ async function backupDialog(d, vol, v) {
         box.querySelectorAll('.bk-i').forEach((n) => {
           const b = list.find((x) => x.backup.id === n.dataset.id).backup;
           n.querySelector('[data-run]').onclick = async () => { await post({ do: 'run', id: b.id }); setTimeout(tick, 200); };
-          n.querySelector('[data-rm]').onclick = async () => { if (confirm(L('Smettere di copiare questa cartella? Quello che è già sul disco resta lì.', 'Stop backing up this folder? What is already on the disk stays there.'))) { await post({ do: 'remove', id: b.id }); tick(); } };
+          n.querySelector('[data-rm]').onclick = async () => { if ((await sure(L('Smettere di copiare questa cartella? Quello che è già sul disco resta lì.', 'Stop backing up this folder? What is already on the disk stays there.')))) { await post({ do: 'remove', id: b.id }); tick(); } };
           n.querySelector('[data-k]').onchange = (e) => post({ do: 'save', id: b.id, every: +e.target.value, keep: b.keep }, L('Salvato', 'Saved'));
         });
       }
@@ -339,7 +339,7 @@ async function backupDialog(d, vol, v) {
 async function restartDevice(d) {
   const seen = () => srv('/devices').then((r) => (r.devices || r).find((x) => x.key === d.key)).catch(() => null);
   const mine = S.uses.some((u) => u.key === d.key && u.running), pause = (ms) => new Promise((r) => setTimeout(r, ms));
-  if (!confirm(L(`Riavviare ${d.name}? È come staccare e riattaccare il cavo: resta fermo per qualche secondo.`, `Restart ${d.name}? It is like unplugging the cable and plugging it back in: it stops for a few seconds.`) + (mine ? L('\n\nLo stai usando: viene rilasciato e poi ripreso da solo.', '\n\nYou are using it: it is released and then taken back by itself.') : ''))) return;
+  if (!(await sure(L(`Riavviare ${d.name}? È come staccare e riattaccare il cavo: resta fermo per qualche secondo.`, `Restart ${d.name}? It is like unplugging the cable and plugging it back in: it stops for a few seconds.`) + (mine ? L('\n\nLo stai usando: viene rilasciato e poi ripreso da solo.', '\n\nYou are using it: it is released and then taken back by itself.') : '')))) return;
   toast(L(`${d.name}: riavvio in corso…`, `${d.name}: restarting…`));
   if (mine) {
     if ((await act(() => call(`/api/use/${enc(d.key)}`, { method: 'DELETE' }).then(() => true))) === null) return;

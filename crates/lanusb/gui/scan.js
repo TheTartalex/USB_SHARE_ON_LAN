@@ -162,7 +162,7 @@ async function scanDialog(d) {
     drawPages();
   }
   const current = () => ({ source: el.source.value, dpi: +el.dpi.value, color: el.color.value, format: el.format.value, split: !!(el.split && el.split.checked), deep: !!(el.deep && el.deep.checked), duplex: el.duplex.checked, skip_blank: el.skip_blank.checked, look });
-  $('#sc-save-prof').onclick = () => { const name = (prompt(L('Nome del profilo', 'Profile name'), '') || '').trim().slice(0, 40); if (!name) return; localStorage.setItem('lanusb-scan-profiles', JSON.stringify([...own().filter((x) => x.name !== name), { id: 'p' + Date.now(), name, mine: true, s: current() }])); profiles(); };
+  $('#sc-save-prof').onclick = async () => { const name = ((await typed(L('Nome del profilo', 'Profile name'), '')) || '').trim().slice(0, 40); if (!name) return; localStorage.setItem('lanusb-scan-profiles', JSON.stringify([...own().filter((x) => x.name !== name), { id: 'p' + Date.now(), name, mine: true, s: current() }])); profiles(); };
   function sync() {
     const flat = el.source.value === 'flatbed', feed = el.source.value === 'feeder';
     if (el.split) {
@@ -303,7 +303,7 @@ async function scanDialog(d) {
           out.push({ jpeg: new Uint8Array(await b.arrayBuffer()), dpi: p.dpi, rot: p.rot });
         }
       }
-      const name = fixName((prompt(L('Nome del PDF', 'PDF name'), list[0].name.replace(/\.[^.]+$/, '')) || '').trim()); if (!name) { msg(''); return; }
+      const name = fixName(((await typed(L('Nome del PDF', 'PDF name'), list[0].name.replace(/\.[^.]+$/, ''))) || '').trim()); if (!name) { msg(''); return; }
       const file = makePdf(out, name); const u = URL.createObjectURL(file); downloadUrl(u, name + '.pdf'); setTimeout(() => URL.revokeObjectURL(u), 60000); msg(L(`PDF salvato in Download: ${list.length} pagine, ${size(file.size)}`, `PDF saved in Downloads: ${list.length} pages, ${size(file.size)}`));
     } catch (e) { msg(L('PDF non creato: ', 'PDF not created: ') + e.message); } finally { if ($('#pg-pdf')) $('#pg-pdf').disabled = false; }
   }
@@ -312,7 +312,7 @@ async function scanDialog(d) {
     try {
       const files = []; for (const p of usable()) files.push(new File([await turned(p, look === 'orig' ? null : (await pageLook(p.blob, look)).canvas)], p.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }));
       let to = printers[0];
-      if (printers.length > 1) { const n = parseInt(prompt(L('Su quale stampante?\n', 'Which printer?\n') + printers.map((x, i) => `${i + 1}. ${x.name}`).join('\n'), '1'), 10); to = printers[n - 1]; if (!to) return; }
+      if (printers.length > 1) { const n = parseInt((await typed(L('Su quale stampante?\n', 'Which printer?\n') + printers.map((x, i) => `${i + 1}. ${x.name}`).join('\n'), '1')), 10); to = printers[n - 1]; if (!to) return; }
       next = () => printStudio(to, files); closeDialog('copy');
     } catch (e) { msg(e.message); }
   }

@@ -105,7 +105,14 @@ $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
 "#;
 
 fn windows_icon(exe: &str) -> Option<Vec<u8>> {
-    let out = std::process::Command::new("powershell.exe")
+    let mut c = std::process::Command::new("powershell.exe");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Senza la finestra nera del terminale.
+        c.creation_flags(0x0800_0000);
+    }
+    let out = c
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", WINDOWS_ICON_SCRIPT])
         .env("LANUSB_EXE", exe)
         .output()

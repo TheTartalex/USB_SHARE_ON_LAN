@@ -1,5 +1,6 @@
-//! Clienti con il telefono (dalla 0.4.4), senza abbinamento e solo in rete
-//! locale: un PC prepara un collegamento, il cliente inquadra il QR.
+//! Clienti con il telefono (dalla 0.4.4), senza abbinamento: un PC prepara un
+//! collegamento, il cliente inquadra il QR. Dalla rete locale, oppure da fuori
+//! se sul server lo si accende (vedi [`outside`]).
 //!
 //! - [`Kind::Take`]: il cliente manda foto e documenti da stampare. Ognuno
 //!   vede solo i propri; il negozio li trova divisi per cliente.
@@ -8,7 +9,8 @@
 //!
 //! L'indirizzo contiene 128 bit casuali e apre solo quel collegamento. Alla
 //! scadenza le copie preparate si cancellano; i file ricevuti restano i giorni
-//! scelti e poi si cancellano anche loro.
+//! scelti e poi si cancellano anche loro. I cartelli fissi stanno anche in
+//! `cartelli.json`, che va nel backup: il QR stampato vale pure dopo un ripristino.
 
 use super::{disabled, fail, free_space, local_ip, lock, put_chunk, random_hex, safe_name, ApiErr, FileQuery, MAX_CHUNK};
 use crate::server::{AuthClient, Server};
@@ -20,16 +22,28 @@ use axum::Json;
 use base64::Engine as _;
 use lanusb_core::tr;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const DIR: &str = "clienti";
+pub const SIGNS: &str = "cartelli.json";
+/// Porta della sola pagina dei clienti, aperta solo su 127.0.0.1: ci arriva il
+/// tunnel (Cloudflare, Tailscale Funnel…) del negozio.
+pub const OUTSIDE_PORT: u16 = 7347;
+/// Da fuori un pezzo è al massimo così (la pagina ne manda da 8 MB).
+const OUTSIDE_BODY: usize = 9 << 20;
+/// Da fuori ci si ferma prima: 10 GB liberi, 50 GB in attesa per cartello.
+const OUTSIDE_FREE: u64 = 10 << 30;
+const OUTSIDE_MAX: u64 = 50 << 30;
 /// Un cliente non può riempire il server.
 const MAX_FILE: u64 = 2 << 30;
 const MAX_FILES: usize = 500;
 const MAX_VISITORS: usize = 2000;
 const KEEP_FREE: u64 = 2 << 30;
+/// Dopo quanto un numero d'ordine si può ridare.
+const NUMBER_TTL: u64 = 48 * 3600;
 const TYPES: &[&str] = &[
     "jpg", "jpeg", "jpe", "png", "heic", "heif", "webp", "gif", "bmp", "tif", "tiff", "avif", "pdf", "mp4", "mov", "m4v", "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf",
 ];
@@ -67,6 +81,15 @@ pub struct Link {
     /// Scritta sopra le anteprime, in `mark.png` accanto a `files`.
     #[serde(default)]
     pub mark: bool,
+    /// La scritta di `mark.png`, per rivederla in «Modifica».
+    #[serde(default)]
+    pub mark_text: String,
+    /// Cresce a ogni modifica: il telefono sa di avere una pagina vecchia.
+    #[serde(default)]
+    pub rev: u32,
+    /// Indirizzo scritto nell'ultimo cartello stampato.
+    #[serde(default)]
+    pub printed: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -83,14 +106,19 @@ pub struct Line {
     pub file: String,
     pub format: String,
     pub copies: u32,
+    /// Prezzo al momento dell'ordine, scritto dal server: se il listino cambia
+    /// dopo, il cliente paga quello che ha visto.
+    #[serde(default)]
+    pub price: Option<u32>,
 }
 
 /// Solo righe possibili: foto che ci sono, formati del negozio.
 fn order(lines: Vec<Line>, have: &[Item], formats: &[Format]) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     for l in lines {
-        if have.iter().any(|f| f.name == l.file) && formats.iter().any(|f| f.name == l.format) && !out.iter().any(|o| o.file == l.file && o.format == l.format) {
-            out.push(Line { copies: l.copies.clamp(1, 99), ..l });
+        let Some(f) = formats.iter().find(|f| f.name == l.format) else { continue };
+        if have.iter().any(|f| f.name == l.file) && !out.iter().any(|o| o.file == l.file && o.format == l.format) {
+            out.push(Line { copies: l.copies.clamp(1, 99), price: f.price, ..l });
         }
     }
     out
@@ -118,6 +146,9 @@ pub struct Visitor {
     pub picks: Vec<String>,
     #[serde(default)]
     pub order: Vec<Line>,
+    /// Foto con pochi punti per il formato scelto (lo misura il telefono).
+    #[serde(default)]
+    pub low: Vec<String>,
     /// Numero d'ordine, dato al primo «Ho finito».
     #[serde(default)]
     pub number: u32,
@@ -132,10 +163,30 @@ pub struct Item {
     pub size: u64,
 }
 
+/// `cartelli.json`: quello che non si deve perdere mai, perché è stampato.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Signs {
+    #[serde(default)]
+    links: Vec<Link>,
+    /// Indirizzo pubblico della pagina dei clienti («https://…»).
+    #[serde(default)]
+    address: String,
+    #[serde(default)]
+    on: bool,
+    /// L'indirizzo ha risposto almeno una volta: può andare nei QR.
+    #[serde(default)]
+    ok: bool,
+}
+
 pub struct Guests {
     root: PathBuf,
     /// Una modifica per volta alle schede.
     turn: Mutex<()>,
+    signs: Mutex<Signs>,
+    /// Risposta alla prova dell'indirizzo pubblico: dice che è proprio questo server.
+    nonce: String,
+    /// Ultima prova: `None` non ancora fatta, altrimenti il motivo (vuoto = va).
+    reach: Mutex<Option<String>>,
 }
 
 fn now() -> u64 {
@@ -167,7 +218,103 @@ fn items(dir: &FsPath) -> Vec<Item> {
 
 impl Guests {
     pub fn new(data_dir: &FsPath) -> Self {
-        Self { root: data_dir.join(DIR), turn: Mutex::default() }
+        let signs: Signs = std::fs::read(data_dir.join(SIGNS)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let g = Self { root: data_dir.join(DIR), turn: Mutex::default(), signs: Mutex::new(signs), nonce: random_hex(16), reach: Mutex::default() };
+        // Dopo un ripristino su un altro PC i cartelli ci sono solo qui.
+        let missing: Vec<Link> = lock(&g.signs).links.iter().filter(|l| is_hex(&l.id, 32) && g.get(&l.id).is_none()).cloned().collect();
+        for l in &missing {
+            let _ = g.write(l);
+        }
+        if !missing.is_empty() || lock(&g.signs).links.len() != g.fixed().len() {
+            g.keep_signs();
+        }
+        g
+    }
+
+    fn write(&self, l: &Link) -> std::io::Result<()> {
+        let d = self.root.join(&l.id);
+        std::fs::create_dir_all(d.join("files"))?;
+        lanusb_core::fsutil::write_atomic(&d.join("link.json"), &serde_json::to_vec(l)?)
+    }
+
+    fn fixed(&self) -> Vec<Link> {
+        self.list().into_iter().filter(|l| l.expires.is_none()).collect()
+    }
+
+    /// Riscrive `cartelli.json`.
+    fn keep_signs(&self) {
+        let fixed = self.fixed();
+        let mut s = lock(&self.signs);
+        s.links = fixed;
+        let p = self.root.with_file_name(SIGNS);
+        if let Err(e) = serde_json::to_vec(&*s).map_err(std::io::Error::other).and_then(|b| lanusb_core::fsutil::write_atomic(&p, &b)) {
+            tracing::warn!("clienti: {} non scritto: {e}", p.display());
+        }
+    }
+
+    /// Cambia un collegamento già fatto: codice, QR e ordini restano.
+    /// `mark`: `None` lascia la filigrana com'è, `Some(None)` la toglie.
+    fn edit(&self, id: &str, mark: Option<Option<Vec<u8>>>, f: impl FnOnce(&mut Link)) -> Option<Link> {
+        let _g = lock(&self.turn);
+        let mut l = self.get(id)?;
+        let png = self.dir(id)?.join("mark.png");
+        match mark {
+            Some(Some(m)) => {
+                lanusb_core::fsutil::write_atomic(&png, &m).ok()?;
+                l.mark = true;
+            }
+            Some(None) => l.mark = false,
+            None => {}
+        }
+        f(&mut l);
+        l.rev += 1;
+        self.write(&l).ok()?;
+        // Per ultima: finché la scheda dice «filigrana» il disegno c'è.
+        if !l.mark {
+            let _ = std::fs::remove_file(png);
+        }
+        self.keep_signs();
+        Some(l)
+    }
+
+    /// Il cartello di `id` è stato stampato con l'indirizzo `base`.
+    fn set_printed(&self, id: &str, base: &str) -> bool {
+        let _g = lock(&self.turn);
+        let Some(mut l) = self.get(id) else { return false };
+        l.printed = base.to_string();
+        let ok = self.write(&l).is_ok();
+        self.keep_signs();
+        ok
+    }
+
+    /// L'indirizzo pubblico, se la pagina è aperta anche da fuori.
+    fn outside_address(&self) -> Option<String> {
+        let s = lock(&self.signs);
+        (s.on && !s.address.is_empty()).then(|| s.address.clone())
+    }
+
+    /// Accende o spegne la pagina da fuori. Un indirizzo nuovo va riprovato.
+    fn set_outside(&self, on: bool, address: String) {
+        {
+            let mut s = lock(&self.signs);
+            s.ok = s.ok && s.address == address;
+            (s.on, s.address) = (on, address);
+        }
+        *lock(&self.reach) = None;
+        self.keep_signs();
+    }
+
+    fn set_reach(&self, r: Result<(), String>) {
+        if r.is_ok() && !lock(&self.signs).ok {
+            lock(&self.signs).ok = true;
+            self.keep_signs();
+        }
+        *lock(&self.reach) = Some(r.err().unwrap_or_default());
+    }
+
+    fn outside_view(&self) -> serde_json::Value {
+        let s = lock(&self.signs).clone();
+        serde_json::json!({ "on": s.on, "address": s.address, "ok": s.ok, "error": *lock(&self.reach), "port": OUTSIDE_PORT })
     }
 
     fn dir(&self, id: &str) -> Option<PathBuf> {
@@ -199,13 +346,21 @@ impl Guests {
         if let Some(m) = mark {
             std::fs::write(d.join("mark.png"), m)?;
         }
-        lanusb_core::fsutil::write_atomic(&d.join("link.json"), &serde_json::to_vec(&l)?)?;
+        self.write(&l)?;
+        if l.expires.is_none() {
+            self.keep_signs();
+        }
         Ok(l)
     }
 
     pub fn remove(&self, id: &str) -> bool {
         let _g = lock(&self.turn);
-        self.dir(id).is_some_and(|d| std::fs::remove_dir_all(d).is_ok())
+        let fixed = self.get(id).is_some_and(|l| l.expires.is_none());
+        let ok = self.dir(id).is_some_and(|d| std::fs::remove_dir_all(d).is_ok());
+        if fixed {
+            self.keep_signs();
+        }
+        ok
     }
 
     fn visitor(&self, id: &str, who: &str) -> Option<Visitor> {
@@ -247,12 +402,33 @@ impl Guests {
         Some(v)
     }
 
-    /// Numero del prossimo ordine: sempre avanti, anche se si cancella.
-    fn next_number(&self, id: &str) -> u32 {
+    /// Numero d'ordine: tre cifre a caso, diverso da tutti gli altri di questo
+    /// server (non solo dello stesso cartello). Dopo 48 ore torna libero.
+    /// `have` resta com'è finché vale.
+    fn number(&self, have: u32, now: u64) -> u32 {
         let _g = lock(&self.turn);
-        let Some(p) = self.dir(id).filter(|d| d.is_dir()).map(|d| d.join("numero")) else { return 0 };
-        let n = std::fs::read_to_string(&p).ok().and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0) % 9999 + 1;
-        let _ = lanusb_core::fsutil::write_atomic(&p, n.to_string().as_bytes());
+        let p = self.root.join("numeri.json");
+        let mut given: BTreeMap<u32, u64> = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        given.retain(|_, t| now.saturating_sub(*t) < NUMBER_TTL);
+        if given.contains_key(&have) {
+            return have;
+        }
+        // Meglio uno che non compaia nemmeno negli ordini vecchi ancora in elenco.
+        let seen: HashSet<u32> = self.list().iter().flat_map(|l| self.visitors(&l.id)).map(|v| v.number).collect();
+        let mut free: Vec<u32> = (100..1000).filter(|n| !given.contains_key(n) && !seen.contains(n)).collect();
+        if free.is_empty() {
+            free = (100..1000).filter(|n| !given.contains_key(n)).collect();
+        }
+        if free.is_empty() {
+            free = (1000..10_000).filter(|n| !given.contains_key(n)).collect();
+        }
+        let mut b = [0u8; 4];
+        super::random_bytes(&mut b);
+        let n = free.get(u32::from_le_bytes(b) as usize % free.len().max(1)).copied().unwrap_or(0);
+        given.insert(n, now);
+        if let Err(e) = serde_json::to_vec(&given).map_err(std::io::Error::other).and_then(|b| lanusb_core::fsutil::write_atomic(&p, &b)) {
+            tracing::warn!("clienti: numeri non scritti: {e}");
+        }
         n
     }
 
@@ -279,6 +455,11 @@ impl Guests {
             w if is_hex(w, 16) => Some(d.join("in").join(w)),
             _ => None,
         }
+    }
+
+    /// Spazio occupato da quello che hanno mandato i clienti.
+    fn held(&self, id: &str) -> u64 {
+        self.visitors(id).iter().filter_map(|v| self.folder(id, &v.id)).flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()
     }
 
     /// Cancella quello che è scaduto.
@@ -318,8 +499,9 @@ pub fn public_path(path: &str) -> bool {
     path.starts_with("/api/v1/c/")
 }
 
-pub fn routes() -> axum::Router<Arc<Server>> {
-    use axum::routing::{delete, get, post, put};
+/// Quello che può chiedere un cliente, e nient'altro.
+fn guest_routes() -> axum::Router<Arc<Server>> {
+    use axum::routing::{get, post, put};
     let big = || axum::extract::DefaultBodyLimit::max(MAX_CHUNK + 4096);
     axum::Router::new()
         .route("/api/v1/c/{id}", get(c_info))
@@ -327,13 +509,182 @@ pub fn routes() -> axum::Router<Arc<Server>> {
         .route("/api/v1/c/{id}/zip", get(c_zip))
         .route("/api/v1/c/{id}/up/{who}/{name}", put(c_up).get(c_part).delete(c_del).layer(big()))
         .route("/api/v1/c/{id}/done/{who}", post(c_done).get(c_state))
+}
+
+pub fn routes() -> axum::Router<Arc<Server>> {
+    use axum::routing::{delete, get, post, put};
+    let big = || axum::extract::DefaultBodyLimit::max(MAX_CHUNK + 4096);
+    guest_routes()
         // Dai PC abbinati.
+        .route("/api/v1/guests/outside", post(set_outside))
+        .route("/api/v1/guests/{id}/printed", post(printed))
         .route("/api/v1/guests", get(list).post(create))
-        .route("/api/v1/guests/{id}", delete(remove))
+        .route("/api/v1/guests/{id}", delete(remove).put(edit))
         .route("/api/v1/guests/{id}/v/{who}", delete(remove_visitor).post(ready))
-        .route("/api/v1/guests/{id}/put/{name}", put(give_put).get(give_part).layer(big()))
+        .route("/api/v1/guests/{id}/put/{name}", put(give_put).get(give_part).delete(give_del).layer(big()))
         .route("/api/v1/guests/{id}/file/{name}", get(file))
         .route("/api/v1/guests/{id}/zip", get(zip))
+}
+
+// ------------------------------------------------ anche fuori dal Wi‑Fi
+
+/// Richiesta arrivata dall'indirizzo pubblico.
+#[derive(Clone)]
+struct Outside;
+
+/// Passata da un proxy o da un tunnel: chi chiede non è chi sembra.
+pub fn forwarded(h: &HeaderMap) -> bool {
+    h.keys().any(|k| {
+        let k = k.as_str();
+        matches!(k, "forwarded" | "via" | "x-real-ip" | "true-client-ip") || k.starts_with("x-forwarded-") || k.starts_with("cf-") || k.starts_with("tailscale-")
+    })
+}
+
+/// Solo la pagina dei clienti: né comandi, né dispositivi, né abbinamento.
+fn outside_router(s: Arc<Server>) -> axum::Router {
+    let nonce = s.guests().nonce.clone();
+    let ping = move || std::future::ready(Json(serde_json::json!({ "lanusb": nonce })));
+    guest_routes()
+        .merge(super::guest_pages())
+        .route("/api/v1/c-ping", axum::routing::get(ping))
+        .layer(axum::middleware::from_fn_with_state(s.clone(), outside_door))
+        .layer(axum::middleware::from_fn(crate::guard::layer))
+        .with_state(s)
+}
+
+/// Poche richieste insieme, pezzi piccoli, e niente appena si spegne.
+async fn outside_door(State(s): State<Arc<Server>>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    use axum::response::IntoResponse;
+    use tokio::sync::Semaphore;
+    static READ: Semaphore = Semaphore::const_new(64);
+    static WRITE: Semaphore = Semaphore::const_new(24);
+    if s.guests().outside_address().is_none() {
+        return gone().into_response();
+    }
+    let write = req.method() != axum::http::Method::GET && req.method() != axum::http::Method::HEAD;
+    let work = async {
+        let _turn = if write { &WRITE } else { &READ }.acquire().await;
+        let (parts, body) = req.into_parts();
+        let Ok(body) = axum::body::to_bytes(body, OUTSIDE_BODY).await else {
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        };
+        let mut req = axum::extract::Request::from_parts(parts, axum::body::Body::from(body));
+        req.extensions_mut().insert(Outside);
+        next.run(req).await
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(180), work).await.unwrap_or_else(|_| StatusCode::REQUEST_TIMEOUT.into_response())
+}
+
+/// Tiene aperta la porta della pagina dei clienti finché è accesa, e ogni
+/// tanto prova l'indirizzo pubblico: se il tunnel cade, il negozio lo sa.
+pub fn outside(s: Arc<Server>) -> tokio::task::JoinHandle<()> {
+    use std::time::Duration;
+    tokio::spawn(async move {
+        let on = || s.portal_enabled() && s.guests().outside_address().is_some();
+        loop {
+            if !on() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+            let l = match tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, OUTSIDE_PORT)).await {
+                Ok(l) => l,
+                Err(e) => {
+                    s.guests().set_reach(Err(tr!(format!("la porta {OUTSIDE_PORT} di questo PC è occupata: {e}"), format!("port {OUTSIDE_PORT} on this PC is in use: {e}"))));
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    continue;
+                }
+            };
+            tracing::info!("clienti: pagina aperta anche da fuori");
+            let app = outside_router(s.clone()).into_make_service_with_connect_info::<SocketAddr>();
+            let watch = async {
+                let mut next = tokio::time::Instant::now();
+                while on() {
+                    // Appena accesa, o indirizzo cambiato: subito.
+                    let new = lock(&s.guests().reach).is_none();
+                    if new || tokio::time::Instant::now() >= next {
+                        if let Some(a) = s.guests().outside_address() {
+                            let r = reach(&a, &s.guests().nonce).await;
+                            next = tokio::time::Instant::now() + Duration::from_secs(if r.is_ok() { 600 } else { 30 });
+                            // Nel frattempo può essere cambiato.
+                            if s.guests().outside_address().as_ref() == Some(&a) {
+                                if let (Err(e), true) = (&r, new) {
+                                    tracing::warn!("clienti: indirizzo pubblico: {e}");
+                                }
+                                s.guests().set_reach(r);
+                            }
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            };
+            tokio::select! {
+                r = async { axum::serve(l, app).await } => { if let Err(e) = r { tracing::warn!("clienti: pagina da fuori ferma: {e}"); } }
+                () = watch => tracing::info!("clienti: pagina di nuovo solo in rete locale"),
+            }
+        }
+    })
+}
+
+/// L'indirizzo pubblico porta davvero alla pagina di questo server?
+async fn reach(address: &str, nonce: &str) -> Result<(), String> {
+    let http = reqwest::Client::builder().user_agent("LanUSB").timeout(std::time::Duration::from_secs(12)).redirect(reqwest::redirect::Policy::none()).build().map_err(|e| e.to_string())?;
+    let r = http.get(format!("{address}/api/v1/c-ping")).send().await.map_err(|_| tr!("l'indirizzo non risponde: il tunnel è acceso?", "the address does not answer: is the tunnel running?").to_string())?;
+    let code = r.status();
+    let ok = r.json::<serde_json::Value>().await.is_ok_and(|j| j["lanusb"] == nonce);
+    ok.then_some(()).ok_or_else(|| {
+        tr!(
+            format!("l'indirizzo risponde ({}) ma non è questo server: il tunnel deve portare a http://127.0.0.1:{OUTSIDE_PORT}", code.as_u16()),
+            format!("the address answers ({}) but it is not this server: the tunnel must lead to http://127.0.0.1:{OUTSIDE_PORT}", code.as_u16())
+        )
+    })
+}
+
+/// «https://nome.dominio», senza altro.
+fn clean_address(a: &str) -> Option<String> {
+    let a = a.trim();
+    let u = reqwest::Url::parse(&if a.contains("://") { a.to_string() } else { format!("https://{a}") }).ok()?;
+    let host = u.domain().filter(|h| h.contains('.') && !h.ends_with(".local") && !h.ends_with('.'))?;
+    let plain = u.scheme() == "https" && u.path() == "/" && u.query().is_none() && u.fragment().is_none() && u.username().is_empty() && u.password().is_none();
+    plain.then(|| u.port().map_or_else(|| format!("https://{host}"), |p| format!("https://{host}:{p}")))
+}
+
+#[derive(Deserialize)]
+struct OutsideBody {
+    on: bool,
+    #[serde(default)]
+    address: String,
+}
+
+/// Solo dalla finestra del server.
+async fn set_outside(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, ConnectInfo(a): ConnectInfo<SocketAddr>, Json(b): Json<OutsideBody>) -> Result<Json<serde_json::Value>, ApiErr> {
+    super::admin(&who, a)?;
+    let address = match clean_address(&b.address) {
+        Some(x) => x,
+        None if !b.on => String::new(),
+        None => return Err(fail(StatusCode::BAD_REQUEST, tr!("scrivi l'indirizzo così: https://clienti.tuodominio.it", "write the address like this: https://customers.yourdomain.com"))),
+    };
+    s.guests().set_outside(b.on, address);
+    // La prova la fa chi tiene aperta la porta: si aspetta l'esito.
+    for _ in 0..80 {
+        if !b.on || lock(&s.guests().reach).is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    Ok(Json(s.guests().outside_view()))
+}
+
+#[derive(Deserialize)]
+struct PrintedBody {
+    base: String,
+}
+
+async fn printed(State(s): State<Arc<Server>>, Path(id): Path<String>, Json(b): Json<PrintedBody>) -> StatusCode {
+    if s.guests().set_printed(&id, &short(&b.base, 200)) {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    }
 }
 
 fn gone() -> ApiErr {
@@ -361,7 +712,7 @@ async fn c_info(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInf
     let files = if l.kind == Kind::Give { items(&s.guests().folder(&id, "").ok_or_else(gone)?) } else { vec![] };
     Ok(Json(serde_json::json!({
         "kind": l.kind, "title": l.title, "server": s.name(), "expires": l.expires, "download": l.download, "choose": l.choose, "mark": l.mark,
-        "keep_days": l.keep_days, "formats": l.formats, "currency": l.currency, "files": files, "max_chunk": MAX_CHUNK, "max_file": MAX_FILE, "types": TYPES,
+        "rev": l.rev, "keep_days": l.keep_days, "formats": l.formats, "currency": l.currency, "files": files, "max_chunk": MAX_CHUNK, "max_file": MAX_FILE, "types": TYPES,
     })))
 }
 
@@ -438,6 +789,7 @@ async fn c_up(
     ConnectInfo(a): ConnectInfo<SocketAddr>,
     Query(q): Query<FileQuery>,
     h: HeaderMap,
+    out: Option<axum::Extension<Outside>>,
     body: Bytes,
 ) -> Result<Response, ApiErr> {
     own_page(&h)?;
@@ -451,8 +803,16 @@ async fn c_up(
     if q.offset.unwrap_or(0) == 0 {
         // I caricamenti lasciati a metà contano come gli altri.
         let n = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
-        if n >= MAX_FILES || free_space(s.data_dir()).is_some_and(|f| f < total + KEEP_FREE) {
+        let keep = if out.is_some() { OUTSIDE_FREE } else { KEEP_FREE };
+        if n >= MAX_FILES || free_space(s.data_dir()).is_some_and(|f| f < total + keep) {
             return Err(full());
+        }
+        if out.is_some() {
+            let (s2, id2) = (s.clone(), id.clone());
+            let held = tokio::task::spawn_blocking(move || s2.guests().held(&id2)).await.unwrap_or(0);
+            if held + total > OUTSIDE_MAX {
+                return Err(full());
+            }
         }
         s.guests().note(&id, &who, |v| v.done = false).ok_or_else(full)?;
     }
@@ -478,6 +838,11 @@ struct Done {
     picks: Vec<String>,
     #[serde(default)]
     order: Vec<Line>,
+    #[serde(default)]
+    low: Vec<String>,
+    /// Versione della pagina che il cliente aveva davanti.
+    #[serde(default)]
+    rev: Option<u32>,
 }
 
 /// A che punto è l'ordine di questo cliente.
@@ -490,19 +855,22 @@ async fn c_state(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, St
 async fn c_done(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>, ConnectInfo(a): ConnectInfo<SocketAddr>, h: HeaderMap, Json(b): Json<Done>) -> Result<Json<serde_json::Value>, ApiErr> {
     own_page(&h)?;
     let l = enter(&s, &id, a, None)?;
+    if b.rev.is_some_and(|r| r != l.rev) {
+        return Err(fail(StatusCode::CONFLICT, tr!("il negozio ha appena cambiato formati o prezzi: controlla l'ordine e rimandalo", "the shop has just changed formats or prices: check the order and send it again")));
+    }
     let have = items(&s.guests().folder(&id, if l.kind == Kind::Give { "" } else { &who }).ok_or_else(gone)?);
     let picks: Vec<String> = if l.kind == Kind::Give && l.choose { b.picks.into_iter().filter(|p| have.iter().any(|f| f.name == *p)).collect() } else { vec![] };
     let n = if l.kind == Kind::Give { picks.len() } else { have.len() };
     if n == 0 {
         return Err(fail(StatusCode::BAD_REQUEST, tr!("non c'è ancora nessuna foto", "there are no photos yet")));
     }
+    let low: Vec<String> = have.iter().filter(|f| b.low.contains(&f.name)).map(|f| f.name.clone()).collect();
     let mut order = order(b.order, &have, &l.formats);
     if l.kind == Kind::Give {
         order.retain(|o| picks.contains(&o.file));
     }
     let name = short(&b.name, 60);
-    let first = s.guests().visitor(&id, &who).is_none_or(|v| v.number == 0);
-    let number = if first { s.guests().next_number(&id) } else { 0 };
+    let number = s.guests().number(s.guests().visitor(&id, &who).map_or(0, |v| v.number), now());
     let v = s
         .guests()
         .note(&id, &who, |v| {
@@ -522,9 +890,9 @@ async fn c_done(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, Str
             }
             v.done = true;
             v.ready = false;
-            if v.number == 0 {
-                v.number = number;
-            }
+            v.number = number;
+            v.low.retain(|n| !low.contains(n) && have.iter().any(|f| f.name == *n));
+            v.low.extend(low);
             v.picks = picks;
         })
         .ok_or_else(|| fail(StatusCode::BAD_REQUEST, "who"))?;
@@ -559,6 +927,11 @@ struct NewLink {
     /// Filigrana: PNG trasparente in base64.
     #[serde(default)]
     mark: Option<String>,
+    #[serde(default)]
+    mark_text: String,
+    /// In modifica: la scadenza resta quella di prima.
+    #[serde(default)]
+    keep_time: bool,
 }
 
 async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
@@ -575,7 +948,7 @@ async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
                     .into_iter()
                     .map(|v| {
                         let f = if l.kind == Kind::Take { items(&g.folder(&l.id, &v.id).unwrap_or_default()) } else { vec![] };
-                        serde_json::json!({ "id": v.id, "name": v.name, "note": v.note, "at": v.at, "done": v.done, "number": v.number, "ready": v.ready, "picks": v.picks, "order": v.order, "files": f })
+                        serde_json::json!({ "id": v.id, "name": v.name, "note": v.note, "at": v.at, "done": v.done, "number": v.number, "ready": v.ready, "picks": v.picks, "low": v.low, "order": v.order, "files": f })
                     })
                     .collect();
                 serde_json::json!({ "link": l, "files": files, "visitors": who })
@@ -584,13 +957,33 @@ async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
     })
     .await
     .unwrap_or_default();
-    Json(serde_json::json!({ "enabled": s.portal_enabled(), "bases": super::lan_urls(&s), "links": links }))
+    Json(serde_json::json!({ "enabled": s.portal_enabled(), "bases": super::lan_urls(&s), "links": links, "outside": s.guests().outside_view() }))
 }
 
 async fn create(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Json(b): Json<NewLink>) -> Result<Json<Link>, ApiErr> {
     if !s.portal_enabled() {
         return Err(disabled());
     }
+    let (l, mark) = link_of(b, who.map(|w| w.0.name))?;
+    s.guests().create(l, mark.as_deref()).map(Json).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+/// Formati, prezzi, permessi, scritta e scadenza di un collegamento già fatto.
+async fn edit(State(s): State<Arc<Server>>, Path(id): Path<String>, Json(b): Json<NewLink>) -> Result<Json<Link>, ApiErr> {
+    let old = s.guests().get(&id).ok_or_else(gone)?;
+    let (keep_time, wanted) = (b.keep_time, !b.mark_text.trim().is_empty() && !b.download);
+    let (n, mark) = link_of(NewLink { kind: old.kind, ..b }, None)?;
+    // La stessa scritta non serve rimandarla.
+    let mark = if mark.is_some() || !wanted { Some(mark) } else { None };
+    let l = s.guests().edit(&id, mark, |l| {
+        *l = Link { id: l.id.clone(), by: std::mem::take(&mut l.by), created: l.created, expires: if keep_time { l.expires } else { n.expires }, booth: l.booth, mark: l.mark, rev: l.rev, printed: std::mem::take(&mut l.printed), ..n };
+    });
+    let l = l.ok_or_else(gone)?;
+    tracing::info!("clienti: «{}» modificato", l.title);
+    Ok(Json(l))
+}
+
+fn link_of(b: NewLink, by: Option<String>) -> Result<(Link, Option<Vec<u8>>), ApiErr> {
     let title = short(&b.title.replace('\n', " "), 80);
     // Con gli originali da scaricare la filigrana non serve a niente.
     let mark = match b.mark.filter(|_| b.kind == Kind::Give && !b.download) {
@@ -613,7 +1006,7 @@ async fn create(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthCl
         formats,
         currency: short(&b.currency, 4),
         title: if title.is_empty() { tr!("Foto", "Photos").into() } else { title },
-        by: who.map(|w| w.0.name).unwrap_or(b.client),
+        by: by.unwrap_or(b.client),
         created: 0,
         expires: hours.map(|h| now() + h * 3600),
         download: b.download,
@@ -621,8 +1014,11 @@ async fn create(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthCl
         keep_days: b.keep_days.unwrap_or(7).clamp(1, 90),
         booth: b.booth,
         mark: false,
+        mark_text: if b.download { String::new() } else { short(&b.mark_text.replace('\n', " "), 40) },
+        rev: 0,
+        printed: String::new(),
     };
-    s.guests().create(l, mark.as_deref()).map(Json).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    Ok((l, mark))
 }
 
 async fn remove(State(s): State<Arc<Server>>, Path(id): Path<String>) -> StatusCode {
@@ -659,6 +1055,13 @@ async fn give_part(State(s): State<Arc<Server>>, Path((id, name)): Path<(String,
     Ok(part_size(&dir, &name).await)
 }
 
+/// Toglie una foto preparata.
+async fn give_del(State(s): State<Arc<Server>>, Path((id, name)): Path<(String, String)>) -> Result<StatusCode, ApiErr> {
+    let (dir, name) = give(&s, &id, &name)?;
+    let _ = tokio::fs::remove_file(super::part_path(&dir, &name)).await;
+    tokio::fs::remove_file(dir.join(name)).await.map(|()| StatusCode::NO_CONTENT).map_err(|_| gone())
+}
+
 async fn give_put(State(s): State<Arc<Server>>, Path((id, name)): Path<(String, String)>, Query(q): Query<FileQuery>, body: Bytes) -> Result<Response, ApiErr> {
     let (dir, name) = give(&s, &id, &name)?;
     Ok(put_chunk(&dir, &name, &q, &body).await)
@@ -680,7 +1083,7 @@ mod tests {
     use super::*;
 
     fn link(kind: Kind, expires: Option<u64>) -> Link {
-        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], currency: String::new(), booth: false, mark: false }
+        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], currency: String::new(), booth: false, mark: false, mark_text: String::new(), rev: 0, printed: String::new() }
     }
 
     #[test]
@@ -724,10 +1127,84 @@ mod tests {
     }
 
     #[test]
+    fn numbers_are_never_the_same() {
+        let d = tempfile::tempdir().unwrap();
+        let g = Guests::new(d.path());
+        std::fs::create_dir_all(d.path().join(DIR)).unwrap();
+        let t = now();
+        let mut all: Vec<u32> = (0..900).map(|_| g.number(0, t)).collect();
+        assert!(all.windows(2).any(|w| w[1] != w[0] + 1), "non in fila");
+        // Finiti quelli di tre cifre si va a quattro, mai un doppione.
+        assert!(all.iter().all(|n| (100..1000).contains(n)) && g.number(0, t) >= 1000);
+        assert_eq!(g.number(all[0], t + 3600), all[0], "chi aggiunge foto tiene il suo");
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 900);
+        // Dopo 48 ore tornano liberi, ma non quello di un ordine ancora in elenco.
+        let l = g.create(link(Kind::Take, None), None).unwrap();
+        g.note(&l.id, "0123456789abcdef", |v| v.number = 555).unwrap();
+        let again: HashSet<u32> = (0..899).map(|_| g.number(0, t + NUMBER_TTL)).collect();
+        assert!(again.len() == 899 && !again.contains(&555) && again.iter().all(|n| (100..1000).contains(n)));
+    }
+
+    #[test]
+    fn editing_keeps_code_and_mark() {
+        let d = tempfile::tempdir().unwrap();
+        let g = Guests::new(d.path());
+        let l = g.create(link(Kind::Give, Some(now() + 100)), Some(b"uno")).unwrap();
+        let png = d.path().join(DIR).join(&l.id).join("mark.png");
+        let e = g.edit(&l.id, None, |l| l.title = "Nuovo".into()).unwrap();
+        assert!(e.id == l.id && e.mark && e.rev == 1 && png.exists());
+        assert!(g.edit(&l.id, Some(Some(b"due".to_vec())), |_| ()).unwrap().mark);
+        assert_eq!(std::fs::read(&png).unwrap(), b"due");
+        assert!(!g.edit(&l.id, Some(None), |_| ()).unwrap().mark && !png.exists());
+        assert_eq!(g.get(&l.id).unwrap().title, "Nuovo");
+        assert!(g.edit("0123456789abcdef0123456789abcdef", None, |_| ()).is_none());
+    }
+
+    #[test]
+    fn printed_signs_survive_a_restore() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let g = Guests::new(a.path());
+        let l = g.create(link(Kind::Take, None), None).unwrap();
+        let old = g.create(link(Kind::Take, None), None).unwrap();
+        g.create(link(Kind::Give, Some(now() + 100)), None).unwrap();
+        assert!(g.set_printed(&l.id, "http://192.0.2.2:7340") && g.remove(&old.id));
+        // Un altro PC, con il solo file che sta nel backup.
+        std::fs::copy(a.path().join(SIGNS), b.path().join(SIGNS)).unwrap();
+        let h = Guests::new(b.path());
+        assert!(h.open(&l.id).is_some_and(|x| x.printed == "http://192.0.2.2:7340"));
+        assert_eq!(h.list().len(), 1, "solo i cartelli fissi, non quello tolto");
+        assert!(h.note(&l.id, "0123456789abcdef", |_| ()).is_some());
+        assert!(h.remove(&l.id));
+        assert!(Guests::new(b.path()).list().is_empty(), "tolto resta tolto");
+    }
+
+    #[test]
+    fn public_addresses() {
+        for (a, w) in [("https://clienti.example.com/", "https://clienti.example.com"), (" clienti.example.com ", "https://clienti.example.com"), ("https://pc.rete.ts.net:8443", "https://pc.rete.ts.net:8443")] {
+            assert_eq!(clean_address(a).as_deref(), Some(w));
+        }
+        for a in ["", "http://clienti.example.com", "https://192.0.2.2", "https://localhost", "https://server.local", "https://a.example.com/x", "https://a.example.com/?q", "https://u:p@a.example.com", "https://a b.com"] {
+            assert_eq!(clean_address(a), None, "{a}");
+        }
+        let d = tempfile::tempdir().unwrap();
+        let g = Guests::new(d.path());
+        g.set_outside(true, "https://a.example.com".into());
+        g.set_reach(Ok(()));
+        assert_eq!(Guests::new(d.path()).outside_view()["ok"], true);
+        // Un altro indirizzo non è ancora provato.
+        g.set_outside(true, "https://b.example.com".into());
+        assert_eq!(g.outside_view()["ok"], false);
+        g.set_outside(false, "https://b.example.com".into());
+        assert!(g.outside_address().is_none());
+    }
+
+    #[test]
     fn orders_only_what_exists() {
         let have = [Item { name: "a.jpg".into(), size: 1 }, Item { name: "b.jpg".into(), size: 1 }];
         let f = [Format { name: "10×15".into(), price: Some(30) }];
-        let l = |file: &str, format: &str, copies| Line { file: file.into(), format: format.into(), copies };
+        let l = |file: &str, format: &str, copies| Line { file: file.into(), format: format.into(), copies, price: Some(30) };
         let o = order(vec![l("a.jpg", "10×15", 2), l("a.jpg", "10×15", 5), l("x.jpg", "10×15", 1), l("b.jpg", "50×70", 1), l("b.jpg", "10×15", 5000)], &have, &f);
         assert_eq!(o, [l("a.jpg", "10×15", 2), l("b.jpg", "10×15", 99)]);
         let mut o = o;
@@ -741,7 +1218,6 @@ mod tests {
         let g = Guests::new(d.path());
         let l = g.create(link(Kind::Take, None), None).unwrap();
         g.note(&l.id, "0123456789abcdef", |_| ()).unwrap();
-        assert_eq!((g.next_number(&l.id), g.next_number(&l.id)), (1, 2));
         assert!(g.set_ready(&l.id, "0123456789abcdef", true) && g.visitors(&l.id)[0].ready);
         assert!(!g.set_ready(&l.id, "fedcba9876543210", true));
         g.sweep_at(now() + 30 * 86400);

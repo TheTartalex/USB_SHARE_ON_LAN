@@ -274,6 +274,9 @@ pub fn client_should_follow(own: Version, server: Version, failed_recently: Opti
 pub struct UpdateStatus {
     pub current: Option<Version>,
     pub latest: Option<Version>,
+    /// Ultima versione ufficiale, se questo PC ne ha una più avanti (una
+    /// versione di prova): ci si può tornare.
+    pub official: Option<Version>,
     pub notes: String,
     /// Pacchetti della versione del principale (`current`), per le
     /// postazioni: nome e impronta.

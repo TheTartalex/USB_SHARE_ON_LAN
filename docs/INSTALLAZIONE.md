@@ -192,6 +192,11 @@ pacchetto.
   La correzione sta nell'installer nuovo, quindi anche un PC con la 0.3.1 o
   la 0.3.3 passa da solo alla 0.3.4 (al prossimo controllo, o subito con
   «Controlla adesso» nella pagina Aggiornamenti).
+* Una **versione di prova** può essere più avanti dell'ultima ufficiale: la pagina
+  Aggiornamenti lo dice e offre «Torna alla … ufficiale». Prima salva un backup
+  completo delle impostazioni (cartella `backups` nei dati del server), poi
+  scarica e verifica il pacchetto ufficiale; i client seguono il server. Da sola
+  LanUSB non torna mai indietro.
 * Dopo ogni aggiornamento si rifà la configurazione del sistema con il
   ruolo salvato (`lanusb system setup` senza `--role`): firewall e
   programmi necessari introdotti dalla nuova versione arrivano anche a chi

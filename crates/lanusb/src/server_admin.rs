@@ -282,7 +282,7 @@ pub fn tailscale_ip() -> Option<String> {
 /// della cartella dei dati che le compongono.
 pub const PARTS: &[(&str, &[&str])] = &[
     ("devices", &["devices.json", "immagini/"]),
-    ("clients", &["clients.json", "servers.json", "portal-devices.json", "portal/"]),
+    ("clients", &["clients.json", "servers.json", "portal-devices.json", "portal/", "cartelli.json"]),
     ("identity", &["identity.json"]),
     ("programs", &["programmi.json", "icons/"]),
     ("state", &["rete.json", "jobs/"]),
@@ -494,8 +494,19 @@ pub fn auto_backup_due(data_dir: &Path, manifest: impl FnOnce() -> Manifest) -> 
     if fresh {
         return None;
     }
+    let file = save_backup(data_dir, manifest())?;
+    s.last_backup = Some(crate::logfile::local_now()[..16].to_string());
+    let _ = s.save(data_dir);
+    tracing::info!("backup automatico: {}", file.display());
+    Some(file)
+}
+
+/// Un backup completo nella cartella dei backup del server.
+pub fn save_backup(data_dir: &Path, manifest: Manifest) -> Option<PathBuf> {
+    let dir = data_dir.join("backups");
+    std::fs::create_dir_all(&dir).ok()?;
     let all: Vec<String> = PARTS.iter().map(|(p, _)| p.to_string()).collect();
-    let data = make_backup(data_dir, &all, None, manifest()).inspect_err(|e| tracing::warn!("backup automatico non riuscito: {e:#}")).ok()?;
+    let data = make_backup(data_dir, &all, None, manifest).inspect_err(|e| tracing::warn!("backup automatico non riuscito: {e:#}")).ok()?;
     let stamp = crate::logfile::local_now().replace([':', ' '], "-");
     let file = dir.join(format!("{}.lanusb-backup", &stamp[..stamp.len().min(19)]));
     if let Err(e) = lanusb_core::fsutil::write_atomic(&file, &data) {
@@ -513,9 +524,6 @@ pub fn auto_backup_due(data_dir: &Path, manifest: impl FnOnce() -> Manifest) -> 
     while list.len() > KEEP_BACKUPS {
         let _ = std::fs::remove_file(list.remove(0));
     }
-    s.last_backup = Some(crate::logfile::local_now()[..16].to_string());
-    let _ = s.save(data_dir);
-    tracing::info!("backup automatico: {}", file.display());
     Some(file)
 }
 

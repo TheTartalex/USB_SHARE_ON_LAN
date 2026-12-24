@@ -2,6 +2,7 @@
 'use strict';
 
 const KIT_IC = {
+  web: '<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/>',
   booth: '<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="9" r="3"/><path d="M7 17.5c.8-2.3 2.7-3.5 5-3.5s4.2 1.2 5 3.5"/>', studio: '<path d="M3 8.5A1.5 1.5 0 0 1 4.5 7H7l1.5-2.5h7L17 7h2.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/><circle cx="12" cy="12.7" r="3.7"/>',
   guests: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10 7h1.5v1.5H10zM12.8 7h1.5v1.5h-1.5zM10 9.8h1.5v1.5H10zM12.8 9.8h1.5v1.5h-1.5zM11 18.5h2"/>', labels: '<path d="M3.5 11V5A1.5 1.5 0 0 1 5 3.5h6l9.5 9.5-7.5 7.5z"/><circle cx="8" cy="8" r="1.3"/>', reprint: '<path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5M4 20v-4.5h4.5"/>',
   regia: '<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/>', clip: '<rect x="5" y="4.5" width="14" height="16.5" rx="2"/><path d="M9 4.5V3h6v3H9zM8.5 11h7M8.5 14.5h5"/>', mouse: '<rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v3.5"/>',
@@ -15,6 +16,14 @@ const newsNew = () => localStorage.getItem('lanusb-news') !== NEWS;
 function newsSeen() {
   if (newsNew()) localStorage.setItem('lanusb-news', NEWS);
   document.querySelectorAll('.nav .dot-new').forEach((x) => x.remove()); const l = $('#dev-news'); if (l) l.innerHTML = '';
+}
+/** Sul server: avvisa una volta per versione che questa è più avanti di quella ufficiale. */
+async function betaLine(box) {
+  if (!box || !S.local) return;
+  const st = await loc('/update/status').catch(() => null), v = (x) => (x ? (typeof x === 'string' ? x : x.join ? x.join('.') : `${x.major}.${x.minor}.${x.patch}`) : ''), mine = st && v(st.current);
+  if (!st || !st.official || !box.isConnected || localStorage.getItem('lanusb-beta') === mine) return;
+  box.innerHTML = `<div class="news"><p><b>${L(`Stai usando una versione di prova: ${esc(mine)}`, `You are using a test version: ${esc(mine)}`)}</b><span>${L(`È più avanti dell’ultima ufficiale, la ${esc(v(st.official))}. Se qualcosa non va puoi tornare indietro.`, `It is ahead of the latest official one, ${esc(v(st.official))}. If something is wrong you can go back.`)}</span></p><a class="btn" href="#/aggiornamenti">${L('Aggiornamenti', 'Updates')}</a><button type="button" class="btn x" aria-label="${L('Chiudi', 'Close')}">✕</button></div>`;
+  box.querySelector('.x').onclick = () => { localStorage.setItem('lanusb-beta', mine); box.innerHTML = ''; };
 }
 function newsLine(box) {
   if (!newsNew()) return;
@@ -36,10 +45,11 @@ async function pageKit(main, _arg, alive) {
       ['reprint', L('Ristampa', 'Reprint'), L('Le ultime stampe con l’anteprima, da rifare con un clic', 'The last prints with a preview, to print again with one click'), '#/attivita/ristampa', has('reprint') ? '' : old]]],
     [L('Tra i PC', 'Between PCs'), 'b', [
       ['clip', L('Appunti condivisi', 'Shared clipboard'), L('Copi su un PC, incolli su un altro: testo, immagini e file', 'Copy on one PC, paste on another: text, images and files'), '#/condivisi/appunti', has('clip') ? '' : old],
-      ['mouse', L('Un mouse e una tastiera per più PC', 'One mouse and keyboard for several PCs'), L('Il puntatore passa dal bordo dello schermo', 'The pointer crosses the screen edge'), '#/condivisi/mouse', has('desk') ? '' : old],
+      ['mouse', L('Un mouse e una tastiera per più PC', 'One mouse and keyboard for several PCs'), L('Il puntatore passa dal bordo dello schermo', 'The pointer crosses the screen edge'), '#/mouse', has('desk') ? '' : old],
       ['send', L('Invia a un PC', 'Send to a PC'), L('File e testi, anche se il PC adesso è spento', 'Files and texts, even if the PC is off right now'), '#/condivisi', has('post') ? '' : old],
       ['regia', L('Regia', 'Control room'), L('Tutte le webcam insieme sullo stesso schermo', 'All the webcams together on one screen'), '#/regia', n('video') ? '' : cam]]],
     [L('Prove e strumenti', 'Tests and tools'), 'c', [
+      ['web', 'Internet', L('La connessione del server condivisa con i client, e il suo Wi‑Fi', 'The server’s connection shared with the clients, and its Wi‑Fi'), '#/rete', ''],
       ['net', L('Prova la rete', 'Test the network'), L('Velocità, ritardo e stabilità verso il server', 'Speed, latency and stability to the server'), netTestDialog, has('probe') ? '' : old],
       ['pad', L('Prova un controller', 'Test a controller'), L('Pulsanti, levette, vibrazione e deriva', 'Buttons, sticks, rumble and drift'), padDialog, ''],
       ['keys', L('Prova tastiera, mouse e lettore', 'Test keyboard, mouse and reader'), L('Tasti, frequenza in Hz, doppi clic difettosi, codici a barre', 'Keys, rate in Hz, faulty double clicks, bar codes'), inputDialog, ''],

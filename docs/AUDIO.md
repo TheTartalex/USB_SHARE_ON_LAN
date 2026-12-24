@@ -30,6 +30,10 @@ Diagnostica avvisa se il dispositivo arriva senza suono.
 
 ### Server
 
+* Su Windows il server è un servizio di sistema. Se da lì webcam o microfoni non si
+  vedono, la cattura passa da un **aiutante nella sessione dell'utente** collegato a
+  Windows: parte solo quando qualcuno guarda o ascolta e si chiude da solo. Se nessun
+  utente è entrato in Windows, non è disponibile.
 * Cattura con **ffmpeg**, come per le webcam: DirectShow (Windows,
   blocchi da 20 ms), ALSA (Debian: la scheda della porta USB, `plughw:N,0`,
   trovata da `/sys/class/sound`), AVFoundation (macOS). L'ingresso si

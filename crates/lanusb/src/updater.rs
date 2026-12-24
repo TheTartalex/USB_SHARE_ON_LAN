@@ -122,16 +122,19 @@ impl Updater {
         let have = self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).packages.len();
         if have < PackageTarget::ALL.len() {
             if let Some(own) = all.iter().find(|r| r.version == current) {
-                if let Ok(p) = self.download(own).await {
+                if let Ok(p) = self.download(own, None).await {
                     self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).packages = p;
                 }
             }
         }
+        // Una versione di prova può essere più avanti dell'ultima ufficiale.
+        let official = update::latest_release(&body, false).map(|r| r.version).filter(|v| *v < current);
+        self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).official = official;
         let decision = update::server_decision(&settings, current, latest);
         if let ServerDecision::Download(rel) = &decision {
             let already = self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().is_some_and(|(v, _)| *v == rel.version);
             if !already {
-                let p = self.download(rel).await?;
+                let p = self.download(rel, None).await?;
                 *self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((rel.version, p));
             }
             let mut st = self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -141,13 +144,14 @@ impl Updater {
         Ok(decision)
     }
 
-    async fn download(&self, rel: &update::ReleaseInfo) -> anyhow::Result<std::collections::BTreeMap<PackageTarget, (String, String)>> {
+    /// I pacchetti di una release (con `only`, quello di un solo sistema).
+    async fn download(&self, rel: &update::ReleaseInfo, only: Option<PackageTarget>) -> anyhow::Result<std::collections::BTreeMap<PackageTarget, (String, String)>> {
         let sums_asset = rel.assets.iter().find(|a| a.name == "SHA256SUMS.txt").ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("la versione {} non ha SHA256SUMS.txt", rel.version), anyhow::anyhow!("version {} has no SHA256SUMS.txt", rel.version)))?;
         let sums = update::parse_sha256sums(&self.github(&sums_asset.api_url, "application/octet-stream").send().await?.error_for_status()?.text().await?);
         let dir = self.version_dir(rel.version);
         std::fs::create_dir_all(&dir)?;
         let mut packages = std::collections::BTreeMap::new();
-        for target in PackageTarget::ALL {
+        for target in PackageTarget::ALL.into_iter().filter(|t| only.is_none_or(|o| o == *t)) {
             let name = target.asset_name(rel.version);
             let Some(asset) = rel.assets.iter().find(|a| a.name == name) else { continue };
             let Some(want) = sums.get(&name) else { lanusb_core::tr!(anyhow::bail!("{name} senza impronta in SHA256SUMS.txt"), anyhow::bail!("{name} without a checksum in SHA256SUMS.txt")) };
@@ -173,6 +177,47 @@ impl Updater {
             }
         }
         Ok(packages)
+    }
+
+    /// Torna all'ultima versione ufficiale quando questa è più avanti. Scarica
+    /// solo il pacchetto di questo sistema: agli altri PC pensa la versione
+    /// ufficiale appena riparte, e intanto i client la seguono.
+    pub fn go_back(self: &Arc<Self>) -> anyhow::Result<Version> {
+        let mut st = self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let v = st.official.ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("non c'è una versione ufficiale a cui tornare: premi prima «Controlla ora»"), anyhow::anyhow!("there is no official version to go back to: press «Check now» first")))?;
+        if st.installing {
+            lanusb_core::tr!(anyhow::bail!("un'installazione è già in corso"), anyhow::bail!("an installation is already running"));
+        }
+        st.installing = true;
+        st.last_error = None;
+        drop(st);
+        let me = self.clone();
+        tokio::spawn(async move {
+            let r = async {
+                me.fetch_version(v).await?;
+                me.install_now()
+            };
+            if let Err(e) = r.await {
+                tracing::warn!("ritorno alla versione {v}: {e:#}");
+                *me.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                let mut st = me.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                st.installing = false;
+                st.last_error = Some(format!("{e:#}"));
+            }
+        });
+        Ok(v)
+    }
+
+    /// Scarica e verifica il pacchetto di questo sistema per la versione `v`.
+    #[doc(hidden)]
+    pub async fn fetch_version(&self, v: Version) -> anyhow::Result<()> {
+        let target = PackageTarget::current().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("sistema non supportato"), anyhow::anyhow!("unsupported system")))?;
+        let repo = self.settings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).repo.clone();
+        let body = self.github(&format!("{}/repos/{repo}/releases/tags/v{v}", self.api_base), "application/vnd.github+json").send().await?.error_for_status()?.text().await?;
+        let rel = update::all_releases(&body, false).into_iter().find(|r| r.version == v).ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("release {v} non trovata"), anyhow::anyhow!("release {v} not found")))?;
+        let p = self.download(&rel, Some(target)).await?;
+        *self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((v, p));
+        Ok(())
     }
 
     /// Installa sul principale la versione scaricata.

@@ -172,6 +172,26 @@ const dur = (ms) => { const s = Math.round((ms || 0) / 1000); return s < 60 ? `$
 
 // ------------------------------------------------------------ dialoghi
 
+/** Una conferma con la grafica di LanUSB: la prima frase fa da titolo. */
+function sure(text, o = {}) { return askBox(text, o).then((v) => v !== null); }
+/** Chiede un testo; `null` se si annulla. */
+function typed(text, value = '', o = {}) { return askBox(text, { ...o, value: value == null ? '' : String(value) }); }
+function askBox(text, { value, ok } = {}) {
+  const t = String(text).trim(), m = /^([^\n]*?[?:])\s*([\s\S]*)$/.exec(t), head = m ? m[1].replace(/:$/, '') : t, rest = m ? m[2] : '', first = head.split(/\s/)[0];
+  const VERB = { Eliminare: 'Elimina', Rimuovere: 'Rimuovi', Togliere: 'Togli', Dimenticare: 'Dimentica', Scollegare: 'Scollega', Collegare: 'Collega', Riavviare: 'Riavvia', Aggiornare: 'Aggiorna', Ripristinare: 'Ripristina', Prendere: 'Prendi', Stampare: 'Stampa', Annullare: 'Conferma', Delete: 'Delete', Remove: 'Remove', Forget: 'Forget', Disconnect: 'Disconnect', Connect: 'Connect', Restart: 'Restart', Update: 'Update', Restore: 'Restore', Take: 'Take', Print: 'Print' };
+  const bad = /^(Eliminare|Rimuovere|Togliere|Dimenticare|Delete|Remove|Forget)$/.test(first), field = value !== undefined;
+  const d = document.createElement('dialog'); d.className = 'askb'; d.setAttribute('aria-labelledby', 'askb-t');
+  d.innerHTML = `<form method="dialog"><h3 id="askb-t">${esc(head)}</h3>${rest ? `<p>${esc(rest).replace(/\n+/g, '<br>')}</p>` : ''}${field ? `<input type="${/password/i.test(head) ? 'password' : 'text'}" name="v" autocomplete="off" aria-labelledby="askb-t">` : ''}<div class="actions"><button class="btn" value="">${L('Annulla', 'Cancel')}</button><button class="btn ${bad ? 'askb-bad' : 'p'}" value="ok">${esc(ok || (!field && VERB[first]) || (field ? 'OK' : L('Conferma', 'Confirm')))}</button></div></form>`;
+  document.body.append(d); const i = d.querySelector('input'), [no, yes] = d.querySelectorAll('button'), was = document.activeElement;
+  if (i) { i.value = value; i.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); yes.click(); } }; }
+  // I tasti qui dentro non devono comandare la pagina sotto.
+  d.addEventListener('keydown', (e) => e.stopPropagation());
+  return new Promise((done) => {
+    d.onclose = () => { d.remove(); if (was && was.focus && was.isConnected) was.focus({ preventScroll: true }); done(d.returnValue === 'ok' ? (i ? i.value : '') : null); };
+    d.showModal(); if (i) { i.focus(); i.select(); } else (bad ? no : yes).focus();
+  });
+}
+
 function dialog(html, { wide = false, cls = '', onOpen } = {}) {
   const d = $('#dlg');
   d.className = [wide ? 'wide' : '', cls].filter(Boolean).join(' ');
@@ -264,7 +284,7 @@ function needServer(main) {
 
 // ------------------------------------------------------------ navigazione
 
-const PAGES = { strumenti: pageKit, scatto: pageTether, clienti: pageGuests, etichette: pageLabels, cabina: pageBooth, condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, invia: pageSendFiles, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
+const PAGES = { strumenti: pageKit, scatto: pageTether, clienti: pageGuests, etichette: pageLabels, mouse: pageDesk, cabina: pageBooth, condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, invia: pageSendFiles, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -286,7 +306,7 @@ async function route(how = {}) {
     history.replaceState(null, '', '#/' + page + (arg ? '/' + enc(arg) : ''));
   }
   if (page === 'strumenti') newsSeen();
-  document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('sel', a.dataset.r === (page === 'app' ? 'programmi' : ['cabina', 'scatto', 'clienti', 'etichette', 'regia'].includes(page) ? 'strumenti' : page)));
+  document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('sel', a.dataset.r === (page === 'app' ? 'programmi' : ['cabina', 'scatto', 'clienti', 'etichette', 'regia', 'rete', 'mouse'].includes(page) ? 'strumenti' : page)));
   const main = $('#view');
   const seq = ++S.renderSeq;
   // «Caricamento…» solo se la pagina non si disegna subito (con i dati in
@@ -332,8 +352,8 @@ const hotOf = (d) => (S.hot && S.current ? S.hot.find((h) => h.key === d.key && 
 
 async function pageDevices(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
-  main.innerHTML = `<div class="head"><div><h1>${L('Dispositivi', 'Devices')}</h1><p class="sub" id="dev-sub"></p></div><div class="actions"><span id="dev-fav"></span><select id="dev-filter" aria-label="${L('Filtra', 'Filter')}">${[['', L('Tutti', 'All')], ['free', L('Liberi', 'Free')], ['mine', L('In uso qui', 'In use here')], ['printer', L('Stampanti', 'Printers')], ['scanner', L('Scanner', 'Scanners')], ['webcam', L('Webcam', 'Webcams')], ['storage', L('Dischi', 'Disks')], ['fav', L('Preferiti', 'Favorites')]].map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select><button class="btn" type="button" id="dev-disc" title="${L('Rilascia i dispositivi presi da questo PC e mette in pausa i preferiti (combinazione di tasti nelle Impostazioni)', 'Releases the devices taken by this PC and pauses favorites (key combination in Settings)')}">${L('Scollega tutto', 'Disconnect all')}</button><button class="btn" type="button" id="dev-refresh">${L('Aggiorna', 'Refresh')}</button></div></div><div id="dev-news"></div><div class="grid" id="devs"></div><div class="recent" id="dev-recent" hidden></div>`;
-  newsLine($('#dev-news'));
+  main.innerHTML = `<div class="head"><div><h1>${L('Dispositivi', 'Devices')}</h1><p class="sub" id="dev-sub"></p></div><div class="actions"><span id="dev-fav"></span><select id="dev-filter" aria-label="${L('Filtra', 'Filter')}">${[['', L('Tutti', 'All')], ['free', L('Liberi', 'Free')], ['mine', L('In uso qui', 'In use here')], ['printer', L('Stampanti', 'Printers')], ['scanner', L('Scanner', 'Scanners')], ['webcam', L('Webcam', 'Webcams')], ['storage', L('Dischi', 'Disks')], ['fav', L('Preferiti', 'Favorites')]].map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select><button class="btn" type="button" id="dev-disc" title="${L('Rilascia i dispositivi presi da questo PC e mette in pausa i preferiti (combinazione di tasti nelle Impostazioni)', 'Releases the devices taken by this PC and pauses favorites (key combination in Settings)')}">${L('Scollega tutto', 'Disconnect all')}</button><button class="btn" type="button" id="dev-refresh">${L('Aggiorna', 'Refresh')}</button></div></div><div id="dev-news"></div><div id="dev-beta"></div><div class="grid" id="devs"></div><div class="recent" id="dev-recent" hidden></div>`;
+  newsLine($('#dev-news')); betaLine($('#dev-beta'));
   $('#dev-filter').value = S.filter || '';
   $('#dev-filter').onchange = (e) => { S.filter = e.target.value; draw(); };
   $('#dev-refresh').onclick = () => draw();
@@ -506,7 +526,6 @@ const INFO = {
   phones: () => [L('Una pagina web per telefoni e tablet: file condivisi, webcam, e la fotocamera del telefono usata come webcam.', 'A web page for phones and tablets: shared files, webcams, and the phone camera used as a webcam.'), [[L('Attivo', 'On'), L('solo in rete locale e solo per i telefoni che approvi.', 'local network only, and only for phones you approve.')], [L('Spento', 'Off'), L('i telefoni non si collegano.', 'phones cannot connect.')]], L('Attivo.', 'On.'), L('spegnilo se non usi telefoni.', 'turn it off if you do not use phones.')],
   sescl: () => [L('L’interruttore generale degli scanner di rete senza driver.', 'The main switch for driverless network scanners.'), [[L('Attivo', 'On'), L('compaiono in rete gli scanner in cui l’hai acceso.', 'the scanners where you turned it on appear on the network.')], [L('Spento', 'Off'), L('non ne compare nessuno.', 'none appears.')]], L('Attivo (poi si accende scanner per scanner).', 'On (then you turn it on scanner by scanner).'), L('lascialo acceso.', 'leave it on.')],
   webdav: () => [L('I client possono vedere i dischi condivisi come un’unità in più in Esplora file.', 'Clients can see the shared disks as an extra drive in File Explorer.'), [[L('Attivo', 'On'), L('sui dischi c’è «Collega come unità».', 'disks get “Connect as drive”.')], [L('Spento', 'Off'), L('i file si aprono solo dentro LanUSB.', 'files open only inside LanUSB.')]], L('Attivo.', 'On.'), L('lascialo acceso.', 'leave it on.')],
-  internet: () => [L('I client approvati navigano con la connessione di questo server.', 'Approved clients browse through the connection of this server.'), [[L('Attivo', 'On'), L('ogni client può accenderlo nella pagina Internet.', 'each client can switch it on in the Internet page.')], [L('Spento', 'Off'), L('ognuno usa la sua connessione.', 'everyone uses their own connection.')]], L('Spento.', 'Off.'), L('accendilo se un PC non ha internet ma vede il server.', 'turn it on if a PC has no internet but can reach the server.')],
   discovery: () => [L('Il server risponde ai client che lo cercano.', 'The server answers clients that look for it.'), [[L('Attivo', 'On'), L('i client lo trovano da soli.', 'clients find it by themselves.')], [L('Spento', 'Off'), L('sui client bisogna scrivere nome o indirizzo.', 'you type its name or address on the clients.')]], L('Attivo.', 'On.'), L('spegnilo solo se non vuoi farlo vedere in una rete con altre persone.', 'turn it off only to hide it on a network shared with other people.')],
   tunnel: () => [L('I dati USB viaggiano cifrati e solo verso i client approvati.', 'USB data travels encrypted and only to approved clients.'), [[L('Attivo', 'On'), L('nessuno in rete può leggerli.', 'nobody on the network can read it.')], [L('Spento', 'Off'), L('USB/IP diretto, senza cifratura.', 'direct USB/IP, no encryption.')]], L('Attivo.', 'On.'), L('non spegnerlo, salvo per una prova.', 'do not turn it off, except for a test.')],
   direct: () => [L('Apre anche la porta USB/IP normale (3240), non cifrata.', 'Also opens the plain USB/IP port (3240), not encrypted.'), [[L('Attivo', 'On'), L('chiunque nella rete può collegarsi ai dispositivi.', 'anyone on the network can attach the devices.')], [L('Spento', 'Off'), L('solo LanUSB, cifrato.', 'LanUSB only, encrypted.')]], L('Spento.', 'Off.'), L('accendilo solo per un programma USB/IP diverso da LanUSB, su una rete fidata.', 'turn it on only for a USB/IP program other than LanUSB, on a trusted network.')],
@@ -1135,9 +1154,9 @@ async function setMode(key, mode) {
 async function deviceAction(a, key) {
   const d = S.devices.find((x) => x.key === key) || { name: key };
   if (a === 'use' || a === 'urgent' || a === 'borrow') {
-    if (a === 'borrow' && !confirm(L(`Prendere ${d.name} intero su questo PC? Gli altri client non potranno usarlo finché non lo restituisci.`, `Take the whole ${d.name} on this PC? Other clients cannot use it until you give it back.`))) return;
+    if (a === 'borrow' && !(await sure(L(`Prendere ${d.name} intero su questo PC? Gli altri client non potranno usarlo finché non lo restituisci.`, `Take the whole ${d.name} on this PC? Other clients cannot use it until you give it back.`)))) return;
     // Mouse, tastiera e Bluetooth attaccati al server servono a chi ci lavora davanti.
-    if (a !== 'borrow' && !S.local && (d.kind === 'bluetooth' || (d.kind === 'input' && /mouse|keyboard|tastiera|trackball/i.test(d.name))) && !confirm(L(`Prendere ${d.name}? Chi è davanti al server resta senza finché non lo rilasci.`, `Take ${d.name}? Whoever sits at the server is left without it until you release it.`))) return;
+    if (a !== 'borrow' && !S.local && (d.kind === 'bluetooth' || (d.kind === 'input' && /mouse|keyboard|tastiera|trackball/i.test(d.name))) && !(await sure(L(`Prendere ${d.name}? Chi è davanti al server resta senza finché non lo rilasci.`, `Take ${d.name}? Whoever sits at the server is left without it until you release it.`)))) return;
     await act(() => call(`/api/use/${enc(key)}`, { method: 'POST', json: { name: d.name, urgent: a === 'urgent', borrow: a === 'borrow' } }), L(`Richiesta di ${d.name} inviata`, `Request for ${d.name} sent`));
   } else if (a === 'fav' || a === 'unfav' || a === 'fav-stream') {
     const stream = a === 'fav-stream';
@@ -1941,7 +1960,7 @@ async function webcamDialog(d) {
         $('#cam-recs').innerHTML = list.length ? `<h4>${L('Registrazioni sul server', 'Recordings on the server')}${l.free != null ? ` <span class="meta">· ${L('liberi', 'free')} ${size(l.free)}</span>` : ''}</h4><table><tbody>${list.map((r) => `<tr><td><span class="name">🎬 ${esc(r.name)}</span><div class="meta">${r.every ? `${L('time-lapse', 'time-lapse')}: ${clock(r.seconds)} ${L('in', 'in')} ${(r.frames || 0) < 300 ? ((r.frames || 0) / 30).toFixed(1).replace('.', IT ? ',' : '.') + ' s' : clock((r.frames || 0) / 30)} (${r.frames || 0} ${L('immagini', 'images')})` : r.moves != null ? `${r.moves === 1 ? L('1 movimento', '1 movement') : L(`${num(r.moves)} movimenti`, `${num(r.moves)} movements`)} ${L('in', 'in')} ${clock(r.seconds)}, ${L('video di', 'video of')} ${clock(r.video_secs || 0)}` : clock(r.seconds)} · ${size(r.bytes)}${r.client ? '' : ' · ' + L('dal server', 'from the server')}${r.recording ? ' · ' + L('in corso', 'running') : ''}${r.error ? ' · ' + esc(r.error) : ''}</div></td>
           <td class="acts">${r.recording ? '' : `<a class="btn" href="${base}/recordings/${enc(r.id)}/file?${q}" download="${esc(r.name)}">${L('Scarica', 'Download')}</a> <button class="btn" type="button" data-del="${esc(r.id)}">${L('Elimina', 'Delete')}</button>`}</td></tr>`).join('')}</tbody></table>${l.max_days ? `<p class="meta">${L(`Si eliminano da sole dopo ${l.max_days} giorni o, le più vecchie per prime, quando il disco del server è pieno oltre il ${l.max_used}%: scarica quelle che vuoi tenere.`, `They are deleted automatically after ${l.max_days} days or, oldest first, when the server disk is more than ${l.max_used}% full: download the ones you want to keep.`)}</p>` : ''}` : '';
         $('#cam-recs').querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => {
-          if (!confirm(L('Eliminare la registrazione dal server?', 'Delete the recording from the server?'))) return;
+          if (!(await sure(L('Eliminare la registrazione dal server?', 'Delete the recording from the server?')))) return;
           await srv(`/devices/${enc(d.key)}/recordings/${enc(b.dataset.del)}?${q}`, { method: 'DELETE' }).catch((e) => msg(e.message));
           drawRecs();
         }; });
@@ -2157,7 +2176,7 @@ async function pageBluetooth(main, key, alive) {
         <td><div class="actions"><a class="btn p" href="/api/p/s${base}/inbox/${enc(f.name)}?${cq}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a><button class="btn danger" type="button" data-del="${esc(f.name)}">${L('Elimina', 'Delete')}</button></div></td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${L('Nessun file ricevuto.', 'No files received.')}</div>`;
     $('#bt-inbox').querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
-      if (!confirm(L(`Eliminare ${b.dataset.del}? Sparisce per tutti i client.`, `Delete ${b.dataset.del}? It disappears for all clients.`))) return;
+      if (!(await sure(L(`Eliminare ${b.dataset.del}? Sparisce per tutti i client.`, `Delete ${b.dataset.del}? It disappears for all clients.`)))) return;
       await act(() => srv(`${base}/inbox/${enc(b.dataset.del)}?${cq}`, { method: 'DELETE' }));
       draw();
     }));
@@ -2195,13 +2214,13 @@ async function pageBluetooth(main, key, alive) {
 
 // Internet del server condiviso con i client (proxy sulla porta 7345) e scelta
 // della rete Wi‑Fi della scheda del server. Funziona anche senza chiave: è
-// raggiungibile dal menu «Internet».
+// raggiungibile da «Strumenti».
 async function pageNetwork(main, key, alive) {
   if (!(await ensureConnected())) return needServer(main);
   const cq = `client=${enc(S.me.name)}`;
   const title = key ? ((S.devices.find((x) => x.key === key) || {}).name || key) : L('Internet del server', "Server's internet");
   main.innerHTML = `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${L(`Connessione a internet e Wi‑Fi di ${esc(S.current.name)}, condivise con i client`, `Internet connection and Wi‑Fi of ${esc(S.current.name)}, shared with clients`)}</p></div>
-      <div class="actions">${key ? `<a class="btn" href="#/dispositivi">${L('Dispositivi', 'Devices')}</a>` : ''}<button class="btn" type="button" id="net-refresh">${L('Aggiorna', 'Refresh')}</button></div></div>
+      <div class="actions">${key ? `<a class="btn" href="#/dispositivi">${L('Dispositivi', 'Devices')}</a>` : `<a class="btn" href="#/strumenti">${L('Strumenti', 'Tools')}</a>`}<button class="btn" type="button" id="net-refresh">${L('Aggiorna', 'Refresh')}</button></div></div>
     <div class="netpage">
       <div id="net-top" hidden></div>
       <section class="set"><h4>${L('Stato', 'Status')}</h4><div id="net-state"><p class="meta">${L('Caricamento…', 'Loading…')}</p></div></section>
@@ -2267,7 +2286,7 @@ async function pageNetwork(main, key, alive) {
           ${i.connected && manage ? `<button class="btn" type="button" data-off="${esc(i.id)}">${L('Scollega', 'Disconnect')}</button>` : ''}</div>`).join('')
       : `<p class="meta">${L('Nessuna scheda Wi‑Fi sul server: usa la sua connessione via cavo.', 'No Wi‑Fi adapter on the server: it uses its wired connection.')}</p>`;
     $('#net-ifs').querySelectorAll('[data-off]').forEach((b) => (b.onclick = async () => {
-      if (!confirm(L('Scollegare il Wi‑Fi del server? Se è la sua unica connessione, i client restano senza internet.', 'Disconnect the server Wi‑Fi? If it is its only connection, clients lose the internet.'))) return;
+      if (!(await sure(L('Scollegare il Wi‑Fi del server? Se è la sua unica connessione, i client restano senza internet.', 'Disconnect the server Wi‑Fi? If it is its only connection, clients lose the internet.')))) return;
       await act(() => srv('/network/disconnect', { method: 'POST', json: { ssid: '', interface: b.dataset.off, client: S.me.name } }));
       setTimeout(draw, 1500);
     }));
@@ -2289,10 +2308,10 @@ async function pageNetwork(main, key, alive) {
       const n = list[+b.dataset.join];
       let password = null;
       if (n.secure && !n.known) {
-        password = prompt(L(`Password della rete «${n.ssid}»:`, `Password of the «${n.ssid}» network:`));
+        password = (await typed(L(`Password della rete «${n.ssid}»:`, `Password of the «${n.ssid}» network:`)));
         if (password === null) return;
       }
-      if (!confirm(L(`Collegare il server a «${n.ssid}»? Per qualche secondo i client possono restare senza internet.`, `Connect the server to «${n.ssid}»? Clients may lose the internet for a few seconds.`))) return;
+      if (!(await sure(L(`Collegare il server a «${n.ssid}»? Per qualche secondo i client possono restare senza internet.`, `Connect the server to «${n.ssid}»? Clients may lose the internet for a few seconds.`)))) return;
       b.disabled = true;
       $('#net-msg').textContent = L(`Collegamento a «${n.ssid}»…`, `Connecting to «${n.ssid}»…`);
       const ok = await act(() => srv('/network/connect', { method: 'POST', json: { ssid: n.ssid, password, interface: n.interface || null, client: S.me.name } }), L(`Server collegato a «${n.ssid}»`, `Server connected to «${n.ssid}»`));
@@ -2453,15 +2472,15 @@ async function pageDisk(main, key, alive) {
     drawSel(l.entries);
     box.querySelectorAll('[data-open]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); go(join(a.dataset.open)); }));
     box.querySelectorAll('[data-ren]').forEach((b) => (b.onclick = async () => {
-      const n = prompt(L('Nuovo nome:', 'New name:'), b.dataset.ren);
+      const n = (await typed(L('Nuovo nome:', 'New name:'), b.dataset.ren));
       if (!n || n === b.dataset.ren) return;
       await act(() => srv(`${base}/rename?${cq()}&path=${enc(join(b.dataset.ren))}&to=${enc(join(n))}`, { method: 'POST' }));
       draw();
     }));
     box.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
       const dir = !!b.dataset.dir;
-      if (!confirm(dir ? L(`Eliminare la cartella ${b.dataset.del} con tutto quello che contiene? Il disco è condiviso: sparisce per tutti i client.`, `Delete the folder ${b.dataset.del} with everything in it? The disk is shared: it disappears for all clients.`)
-        : L(`Eliminare ${b.dataset.del}? Il disco è condiviso: sparisce per tutti i client.`, `Delete ${b.dataset.del}? The disk is shared: it disappears for all clients.`))) return;
+      if (!(await sure(dir ? L(`Eliminare la cartella ${b.dataset.del} con tutto quello che contiene? Il disco è condiviso: sparisce per tutti i client.`, `Delete the folder ${b.dataset.del} with everything in it? The disk is shared: it disappears for all clients.`)
+        : L(`Eliminare ${b.dataset.del}? Il disco è condiviso: sparisce per tutti i client.`, `Delete ${b.dataset.del}? The disk is shared: it disappears for all clients.`)))) return;
       await act(() => srv(`${base}/file?${cq()}&path=${enc(join(b.dataset.del))}&recursive=${dir}`, { method: 'DELETE' }));
       draw(); drawVols();
     }));
@@ -2490,7 +2509,7 @@ async function pageDisk(main, key, alive) {
   $('#dk-selnone').onclick = () => { sel.clear(); draw(); };
   $('#dk-seldel').onclick = async () => {
     const list = [...sel];
-    if (!confirm(L(`Eliminare ${list.length} elementi (le cartelle con tutto il contenuto)? Il disco è condiviso: spariscono per tutti i client.`, `Delete ${list.length} items (folders with all their content)? The disk is shared: they disappear for all clients.`))) return;
+    if (!(await sure(L(`Eliminare ${list.length} elementi (le cartelle con tutto il contenuto)? Il disco è condiviso: spariscono per tutti i client.`, `Delete ${list.length} items (folders with all their content)? The disk is shared: they disappear for all clients.`)))) return;
     for (const n of list) {
       const r = await act(() => srv(`${base}/file?${cq()}&path=${enc(join(n))}&recursive=true`, { method: 'DELETE' }));
       if (r === null) break;
@@ -2619,14 +2638,14 @@ async function pageDisk(main, key, alive) {
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); if (!info.read_only) upload([...e.dataTransfer.files]); };
   $('#dk-mkdir').onclick = async () => {
-    const n = prompt(L('Nome della nuova cartella:', 'Name of the new folder:'));
+    const n = (await typed(L('Nome della nuova cartella:', 'Name of the new folder:')));
     if (!n) return;
     await act(() => srv(`${base}/mkdir?${cq()}&path=${enc(join(n))}`, { method: 'POST' }));
     draw();
   };
   $('#dk-refresh').onclick = () => { drawVols(); draw(); };
   $('#dk-eject').onclick = async () => {
-    if (!confirm(L(`Rimozione sicura di ${d.name}: i dati vengono scritti e il disco smontato sul server. I client non vedranno più i file finché non lo si ricollega. Continuare?`, `Safe removal of ${d.name}: data is written and the disk unmounted on the server. Clients will not see the files until it is plugged in again. Continue?`))) return;
+    if (!(await sure(L(`Rimozione sicura di ${d.name}: i dati vengono scritti e il disco smontato sul server. I client non vedranno più i file finché non lo si ricollega. Continuare?`, `Safe removal of ${d.name}: data is written and the disk unmounted on the server. Clients will not see the files until it is plugged in again. Continue?`)))) return;
     const r = await act(() => srv(`${base}/eject?client=${enc(S.me.name)}`, { method: 'POST' }));
     if (r) { toast(L(`${d.name}: si può staccare dal server`, `${d.name}: it can be unplugged from the server`)); location.hash = '#/dispositivi'; }
   };
@@ -2697,7 +2716,7 @@ async function filesDialog() {
       <td><div class="actions"><a class="btn p" href="/api/p/s${base}/${enc(f.name)}${q}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a><button class="btn danger" type="button" data-xdel="${esc(f.name)}">${L('Elimina', 'Delete')}</button></div></td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${L('Cartella vuota. Carica qui i file da aprire nel programma, oppure salva dal programma in questa cartella.', 'Empty folder. Upload here the files to open in the program, or save from the program into this folder.')}</div>`;
     box.querySelectorAll('[data-xdel]').forEach((b) => (b.onclick = async () => {
-      if (!confirm(L(`Eliminare ${b.dataset.xdel} dal server?`, `Delete ${b.dataset.xdel} from the server?`))) return;
+      if (!(await sure(L(`Eliminare ${b.dataset.xdel} dal server?`, `Delete ${b.dataset.xdel} from the server?`)))) return;
       await act(() => srv(`${base}/${enc(b.dataset.xdel)}${q}`, { method: 'DELETE' }));
       draw();
     }));
@@ -3048,15 +3067,15 @@ const JOB_STATE = { queued: [L('In coda', 'Queued'), ''], waiting_confirm: [L("T
 
 // File condivisi del server con i telefoni e le altre postazioni (dalla 0.4).
 async function pageShared(main, arg, alive) {
+  if (arg === 'mouse') { location.replace('#/mouse'); return; }
   if (!(await ensureConnected())) return needServer(main);
   main.innerHTML = `<div class="head"><div><h1>${L('Condivisi', 'Shared')}</h1><p class="sub">${L('Quello che passa tra i tuoi PC e i telefoni.', 'What goes between your PCs and phones.')}</p></div><div class="actions"><a class="btn" id="sh-guests" href="#/clienti">📷 ${L('Foto dei clienti…', 'Customers’ photos…')}</a></div></div>
-    <div id="sd"></div><div id="cb"></div><div id="dk2"></div>
+    <div id="sd"></div><div id="cb"></div>
     <div class="head sub-h"><div><h2>${L('File in comune', 'Common files')}</h2><p class="sub">${L(`Su ${esc(S.current.name)}: li vedono tutti i PC e i telefoni autorizzati.`, `On ${esc(S.current.name)}: every authorised PC and phone sees them.`)}</p></div>
     <div class="btns"><label class="btn p">${L('Carica file…', 'Upload files…')}<input type="file" id="sh-pick" multiple hidden></label></div></div>
     <div id="sh-up"></div><div id="sh-list"><div class="empty">…</div></div>`;
   // Dagli Strumenti si arriva dritti al riquadro.
-  const seeBox = { appunti: '#cb', mouse: '#dk2' }[arg];
-  Promise.allSettled([clipBox($('#cb'), alive), deskBox($('#dk2'), alive)]).then(() => { if (seeBox && alive()) $(seeBox).scrollIntoView({ block: 'start', behavior: fxCalm() ? 'auto' : 'smooth' }); });
+  Promise.allSettled([clipBox($('#cb'), alive)]).then(() => { if (arg === 'appunti' && alive()) $('#cb').scrollIntoView({ block: 'start', behavior: fxCalm() ? 'auto' : 'smooth' }); });
   const drawSend = await sendBox($('#sd'), alive);
   if (!alive()) return;
   const url = (n) => '/m/files/' + enc(n);
@@ -3074,7 +3093,7 @@ async function pageShared(main, arg, alive) {
       ${r.free != null ? `<p class="meta">${L('Spazio libero sul server:', 'Free space on the server:')} ${size(r.free)}</p>` : ''}`
       : `<div class="empty">${L('Ancora nessun file. Caricane uno o mandalo dal telefono.', 'No files yet. Upload one or send it from a phone.')}</div>`;
     $('#sh-list').querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
-      if (!confirm(L(`Eliminare «${b.dataset.del}» per tutti?`, `Delete “${b.dataset.del}” for everyone?`))) return;
+      if (!(await sure(L(`Eliminare «${b.dataset.del}» per tutti?`, `Delete “${b.dataset.del}” for everyone?`)))) return;
       await act(() => srv(url(b.dataset.del), { method: 'DELETE' }), L('File eliminato', 'File deleted'));
       draw();
     }));
@@ -3159,7 +3178,7 @@ async function pageActivity(main, arg, alive) {
       .join('')}</tbody></table>`;
     $('#jobs').querySelectorAll('[data-confirm]').forEach((b) => (b.onclick = async () => { await act(() => srv(`/jobs/${b.dataset.confirm}/confirm`, { method: 'POST' }), L('Scansione avviata', 'Scan started')); draw(); }));
     $('#jobs').querySelectorAll('[data-cancel]').forEach((b) => (b.onclick = async () => {
-      if (b.dataset.other && !confirm(L(`La stampa è di ${b.dataset.other} ed è ferma. Annullarla per sbloccare la coda?`, `The print belongs to ${b.dataset.other} and is stuck. Cancel it to unblock the queue?`))) return;
+      if (b.dataset.other && !(await sure(L(`La stampa è di ${b.dataset.other} ed è ferma. Annullarla per sbloccare la coda?`, `The print belongs to ${b.dataset.other} and is stuck. Cancel it to unblock the queue?`)))) return;
       await act(() => srv(`/jobs/${b.dataset.cancel}`, { method: 'DELETE' }), L('Lavoro annullato', 'Job cancelled'));
       draw();
     }));
@@ -3192,13 +3211,13 @@ async function pageActivity(main, arg, alive) {
       .join('');
     box.querySelectorAll('[data-pqdel]').forEach((b) => (b.onclick = async () => {
       const q = b.dataset.other ? L(`«${b.dataset.doc}» è di ${b.dataset.other}. Eliminarlo dalla coda?`, `“${b.dataset.doc}” belongs to ${b.dataset.other}. Delete it from the queue?`) : L(`Eliminare «${b.dataset.doc}» dalla coda?`, `Delete “${b.dataset.doc}” from the queue?`);
-      if (!confirm(q)) return;
+      if (!(await sure(q))) return;
       b.disabled = true;
       await act(() => srv(`/devices/${enc(b.dataset.pqdel)}/print-queue/${b.dataset.id}`, { method: 'DELETE' }), L('Documento eliminato', 'Document deleted'));
       draw();
     }));
     box.querySelectorAll('[data-unblock]').forEach((b) => (b.onclick = async () => {
-      if (b.dataset.deleting && !confirm(L('Alcuni documenti sono rimasti «in eliminazione»: per toglierli si riavvia il servizio di stampa del server (pochi secondi, le altre stampe restano). Continuare?', 'Some documents are stuck “deleting”: removing them restarts the server print service (a few seconds, other prints stay). Continue?'))) return;
+      if (b.dataset.deleting && !(await sure(L('Alcuni documenti sono rimasti «in eliminazione»: per toglierli si riavvia il servizio di stampa del server (pochi secondi, le altre stampe restano). Continuare?', 'Some documents are stuck “deleting”: removing them restarts the server print service (a few seconds, other prints stay). Continue?')))) return;
       b.disabled = true;
       const r = await act(() => srv(`/devices/${enc(b.dataset.unblock)}/print-queue/unblock`, { method: 'POST' }));
       if (r) toast(r.done && r.done.length ? r.done.join(' · ') : L('Niente da sbloccare', 'Nothing to unblock'));
@@ -3235,7 +3254,7 @@ function serverList(box, alive) {
     <h2>${L('In rete', 'On the network')}</h2><div id="found"><p class="meta">${L('Premi «Cerca in rete».', 'Press “Search the network”.')}</p></div>`;
   box.querySelectorAll('[data-use]').forEach((b) => (b.onclick = async () => { if (await ensureConnected(b.dataset.use)) { toast(L(`Collegato a ${S.current.name}`, `Connected to ${S.current.name}`)); location.hash = '#/dispositivi'; } else toast(S.lastError, true); }));
   box.querySelectorAll('[data-forget]').forEach((b) => (b.onclick = async () => {
-    if (!confirm(L('Dimenticare questo server? Per riusarlo servirà un nuovo abbinamento.', 'Forget this server? Using it again will need a new pairing.'))) return;
+    if (!(await sure(L('Dimenticare questo server? Per riusarlo servirà un nuovo abbinamento.', 'Forget this server? Using it again will need a new pairing.')))) return;
     await act(() => call('/api/forget', { method: 'POST', json: { server: b.dataset.forget } }), L('Server dimenticato', 'Server forgotten'));
     S.current = null; route();
   }));
@@ -3301,7 +3320,6 @@ async function pageServerAdmin(main, alive) {
         ${setSw(L('Telefoni e tablet', 'Phones and tablets'), 'portal_on', V.portal !== false, 'phones')}
         ${setSw(L('Dischi come unità di rete', 'Disks as network drives'), 'webdav', V.webdav, 'webdav')}
         ${setSw(L('Scanner di rete senza driver', 'Driverless network scanners'), 'escl', V.escl, 'sescl')}
-        ${setSw(L('Internet di questo PC', 'Internet of this PC'), 'share_internet', a.proxy.share, 'internet')}
       </section>
       ${a.hooks ? `<section class="set"><h4>${L('Avvisi ad altri programmi', 'Alerts to other programs')}</h4><div id="sa-hooks"></div></section>` : ''}
       <section class="set"><h4>${L('Backup', 'Backup')}${tip('backup')}</h4>
@@ -3339,7 +3357,7 @@ async function pageServerAdmin(main, alive) {
   f.upstream.onchange = () => { $('#up-addr').hidden = f.upstream.value !== 'manual'; };
   main.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => act(() => call('/api/open-dir', { method: 'POST', json: { dir: b.dataset.open } }))));
   const restart = async (ask = true) => {
-    if (ask && !confirm(L('Riavviare il servizio? I client collegati aspettano qualche secondo.', 'Restart the service? Connected clients wait a few seconds.'))) return;
+    if (ask && !(await sure(L('Riavviare il servizio? I client collegati aspettano qualche secondo.', 'Restart the service? Connected clients wait a few seconds.')))) return;
     if (!(await act(() => loc('/admin/restart', { method: 'POST' }), L('Servizio in riavvio…', 'Service restarting…')))) return;
     // Si aspetta che torni (la GUI ritrova la porta nuova da sola).
     for (let i = 0; i < 30 && alive(); i++) {
@@ -3355,15 +3373,15 @@ async function pageServerAdmin(main, alive) {
   $('#bk-make').onclick = async () => {
     const include = bk.map(([k]) => k).filter((k) => f['bk_' + k].checked);
     if (!include.length) return toast(L('Scegli cosa salvare', 'Choose what to save'), true);
-    if (include.includes('identity') && !f.bk_pass.value && !confirm(L('Il backup conterrà la chiave privata del server senza password. Continuare?', 'The backup will hold the server private key without a password. Continue?'))) return;
+    if (include.includes('identity') && !f.bk_pass.value && !(await sure(L('Il backup conterrà la chiave privata del server senza password. Continuare?', 'The backup will hold the server private key without a password. Continue?')))) return;
     const r = await act(() => loc('/admin/backup', { method: 'POST', json: { include, password: f.bk_pass.value || null } }));
     if (r) { const u = URL.createObjectURL(await r.blob()); const l = document.createElement('a'); l.href = u; l.download = `${a.running_name}-${new Date().toISOString().slice(0, 10)}.lanusb-backup`; l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); toast(L('Backup creato: è nella cartella Download', 'Backup created: it is in the Downloads folder')); }
   };
   $('#bk-restore').onclick = () => $('#bk-file').click();
   $('#bk-file').onchange = async (e) => {
     const file = e.target.files[0];
-    if (!file || !confirm(L(`Ripristinare «${file.name}»? Le impostazioni scelte vengono sostituite e il servizio si riavvia.`, `Restore «${file.name}»? The chosen settings are replaced and the service restarts.`))) return;
-    const pass = prompt(L('Password del backup (vuota se non ne ha):', 'Backup password (empty if none):'));
+    if (!file || !(await sure(L(`Ripristinare «${file.name}»? Le impostazioni scelte vengono sostituite e il servizio si riavvia.`, `Restore «${file.name}»? The chosen settings are replaced and the service restarts.`)))) return;
+    const pass = (await typed(L('Password del backup (vuota se non ne ha):', 'Backup password (empty if none):')));
     if (pass === null) return;
     e.target.value = '';
     const r = await act(() => loc(`/admin/restore?password=${enc(pass)}`, { method: 'POST', body: file }));
@@ -3378,11 +3396,11 @@ async function pageServerAdmin(main, alive) {
     const body = { name: f.name.value.trim(), listen: f.listen.value,
       ports: { control: n('control'), tunnel: n('tunnel'), internet: n('internet'), discovery: n('discovery'), portal: n('portal') },
       services: Object.fromEntries(['discovery_on', 'tunnel_on', 'direct_usbip', 'escl', 'webdav', 'compression', 'portal_on'].map((k) => [k.replace(/_on$/, ''), f[k].checked])),
-      vpn_networks: f.vpn_networks.value.split(/[\s,;]+/).filter(Boolean), share_internet: f.share_internet.checked,
+      vpn_networks: f.vpn_networks.value.split(/[\s,;]+/).filter(Boolean),
       upstream: f.upstream.value, upstream_addr: f.upstream_addr.value.trim(), log_days: n('log_days'), log_level: f.log_level.value, auto_backup: f.auto_backup.value, clients_manage: f.clients_manage.checked };
     const r = await act(() => loc('/admin', { method: 'PUT', json: body }), L('Impostazioni del server salvate', 'Server settings saved'));
     if (!r || !r.restart) return;
-    if (r.supervised && confirm(L('Alcune modifiche valgono dopo il riavvio del servizio. Riavviarlo adesso?', 'Some changes apply after the service restarts. Restart it now?'))) return restart(false);
+    if (r.supervised && (await sure(L('Alcune modifiche valgono dopo il riavvio del servizio. Riavviarlo adesso?', 'Some changes apply after the service restarts. Restart it now?')))) return restart(false);
     $('#sa-msg').textContent = L('Le modifiche valgono dal prossimo riavvio del servizio.', 'The changes apply from the next service restart.');
   };
 }
@@ -3475,12 +3493,12 @@ async function pageClients(main, _arg, alive) {
       const what = b.dataset.ph;
       if (what === 'approve') await act(() => loc(`/m/devices/${id}/approve`, { method: 'POST', json: {} }), L('Telefono accettato', 'Phone accepted'));
       if (what === 'guest') {
-        const h = prompt(L('Accesso da ospite: per quante ore?', 'Guest access: for how many hours?'), '4');
+        const h = (await typed(L('Accesso da ospite: per quante ore?', 'Guest access: for how many hours?'), '4'));
         if (h && +h > 0) await act(() => loc(`/m/devices/${id}/approve`, { method: 'POST', json: { hours: Math.round(+h) } }), L('Telefono accettato come ospite', 'Phone accepted as guest'));
       }
       if (what === 'reject') await act(() => loc(`/m/devices/${id}/reject`, { method: 'POST' }), L('Telefono rifiutato', 'Phone refused'));
-      if (what === 'remove' && confirm(L("Rimuovere il telefono? Dovrà chiedere di nuovo l'accesso.", 'Remove the phone? It will have to ask for access again.'))) await act(() => loc(`/m/devices/${id}`, { method: 'DELETE' }), L('Telefono rimosso', 'Phone removed'));
-      if (what === 'rename') { const n = prompt(L('Nuovo nome del telefono:', 'New name of the phone:')); if (n) await act(() => loc(`/m/devices/${id}/rename`, { method: 'POST', json: { name: n } }), L('Nome cambiato', 'Name changed')); }
+      if (what === 'remove' && (await sure(L("Rimuovere il telefono? Dovrà chiedere di nuovo l'accesso.", 'Remove the phone? It will have to ask for access again.')))) await act(() => loc(`/m/devices/${id}`, { method: 'DELETE' }), L('Telefono rimosso', 'Phone removed'));
+      if (what === 'rename') { const n = (await typed(L('Nuovo nome del telefono:', 'New name of the phone:'))); if (n) await act(() => loc(`/m/devices/${id}/rename`, { method: 'POST', json: { name: n } }), L('Nome cambiato', 'Name changed')); }
       draw();
     }));
     return list.filter((p) => p.status === 'pending').length;
@@ -3507,8 +3525,8 @@ async function pageClients(main, _arg, alive) {
       const id = enc(b.dataset.id);
       if (b.dataset.do === 'approve') await act(() => loc(`/clients/${id}/approve`, { method: 'POST' }), L('Client accettato', 'Client accepted'));
       if (b.dataset.do === 'reject') await act(() => loc(`/clients/${id}/reject`, { method: 'POST' }), L('Client rifiutato', 'Client refused'));
-      if (b.dataset.do === 'remove' && confirm(L("Rimuovere il client? Dovrà chiedere di nuovo l'abbinamento.", 'Remove the client? It will have to ask for pairing again.'))) await act(() => loc(`/clients/${id}`, { method: 'DELETE' }), L('Client rimosso', 'Client removed'));
-      if (b.dataset.do === 'rename') { const n = prompt(L('Nuovo nome del client:', 'New name of the client:')); if (n) await act(() => loc(`/clients/${id}/rename`, { method: 'POST', json: { name: n } }), L('Nome cambiato', 'Name changed')); }
+      if (b.dataset.do === 'remove' && (await sure(L("Rimuovere il client? Dovrà chiedere di nuovo l'abbinamento.", 'Remove the client? It will have to ask for pairing again.')))) await act(() => loc(`/clients/${id}`, { method: 'DELETE' }), L('Client rimosso', 'Client removed'));
+      if (b.dataset.do === 'rename') { const n = (await typed(L('Nuovo nome del client:', 'New name of the client:'))); if (n) await act(() => loc(`/clients/${id}/rename`, { method: 'POST', json: { name: n } }), L('Nome cambiato', 'Name changed')); }
       draw();
     }));
   }
@@ -3566,16 +3584,23 @@ async function pageUpdates(main, _arg, alive) {
     if (!alive()) return;
     const v = (x) => (x ? (typeof x === 'string' ? x : x.join ? x.join('.') : `${x.major}.${x.minor}.${x.patch}`) : '—');
     const newer = st.latest && v(st.latest) !== v(st.current);
+    const beta = !newer && st.official ? esc(v(st.official)) : '';
     main.innerHTML = `<div class="head"><div><h1>${L('Aggiornamenti', 'Updates')}</h1><p class="sub">${L('Le versioni arrivano da GitHub sul server; i client si allineano da sole.', 'New versions come from GitHub to the server; clients follow on their own.')}</p></div></div>
       <div class="card up-card"><div class="row"><div class="up-ic ${newer ? 'new' : ''}"><img src="/icon.svg" alt=""></div><div style="flex:1"><div class="name">LanUSB ${esc(v(st.current))}</div>
         <div class="meta">${st.last_check ? L('Ultimo controllo: ', 'Last check: ') + esc(st.last_check.replace('T', ' ').slice(0, 16)) : L('Mai controllato', 'Never checked')}</div></div>
-        <span class="pill ${newer ? 'warn' : 'ok'}">${newer ? L('Disponibile ', 'Available ') + esc(v(st.latest)) : L('Aggiornato', 'Up to date')}</span></div>
+        <span class="pill ${newer || beta ? 'warn' : 'ok'}">${newer ? L('Disponibile ', 'Available ') + esc(v(st.latest)) : beta ? L('Versione di prova', 'Test version') : L('Aggiornato', 'Up to date')}</span></div>
+        ${beta ? `<div class="up-beta"><p>${L(`Hai la <b>${esc(v(st.current))}</b>, una versione di prova più avanti dell’ultima ufficiale, la <b>${beta}</b>. Quando ne esce una ufficiale più nuova LanUSB la trova da solo.`, `You have <b>${esc(v(st.current))}</b>, a test version ahead of the latest official one, <b>${beta}</b>. When a newer official one comes out LanUSB finds it by itself.`)}</p><button class="btn" type="button" id="u-back" ${st.installing ? 'disabled' : ''}>${st.installing ? L('Installazione…', 'Installing…') : L(`Torna alla ${beta}…`, `Go back to ${beta}…`)}</button></div>` : ''}
         ${st.last_error ? `<div class="pill bad">${esc(st.last_error)}</div>` : ''}
         ${newer && st.notes ? `<div class="text" style="white-space:pre-wrap">${esc(st.notes)}</div>` : ''}
         <div class="actions"><button class="btn" type="button" id="u-check">${L('Controlla ora', 'Check now')}</button>${newer ? `<button class="btn p" type="button" id="u-install" ${st.installing ? 'disabled' : ''}>${st.installing ? L('Installazione…', 'Installing…') : L('Aggiorna ora', 'Update now')}</button>` : ''}</div></div>`;
     $('#u-check').onclick = async () => { await act(() => loc('/update/check', { method: 'POST' }), L('Controllo fatto', 'Checked')); draw(); };
+    const back = $('#u-back');
+    if (back) back.onclick = async () => {
+      if (!(await sure(L(`Tornare alla ${beta} ufficiale? Prima salvo un backup completo delle impostazioni. Le funzioni arrivate dopo la ${beta} spariscono finché non aggiorni di nuovo; i client accesi tornano indietro da soli. Il servizio si riavvia: i client collegati aspettano qualche minuto.`, `Go back to the official ${beta}? A full settings backup is saved first. Functions added after ${beta} disappear until you update again; clients that are on go back by themselves. The service restarts: connected clients wait a few minutes.`)))) return;
+      const show = updateScene(beta); show.at(0); if (await act(() => loc('/update/back', { method: 'POST' }))) await show.run(); show.close(); draw();
+    };
     const i = $('#u-install');
-    if (i) i.onclick = async () => { if (confirm(L('Aggiornare ora? Il servizio si riavvia: i client collegati aspettano qualche secondo.', 'Update now? The service restarts: connected clients wait a few seconds.'))) { const show = updateScene(v(st.latest)); if (await act(() => loc('/update/install', { method: 'POST' }))) await show.run(); show.close(); draw(); } };
+    if (i) i.onclick = async () => { if ((await sure(L('Aggiornare ora? Il servizio si riavvia: i client collegati aspettano qualche secondo.', 'Update now? The service restarts: connected clients wait a few seconds.')))) { const show = updateScene(v(st.latest)); if (await act(() => loc('/update/install', { method: 'POST' }))) await show.run(); show.close(); draw(); } };
   }
   await draw();
 }
@@ -3649,7 +3674,7 @@ async function pageSettings(main, _arg, alive) {
     if (v.includes('s') && !hasServer) ask.push(L('Questo PC diventa anche server: i dispositivi USB collegati qui si potranno usare dagli altri PC. Da quel momento LanUSB non segue più la versione dell’altro server: si aggiorna per conto suo.', 'This PC also becomes a server: the USB devices plugged in here can be used from other PCs. From then on LanUSB no longer follows the version of the other server: it updates on its own.'));
     if (cur.includes('s') && !v.includes('s')) ask.push(L('Dal prossimo avvio gli altri PC non vedranno più i dispositivi collegati a questo.', 'From the next start the other PCs will no longer see the devices plugged into this one.'));
     if (wider) ask.push(L('Può volerci un minuto. I collegamenti in corso si interrompono per qualche secondo.', 'It can take a minute. Current connections stop for a few seconds.'));
-    if (ask.length && !confirm(ask.join('\n\n'))) return;
+    if (ask.length && !(await sure(ask.join('\n\n')))) return;
     save.disabled = true;
     save.textContent = wider ? L('Preparazione…', 'Preparing…') : L('Salvataggio…', 'Saving…');
     const r = await act(() => call('/api/settings/autostart', { method: 'POST', json: { client: v.includes('c'), server: v.includes('s') } }), L('Avvio automatico salvato', 'Automatic start saved'));

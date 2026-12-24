@@ -60,7 +60,7 @@ l'accesso subito.
   Android), ▦ li legge uno dopo l'altro e li scrive nel programma aperto sul PC,
   seguiti da Invio, come un lettore da banco.
 
-  La scheda compare solo se un PC lo permette: su quel PC, LanUSB → Condivisi →
+  La scheda compare solo se un PC lo permette: su quel PC, LanUSB → Strumenti →
   «Un mouse e una tastiera per più PC», si accende la voce e si tocca il nome del
   telefono sotto «Chi può comandare questo PC».
 
@@ -70,6 +70,13 @@ lente. La pagina esce dritta e pulita, a colori, in bianco e nero o com'è; se n
 aggiungono quante servono e parte **un solo PDF** verso i PC scelti, o nei file in
 comune se non se ne sceglie nessuno. Con «Stampa le pagine» si fa una fotocopia sulla
 stampante scelta più sotto. Raddrizzare e pulire avviene tutto nel telefono.
+«Fotografa un foglio» apre la fotocamera dentro la pagina; «Scegli una foto» prende
+quelle già fatte.
+
+**Se la fotocamera o il microfono non partono** il telefono li sta negando al browser:
+nelle impostazioni del telefono si permettono Fotocamera e Microfono al browser
+(Chrome, Safari…), poi si tocca il simbolo a sinistra dell'indirizzo → Autorizzazioni
+→ Consenti e si ricarica la pagina. Serve la pagina in HTTPS (qui sotto).
 
 ![Documento fotografato, angoli e pagine](img/telefono-documento.png)
 

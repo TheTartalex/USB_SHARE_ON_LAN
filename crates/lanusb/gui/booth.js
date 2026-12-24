@@ -49,7 +49,7 @@ async function pageBooth(main, arg, alive) {
   if (!cams.some((d) => d.key === c.cam)) c.cam = (cams[0] || {}).key || '';
   if (!prs.some((d) => d.key === c.printer) && c.printer !== '-') c.printer = (prs[0] || {}).key || '-';
   const g = (await features()).includes('guests') ? await srv('/guests', { fresh: true }).catch(() => null) : null, canQr = !!(g && g.enabled && g.bases.length); if (!alive()) return;
-  const gbase = canQr ? (g.bases.includes(localStorage.getItem('lanusb-gbase')) ? localStorage.getItem('lanusb-gbase') : g.bases[0]) : '';
+  const gbase = canQr ? (g.outside && g.outside.on && g.outside.ok ? g.outside.address : g.bases.includes(localStorage.getItem('lanusb-gbase')) ? localStorage.getItem('lanusb-gbase') : g.bases[0]) : '';
   const opt = (l, v) => l.map(([k, t]) => `<option value="${esc(k)}" ${String(k) === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('');
   const chk = (n, t) => `<label class="chk"><input type="checkbox" name="${n}" ${c[n] ? 'checked' : ''}> ${t}</label>`;
   main.innerHTML = `<div class="head"><div><h1>${L('Cabina foto', 'Photo booth')}</h1><p class="sub">${L('Conto alla rovescia, scatti, striscia e stampa: chi è davanti alla webcam fa tutto con un tocco.', 'Countdown, shots, strip and print: whoever is in front of the webcam does it all with one touch.')}</p></div>

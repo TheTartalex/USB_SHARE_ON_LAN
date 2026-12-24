@@ -320,11 +320,11 @@ function liveTools({ view, stage, canvas, name, key, msg, full }) {
     box.querySelectorAll('[data-c]').forEach((b) => { b.onclick = () => { color = b.dataset.c; box.querySelectorAll('[data-c]').forEach((x) => x.classList.toggle('on', x === b)); }; });
     box.querySelector('[data-un]').onclick = () => { shapes.pop(); drawNotes(); };
     box.querySelector('[data-cl]').onclick = () => { shapes.length = 0; drawNotes(); };
-    box.querySelector('[data-cal]').onclick = () => {
+    box.querySelector('[data-cal]').onclick = async () => {
       const s = shapes.filter((x) => x.t === 'misura').pop();
       if (!s) { setTool('misura'); msg(L('Traccia una misura su un oggetto di lunghezza nota, poi premi di nuovo «Calibra misura…»', 'Draw a measure on something of known length, then press “Calibrate…” again')); return; }
       const a = s.p[0], b = s.p[s.p.length - 1];
-      const n = parseFloat(String(prompt(L('Quanti millimetri è lunga l’ultima misura?', 'How many millimetres is the last measure?'), '10') || '').replace(',', '.'));
+      const n = parseFloat(String((await typed(L('Quanti millimetri è lunga l’ultima misura?', 'How many millimetres is the last measure?'), '10')) || '').replace(',', '.'));
       if (!(n > 0)) return;
       mm = n / (Math.hypot(b[0] - a[0], b[1] - a[1]) / v.w); keep({ mm }); drawNotes();
       box.querySelector('[data-mm]').textContent = L('Misure in mm (valide finché non cambi distanza o ingrandimento ottico)', 'Measures in mm (valid until distance or optical zoom change)');
@@ -432,12 +432,15 @@ function liveTools({ view, stage, canvas, name, key, msg, full }) {
     zoomTo(v.zoom * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2);
   }, { passive: false });
   const ptr = new Map(); let pinch = 0;
-  view.addEventListener('pointerdown', (e) => {
+  view.addEventListener('pointerdown', async (e) => {
     if (e.button > 0 || e.target.closest('button')) return;
     ptr.set(e.pointerId, [e.clientX, e.clientY]);
     if (tool && ptr.size === 1) {
       if (tool === 'testo') {
-        const p = at(e); const s = prompt(L('Testo della nota', 'Note text')); ptr.clear();
+        const p = at(e); ptr.clear();
+        // La domanda dopo aver alzato il dito: prima, il tocco le toglierebbe il cursore.
+        await new Promise((ok) => addEventListener('pointerup', () => setTimeout(ok, 30), { once: true }));
+        const s = await typed(L('Testo della nota', 'Note text'));
         if (s) { shapes.push({ t: 'testo', c: color, p: [p], s: s.slice(0, 120) }); drawNotes(); }
         return;
       }

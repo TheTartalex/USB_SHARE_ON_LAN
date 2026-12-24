@@ -106,7 +106,10 @@ pub fn update_status(st: &lanusb_core::update::UpdateStatus) -> String {
     out.push_str(&lanusb_core::tr!(format!("Versione installata: {}\n", v(st.current)), format!("Installed version: {}\n", v(st.current))));
     match (st.latest, st.current) {
         (Some(l), Some(c)) if l > c => out.push_str(&lanusb_core::tr!(format!("Disponibile: {l}{}\n", if st.waiting_for_user { lanusb_core::tr!(" (in attesa di conferma)", " (waiting for confirmation)") } else { "" }), format!("Available: {l}{}\n", if st.waiting_for_user { lanusb_core::tr!(" (in attesa di conferma)", " (waiting for confirmation)") } else { "" }))),
-        _ => out.push_str(lanusb_core::tr!("Aggiornato all'ultima versione\n", "Up to date\n")),
+        _ => match st.official {
+            Some(o) => out.push_str(&lanusb_core::tr!(format!("Versione di prova, più avanti dell'ultima ufficiale ({o})\n"), format!("Test version, ahead of the latest official one ({o})\n"))),
+            None => out.push_str(lanusb_core::tr!("Aggiornato all'ultima versione\n", "Up to date\n")),
+        },
     }
     if st.installing {
         out.push_str(lanusb_core::tr!("Installazione in corso…\n", "Installing…\n"));
