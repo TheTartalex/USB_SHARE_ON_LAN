@@ -397,6 +397,7 @@ function paletteItems() {
     if (sv.includes('audio')) a('🎙️', L('Ascolta', 'Listen to'), 'listen', 'microfono microphone');
     if (sv.includes('files')) a('💾', L('Apri i file di', 'Open the files of'), 'files', 'disco chiavetta disk');
     if (sv.includes('files')) out.push({ icon: '🛟', name: `${L('Copia di sicurezza su', 'Back up to')} ${d.name}`, more: more + ' backup salva cartella', hint: L('Dispositivo', 'Device'), dev: 1, run: async () => { const i = await srv(`/devices/${enc(d.key)}/storage?client=${enc(S.me.name)}`); await backupDialog(d, 0, i.volumes[0]); } });
+    if (sv.includes('files') && (S.features || []).includes('disktest')) out.push({ icon: '⏱️', name: `${L('Prova la velocità di', 'Test the speed of')} ${d.name}`, more: more + ' ' + L('chiavetta falsa capacità lenta', 'fake drive capacity slow'), hint: L('Dispositivo', 'Device'), dev: 1, run: async () => { const x = await act(() => srv(`/devices/${enc(d.key)}/storage?client=${enc(S.me.name)}`, { fresh: true })); if (x && x.volumes.length) diskTestDialog(d, 0, x.volumes[0]); } });
     if (sv.includes('files')) out.push({ icon: '📥', name: `${L('Importa foto da', 'Import photos from')} ${d.name}`, more: more + ' ' + L('scheda sd copia', 'sd card copy'), hint: L('Dispositivo', 'Device'), dev: 1, run: () => importDialog(d) });
     a(using ? '⏏️' : '🔌', using ? L('Rilascia', 'Release') : L('Usa in USB fisico', 'Use as physical USB'), using ? 'release' : 'use', L('collega connetti', 'connect'));
     if (d.online && (S.features || []).includes('restart')) a('🔁', L('Riavvia', 'Restart'), 'restart', L('stacca riattacca cavo bloccato incantato', 'unplug replug cable stuck'));
@@ -423,8 +424,8 @@ function paletteItems() {
   out.push({ icon: '⌨️', name: L('Prova tastiera, mouse e lettore', 'Test keyboard, mouse and reader'), more: L('tasti hz frequenza doppio clic codici a barre scanner barcode', 'keys hz polling rate double click bar code scanner'), hint: L('Strumento', 'Tool'), run: inputDialog });
   out.push({ icon: '🎮', name: L('Prova un controller', 'Test a controller'), more: L('gamepad joystick levette vibrazione deriva', 'gamepad joystick sticks rumble drift'), hint: L('Strumento', 'Tool'), run: padDialog });
   out.push({ icon: '⌨️', name: L('Console seriale', 'Serial console'), more: L('com arduino esp32 stampante 3d gcode terminale', 'com arduino esp32 3d printer gcode terminal'), hint: L('Strumento', 'Tool'), run: () => serialDialog(null) });
-  if (S.current) page('📋', L('Appunti condivisi', 'Shared clipboard'), L('copia incolla sincronizza ctrl+c', 'copy paste sync ctrl+c'), '#/condivisi');
-  if (S.current) page('🖱️', L('Un mouse e una tastiera per più PC', 'One mouse and keyboard for several PCs'), L('mouse tastiera condivisi kvm bordo schermo comandare', 'shared mouse keyboard kvm screen edge control'), '#/condivisi');
+  if (S.current) page('📋', L('Appunti condivisi', 'Shared clipboard'), L('copia incolla sincronizza ctrl+c', 'copy paste sync ctrl+c'), '#/condivisi/appunti');
+  if (S.current) page('🖱️', L('Un mouse e una tastiera per più PC', 'One mouse and keyboard for several PCs'), L('mouse tastiera condivisi kvm bordo schermo comandare', 'shared mouse keyboard kvm screen edge control'), '#/condivisi/mouse');
   out.push({ icon: '⏏️', name: L('Scollega tutto da questo PC', 'Disconnect everything from this PC'), more: L('rilascia', 'release'), hint: L('Azione', 'Action'), run: () => act(() => call('/api/disconnect-all', { method: 'POST' }), L('Scollegato tutto', 'Everything disconnected')).then(() => route()) });
   return out;
 }
