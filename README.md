@@ -39,6 +39,7 @@ consente.
 
 - [Architettura](docs/ARCHITETTURA.md)
 - [Piano di avanzamento, verifiche e test](docs/PIANO.md)
+- [Le funzioni, una per una](docs/FUNZIONI.md)
 - [AutoShare per tipo di dispositivo](docs/AUTOSHARE.md)
 - [App remota: programmi del produttore aperti dai client](docs/APP-REMOTA.md)
 - [Riconoscimento automatico di dispositivi e programmi](docs/RICONOSCIMENTO.md)
@@ -92,7 +93,25 @@ di Windows 11, con l'icona di LanUSB; le finestre dei programmi remoti e di
 «Stampa immagini» non restano più ferme su «Collegamento al server…»: se il
 server non si raggiunge mostrano il motivo e riprovano da sole.
 
-**Prossima versione** (0.4.3, già nel codice): **pacchetto dei log** di
+**Prossima versione** (0.4.4, già nel codice), funzioni nuove, spiegate in
+[FUNZIONI.md](docs/FUNZIONI.md):
+
+- **Stampa**: fototessere, più foto per foglio, strisce, provini, poster,
+  correzione automatica, logo; più foto insieme dal tasto destro.
+- **Cabina foto**: webcam, conto alla rovescia, striscia e stampa.
+- **Etichette** con QR e codici a barre, anche in serie da una tabella.
+- **Appunti condivisi** tra i PC: testo, immagini, file e cartelle, subito.
+- **Un mouse e una tastiera per più PC**, passando dal bordo dello schermo.
+- **Invio di file e testi** da un PC all'altro, anche se è spento.
+- **Webcam**: strumenti nella live, inquadratura per la webcam virtuale,
+  time-lapse, registrazione solo dei movimenti con avviso.
+- **Scanner**: anteprima con ritaglio, profili, PDF di più pagine.
+- **Dischi**: galleria con anteprime (anche RAW), importazione delle foto da una
+  scheda, copie di sicurezza con le versioni precedenti.
+- **Rete e dispositivi**: prova della rete, accensione a distanza, riavvio di un
+  dispositivo, statistiche, avvisi ad altri programmi, ricerca con Ctrl+K.
+
+Nella stessa versione: **pacchetto dei log** di
 tutti i PC in un solo ZIP, creato dal server o da un client e, se si vuole,
 inviato da solo a un repository privato ([come](docs/LOG.md)); **Impostazioni
 dei dispositivi anche dai client**, che aprono e cambiano quelle del server

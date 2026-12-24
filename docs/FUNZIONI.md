@@ -1,0 +1,163 @@
+# Le funzioni, una per una (dalla 0.4.4)
+
+Tutto quello che si può fare oltre a collegare un dispositivo. Dalla finestra
+di LanUSB premi **Ctrl+K** e scrivi quello che cerchi: trova pagine,
+dispositivi e comandi.
+
+Client e server vanno aggiornati tutti e due: una funzione che il server non
+conosce ancora semplicemente non compare.
+
+- [Stampare](#stampare) · [Cabina foto](#cabina-foto) · [Etichette](#etichette)
+- [Scanner](#scanner) · [Webcam](#webcam) · [Dischi e schede](#dischi-e-schede)
+- [Tra i PC](#tra-i-pc): invio di file, appunti condivisi, un mouse per più PC
+- [Prove e diagnosi](#prove-e-diagnosi) · [Avvisi ad altri programmi](#avvisi-ad-altri-programmi)
+- [Riga di comando](#riga-di-comando)
+
+## Stampare
+
+**Stampa foto…** (sulla scheda di una stampante in AutoShare) impagina sul
+client, a 300 o 600 dpi, e al server manda fogli già pronti:
+
+- una foto per foglio, 2, 4, 6 o 9 per foglio, misura a scelta in millimetri,
+  poster su più fogli, provini con i nomi dei file;
+- **fototessere** con le misure dei documenti (35 × 45, 51 × 51, 50 × 70…) e la
+  guida per l'altezza del viso, che non si stampa;
+- **strisce 5 × 15**, come nelle cabine;
+- «Migliora» (toglie velature e dominanti), luminosità, contrasto,
+  saturazione, bianco e nero, logo, scritta, segni di taglio, correzione della
+  misura per le stampanti che ingrandiscono;
+- formati preferiti da richiamare con un clic, foto incollate con Ctrl+V.
+
+La carta si sceglie tra i formati che il driver della stampante dichiara.
+
+**Stampa con LanUSB** (tasto destro in Esplora file) accetta più foto insieme
+e può aprire «Stampa immagini» di Windows sul server oppure questa
+impaginazione. Le foto vengono raddrizzate secondo l'orientamento scritto
+dalla fotocamera e i profili colore (Adobe RGB, Display P3…) convertiti. I
+file grandi passano a pezzi: se la rete cade si riprende da dove si era.
+
+## Cabina foto
+
+Pagina **Cabina foto** (pulsante in «Dispositivi» se ci sono una webcam e una
+stampante condivise). Una webcam, un conto alla rovescia, da uno a quattro
+scatti e la stampa: chi è davanti fa tutto con un tocco o con la barra
+spaziatrice.
+
+Si scelgono webcam, stampante, carta, sfondo, scritta, data, logo e colori
+(naturale, vivace, morbido, bianco e nero). I fogli possono andare anche nella
+cartella Download e nei file in comune, da dove li prendono i telefoni
+autorizzati. La parte chiara dell'inquadratura è quella che finisce in stampa.
+Si esce con Esc.
+
+Per avere le due strisce già separate, sulle DNP e simili si accende il taglio
+a metà («2 inch cut») nelle preferenze del driver.
+
+## Etichette
+
+Pagina **Etichette**: testo, **QR**, **Code 128** ed **EAN-13/EAN-8**, una per
+volta su una stampante di etichette o su fogli A4 adesivi (24, 21, 14 o 65 per
+foglio, anche partendo da un foglio già iniziato).
+
+- **Da una tabella**: si incolla da Excel o si trascina un CSV. La prima riga dà
+  i nomi, che si usano tra graffe: `{nome}`, `{prezzo}`, `{codice}`. Una colonna
+  «copie» dice quante stamparne di ognuna.
+- **Numerate**: `{n}` è il numero, `{n:4}` lo scrive con quattro cifre (0001).
+
+Le barre cadono sempre su punti interi della stampante; un codice non valido o
+troppo lungo per l'etichetta viene segnalato prima di stampare. «Salva in PDF»
+dà un file con le misure esatte.
+
+## Scanner
+
+La finestra **Scansione** ha profili pronti (documento, foto, pellicola…),
+l'anteprima con il ritaglio trascinabile, il riconoscimento dell'originale sul
+piano e, per i documenti, un **PDF di più pagine** da ordinare, ruotare e
+ripulire prima di salvarlo.
+
+## Webcam
+
+In **Guarda live**:
+
+- ingrandimento, rotazione, specchio, fermo immagine, griglie, confronto con
+  una foto, note disegnate sopra, aiuto per la messa a fuoco, finestrella in
+  primo piano;
+- **webcam virtuale inquadrata**: ingrandisci e sposta, e Zoom, Teams o OBS
+  vedono la stessa inquadratura; «pausa» lascia agli altri l'ultima immagine;
+- **time-lapse sul server**: un'immagine ogni tot secondi;
+- **solo i movimenti**: il server scrive da 2 secondi prima a 5 dopo ogni
+  movimento e avvisa con una notifica. Serve una webcam che manda immagini
+  MJPEG, cioè quasi tutte. Se nell'inquadratura passano altre persone, avvisale.
+
+**Regia** mostra tutte le webcam del server insieme.
+
+## Dischi e schede
+
+- **Galleria**: la pagina di un disco condiviso mostra le foto in anteprima
+  (anche i RAW, usando l'immagine che contengono); da lì si stampano
+  direttamente.
+- **Importa foto…**: copia foto e video di una scheda in cartelle per giorno,
+  senza doppioni, anche da sola appena la scheda viene inserita, con rimozione
+  sicura alla fine. Dalla scheda non cancella mai niente.
+- **Copia di sicurezza**: tiene una copia delle cartelle scelte su un disco del
+  server. Un file modificato o cancellato resta nelle versioni precedenti per
+  il tempo scelto.
+
+## Tra i PC
+
+Pagina **Condivisi**.
+
+**Invia a un PC**: file, foto, testi e link arrivano nella cartella
+Download → LanUSB dell'altro PC con una notifica. Se è spento li trova quando
+si riaccende, entro 7 giorni. In Windows c'è anche «Invia a → LanUSB».
+
+**Appunti condivisi**: quello che copi su un PC si incolla sugli altri, subito:
+testo, testo formattato, immagini, file e cartelle. Va acceso su ogni PC, che
+sceglie con chi condividere; passa solo tra chi si è scelto a vicenda, cifrato,
+e il server non salva niente. Le password copiate da un gestore di password non
+partono, se il programma le segnala come riservate.
+
+**Un mouse e una tastiera per più PC**: spingi il puntatore contro il bordo
+dello schermo e continui sul PC accanto.
+
+- Sul PC con il mouse accendi la voce e scegli chi gli sta a destra, a
+  sinistra, sopra o sotto.
+- Sull'altro PC accendi la stessa voce e scegli chi lo può comandare. Senza
+  questo permesso non succede niente.
+- **Ctrl+Alt+Home** riporta sempre mouse e tastiera al loro PC.
+
+Funziona su Windows e su Linux con X11; non con Wayland, né su Mac. Windows non
+lascia comandare la schermata di accesso, le richieste di amministratore e le
+finestre dei programmi aperti come amministratore.
+
+## Prove e diagnosi
+
+- **Prova della rete**: ritardo, stabilità e velocità verso il server, con un
+  consiglio su cosa ci si può fare.
+- **Accensione a distanza** (Wake on LAN) dei PC abbinati e del server.
+- **Riavvia dispositivo**: come staccare e riattaccare il cavo, senza alzarsi.
+  Non si può mentre qualcuno lo usa.
+- **Statistiche**: quanto e da chi è usato ogni dispositivo.
+- Prove per microfoni, controller e porte seriali dalla loro scheda.
+- **Quando collegarlo da solo**: a ogni accesso, a certe ore o quando si apre
+  un programma.
+
+## Avvisi ad altri programmi
+
+Dalla pagina **Server** si scelgono gli avvenimenti (stampa finita, stampante
+che chiede attenzione, dispositivo preso o lasciato, movimento davanti a una
+webcam…) e un indirizzo da chiamare: Home Assistant, ntfy, Discord, Slack,
+Telegram o un programma tuo.
+
+## Riga di comando
+
+```
+lanusb send BANCO-1 foto.jpg            manda un file a un PC
+lanusb send BANCO-1 --text "pronto"     manda un testo
+lanusb clipboard on --with BANCO-1      appunti condivisi
+lanusb nettest                          prova della rete
+lanusb wake BANCO-1                     accende un PC
+lanusb import scheda --eject            importa le foto e toglie la scheda
+lanusb restart webcam                   riavvia un dispositivo
+```
+
+`lanusb COMANDO --help` spiega tutte le opzioni.
