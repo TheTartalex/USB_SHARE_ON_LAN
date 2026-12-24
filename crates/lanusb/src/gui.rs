@@ -333,6 +333,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/uses/stop-all", post(stop_all_uses))
         .route("/api/disconnect-all", post(disconnect_all))
         .route("/api/favorites", get(get_favorites).post(set_favorite))
+        .route("/api/tell-free", post(tell_free))
         .route("/api/running-programs", get(running_programs))
         .route("/api/hot-folders", get(get_hot_folders).post(set_hot_folder))
         .route("/api/shortcuts", get(get_shortcuts).post(set_shortcuts))
@@ -1720,7 +1721,21 @@ async fn set_shortcuts(Json(p): Json<crate::client_shortcuts::ShortcutPrefs>) ->
 
 async fn get_favorites() -> Json<serde_json::Value> {
     let stream = tokio::task::spawn_blocking(crate::stream::status).await.ok();
-    Json(serde_json::json!({ "favorites": crate::favorites::load(), "paused": crate::favorites::paused(), "stream": stream }))
+    Json(serde_json::json!({ "favorites": crate::favorites::load(), "paused": crate::favorites::paused(), "stream": stream, "tell": crate::tellfree::list() }))
+}
+
+#[derive(Deserialize)]
+struct TellReq {
+    key: String,
+    on: bool,
+}
+
+/// «Avvisami quando si libera».
+async fn tell_free(Json(r): Json<TellReq>) -> Response {
+    match crate::tellfree::set(&r.key, r.on) {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
 }
 
 #[derive(Deserialize)]

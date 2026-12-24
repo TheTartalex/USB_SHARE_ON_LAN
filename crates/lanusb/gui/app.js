@@ -955,6 +955,11 @@ document.addEventListener('click', (e) => {
   setTimeout(() => { if (a.isConnected && a.matches(':hover')) hideHref(a); }, 0);
 }, true);
 
+/** «Avvisami»: una notifica quando si libera o torna collegato, senza mettersi in coda. */
+function tellBtn(d) {
+  const on = ((S.fav && S.fav.tell) || []).includes(d.key);
+  return `<button class="btn ${on ? 'tell' : ''}" type="button" data-act="tell" data-key="${esc(d.key)}" aria-pressed="${on}" title="${L('Una notifica su questo PC quando si può usare, senza mettersi in coda. Vale una volta, per un giorno.', 'A notification on this PC when it can be used, without joining the queue. Once, within a day.')}">${on ? L('✓ Ti avviso', '✓ I will tell you') : L('Avvisami', 'Tell me when free')}</button>`;
+}
 /** Schede divise per gruppo, se il server ne ha; ogni gruppo si può chiudere. */
 function groupedCards(list, card) {
   const names = [...new Set(list.map((d) => d.group || ''))].sort((a, b) => !a - !b || a.localeCompare(b, undefined, { numeric: true }));
@@ -1020,6 +1025,7 @@ function deviceCard(d, own, manage = own) {
       else {
         btn.push(`<button class="btn p" type="button" data-act="use" data-key="${k}" title="${L('Il dispositivo intero passa a questo PC, come se fosse collegato qui', 'The whole device passes to this PC, as if it were plugged in here')}">${L('Usa in USB fisico', 'Use as physical USB')}</button>`);
         if (holder && !mine) btn.push(`<button class="btn" type="button" data-act="urgent" data-key="${k}">${L('Urgente', 'Urgent')}</button>`);
+        if (holder && !mine && myPos < 0) btn.push(tellBtn(d));
       }
       btn.push(`<button class="btn" type="button" data-act="when" data-key="${k}" title="${fav ? esc(favWhen(favOf(d))) + ' · ' : ''}${L('Questo PC lo collega da solo: sempre, quando apri un programma, in certi orari o durante lo streaming', 'This PC connects it by itself: always, when you open a program, at certain times or while streaming')}">${fav ? `<span class="cut">★ ${esc(favWhen(favOf(d), true))}</span>` : L('☆ Automatico…', '☆ Automatic…')}</button>`);
       if (mine && using && ['controller', 'sim_rig'].includes(d.special)) btn.push(`<button class="btn" type="button" data-act="pad" data-key="${k}" title="${L('Pulsanti, levette, grilletti, vibrazione e frequenza di risposta', 'Buttons, sticks, triggers, vibration and response rate')}">${L('Prova', 'Test')}</button>`);
@@ -1092,6 +1098,7 @@ function deviceCard(d, own, manage = own) {
       text += `<div class="meta">${L('AutoShare: sul server non c’è ancora una coda di stampa per questa stampante (installa il driver sul server o sceglila in «Impostazioni…»); intanto si usa in USB fisico.', 'AutoShare: the server has no print queue for this printer yet (install the driver on the server or pick it in “Settings…”); meanwhile use it as physical USB.')}</div>`;
     }
   }
+  if (!d.online && isShared(d) && !own && !d.key.startsWith('tel-') && !btn.some((b) => b.includes('data-act="tell"'))) btn.push(tellBtn(d));
   if (use && use.log && use.log.length) text += `<div class="log">${esc(use.log.slice(-2).join('\n'))}</div>`;
   text = text.replace(/^(<br>)+/, '');
   const cur = isShared(d) ? 'auto_share' : 'disabled';
@@ -1133,6 +1140,9 @@ async function deviceAction(a, key) {
   } else if (a === 'fav' || a === 'unfav' || a === 'fav-stream') {
     const stream = a === 'fav-stream';
     await act(() => call('/api/favorites', { method: 'POST', json: { key, name: d.name, on: a !== 'unfav', stream } }), a === 'unfav' ? L(`${d.name} tolto dai preferiti`, `${d.name} removed from favorites`) : stream ? L(`${d.name}: si collegherà durante lo streaming`, `${d.name}: will connect while streaming`) : L(`${d.name}: si collegherà a ogni accesso`, `${d.name}: will connect at every sign-in`));
+  } else if (a === 'tell') {
+    const on = !((S.fav && S.fav.tell) || []).includes(key);
+    await act(() => call('/api/tell-free', { method: 'POST', json: { key, on } }), on ? L(`Quando ${d.name} si può usare ricevi una notifica`, `You get a notification when ${d.name} can be used`) : L('Avviso tolto', 'Alert removed'));
   } else if (a === 'release') {
     (S.released = S.released || {})[key] = Date.now();
     await act(() => call(`/api/use/${enc(key)}`, { method: 'DELETE' }), L(`${d.name} rilasciato`, `${d.name} released`));

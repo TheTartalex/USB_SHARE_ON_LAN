@@ -73,7 +73,7 @@ programmi funzionano senza modifiche.
 
 Per leggere le temperature o mandare un comando non serve prendere il
 dispositivo: **Console seriale** lo apre sul server e lo vedono più PC insieme
-(dalla 0.4.4, vedi [FUNZIONI](FUNZIONI.md#porte-seriali)). Aprire la porta
+(dalla 0.4.5, vedi [FUNZIONI](FUNZIONI.md#porte-seriali)). Aprire la porta
 riavvia molte schede: **mai durante una stampa**.
 
 ## Rilasciare il dispositivo
