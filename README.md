@@ -99,6 +99,8 @@ server non si raggiunge mostrano il motivo e riprovano da sole.
 - **Stampa**: fototessere, più foto per foglio, strisce, provini, poster,
   correzione automatica, logo; più foto insieme dal tasto destro.
 - **Cabina foto**: webcam, conto alla rovescia, striscia e stampa.
+- **Clienti con il telefono**: un QR sul banco e mandano le foto da stampare, o
+  guardano e scelgono le loro. Niente app.
 - **Etichette** con QR e codici a barre, anche in serie da una tabella.
 - **Appunti condivisi** tra i PC: testo, immagini, file e cartelle, subito.
 - **Un mouse e una tastiera per più PC**, passando dal bordo dello schermo; anche

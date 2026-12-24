@@ -262,7 +262,7 @@ function needServer(main) {
 
 // ------------------------------------------------------------ navigazione
 
-const PAGES = { etichette: pageLabels, cabina: pageBooth, condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, invia: pageSendFiles, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
+const PAGES = { clienti: pageGuests, etichette: pageLabels, cabina: pageBooth, condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, invia: pageSendFiles, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -398,7 +398,7 @@ async function pageDevices(main, _arg, alive) {
     if (!alive() || !box || !p) return;
     const line = (e) => {
       const d = esc(e.device_name), c = `<b>${esc(e.client || '')}</b>`;
-      return { granted: e.from ? L(`${d} passato da ${esc(e.from)} a ${c}`, `${d} moved from ${esc(e.from)} to ${c}`) : L(`${d} preso da ${c}`, `${d} taken by ${c}`), revoked: L(`${d} lasciato da ${c}`, `${d} left by ${c}`), handoff_requested: L(`${esc(e.to)} chiede ${d} a ${c}`, `${esc(e.to)} asks ${c} for ${d}`), job_done: L(`${d}: ${e.scan ? 'scansione' : 'stampa'} di ${c} finita`, `${d}: ${e.scan ? 'scan' : 'print'} by ${c} done`), plugged: L(`${d} collegato al server`, `${d} plugged into the server`), unplugged: L(`${d} staccato dal server`, `${d} unplugged from the server`), job_failed: L(`${d}: lavoro di ${c} non riuscito`, `${d}: job by ${c} failed`), printer_alert: `${d}: ${esc(e.text || '')}`, motion: L(`${d}: qualcosa si è mosso`, `${d}: something moved`) }[e.event];
+      return { granted: e.from ? L(`${d} passato da ${esc(e.from)} a ${c}`, `${d} moved from ${esc(e.from)} to ${c}`) : L(`${d} preso da ${c}`, `${d} taken by ${c}`), revoked: L(`${d} lasciato da ${c}`, `${d} left by ${c}`), handoff_requested: L(`${esc(e.to)} chiede ${d} a ${c}`, `${esc(e.to)} asks ${c} for ${d}`), job_done: L(`${d}: ${e.scan ? 'scansione' : 'stampa'} di ${c} finita`, `${d}: ${e.scan ? 'scan' : 'print'} by ${c} done`), plugged: L(`${d} collegato al server`, `${d} plugged into the server`), unplugged: L(`${d} staccato dal server`, `${d} unplugged from the server`), job_failed: L(`${d}: lavoro di ${c} non riuscito`, `${d}: job by ${c} failed`), printer_alert: `${d}: ${esc(e.text || '')}`, motion: L(`${d}: qualcosa si è mosso`, `${d}: something moved`), guest: L(`${esc(e.name || 'Un cliente')}: ${e.count} foto ${e.chosen ? 'scelte' : 'ricevute'} (${d})`, `${esc(e.name || 'A customer')}: ${e.count} photos ${e.chosen ? 'chosen' : 'received'} (${d})`) }[e.event];
     };
     const list = p.events.map((e) => [e, line(e)]).filter((x) => x[1]).slice(-3).reverse();
     box.hidden = !list.length;
@@ -2318,6 +2318,7 @@ async function pageDisk(main, key, alive) {
       <div class="row wrap selbar" id="dk-selbar" hidden><b id="dk-seln"></b><span style="flex:1"></span>
         <a class="btn p" id="dk-selzip" download>${L('Scarica come ZIP', 'Download as ZIP')}</a>
         <button class="btn" type="button" id="dk-selprint" hidden>${L('Stampa…', 'Print…')}</button>
+        <button class="btn" type="button" id="dk-selgive" hidden title="${L('Un QR: il cliente le guarda sul suo telefono e sceglie', 'A QR code: the customer sees them on their phone and chooses')}">${L('A un cliente…', 'To a customer…')}</button>
         <button class="btn danger rw" type="button" id="dk-seldel">${L('Elimina', 'Delete')}</button>
         <button class="btn" type="button" id="dk-selall">${L('Seleziona tutto', 'Select all')}</button>
         <button class="btn" type="button" id="dk-selnone">${L('Deseleziona', 'Clear selection')}</button></div>
@@ -2411,7 +2412,7 @@ async function pageDisk(main, key, alive) {
     const files = entries.filter((f) => sel.has(f.name));
     const bytes = files.reduce((t, f) => t + (f.dir ? 0 : f.size), 0);
     $('#dk-seln').textContent = L(`${sel.size} selezionati`, `${sel.size} selected`) + (bytes ? ` · ${size(bytes)}${files.some((f) => f.dir) ? L(' più le cartelle', ' plus folders') : ''}` : '');
-    $('#dk-selprint').hidden = !files.some((f) => !f.dir && isPhoto(f.name));
+    $('#dk-selprint').hidden = !files.some((f) => !f.dir && isPhoto(f.name)); $('#dk-selgive').hidden = $('#dk-selprint').hidden || !feats.includes('guests');
     const z = $('#dk-selzip');
     z.hidden = !feats.includes('zip');
     z.href = zipUrl([...sel].map(join));
@@ -2420,6 +2421,7 @@ async function pageDisk(main, key, alive) {
   $('#dk-backup').onclick = () => backupDialog(d, vol, info.volumes[vol]).then(() => { if (alive()) draw(); });
   $('#dk-import').onclick = () => importDialog(d);
   $('#dk-selprint').onclick = () => printFromDisk(entries.filter((f) => sel.has(f.name) && isPhoto(f.name)), { ...from, bar: (t) => { const b = $('#dk-selprint'); if (b) { b.disabled = !!t; b.textContent = t || L('Stampa…', 'Print…'); } } }).catch((e) => toast(e.message, true));
+  $('#dk-selgive').onclick = () => giveFromDisk(entries.filter((f) => sel.has(f.name) && isPhoto(f.name)), { ...from, bar: (t) => { const b = $('#dk-selgive'); if (b) { b.disabled = !!t; b.textContent = t || L('A un cliente…', 'To a customer…'); } } }).catch((e) => toast(e.message, true));
   $('#dk-selall').onclick = () => { entries.forEach((f) => sel.add(f.name)); draw(); };
   $('#dk-selnone').onclick = () => { sel.clear(); draw(); };
   $('#dk-seldel').onclick = async () => {
@@ -2983,7 +2985,7 @@ const JOB_STATE = { queued: [L('In coda', 'Queued'), ''], waiting_confirm: [L("T
 // File condivisi del server con i telefoni e le altre postazioni (dalla 0.4).
 async function pageShared(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
-  main.innerHTML = `<div class="head"><div><h1>${L('Condivisi', 'Shared')}</h1><p class="sub">${L('Quello che passa tra i tuoi PC e i telefoni.', 'What goes between your PCs and phones.')}</p></div></div>
+  main.innerHTML = `<div class="head"><div><h1>${L('Condivisi', 'Shared')}</h1><p class="sub">${L('Quello che passa tra i tuoi PC e i telefoni.', 'What goes between your PCs and phones.')}</p></div><div class="actions"><a class="btn" id="sh-guests" href="#/clienti">📷 ${L('Foto dei clienti…', 'Customers’ photos…')}</a></div></div>
     <div id="sd"></div><div id="cb"></div><div id="dk2"></div>
     <div class="head sub-h"><div><h2>${L('File in comune', 'Common files')}</h2><p class="sub">${L(`Su ${esc(S.current.name)}: li vedono tutti i PC e i telefoni autorizzati.`, `On ${esc(S.current.name)}: every authorised PC and phone sees them.`)}</p></div>
     <div class="btns"><label class="btn p">${L('Carica file…', 'Upload files…')}<input type="file" id="sh-pick" multiple hidden></label></div></div>

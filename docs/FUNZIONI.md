@@ -52,6 +52,30 @@ Si esce con Esc.
 Per avere le due strisce già separate, sulle DNP e simili si accende il taglio
 a metà («2 inch cut») nelle preferenze del driver.
 
+## Clienti con il telefono
+
+In **Condivisi → Foto dei clienti** (o Ctrl+K, «clienti»). Il cliente inquadra un
+QR con la fotocamera: nessuna app, nessun abbinamento, pagina nella sua lingua
+(italiano, inglese, tedesco, francese, spagnolo).
+
+- **Ricevi foto**: il cliente sceglie le foto (anche tante insieme, e PDF),
+  scrive nome e richieste, preme «Ho finito». Al PC che ha creato il QR arriva
+  un avviso; le foto sono divise per cliente, con **Stampa…** e **Scarica**. Se
+  il Wi‑Fi cade un momento, l'invio riprende da dove era.
+- **Consegna foto**: scegli le foto dal PC, o dalla galleria di una scheda con «A
+  un cliente…». Il cliente le guarda, segna con il cuore quelle che vuole e, se
+  lo permetti, scarica gli originali; altrimenti vede solo anteprime piccole.
+- **Cartello**: un PDF A4 da mettere sul banco, con il QR della pagina e, se vuoi,
+  quello per entrare nel Wi‑Fi.
+
+Regole: il telefono deve stare sulla rete del server; apre solo chi ha il QR;
+ogni cliente vede solo le sue cose e non può entrare nel resto di LanUSB; si
+accettano solo foto, video e PDF, fino a 2 GB l'uno. Le foto ricevute si
+cancellano da sole dopo i giorni che scegli (la pagina lo dice al cliente),
+quelle consegnate alla scadenza del QR. La pagina viaggia in HTTP, senza
+cifratura, come quella dei telefoni sulla porta 7340: usa un Wi‑Fi protetto da
+password. Le foto HEIC si scaricano, ma dal browser non si stampano.
+
 ## Etichette
 
 Pagina **Etichette**: testo, **QR**, **Code 128** ed **EAN-13/EAN-8**, una per

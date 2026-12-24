@@ -405,6 +405,7 @@ function paletteItems() {
   page('🖥️', L('Dispositivi', 'Devices'), 'usb', '#/dispositivi');
   page('🎬', L('Regia: tutte le webcam', 'Control room: all webcams'), 'live video', '#/regia');
   page('📸', L('Cabina foto', 'Photo booth'), L('photobooth strisce festa eventi matrimonio conto alla rovescia webcam stampa', 'photobooth strips party event wedding countdown webcam print'), '#/cabina');
+  page('📷', L('Clienti con il telefono', 'Customers with a phone'), L('qr foto negozio ricevere mandare consegna scegliere banco cartello', 'qr photos shop receive send hand over choose counter sign'), '#/clienti');
   page('🏷️', L('Etichette', 'Labels'), L('codici a barre qr ean prezzi scaffali spedizioni zebra dymo brother csv excel', 'barcode qr ean prices shelves shipping zebra dymo brother csv excel'), '#/etichette');
   page('🧩', L('Programmi remoti', 'Remote programs'), 'app', '#/programmi');
   page('➤', L('Invia a un PC', 'Send to a PC'), L('file testo link condivisi', 'files text link shared'), '#/condivisi');
@@ -501,7 +502,7 @@ function dialogOver(html, okText, onOpen) {
 
 // ---------------------------------------------------------------- avvisi ad altri programmi
 const HOOK_KINDS = () => [['job_done', L('Stampa o scansione finita', 'Print or scan done')], ['job_failed', L('Lavoro non riuscito', 'Job failed')], ['printer_alert', L('Problema della stampante (carta, inchiostro)', 'Printer problem (paper, ink)')], ['job_waiting_confirm', L('Aspetta l’originale sullo scanner', 'Waiting for the original on the scanner')],
-  ['granted', L('Dispositivo preso', 'Device taken')], ['revoked', L('Dispositivo lasciato', 'Device released')], ['handoff_requested', L('Qualcuno chiede un dispositivo', 'Someone asks for a device')], ['plugged', L('Collegato al server', 'Plugged into the server')], ['unplugged', L('Staccato dal server', 'Unplugged from the server')], ['motion', L('Movimento davanti a una webcam', 'Movement in front of a webcam')]];
+  ['granted', L('Dispositivo preso', 'Device taken')], ['revoked', L('Dispositivo lasciato', 'Device released')], ['handoff_requested', L('Qualcuno chiede un dispositivo', 'Someone asks for a device')], ['guest', L('Un cliente manda o sceglie foto', 'A customer sends or chooses photos')], ['plugged', L('Collegato al server', 'Plugged into the server')], ['unplugged', L('Staccato dal server', 'Unplugged from the server')], ['motion', L('Movimento davanti a una webcam', 'Movement in front of a webcam')]];
 function hooksBox(box, list, loc) {
   const host = (u) => { try { return new URL(u).hostname; } catch (e) { return u; } };
   const names = (h) => HOOK_KINDS().filter(([k]) => h.on.includes(k)).map(([, t]) => t.toLowerCase()).join(', ');

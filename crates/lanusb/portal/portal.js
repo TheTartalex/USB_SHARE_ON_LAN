@@ -582,7 +582,7 @@ function tabDesk() {
   d.stop = () => { d.off = true; state.desk = null; document.body.classList.remove('dk'); api('/api/v1/m/desk', { method: 'DELETE', keepalive: true }).catch(() => {}); };
   document.body.classList.add('dk');
   const key = (n, t, l) => `<button data-k="${n}" aria-label="${esc(l || t)}">${t}</button>`;
-  main.innerHTML = `<div class="people" id="dkto"></div>
+  main.innerHTML = `<div class="seg" id="dkto" role="group"></div>
     <div class="pad" id="dkpad" role="application" aria-label="${T('Tavoletta: muovi il puntatore', 'Touchpad: move the pointer')}"><p>${T('Scorri per muovere il puntatore · tocca per fare clic<br>due dita: rotella · tocco con due dita: tasto destro<br>tocca e trascina subito dopo: sposta le cose', 'Slide to move the pointer · tap to click<br>two fingers: scroll · two-finger tap: right click<br>tap then drag at once: move things')}</p></div>
     <div class="mb"><button data-b="1">${T('Sinistro', 'Left')}</button><button data-b="3">${T('Destro', 'Right')}</button></div>
     <div class="row dkt"><input type="text" id="dktext" autocapitalize="off" autocomplete="off" enterkeyhint="send" placeholder="${T('Scrivi sul PC…', 'Type on the PC…')}"><button class="btn primary" id="dksend">${T('Scrivi', 'Type')}</button>${canScan() ? `<button class="btn" id="dkscan" aria-label="${T('Leggi codici', 'Read codes')}">▦</button>` : ''}</div>

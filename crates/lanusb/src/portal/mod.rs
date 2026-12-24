@@ -15,6 +15,7 @@
 //!   come webcam e microfono virtuali di Windows). Serve l'HTTPS della porta
 //!   7346 (vedi [`tls`]).
 
+pub mod guests;
 pub mod tls;
 
 use crate::server::{AuthClient, Server};
@@ -470,6 +471,9 @@ impl Portal {
 const INDEX: &str = include_str!("../../portal/index.html");
 const APP_JS: &str = include_str!("../../portal/portal.js");
 const APP_CSS: &str = include_str!("../../portal/portal.css");
+const GUEST: &str = include_str!("../../portal/guest.html");
+const GUEST_JS: &str = include_str!("../../portal/guest.js");
+const GUEST_CSS: &str = include_str!("../../portal/guest.css");
 const MANIFEST: &str = include_str!("../../portal/manifest.webmanifest");
 const ICON: &str = include_str!("../../portal/icon.svg");
 
@@ -491,24 +495,29 @@ pub fn static_routes(enabled: bool) -> axum::Router<Arc<Server>> {
         )
             .into_response()
     }
+    fn html(body: &'static str) -> Response {
+        let mut r = page("text/html; charset=utf-8", body);
+        r.headers_mut().insert(axum::http::header::X_FRAME_OPTIONS, axum::http::HeaderValue::from_static("DENY"));
+        r.headers_mut().insert(
+            axum::http::header::CONTENT_SECURITY_POLICY,
+            axum::http::HeaderValue::from_static("default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' ws: wss:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"),
+        );
+        r
+    }
     axum::Router::new()
         .route("/m", get(|| async { axum::response::Redirect::permanent("/m/") }))
         .route(
             "/m/",
-            get(|| async {
-                let mut r = page("text/html; charset=utf-8", INDEX);
-                r.headers_mut().insert(axum::http::header::X_FRAME_OPTIONS, axum::http::HeaderValue::from_static("DENY"));
-                r.headers_mut().insert(
-                    axum::http::header::CONTENT_SECURITY_POLICY,
-                    axum::http::HeaderValue::from_static("default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' ws: wss:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"),
-                );
-                r
-            }),
+            get(|| async { html(INDEX) }),
         )
         .route("/m/portal.js", get(|| async { page("text/javascript; charset=utf-8", APP_JS) }))
         .route("/m/portal.css", get(|| async { page("text/css; charset=utf-8", APP_CSS) }))
         .route("/m/manifest.webmanifest", get(|| async { page("application/manifest+json", MANIFEST) }))
         .route("/m/icon.svg", get(|| async { page("image/svg+xml", ICON) }))
+        .route("/m/guest.js", get(|| async { page("text/javascript; charset=utf-8", GUEST_JS) }))
+        .route("/m/guest.css", get(|| async { page("text/css; charset=utf-8", GUEST_CSS) }))
+        // Pagina di un cliente: il codice nell'indirizzo lo legge lei.
+        .route("/c/{id}", get(|| async { html(GUEST) }))
         .route("/m/ca.crt", get(ca_cert))
 }
 
@@ -534,6 +543,7 @@ fn sanitize_file(s: &str) -> String {
 pub fn api_routes() -> axum::Router<Arc<Server>> {
     use axum::routing::{delete, get, post};
     axum::Router::new()
+        .merge(guests::routes())
         .route("/api/v1/m/pair", post(pair))
         .route("/api/v1/m/me", get(me))
         .route("/api/v1/m/logout", post(logout))
@@ -735,28 +745,31 @@ async fn file_get(State(s): State<Arc<Server>>, Path(name): Path<String>, Query(
 /// del file intero. Finito l'ultimo blocco il file compare nella lista.
 async fn file_put(State(s): State<Arc<Server>>, Path(name): Path<String>, Query(q): Query<FileQuery>, body: Bytes) -> Response {
     let Some(name) = safe_name(&name) else { return fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("nome non valido", "invalid name")).into_response() };
-    let dir = s.portal().files_dir().to_path_buf();
+    put_chunk(s.portal().files_dir(), &name, &q, &body).await
+}
+
+async fn put_chunk(dir: &FsPath, name: &str, q: &FileQuery, body: &[u8]) -> Response {
     let offset = q.offset.unwrap_or(0);
     let total = q.total.unwrap_or(offset + body.len() as u64);
     if offset + body.len() as u64 > total {
         return fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("il blocco va oltre la fine del file", "chunk goes past the end of the file")).into_response();
     }
-    if let Err(e) = tokio::fs::create_dir_all(&dir).await {
+    if let Err(e) = tokio::fs::create_dir_all(dir).await {
         return fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
     }
-    if let Some(free) = free_space(&dir) {
+    if let Some(free) = free_space(dir) {
         if free < total.saturating_sub(offset) + 64 * 1024 * 1024 {
             return fail(StatusCode::INSUFFICIENT_STORAGE, lanusb_core::tr!("spazio finito sul server", "server disk is full")).into_response();
         }
     }
-    let part = part_path(&dir, &name);
+    let part = part_path(dir, name);
     let have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
     if offset != have && offset != 0 {
         return (StatusCode::CONFLICT, Json(serde_json::json!({ "error": "offset", "size": have }))).into_response();
     }
     let r = async {
         let mut f = if offset == 0 { tokio::fs::File::create(&part).await? } else { tokio::fs::OpenOptions::new().append(true).open(&part).await? };
-        f.write_all(&body).await?;
+        f.write_all(body).await?;
         f.flush().await?;
         let size = f.metadata().await?.len();
         drop(f);
@@ -764,10 +777,10 @@ async fn file_put(State(s): State<Arc<Server>>, Path(name): Path<String>, Query(
             return Ok::<_, std::io::Error>((size, None));
         }
         // Finito: nome libero («foto (2).jpg» se c'è già).
-        let mut dest = dir.join(&name);
+        let mut dest = dir.join(name);
         let mut n = 2;
         while tokio::fs::try_exists(&dest).await.unwrap_or(false) {
-            let p = FsPath::new(&name);
+            let p = FsPath::new(name);
             let stem = p.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
             let ext = p.extension().map(|x| format!(".{}", x.to_string_lossy())).unwrap_or_default();
             dest = dir.join(format!("{stem} ({n}){ext}"));
@@ -988,16 +1001,26 @@ fn admin(who: &Option<axum::Extension<AuthClient>>, addr: SocketAddr) -> Result<
     Ok(())
 }
 
+fn lan_ips() -> Vec<String> {
+    let all = tls::lan_ips();
+    let ips: Vec<String> = all.iter().filter(|ip| local_ip(**ip)).map(|ip| ip.to_string()).collect();
+    if ips.is_empty() {
+        return all.iter().map(|ip| ip.to_string()).collect();
+    }
+    ips
+}
+
+/// Indirizzi del server visti dai telefoni, senza barra finale.
+fn lan_urls(s: &Server) -> Vec<String> {
+    lan_ips().iter().map(|ip| format!("http://{ip}:{}", s.portal_http_port())).collect()
+}
+
 async fn admin_info(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Result<Json<serde_json::Value>, ApiErr> {
     admin(&who, addr)?;
     let enabled = s.portal_enabled();
     let port = s.portal_http_port();
     let https = s.portal().tls().map(|_| s.portal_https_port());
-    let all = tls::lan_ips();
-    let mut ips: Vec<String> = all.iter().filter(|ip| local_ip(**ip)).map(|ip| ip.to_string()).collect();
-    if ips.is_empty() {
-        ips = all.iter().map(|ip| ip.to_string()).collect();
-    }
+    let ips = lan_ips();
     let urls: Vec<String> = ips.iter().map(|ip| format!("http://{ip}:{port}/m/")).collect();
     let secure: Vec<String> = https.map(|p| ips.iter().map(|ip| format!("https://{ip}:{p}/m/")).collect()).unwrap_or_default();
     Ok(Json(serde_json::json!({

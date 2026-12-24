@@ -53,6 +53,9 @@ pub enum EventKind {
     /// Qualcosa si è mosso davanti alla webcam (dalla 0.4.4). `client`: chi
     /// ha acceso la registrazione.
     Motion { client: String },
+    /// Un cliente ha mandato (`chosen`: ha scelto) delle foto dal telefono
+    /// (dalla 0.4.4). `client`: il PC che ha preparato il collegamento.
+    Guest { client: String, name: String, count: u32, chosen: bool },
     /// Il server raccoglie i log di tutti i PC (dalla 0.4.3): l'agente
     /// risponde con i suoi (vedi [`crate::logpack`]).
     LogRequest { pack: String },
@@ -73,6 +76,7 @@ impl EventKind {
             | EventKind::JobDone { client, .. }
             | EventKind::JobFailed { client, .. }
             | EventKind::Motion { client }
+            | EventKind::Guest { client, .. }
             | EventKind::PrinterAlert { client, .. } => client,
             EventKind::Plugged | EventKind::Unplugged | EventKind::LogRequest { .. } | EventKind::Other => "",
         }
@@ -175,8 +179,19 @@ pub fn describe(e: &Event) -> String {
         EventKind::Plugged => tr!(format!("{d} collegato al server"), format!("{d} plugged into the server")),
         EventKind::Unplugged => tr!(format!("{d} staccato dal server"), format!("{d} unplugged from the server")),
         EventKind::Motion { .. } => tr!(format!("{d}: qualcosa si è mosso"), format!("{d}: something moved")),
+        EventKind::Guest { name, count, chosen, .. } => guest_text(name, *count, *chosen),
         EventKind::LogRequest { .. } => tr!("raccolta dei log", "log collection").into(),
         EventKind::Other => d.clone(),
+    }
+}
+
+fn guest_text(name: &str, n: u32, chosen: bool) -> String {
+    let who = if name.is_empty() { tr!("Un cliente", "A customer") } else { name };
+    match (chosen, n) {
+        (true, 1) => tr!(format!("{who} ha scelto una foto"), format!("{who} chose one photo")),
+        (true, _) => tr!(format!("{who} ha scelto {n} foto"), format!("{who} chose {n} photos")),
+        (false, 1) => tr!(format!("{who} ha mandato un file"), format!("{who} sent one file")),
+        (false, _) => tr!(format!("{who} ha mandato {n} file"), format!("{who} sent {n} files")),
     }
 }
 
@@ -215,6 +230,11 @@ pub fn notification(e: &Event, server: &str) -> Option<crate::notify::Note> {
             title: tr!(format!("Stampa completata su {d}"), format!("Print completed on {d}")),
             body: format!("«{title}»"),
             actions: vec![],
+        },
+        EventKind::Guest { name, count, chosen, .. } => Note {
+            title: guest_text(name, *count, *chosen),
+            body: format!("«{d}»"),
+            actions: vec![NoteAction { label: tr!("Apri", "Open").into(), url: crate::notify::url("open", &[("page", "clienti"), ("server", server)]) }],
         },
         EventKind::Motion { .. } => Note {
             title: tr!(format!("Movimento davanti a {d}"), format!("Movement in front of {d}")),

@@ -223,6 +223,7 @@ pub struct Server {
     scanned: std::sync::atomic::AtomicBool,
     /// Pagina per telefoni e tablet (dalla 0.4).
     portal: Arc<crate::portal::Portal>,
+    guests: crate::portal::guests::Guests,
     /// Registrazioni delle webcam sul disco del server.
     recordings: Arc<crate::record::Recordings>,
     /// Regolazioni delle webcam scelte (luminosità, contrasto...).
@@ -338,6 +339,7 @@ impl Server {
             started: std::time::Instant::now(),
             scanned: Default::default(),
             portal: crate::portal::Portal::new(&cfg.data_dir),
+            guests: crate::portal::guests::Guests::new(&cfg.data_dir),
             logs: crate::logpack::LogPacks::new(&cfg.data_dir),
             post: Arc::new(crate::post::PostOffice::new(&cfg.data_dir)),
             macs: crate::lan::MacBook::open(&cfg.data_dir.join("schede.json")),
@@ -1145,7 +1147,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "motion"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "motion", "guests"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -3840,7 +3842,7 @@ async fn require_auth(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let path = req.uri().path();
-    if PUBLIC_PATHS.contains(&path) || (s.cfg.trust_loopback && addr.ip().is_loopback() && !from_browser(req.headers())) {
+    if PUBLIC_PATHS.contains(&path) || crate::portal::guests::public_path(path) || (s.cfg.trust_loopback && addr.ip().is_loopback() && !from_browser(req.headers())) {
         return next.run(req).await;
     }
     // Telefono o tablet della pagina web: solo i suoi percorsi.
@@ -3890,6 +3892,10 @@ impl Server {
 
     pub fn portal(&self) -> &Arc<crate::portal::Portal> {
         &self.portal
+    }
+
+    pub fn guests(&self) -> &crate::portal::guests::Guests {
+        &self.guests
     }
 
     pub fn portal_enabled(&self) -> bool {
@@ -4562,6 +4568,15 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     server.spawn_facts(stop.clone());
     server.spawn_bluetooth(stop.clone());
     tokio::spawn(server.clone().keep_internet(stop.clone()));
+    let (g, end) = (server.clone(), stop.clone());
+    tokio::spawn(async move {
+        // Le foto dei clienti scadute si cancellano anche se nessuno guarda.
+        while !end.load(std::sync::atomic::Ordering::Relaxed) {
+            let g = g.clone();
+            let _ = tokio::task::spawn_blocking(move || g.guests().sweep()).await;
+            tokio::time::sleep(Duration::from_secs(900)).await;
+        }
+    });
     let update_task = server.updater.as_ref().map(|u| {
         let s2 = server.clone();
         u.spawn(move || s2.is_idle())
