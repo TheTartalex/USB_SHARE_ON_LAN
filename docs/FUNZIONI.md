@@ -305,7 +305,7 @@ stampa 3D. Per i programmi (Arduino IDE, PrusaSlicer, LightBurn) serve invece
 - **Gruppi, note e orari**: nelle impostazioni di un dispositivo si scrive il gruppo
   («Sala pose», «Banco»), una nota che vedono tutti («Carta lucida nel cassetto») e,
   se serve, i giorni e le ore in cui è condiviso. Fuori orario i client lo vedono ma
-  non lo possono usare; il server sì, sempre.
+  non lo possono prendere (chi lo sta già usando finisce con calma); il server sì, sempre.
 - **Riconosciuti da soli** anche tastiere MIDI, tavolette grafiche, Stream Deck,
   lettori di codici, gruppi di continuità e chiavette Zigbee, Z-Wave e SDR, con il
   consiglio su come usarli. Non vengono tolti per inattività.

@@ -4249,7 +4249,6 @@ impl Server {
         self.settings.ports.portal
     }
 
-    /// Webcam e microfoni che un telefono può guardare e ascoltare: quelli
     /// Tutti i dispositivi condivisi, con chi li sta usando: solo da vedere.
     pub fn portal_status(&self, client: Option<&str>) -> Vec<serde_json::Value> {
         let now = self.now();
@@ -4264,6 +4263,7 @@ impl Server {
             .collect()
     }
 
+    /// Webcam e microfoni che un telefono può guardare e ascoltare: quelli
     /// condivisi dal server (ammessi per `client`) e quelli degli altri telefoni.
     pub fn portal_sources(&self, client: Option<&str>) -> serde_json::Value {
         let mut video = Vec::new();
