@@ -333,8 +333,11 @@ function niceMax(v, unit) {
 
 const DAYS = () => (IT ? ['L', 'M', 'M', 'G', 'V', 'S', 'D'] : ['M', 'T', 'W', 'T', 'F', 'S', 'S']);
 const hm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-function favWhen(f) {
+/** `short`: sul pulsante della scheda, dove c'è poco posto. */
+function favWhen(f, short) {
   if (!f) return '';
+  if (short && f.when === 'program') return L(`con ${f.program}`, `with ${f.program}`);
+  if (short && f.when === 'stream') return L('streaming', 'streaming');
   if (f.when === 'stream') return L('durante lo streaming', 'while streaming');
   if (f.when === 'program') return L(`con «${f.program}» aperto`, `while “${f.program}” is open`);
   if (f.when === 'hours' && f.hours) return `${hm(f.hours.from)}–${hm(f.hours.to)}`;

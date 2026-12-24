@@ -140,6 +140,7 @@ function take() {
 }
 
 function end(n, number) {
+  $('#toast').classList.remove('on');
   const title = I.kind === 'take' ? T('Foto arrivate', 'Photos received', 'Fotos angekommen', 'Photos reçues', 'Fotos recibidas') : T('Scelta mandata', 'Choice sent', 'Auswahl gesendet', 'Choix envoyé', 'Selección enviada');
   scrollTo(0, 0);
   main.innerHTML = `<div class="fine"><div class="ok">✓</div><h2>${title}</h2>${number ? `<div class="num"><span>${T('Ordine', 'Order', 'Auftrag', 'Commande', 'Pedido')}</span><b>${number}</b></div>` : ''}<p>${T('Grazie', 'Thank you', 'Danke', 'Merci', 'Gracias')}, <b>${esc(n)}</b>. ${T('Tieni aperta questa pagina: ti dice quando è pronto.', 'Keep this page open: it tells you when it is ready.', 'Lassen Sie diese Seite offen: Sie sagt Ihnen, wann alles fertig ist.', 'Gardez cette page ouverte : elle vous dira quand ce sera prêt.', 'Deja esta página abierta: te avisará cuando esté listo.')}</p></div>

@@ -78,6 +78,7 @@ h2 { margin: 8px 0 0; font-size: 16px; font-weight: 600; }
 .ico.scanner, .ico.still_camera { background: var(--purple-bg); color: var(--purple); }
 .ico.webcam { background: #E6F5F1; color: #0B6A57; }
 @media (prefers-color-scheme: dark) { .ico.webcam { background: #173A33; color: #8FE3CF; } }
+.btn .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pills { display: flex; gap: 6px; flex-wrap: wrap; }
 .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--grey-bg); color: var(--grey); border: 0; }
