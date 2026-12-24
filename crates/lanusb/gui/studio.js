@@ -63,9 +63,9 @@ function layoutSheet(o) {
     }
     case 'poster': return { w: W, h: H, slots: [{ x: 0, y: 0, w: W, h: H }], poster: o.tiles || 2, turnPage: true };
     default: {
-      const n = Number(o.layout); const [c, r] = gridFor(n, W, H); const g = o.gap; const w = (W - 2 * b - (c - 1) * g) / c, h = (H - 2 * b - (r - 1) * g) / r; const slots = [];
+      const n = Number(o.layout); const [c, r] = gridFor(n, W, H); const g = o.gap; const w = (W - 2 * b - (c - 1) * g) / c, f = o.footer || 0, h = (H - 2 * b - f - (r - 1) * g) / r; const slots = [];
       for (let j = 0; j < r; j++) for (let i = 0; i < c; i++) slots.push({ x: b + i * (w + g), y: b + j * (h + g), w, h });
-      return { w: W, h: H, slots };
+      return { w: W, h: H, slots, footer: f };
     }
   }
 }
@@ -104,7 +104,7 @@ const ratio = (p) => (p.rot % 180 ? p.h / p.w : p.w / p.h);
 
 // Disegna un foglio: `k` pixel per mm; `img(p)` dà l'immagine da usare.
 function drawSheet(g, sheet, o, k, img, { guides = false, sel = null } = {}) {
-  g.save(); g.fillStyle = '#fff'; g.fillRect(0, 0, sheet.w * k, sheet.h * k);
+  g.save(); g.fillStyle = o.bg || '#fff'; g.fillRect(0, 0, sheet.w * k, sheet.h * k);
   g.imageSmoothingQuality = 'high';
   for (const { slot: s, photo: p, part } of sheet.items) {
     const im = img(p); if (!im) continue;
@@ -138,8 +138,17 @@ function drawSheet(g, sheet, o, k, img, { guides = false, sel = null } = {}) {
     if (guides && sel === p) { g.strokeStyle = '#ff9500'; g.lineWidth = Math.max(2, .5 * k); g.strokeRect(s.x * k + 1, s.y * k + 1, s.w * k - 2, s.h * k - 2); }
   }
   if (sheet.strips) {
-    g.fillStyle = '#333'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `600 ${4.6 * k}px "Segoe UI", system-ui, sans-serif`;
-    for (let i = 0; i < sheet.strips; i++) if (o.caption) g.fillText(o.caption, (i + .5) * sheet.sw * k, (sheet.h - sheet.cap / 2) * k, (sheet.sw - 6) * k);
+    g.fillStyle = o.ink || '#333'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    // Una o due righe, rimpicciolite se non ci stanno.
+    const lines = (o.caption || '').split('\n').slice(0, 2), room = (sheet.sw - 6) * k;
+    lines.forEach((t, j) => {
+      const mm = lines.length > 1 ? [5, 3.4][j] : 4.6; const font = (z) => `600 ${z * k}px "Segoe UI", system-ui, sans-serif`;
+      g.font = font(mm); g.font = font(mm * Math.min(1, room / Math.max(1, g.measureText(t).width)));
+      for (let i = 0; i < sheet.strips; i++) g.fillText(t, (i + .5) * sheet.sw * k, (sheet.h - sheet.cap / 2 + (lines.length > 1 ? [-2.6, 2.8][j] : 0) - (lines.length > 1 ? 0.6 : 0)) * k);
+    });
+  } else if (o.caption && sheet.footer) {
+    const font = (z) => `600 ${z * k}px "Segoe UI", system-ui, sans-serif`; g.fillStyle = o.ink || '#333'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = font(6); g.font = font(6 * Math.min(1, (sheet.w - 12) * k / Math.max(1, g.measureText(o.caption).width))); g.fillText(o.caption, sheet.w / 2 * k, (sheet.h - (o.border || 0) / 2 - sheet.footer / 2) * k);
   } else if (o.caption && o.layout === 'one') {
     g.font = `600 ${4.2 * k}px "Segoe UI", system-ui, sans-serif`; g.textAlign = 'right'; g.textBaseline = 'bottom'; g.lineWidth = .7 * k; g.strokeStyle = 'rgba(0,0,0,.55)'; g.fillStyle = '#fff'; g.lineJoin = 'round';
     const b = (o.border || 0) + 4; g.strokeText(o.caption, (sheet.w - b) * k, (sheet.h - b) * k); g.fillText(o.caption, (sheet.w - b) * k, (sheet.h - b) * k);

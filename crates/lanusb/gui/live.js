@@ -493,7 +493,7 @@ async function pageRegia(main, _arg, alive) {
   const cols = localStorage.getItem('lanusb-regia') || 'auto';
   main.innerHTML = `<div class="head"><div><h1>${L('Regia', 'Control room')}</h1><p class="sub">${L('Tutte le webcam del server insieme, in piccolo per non pesare. Clic su una per aprirla a piena qualità.', 'All the server webcams together, small to stay light. Click one to open it in full quality.')}</p></div>
     <div class="actions"><label class="meta">${L('Colonne', 'Columns')} <select id="regia-cols">${['auto', '1', '2', '3', '4'].map((c) => `<option value="${c}" ${c === cols ? 'selected' : ''}>${c === 'auto' ? L('automatiche', 'automatic') : c}</option>`).join('')}</select></label>
-    <button class="btn" type="button" id="regia-full">⛶ ${L('Schermo intero', 'Full screen')}</button></div></div>
+    <a class="btn" href="#/cabina">📸 ${L('Cabina foto', 'Photo booth')}</a><button class="btn" type="button" id="regia-full">⛶ ${L('Schermo intero', 'Full screen')}</button></div></div>
     ${cams.length ? `<div class="regia" id="regia">${cams.map((d, i) => `<button type="button" class="shot-tile" data-i="${i}" style="--i:${i}"><canvas></canvas><span class="tname"><i></i>${esc(d.name)}</span><span class="tinfo"></span></button>`).join('')}</div>` : `<div class="empty">${L('Nessuna webcam disponibile in questo momento.', 'No webcam available right now.')}</div>`}`;
   if (!cams.length) return;
   const box = $('#regia');

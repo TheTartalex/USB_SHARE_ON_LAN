@@ -40,6 +40,7 @@ const LIVE_JS: &str = include_str!("../gui/live.js");
 const EXTRA_JS: &str = include_str!("../gui/extra.js");
 const TOOLS_JS: &str = include_str!("../gui/tools.js");
 const CLIP_JS: &str = include_str!("../gui/clip.js");
+const BOOTH_JS: &str = include_str!("../gui/booth.js");
 const DESK_JS: &str = include_str!("../gui/desk.js");
 const GALLERY_JS: &str = include_str!("../gui/gallery.js");
 const SCAN_JS: &str = include_str!("../gui/scan.js");
@@ -355,6 +356,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/tools.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], TOOLS_JS) }))
         .route("/clip.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], CLIP_JS) }))
         .route("/desk.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], DESK_JS) }))
+        .route("/booth.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], BOOTH_JS) }))
         .route("/gallery.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], GALLERY_JS) }))
         .route("/scan.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], SCAN_JS) }))
         .route("/studio.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STUDIO_JS) }))

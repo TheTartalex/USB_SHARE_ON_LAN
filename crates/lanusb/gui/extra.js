@@ -404,6 +404,7 @@ function paletteItems() {
   }
   page('🖥️', L('Dispositivi', 'Devices'), 'usb', '#/dispositivi');
   page('🎬', L('Regia: tutte le webcam', 'Control room: all webcams'), 'live video', '#/regia');
+  page('📸', L('Cabina foto', 'Photo booth'), L('photobooth strisce festa eventi matrimonio conto alla rovescia webcam stampa', 'photobooth strips party event wedding countdown webcam print'), '#/cabina');
   page('🧩', L('Programmi remoti', 'Remote programs'), 'app', '#/programmi');
   page('➤', L('Invia a un PC', 'Send to a PC'), L('file testo link condivisi', 'files text link shared'), '#/condivisi');
   page('📈', L('Statistiche', 'Statistics'), L('uso ore conteggi', 'usage hours counts'), '#/statistiche');
