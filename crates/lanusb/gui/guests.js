@@ -35,6 +35,17 @@ function parseFormats(t) {
 }
 const money = (c, cur) => `${(c / 100).toLocaleString(IT ? 'it-IT' : 'en-GB', { minimumFractionDigits: 2 })} ${cur || '€'}`;
 
+/** Filigrana da ripetere sulla foto: un riquadro trasparente con la scritta in
+ *  diagonale, chiara con l'ombra, che si legge su qualsiasi foto. */
+function markOf(text) {
+  const k = canvasOf(10, 10).getContext('2d'), F = '600 64px system-ui, "Segoe UI", sans-serif'; k.font = F;
+  const w = Math.min(1100, k.measureText(text).width), a = Math.PI / 7, W = Math.ceil(Math.max(420, w * Math.cos(a) + 150)), H = Math.ceil(Math.max(300, w * Math.sin(a) + 150)), c = canvasOf(W * 2 > 2048 ? 2048 : W * 2, H), g = c.getContext('2d');
+  g.font = F; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = 'rgba(255,255,255,.42)'; g.strokeStyle = 'rgba(0,0,0,.22)'; g.lineWidth = 3;
+  // Una sì e una no, sfalsate; quelle a cavallo del bordo si disegnano due volte.
+  for (const [x, y] of [[c.width / 4, H / 2], [c.width * 3 / 4, 0], [c.width * 3 / 4, H]]) { g.save(); g.translate(x, y); g.rotate(-a); g.strokeText(text, 0, 0, 1100); g.fillText(text, 0, 0, 1100); g.restore(); }
+  return c.toDataURL('image/png').split(',')[1];
+}
+
 /** Domande per un collegamento nuovo; torna quello creato, o `null`. */
 async function newGuestLink(kind, title = '') {
   const give = kind === 'give', o = (v, t, on) => `<option value="${v}" ${on ? 'selected' : ''}>${t}</option>`; let b = null;
@@ -43,14 +54,15 @@ async function newGuestLink(kind, title = '') {
     <label class="field">${give ? L('Titolo (lo vede il cliente)', 'Title (the customer sees it)') : L('Nome del negozio o dell’evento', 'Name of the shop or event')} <input type="text" name="title" maxlength="80" value="${esc(title)}" placeholder="${give ? L('Es. Battesimo di Anna', 'E.g. Anna’s christening') : L('Es. Stampa le tue foto', 'E.g. Print your photos')}"></label>
     <div class="fields"><label class="field">${L('Funziona per', 'Works for')} <select name="hours">${give ? '' : o('', L('sempre (cartello fisso)', 'always (fixed sign)'), true)}${o(2, L('2 ore', '2 hours'))}${o(24, L('un giorno', 'one day'))}${o(168, L('una settimana', 'one week'), give)}${o(720, L('un mese', 'one month'))}</select></label>
     ${give ? '' : `<label class="field">${L('Tieni le foto per', 'Keep photos for')} <select name="keep">${o(1, L('un giorno', 'one day'))}${o(3, L('3 giorni', '3 days'))}${o(7, L('una settimana', 'one week'), true)}${o(30, L('un mese', 'one month'))}</select></label>`}</div>
-    ${give ? `<label class="chk"><input type="checkbox" name="choose" checked> ${L('Può segnare le foto che vuole', 'Can mark the photos they want')}</label><label class="chk"><input type="checkbox" name="download"> ${L('Può scaricare gli originali (altrimenti vede solo anteprime piccole)', 'Can download the originals (otherwise only small previews)')}</label>` : ''}
+    ${give ? `<label class="chk"><input type="checkbox" name="choose" checked> ${L('Può segnare le foto che vuole', 'Can mark the photos they want')}</label><label class="chk"><input type="checkbox" name="download"> ${L('Può scaricare gli originali (altrimenti vede solo anteprime piccole)', 'Can download the originals (otherwise only small previews)')}</label>
+    <label class="field" data-mark>${L('Scritta sopra le anteprime, per esempio il nome del negozio (facoltativa)', 'Text over the previews, such as the shop’s name (optional)')} <input type="text" name="mark" maxlength="40" value="${esc(localStorage.getItem('lanusb-gmark') || '')}"></label><p class="meta" data-mark>${L('Con la scritta il cliente può vederle a tutto schermo; senza, restano piccole.', 'With the text the customer can view them full screen; without it they stay small.')}</p>` : ''}
     <label class="field">${L('Formati da far scegliere, uno per riga, con il prezzo se vuoi (facoltativo)', 'Formats to choose from, one per line, with the price if you like (optional)')} <textarea name="formats" rows="3" spellcheck="false" placeholder="10×15 = 0,30&#10;13×18 = 0,60&#10;20×30">${esc(localStorage.getItem('lanusb-gformats') || '')}</textarea></label>
     <p class="meta">${L('Lo apre solo chi inquadra il QR, dalla tua rete. Ognuno vede solo le sue cose.', 'Only people who scan the QR code can open it, from your network. Everyone sees only their own things.')}</p>
-    <div class="actions"><button class="btn" value="">${L('Annulla', 'Cancel')}</button><button class="btn p" value="ok">${L('Crea il QR', 'Create the QR code')}</button></div>`, { onOpen: (d) => { b = d; d.querySelector('[name=title]').focus(); } });
+    <div class="actions"><button class="btn" value="">${L('Annulla', 'Cancel')}</button><button class="btn p" value="ok">${L('Crea il QR', 'Create the QR code')}</button></div>`, { onOpen: (d) => { b = d; d.querySelector('[name=title]').focus(); const w = d.querySelector('[name=download]'); if (w) w.onchange = () => d.querySelectorAll('[data-mark]').forEach((x) => (x.hidden = w.checked)); } });
   if (ok !== 'ok') return null;
   const v = (n) => b.querySelector(`[name=${n}]`), body = { kind, title: v('title').value, hours: v('hours').value ? +v('hours').value : null, client: S.me.name, ...parseFormats(v('formats').value) };
   localStorage.setItem('lanusb-gformats', v('formats').value);
-  if (give) { body.choose = v('choose').checked; body.download = v('download').checked; } else body.keep_days = +v('keep').value;
+  if (give) { body.choose = v('choose').checked; body.download = v('download').checked; const m = v('mark').value.trim(); localStorage.setItem('lanusb-gmark', m); if (m && !body.download) body.mark = markOf(m); } else body.keep_days = +v('keep').value;
   return act(() => srv('/guests', { method: 'POST', json: body }));
 }
 

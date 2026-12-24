@@ -107,6 +107,12 @@ pub fn make(path: &Path, want: Want) -> Option<Vec<u8>> {
 /// La miniatura come risposta: `level` 0 = subito, 1 = nitida, 2 = intera, 3 = per lo schermo.
 /// 404 se il file non ne ha e non si sa leggere: chi guarda mostra l'icona.
 pub async fn serve(path: std::path::PathBuf, level: u8) -> axum::response::Response {
+    serve_with(path, level, None).await
+}
+
+/// Come [`serve`], con una scritta sopra: `mark` è il file PNG della filigrana.
+/// Se la filigrana non si legge la foto non esce: meglio niente che senza.
+pub async fn serve_with(path: std::path::PathBuf, level: u8, mark: Option<std::path::PathBuf>) -> axum::response::Response {
     use axum::http::{header, StatusCode};
     use axum::response::IntoResponse;
     // Poche per volta: il server può avere altro da fare.
@@ -118,10 +124,97 @@ pub async fn serve(path: std::path::PathBuf, level: u8) -> axum::response::Respo
         _ => Want::Full,
     };
     let _turn = HEAVY.acquire().await;
-    match tokio::task::spawn_blocking(move || make(&path, want)).await {
+    let work = move || match mark {
+        None => make(&path, want),
+        Some(m) => Mark::open(&std::fs::read(m).ok()?)?.over(&make(&path, want)?),
+    };
+    match tokio::task::spawn_blocking(work).await {
         // L'indirizzo porta la data del file: si può tenere a lungo.
         Ok(Some(j)) => ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=604800, immutable")], j).into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Filigrana: un riquadro trasparente ripetuto su tutta la foto. Il disegno è
+/// pensato per una foto di `SCREEN` pixel di lato e si riduce con lei.
+pub struct Mark {
+    w: usize,
+    h: usize,
+    /// Colore già moltiplicato per l'opacità.
+    px: Vec<[u8; 4]>,
+}
+
+impl Mark {
+    /// `None` se non è un PNG con trasparenza, o è fuori misura.
+    pub fn open(b: &[u8]) -> Option<Self> {
+        let mut r = png::Decoder::new_with_limits(std::io::Cursor::new(b), png::Limits { bytes: 32 << 20 }).read_info().ok()?;
+        let i = r.info();
+        let (w, h) = (i.width as usize, i.height as usize);
+        if i.color_type != png::ColorType::Rgba || i.bit_depth != png::BitDepth::Eight || !(16..=2048).contains(&w) || !(16..=2048).contains(&h) {
+            return None;
+        }
+        let mut b = vec![0; r.output_buffer_size()?];
+        r.next_frame(&mut b).ok()?;
+        let m = |v: u8, a: u8| (u16::from(v) * u16::from(a) / 255) as u8;
+        let px = b.chunks_exact(4).map(|p| [m(p[0], p[3]), m(p[1], p[3]), m(p[2], p[3]), p[3]]).collect();
+        Some(Self { w, h, px })
+    }
+
+    /// La foto, girata nel verso giusto, con la filigrana sopra.
+    fn over(&self, jpg: &[u8]) -> Option<Vec<u8>> {
+        let mut d = jpeg_decoder::Decoder::new(jpg);
+        d.set_max_decoding_buffer_size(100 << 20);
+        let px = d.decode().ok()?;
+        let i = d.info()?;
+        let ch = match i.pixel_format {
+            jpeg_decoder::PixelFormat::RGB24 => 3,
+            jpeg_decoder::PixelFormat::L8 => 1,
+            _ => return None,
+        };
+        let (sw, sh) = (usize::from(i.width), usize::from(i.height));
+        let o = crate::photo_prep::orientation(jpg);
+        let (w, h) = if o >= 5 { (sh, sw) } else { (sw, sh) };
+        // Il riquadro, ridotto quanto la foto.
+        let k = (w.max(h) as f64 / SCREEN as f64).min(1.0);
+        let (mw, mh) = (((self.w as f64 * k) as usize).max(1), ((self.h as f64 * k) as usize).max(1));
+        let mut tile = Vec::with_capacity(mw * mh);
+        for y in 0..mh {
+            let (y0, y1) = (y * self.h / mh, ((y + 1) * self.h / mh).max(y * self.h / mh + 1));
+            for x in 0..mw {
+                let (x0, x1) = (x * self.w / mw, ((x + 1) * self.w / mw).max(x * self.w / mw + 1));
+                let n = ((y1 - y0) * (x1 - x0)) as u32;
+                let mut sum = [0u32; 4];
+                for p in (y0..y1).flat_map(|yy| &self.px[yy * self.w + x0..yy * self.w + x1]) {
+                    (0..4).for_each(|c| sum[c] += u32::from(p[c]));
+                }
+                tile.push(sum.map(|v| v / n));
+            }
+        }
+        let mut out = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            for x in 0..w {
+                // Da dove viene il pixel, per ognuno degli otto versi EXIF.
+                let (sx, sy) = match o {
+                    2 => (sw - 1 - x, y),
+                    3 => (sw - 1 - x, sh - 1 - y),
+                    4 => (x, sh - 1 - y),
+                    5 => (y, x),
+                    6 => (y, sh - 1 - x),
+                    7 => (sw - 1 - y, sh - 1 - x),
+                    8 => (sw - 1 - y, x),
+                    _ => (x, y),
+                };
+                let at = (sy * sw + sx) * ch;
+                let m = tile[(y % mh) * mw + x % mw];
+                for c in 0..3 {
+                    let v = u32::from(px[at + if ch == 1 { 0 } else { c }]);
+                    out.push((v * (255 - m[3]) / 255 + m[c]).min(255) as u8);
+                }
+            }
+        }
+        let mut v = Vec::new();
+        jpeg_encoder::Encoder::new(&mut v, 80).encode(&out, w as u16, h as u16, jpeg_encoder::ColorType::Rgb).ok()?;
+        Some(v)
     }
 }
 
@@ -434,5 +527,27 @@ mod tests {
         e.write_header().unwrap().write_image_data(&[0, 0, 0, 0].repeat(64)).unwrap();
         let j = make(&p, Want::Quick).unwrap();
         assert!(jpeg_decoder::Decoder::new(&j[..]).decode().unwrap().iter().all(|v| *v > 245));
+    }
+
+    #[test]
+    fn the_mark_covers_the_photo_the_right_way_up() {
+        let mut b = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut b, 200, 100);
+            e.set_color(png::ColorType::Rgba);
+            e.set_depth(png::BitDepth::Eight);
+            // Metà sinistra rossa piena, metà destra trasparente.
+            let px: Vec<u8> = (0..200 * 100).flat_map(|i| if i % 200 < 100 { [255, 0, 0, 255] } else { [0; 4] }).collect();
+            e.write_header().unwrap().write_image_data(&px).unwrap();
+        }
+        let m = Mark::open(&b).unwrap();
+        // Foto in piedi (verso 6), larga 1024 e alta 2048 una volta girata.
+        let j = m.over(&oriented(photo(2048, 1024, true), 6)).unwrap();
+        assert_eq!(dims(&j), (1024, 2048));
+        assert_eq!(crate::photo_prep::orientation(&j), 1);
+        let px = jpeg_decoder::Decoder::new(&j[..]).decode().unwrap();
+        let at = |x: usize, y: usize| px[(y * 1024 + x) * 3];
+        assert!(at(50, 50) > 200 && at(150, 50) < 60 && at(250, 1500) > 200, "{} {} {}", at(50, 50), at(150, 50), at(250, 1500));
+        assert!(Mark::open(b"\x89PNG no").is_none());
     }
 }

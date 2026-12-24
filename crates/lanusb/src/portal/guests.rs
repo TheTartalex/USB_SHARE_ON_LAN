@@ -17,6 +17,7 @@ use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::Json;
+use base64::Engine as _;
 use lanusb_core::tr;
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
@@ -63,6 +64,9 @@ pub struct Link {
     /// Fatto dalla cabina foto, uno per giro di scatti: in elenco stanno insieme.
     #[serde(default)]
     pub booth: bool,
+    /// Scritta sopra le anteprime, in `mark.png` accanto a `files`.
+    #[serde(default)]
+    pub mark: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -186,11 +190,15 @@ impl Guests {
         v
     }
 
-    pub fn create(&self, mut l: Link) -> std::io::Result<Link> {
+    pub fn create(&self, mut l: Link, mark: Option<&[u8]>) -> std::io::Result<Link> {
         l.id = random_hex(16);
         l.created = now();
         let d = self.root.join(&l.id);
         std::fs::create_dir_all(d.join("files"))?;
+        l.mark = mark.is_some();
+        if let Some(m) = mark {
+            std::fs::write(d.join("mark.png"), m)?;
+        }
         lanusb_core::fsutil::write_atomic(&d.join("link.json"), &serde_json::to_vec(&l)?)?;
         Ok(l)
     }
@@ -352,7 +360,7 @@ async fn c_info(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInf
     let l = enter(&s, &id, a, None)?;
     let files = if l.kind == Kind::Give { items(&s.guests().folder(&id, "").ok_or_else(gone)?) } else { vec![] };
     Ok(Json(serde_json::json!({
-        "kind": l.kind, "title": l.title, "server": s.name(), "expires": l.expires, "download": l.download, "choose": l.choose,
+        "kind": l.kind, "title": l.title, "server": s.name(), "expires": l.expires, "download": l.download, "choose": l.choose, "mark": l.mark,
         "keep_days": l.keep_days, "formats": l.formats, "currency": l.currency, "files": files, "max_chunk": MAX_CHUNK, "max_file": MAX_FILE, "types": TYPES,
     })))
 }
@@ -362,6 +370,10 @@ async fn c_file(State(s): State<Arc<Server>>, Path((id, name)): Path<(String, St
     // Senza permesso di scaricare si vedono solo le miniature.
     if q.thumb.is_none() && !l.download {
         return Err(fail(StatusCode::FORBIDDEN, tr!("si possono solo guardare", "viewing only")));
+    }
+    if let (true, Some(level), Some(n), Some(d)) = (l.mark && !l.download, q.thumb, safe_name(&name), s.guests().dir(&id)) {
+        // Con la filigrana si può dare anche grande, da guardare per bene.
+        return Ok(crate::thumb::serve_with(d.join("files").join(n), if level == 3 { 3 } else { 1 }, Some(d.join("mark.png"))).await);
     }
     send(&s, &id, "", &name, &q, &h).await
 }
@@ -544,6 +556,9 @@ struct NewLink {
     currency: String,
     #[serde(default)]
     booth: bool,
+    /// Filigrana: PNG trasparente in base64.
+    #[serde(default)]
+    mark: Option<String>,
 }
 
 async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
@@ -577,6 +592,11 @@ async fn create(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthCl
         return Err(disabled());
     }
     let title = short(&b.title.replace('\n', " "), 80);
+    // Con gli originali da scaricare la filigrana non serve a niente.
+    let mark = match b.mark.filter(|_| b.kind == Kind::Give && !b.download) {
+        None => None,
+        Some(m) => Some(base64::engine::general_purpose::STANDARD.decode(m).ok().filter(|m| crate::thumb::Mark::open(m).is_some()).ok_or_else(|| fail(StatusCode::BAD_REQUEST, tr!("filigrana non valida", "invalid watermark")))?),
+    };
     let hours = b.hours.map(|h| u64::from(h.clamp(1, 24 * 90)));
     // Le copie preparate non restano in giro per sempre.
     let hours = hours.or((b.kind == Kind::Give).then_some(24 * 7));
@@ -600,8 +620,9 @@ async fn create(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthCl
         choose: b.choose,
         keep_days: b.keep_days.unwrap_or(7).clamp(1, 90),
         booth: b.booth,
+        mark: false,
     };
-    s.guests().create(l).map(Json).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    s.guests().create(l, mark.as_deref()).map(Json).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 async fn remove(State(s): State<Arc<Server>>, Path(id): Path<String>) -> StatusCode {
@@ -659,14 +680,14 @@ mod tests {
     use super::*;
 
     fn link(kind: Kind, expires: Option<u64>) -> Link {
-        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], currency: String::new(), booth: false }
+        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], currency: String::new(), booth: false, mark: false }
     }
 
     #[test]
     fn only_the_exact_address_opens() {
         let d = tempfile::tempdir().unwrap();
         let g = Guests::new(d.path());
-        let l = g.create(link(Kind::Take, None)).unwrap();
+        let l = g.create(link(Kind::Take, None), None).unwrap();
         assert!(is_hex(&l.id, 32));
         assert!(g.open(&l.id).is_some());
         for bad in ["", "..", "../clienti", &l.id[..31], &l.id.to_uppercase().replace(|c: char| c.is_ascii_digit(), "A")] {
@@ -683,8 +704,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let g = Guests::new(d.path());
         let (t0, who) = (now(), "0123456789abcdef");
-        let give = g.create(link(Kind::Give, Some(t0 + 100))).unwrap();
-        let take = g.create(link(Kind::Take, Some(t0 + 100))).unwrap();
+        let give = g.create(link(Kind::Give, Some(t0 + 100)), None).unwrap();
+        let take = g.create(link(Kind::Take, Some(t0 + 100)), None).unwrap();
         g.note(&take.id, who, |v| v.name = "Anna".into()).unwrap();
         let dir = g.folder(&take.id, who).unwrap();
         std::fs::create_dir_all(&dir).unwrap();
@@ -718,7 +739,7 @@ mod tests {
     fn a_fixed_sign_stays() {
         let d = tempfile::tempdir().unwrap();
         let g = Guests::new(d.path());
-        let l = g.create(link(Kind::Take, None)).unwrap();
+        let l = g.create(link(Kind::Take, None), None).unwrap();
         g.note(&l.id, "0123456789abcdef", |_| ()).unwrap();
         assert_eq!((g.next_number(&l.id), g.next_number(&l.id)), (1, 2));
         assert!(g.set_ready(&l.id, "0123456789abcdef", true) && g.visitors(&l.id)[0].ready);

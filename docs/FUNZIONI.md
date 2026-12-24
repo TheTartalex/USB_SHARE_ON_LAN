@@ -152,6 +152,11 @@ scaricano, ma dal browser non si stampano.
 
 ![Il telefono del cliente: scelta delle foto, ordine, numero, consegna](img/telefono-cliente.png)
 
+Se il cliente può soltanto guardare, si può mettere una **scritta sopra le
+anteprime** (per esempio il nome del negozio): la aggiunge il server, quindi non si
+toglie dal telefono, e in cambio le foto si vedono anche a tutto schermo. Gli
+originali restano puliti e non escono finché non lo si permette.
+
 ## Etichette
 
 ![Etichette su foglio A4, da una tabella](img/pc-etichette.png)
