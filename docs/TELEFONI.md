@@ -66,7 +66,8 @@ l'accesso subito.
 l'ombra della mano; gli angoli si trovano da soli e si correggono col dito, con la
 lente. La pagina esce dritta e pulita, a colori, in bianco e nero o com'è; se ne
 aggiungono quante servono e parte **un solo PDF** verso i PC scelti, o nei file in
-comune se non se ne sceglie nessuno. Tutto avviene nel telefono.
+comune se non se ne sceglie nessuno. Con «Stampa le pagine» si fa una fotocopia sulla
+stampante scelta più sotto. Raddrizzare e pulire avviene tutto nel telefono.
 
 ![Documento fotografato, angoli e pagine](img/telefono-documento.png)
 

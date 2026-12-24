@@ -140,7 +140,7 @@ function docBox(host) {
     const n = d.pages.length;
     host.innerHTML = `<h2>${T('Scansiona un documento', 'Scan a document')}</h2><div class="card stack">${n ? `<div class="docp">${d.pages.map((p, i) => `<div><img src="${p.url}" alt="${T('Pagina', 'Page')} ${i + 1}"><button class="btn small" data-rot="${i}" aria-label="${T('Gira la pagina', 'Rotate the page')} ${i + 1}">↻</button><button class="btn small" data-del="${i}" aria-label="${T('Togli la pagina', 'Remove the page')} ${i + 1}">✕</button></div>`).join('')}</div>
       <div class="seg" role="radiogroup" aria-label="${T('Aspetto', 'Look')}">${DOC_LOOKS().map(([k, t]) => `<button role="radio" data-look="${k}" class="${k === d.look ? 'sel' : ''}" aria-checked="${k === d.look}">${t}</button>`).join('')}</div>
-      ${take(T('Aggiungi una pagina', 'Add a page'), 'block')}<button class="btn primary block" id="doc-go">${T(`Manda il PDF (${n} ${n === 1 ? 'pagina' : 'pagine'})`, `Send the PDF (${n} ${n === 1 ? 'page' : 'pages'})`)}</button>`
+      ${take(T('Aggiungi una pagina', 'Add a page'), 'block')}<button class="btn primary block" id="doc-go">${T(`Manda il PDF (${n} ${n === 1 ? 'pagina' : 'pagine'})`, `Send the PDF (${n} ${n === 1 ? 'page' : 'pages'})`)}</button>${state.mail && state.mail.printers.length ? `<button class="btn block" id="doc-print">${T('Stampa le pagine', 'Print the pages')}</button>` : ''}`
       : `<p class="muted small">${T('Fotografa il foglio: lo raddrizza, toglie le ombre e ne fa un PDF.', 'Take a photo of the sheet: it is straightened, shadows are removed, and it becomes a PDF.')}</p>${take(T('Fotografa un foglio', 'Photograph a sheet'), 'block')}`}</div>`;
     const f = host.querySelector('input[type=file]'); f.onchange = async () => {
       const file = f.files[0]; f.value = ''; if (!file) return;
@@ -149,6 +149,12 @@ function docBox(host) {
     host.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => { const [p] = d.pages.splice(+b.dataset.del, 1); URL.revokeObjectURL(p.url); draw(); }));
     host.querySelectorAll('[data-rot]').forEach((b) => (b.onclick = async () => { b.disabled = true; const i = +b.dataset.rot, s = await docLoad(d.pages[i].raw, 9999), c = docCanvas(s.height, s.width), g = c.getContext('2d', { willReadFrequently: true }); g.translate(c.width, 0); g.rotate(Math.PI / 2); g.drawImage(s, 0, 0); URL.revokeObjectURL(d.pages[i].url); d.pages[i] = await page(c); draw(); }));
     host.querySelectorAll('[data-look]').forEach((b) => (b.onclick = async () => { host.querySelectorAll('button').forEach((x) => (x.disabled = true)); d.look = b.dataset.look; for (let i = 0; i < d.pages.length; i++) { const s = await docLoad(d.pages[i].raw, 9999); URL.revokeObjectURL(d.pages[i].url); d.pages[i] = await page(s, d.pages[i].raw); } draw(); }));
+    // Fotocopia: ogni pagina intera sul foglio, dalla stampante scelta in «Stampa foto».
+    const pr = host.querySelector('#doc-print'); if (pr) pr.onclick = () => {
+      const o = state.print || {}, p = state.mail.printers.find((x) => x.key === o.key) || state.mail.printers[0], copies = o.copies || 1;
+      if (!confirm(T(`Stampare ${n === 1 ? 'la pagina' : `le ${n} pagine`} su ${p.name}${copies > 1 ? `, ${copies} copie` : ''}?`, `Print ${n === 1 ? 'the page' : `the ${n} pages`} on ${p.name}${copies > 1 ? `, ${copies} copies` : ''}?`))) return;
+      printPhotos(d.pages.map((x, i) => new File([x.blob], `${T('Documento', 'Document')}-${i + 1}.jpg`, { type: 'image/jpeg' })), { key: p.key, copies, whole: true }); $('#printbox').scrollIntoView({ block: 'nearest' });
+    };
     if (n) host.querySelector('#doc-go').onclick = async (e) => {
       e.target.disabled = true; const list = []; for (const p of d.pages) list.push({ w: p.w, h: p.h, jpeg: new Uint8Array(await p.blob.arrayBuffer()) });
       const t = new Date(), z = (x) => String(x).padStart(2, '0'), file = new File([docPdf(list)], `${T('Documento', 'Document')} ${t.getFullYear()}-${z(t.getMonth() + 1)}-${z(t.getDate())} ${z(t.getHours())}.${z(t.getMinutes())}.pdf`, { type: 'application/pdf' });
