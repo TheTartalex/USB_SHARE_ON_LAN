@@ -623,6 +623,9 @@ mod tests {
         // SAFETY: puntatori a variabili locali, nome più corto del buffer.
         let mut far = unsafe {
             assert_eq!(libc::openpty(&mut m, &mut s, name.as_mut_ptr(), std::ptr::null_mut(), std::ptr::null_mut()), 0);
+            // Le prove in parallelo avviano altri programmi: non devono tenerla aperta.
+            libc::fcntl(m, libc::F_SETFD, libc::FD_CLOEXEC);
+            libc::fcntl(s, libc::F_SETFD, libc::FD_CLOEXEC);
             std::fs::File::from_raw_fd(m)
         };
         let path = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }.to_string_lossy().into_owned();

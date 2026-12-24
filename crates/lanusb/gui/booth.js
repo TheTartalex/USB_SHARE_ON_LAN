@@ -17,10 +17,12 @@ async function pageBooth(main, arg, alive) {
   S.devices = await srv('/devices').then((r) => r.devices || r); if (!alive()) return;
   const has = (s) => S.devices.filter((d) => d.online && isShared(d) && servicesOf(d).includes(s));
   const cams = has('video'), prs = has('print');
-  const c = { cam: '', printer: '', kind: 'strip3', look: '', bg: '#ffffff', secs: 3, text: '', date: true, logo: false, copies: 1, auto: false, save: true, share: false, sound: true, mirror: true, paper: '', ...jsonOf('lanusb-booth', {}) };
+  const c = { cam: '', printer: '', kind: 'strip3', look: '', bg: '#ffffff', secs: 3, text: '', date: true, logo: false, copies: 1, auto: false, save: true, share: false, qr: false, sound: true, mirror: true, paper: '', ...jsonOf('lanusb-booth', {}) };
   if (arg && cams.some((d) => d.key === arg)) c.cam = arg;
   if (!cams.some((d) => d.key === c.cam)) c.cam = (cams[0] || {}).key || '';
   if (!prs.some((d) => d.key === c.printer) && c.printer !== '-') c.printer = (prs[0] || {}).key || '-';
+  const g = (await features()).includes('guests') ? await srv('/guests', { fresh: true }).catch(() => null) : null, canQr = !!(g && g.enabled && g.bases.length); if (!alive()) return;
+  const gbase = canQr ? (g.bases.includes(localStorage.getItem('lanusb-gbase')) ? localStorage.getItem('lanusb-gbase') : g.bases[0]) : '';
   const opt = (l, v) => l.map(([k, t]) => `<option value="${esc(k)}" ${String(k) === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('');
   const chk = (n, t) => `<label class="chk"><input type="checkbox" name="${n}" ${c[n] ? 'checked' : ''}> ${t}</label>`;
   main.innerHTML = `<div class="head"><div><h1>${L('Cabina foto', 'Photo booth')}</h1><p class="sub">${L('Conto alla rovescia, scatti, striscia e stampa: chi è davanti alla webcam fa tutto con un tocco.', 'Countdown, shots, strip and print: whoever is in front of the webcam does it all with one touch.')}</p></div>
@@ -40,7 +42,7 @@ async function pageBooth(main, arg, alive) {
       <label class="field">${L('Stampante', 'Printer')} <select name="printer">${opt([...prs.map((d) => [d.key, d.name]), ['-', L('Nessuna, salva soltanto', 'None, only save')]], c.printer)}</select></label>
       <label class="field">${L('Carta', 'Paper')} <select name="paper"></select></label>
       <label class="field">${L('Copie', 'Copies')} <input type="number" name="copies" min="1" max="20" value="${c.copies}"></label></div>
-      ${chk('auto', L('Stampa da sola, senza chiedere conferma', 'Print by itself, without asking'))}${chk('save', L('Salva foto e fogli su questo PC (Download)', 'Save photos and sheets on this PC (Downloads)'))}${chk('share', L('Metti i fogli nei file in comune, così si prendono dai telefoni autorizzati', 'Put the sheets in the common files, so authorised phones can get them'))}
+      ${chk('auto', L('Stampa da sola, senza chiedere conferma', 'Print by itself, without asking'))}${chk('save', L('Salva foto e fogli su questo PC (Download)', 'Save photos and sheets on this PC (Downloads)'))}${chk('share', L('Metti i fogli nei file in comune, così si prendono dai telefoni autorizzati', 'Put the sheets in the common files, so authorised phones can get them'))}${canQr ? chk('qr', L('Alla fine mostra un QR: chi è in posa si scarica le foto sul telefono (per un giorno)', 'Show a QR code at the end: people download their photos to the phone (for one day)')) : ''}
       ${chk('mirror', L('Mostra la webcam allo specchio (la foto resta dritta)', 'Show the webcam mirrored (the photo is not)'))}${chk('sound', L('Suoni', 'Sounds'))}
       <p class="meta" id="bo-tip"></p></section>
       <section class="card booth-p"><h2>${L('Anteprima', 'Preview')}</h2><div id="bo-prev"></div></section></form>`;
@@ -77,18 +79,18 @@ async function pageBooth(main, arg, alive) {
   }
   form.onsubmit = (e) => e.preventDefault();
   form.oninput = (e) => { const n = e.target.name; if (!n) return; c[n] = e.target.type === 'checkbox' ? e.target.checked : ['secs', 'copies'].includes(n) ? Math.max(1, +e.target.value || 1) : e.target.value; localStorage.setItem('lanusb-booth', JSON.stringify(c)); if (n === 'printer') caps(); else prev(); };
-  $('#bo-go').onclick = () => boothRun({ c, cam: cams.find((d) => d.key === c.cam), printer: prs.find((d) => d.key === c.printer), shots: kind()[2], compose, frame, paper });
+  $('#bo-go').onclick = () => boothRun({ c, cam: cams.find((d) => d.key === c.cam), printer: prs.find((d) => d.key === c.printer), shots: kind()[2], compose, frame, paper, gbase: c.qr ? gbase : '' });
   caps();
 }
 
 /** La cabina a tutto schermo. Si esce con Esc. */
-async function boothRun({ c, cam, printer, shots: N, compose, frame, paper }) {
+async function boothRun({ c, cam, printer, shots: N, compose, frame, paper, gbase }) {
   const root = document.createElement('div'); root.className = 'booth'; root.tabIndex = -1;
   root.innerHTML = `<div class="bo-live ${c.mirror ? 'mir' : ''}"><canvas></canvas><div class="bo-crop"></div></div><div class="bo-count" aria-live="assertive"></div><div class="bo-flash"></div>
     <ol class="bo-th">${'<li></li>'.repeat(N)}</ol>
     <div class="bo-msg"></div>
     <div class="bo-start"><button type="button" class="bo-big">${L('Tocca per iniziare', 'Touch to start')}</button><small>${N > 1 ? L(`${N} scatti, ${c.secs} secondi l'uno dall'altro`, `${N} shots, ${c.secs} seconds apart`) : L(`uno scatto, dopo ${c.secs} secondi`, `one shot, after ${c.secs} seconds`)}</small></div>
-    <div class="bo-end" hidden><div class="bo-sheet"></div><div class="bo-b"></div></div><button type="button" class="bo-x" title="${L('Chiudi (Esc)', 'Close (Esc)')}" aria-label="${L('Chiudi', 'Close')}">✕</button>`;
+    <div class="bo-end" hidden><div class="bo-sheet"></div><div class="bo-r"><div class="bo-b"></div><div class="bo-qr" hidden></div></div></div><button type="button" class="bo-x" title="${L('Chiudi (Esc)', 'Close (Esc)')}" aria-label="${L('Chiudi', 'Close')}">✕</button>`;
   document.body.append(root); root.focus();
   root.requestFullscreen && root.requestFullscreen().catch(() => {});
   let lock = null; if (navigator.wakeLock) navigator.wakeLock.request('screen').then((l) => { lock = l; if (closed) l.release(); }).catch(() => {});
@@ -113,7 +115,7 @@ async function boothRun({ c, cam, printer, shots: N, compose, frame, paper }) {
   }
   async function go() {
     if (busy || !live) return; busy = true; n++;
-    const got = []; $q('.bo-start').hidden = true; $q('.bo-end').hidden = true; root.querySelectorAll('.bo-th li').forEach((l) => { l.innerHTML = ''; l.className = ''; });
+    const got = []; $q('.bo-start').hidden = true; $q('.bo-end').hidden = true; $q('.bo-qr').hidden = true; root.querySelectorAll('.bo-th li').forEach((l) => { l.innerHTML = ''; l.className = ''; });
     try {
       for (let i = 0; i < N; i++) {
         root.querySelectorAll('.bo-th li')[i].className = 'now';
@@ -126,24 +128,37 @@ async function boothRun({ c, cam, printer, shots: N, compose, frame, paper }) {
       msg(L('Un attimo…', 'One moment…'));
       const shots = await Promise.all(got.map((x) => x.best)); if (closed) return;
       const sheet = compose(shots, 300 / 25.4), blob = await blobOf(sheet, 'image/jpeg', 0.97), stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-'), name = `${L('cabina', 'booth')}-${stamp}.jpg`;
+      const singles = []; if (c.save || gbase) for (let i = 0; i < shots.length; i++) { const p = canvasOf(shots[i].width, shots[i].height); p.getContext('2d').drawImage(shots[i], 0, 0); singles.push({ name: name.replace('.jpg', `-${i + 1}.jpg`), b: await blobOf(p, 'image/jpeg', 0.95) }); }
       if (closed) return;
-      if (c.save) { const dl = (b, m) => { const u = URL.createObjectURL(b); downloadUrl(u, m); setTimeout(() => URL.revokeObjectURL(u), 60000); }; dl(blob, name); for (let i = 0; i < shots.length; i++) { const p = canvasOf(shots[i].width, shots[i].height); p.getContext('2d').drawImage(shots[i], 0, 0); dl(await blobOf(p, 'image/jpeg', 0.95), name.replace('.jpg', `-${i + 1}.jpg`)); } }
+      if (c.save) { const dl = (b, m) => { const u = URL.createObjectURL(b); downloadUrl(u, m); setTimeout(() => URL.revokeObjectURL(u), 60000); }; dl(blob, name); singles.forEach((f) => dl(f.b, f.name)); }
       if (c.share) srv(`/m/files/${enc(name)}?offset=0&total=${blob.size}`, { method: 'PUT', body: blob, headers: { 'content-type': 'application/octet-stream' } }).catch((e) => msg(L('Non copiata nei file in comune: ', 'Not copied to the common files: ') + e.message));
-      msg(''); end(sheet, blob, name);
+      msg(''); end(sheet, blob, name); if (gbase) takeHome([{ name, b: blob }, ...singles], n);
     } catch (e) { if (!closed) { msg(e.message); await sleep(4000); again(); } } finally { got.forEach((x) => { x.best.then((b) => { b.close(); if (b !== x.quick) x.quick.close(); }).catch(() => {}); }); }
   }
-  function again() { if (closed) return; busy = false; msg(''); $q('.bo-end').hidden = true; $q('.bo-start').hidden = false; root.querySelectorAll('.bo-th li').forEach((l) => { l.innerHTML = ''; l.className = ''; }); }
+  /** Un collegamento solo per questo giro di scatti, che scade da solo. */
+  async function takeHome(files, me) {
+    const box = $q('.bo-qr'), here = () => !closed && n === me && busy; box.hidden = false; box.innerHTML = `<p>${L('Preparo le foto per il telefono…', 'Getting the photos ready for your phone…')}</p>`;
+    let l = null;
+    try {
+      l = await srv('/guests', { method: 'POST', json: { kind: 'give', title: c.text.trim() || L('Cabina foto', 'Photo booth'), hours: 24, download: true, choose: false, booth: true, client: S.me.name } });
+      await giveFiles(l.id, files.map((f) => ({ name: f.name, get: () => f.b })), () => {});
+      const [q] = await call('/api/qr', { method: 'POST', json: [`${gbase}/c/${l.id}`] });
+      if (here()) box.innerHTML = `${qrSvg(q)}<p><b>${L('Portati via le foto', 'Take the photos home')}</b><br>${L('Inquadra il codice con il telefono, collegato a questo Wi‑Fi.', 'Scan the code with your phone, on this Wi‑Fi.')}</p>`;
+    } catch (e) { if (l) srv('/guests/' + l.id, { method: 'DELETE' }).catch(() => {}); if (here()) box.innerHTML = `<p>${esc(L('Niente QR: ', 'No QR code: ') + e.message)}</p>`; }
+  }
+  /** Il tempo di inquadrare il QR, poi avanti il prossimo. */
+  const linger = (b, text, short) => { const me = n; b.innerHTML = `<p class="bo-ok">${text}</p>${gbase || !printer ? `<button type="button" class="bo-big">${L('Un\'altra', 'Another one')}</button>` : ''}`; const x = b.querySelector('button'); if (x) x.onclick = again; sleep(gbase ? 45000 : short).then(() => { if (n === me && busy) again(); }); };
+  function again() { if (closed) return; busy = false; msg(''); $q('.bo-end').hidden = true; $q('.bo-qr').hidden = true; $q('.bo-start').hidden = false; root.querySelectorAll('.bo-th li').forEach((l) => { l.innerHTML = ''; l.className = ''; }); }
   async function print(blob, name, copies) {
     const b = $q('.bo-b'); b.innerHTML = `<p>${L('Invio alla stampante…', 'Sending to the printer…')}</p>`;
     try {
       await srv(`/devices/${enc(printer.key)}/print?client=${enc(S.me.name)}&name=${enc(name)}&settings=${enc(JSON.stringify({ copies, media: paper().name || null, fit: 'fill' }))}`, { method: 'POST', body: blob, headers: { 'content-type': 'application/octet-stream' } });
-      b.innerHTML = `<p class="bo-ok">${L('In stampa! Ritirala tra poco.', 'Printing! Pick it up in a moment.')}</p>`; beep(880, 200); await sleep(5000);
-    } catch (e) { b.innerHTML = `<p>${esc(L('Non stampata: ', 'Not printed: ') + e.message)}</p>`; await sleep(7000); }
-    again();
+      beep(880, 200); linger(b, L('In stampa! Ritirala tra poco.', 'Printing! Pick it up in a moment.'), 5000);
+    } catch (e) { linger(b, esc(L('Non stampata: ', 'Not printed: ') + e.message), 7000); }
   }
   function end(sheet, blob, name) {
-    const box = $q('.bo-sheet'); box.innerHTML = ''; box.append(sheet); $q('.bo-end').hidden = false; const b = $q('.bo-b'), me = n;
-    if (!printer) { b.innerHTML = `<p class="bo-ok">${c.save || c.share ? L('Salvata!', 'Saved!') : L('Fatto!', 'Done!')}</p><button type="button" class="bo-big">${L('Un\'altra', 'Another one')}</button>`; b.querySelector('button').onclick = again; sleep(20000).then(() => { if (n === me && busy) again(); }); return; }
+    const box = $q('.bo-sheet'); box.innerHTML = ''; box.append(sheet); $q('.bo-end').hidden = false; const b = $q('.bo-b');
+    if (!printer) return linger(b, c.save || c.share ? L('Salvata!', 'Saved!') : L('Fatto!', 'Done!'), 20000);
     if (c.auto) return print(blob, name, c.copies);
     let k = c.copies, left = 60; const draw = () => { b.innerHTML = `<div class="bo-n"><button type="button" data-k="-1" aria-label="${L('Una copia in meno', 'One copy less')}">−</button><b>${k} ${k === 1 ? L('copia', 'copy') : L('copie', 'copies')}</b><button type="button" data-k="1" aria-label="${L('Una copia in più', 'One copy more')}">+</button></div><button type="button" class="bo-big" id="bo-print">${L('Stampa', 'Print')}</button><button type="button" class="bo-again">${L('Rifai', 'Again')}</button><small>${L(`si chiude da sola tra ${left} s`, `closes by itself in ${left} s`)}</small>`;
       b.querySelectorAll('[data-k]').forEach((x) => (x.onclick = () => { k = Math.max(1, Math.min(Math.max(c.copies, 10), k + +x.dataset.k)); left = 60; draw(); })); b.querySelector('#bo-print').onclick = () => { left = -1; print(blob, name, k); }; b.querySelector('.bo-again').onclick = () => { left = -1; again(); }; };

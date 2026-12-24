@@ -60,6 +60,9 @@ pub struct Link {
     pub formats: Vec<Format>,
     #[serde(default)]
     pub currency: String,
+    /// Fatto dalla cabina foto, uno per giro di scatti: in elenco stanno insieme.
+    #[serde(default)]
+    pub booth: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -539,6 +542,8 @@ struct NewLink {
     formats: Vec<Format>,
     #[serde(default)]
     currency: String,
+    #[serde(default)]
+    booth: bool,
 }
 
 async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
@@ -594,6 +599,7 @@ async fn create(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthCl
         download: b.download,
         choose: b.choose,
         keep_days: b.keep_days.unwrap_or(7).clamp(1, 90),
+        booth: b.booth,
     };
     s.guests().create(l).map(Json).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
@@ -653,7 +659,7 @@ mod tests {
     use super::*;
 
     fn link(kind: Kind, expires: Option<u64>) -> Link {
-        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], currency: String::new() }
+        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], currency: String::new(), booth: false }
     }
 
     #[test]

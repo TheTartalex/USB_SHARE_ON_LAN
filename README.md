@@ -102,7 +102,8 @@ server non si raggiunge mostrano il motivo e riprovano da sole.
 - **Ristampa** delle ultime stampe con un clic, con le anteprime.
 - **Scatto in studio**: la fotocamera collegata al server e ogni foto subito
   grande sullo schermo, e sul tablet del cliente che sceglie con un cuore.
-- **Cabina foto**: webcam, conto alla rovescia, striscia e stampa.
+- **Cabina foto**: webcam, conto alla rovescia, striscia e stampa, con un QR per
+  portarsi via le foto sul telefono.
 - **Clienti con il telefono**: un QR sul banco e mandano le foto da stampare, o
   guardano e scelgono le loro. Niente app.
 - **Console seriale** per Arduino, bilance e stampanti 3D, da più PC insieme,

@@ -74,6 +74,11 @@ cartella Download e nei file in comune, da dove li prendono i telefoni
 autorizzati. La parte chiara dell'inquadratura è quella che finisce in stampa.
 Si esce con Esc.
 
+Con «Alla fine mostra un QR» chi è in posa inquadra il codice e si scarica
+foglio e singole foto sul telefono, collegato alla stessa rete. Ogni giro di
+scatti ha il suo collegamento, che nessun altro può indovinare e che si cancella
+dopo un giorno; in **Clienti con il telefono** si possono togliere anche subito.
+
 Per avere le due strisce già separate, sulle DNP e simili si accende il taglio
 a metà («2 inch cut») nelle preferenze del driver.
 
