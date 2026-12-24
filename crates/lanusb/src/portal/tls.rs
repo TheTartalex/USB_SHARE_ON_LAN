@@ -201,8 +201,7 @@ pub struct TlsListener {
 }
 
 impl TlsListener {
-    pub async fn bind(addr: SocketAddr, tls: Arc<Tls>) -> anyhow::Result<Self> {
-        let tcp = tokio::net::TcpListener::bind(addr).await?;
+    pub fn new(tcp: tokio::net::TcpListener, tls: Arc<Tls>) -> anyhow::Result<Self> {
         let local = tcp.local_addr()?;
         let acceptor = tokio_rustls::TlsAcceptor::from(tls.server_config()?);
         let (tx, rx) = tokio::sync::mpsc::channel(64);

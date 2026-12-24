@@ -4979,16 +4979,22 @@ impl Server {
         };
         self.portal.set_tls(tls.clone());
         let addr = SocketAddr::new(ip, self.settings.ports.portal);
-        let l = match crate::portal::tls::TlsListener::bind(addr, tls).await {
-            Ok(l) => l,
-            Err(e) => {
-                tracing::warn!("pagina telefoni: HTTPS non attivo (porta {addr}): {e}");
-                return None;
-            }
-        };
-        tracing::info!("pagina telefoni e tablet: https://{addr}/m/");
+        let first = tokio::net::TcpListener::bind(addr).await;
         let app = self.router().into_make_service_with_connect_info::<SocketAddr>();
         Some(tokio::spawn(async move {
+            let tcp = match first {
+                // Un server che si sta ancora chiudendo: tra poco la lascia.
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                    tracing::warn!("pagina telefoni: porta {addr} occupata, si riprova");
+                    crate::net::bind_when_free(addr).await
+                }
+                r => r,
+            };
+            let l = match tcp.map_err(anyhow::Error::from).and_then(|t| crate::portal::tls::TlsListener::new(t, tls)) {
+                Ok(l) => l,
+                Err(e) => return tracing::warn!("pagina telefoni: HTTPS non attivo (porta {addr}): {e}"),
+            };
+            tracing::info!("pagina telefoni e tablet: https://{addr}/m/");
             if let Err(e) = axum::serve(l.tap_io(|_| {}), app).await {
                 tracing::warn!("pagina telefoni: HTTPS fermo: {e}");
             }

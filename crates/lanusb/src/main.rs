@@ -2565,6 +2565,20 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
     } else {
         match tokio::net::TcpListener::bind(tunnel_bind).await {
             Ok(l) => Some(tokio::spawn(server::serve_tunnel(srv.clone(), l))),
+            // Un server che si sta ancora chiudendo: tra poco la lascia.
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                tracing::warn!("tunnel USB/IP cifrato: porta {tunnel_bind} occupata, si riprova");
+                let srv = srv.clone();
+                Some(tokio::spawn(async move {
+                    match lanusb::net::bind_when_free(tunnel_bind).await {
+                        Ok(l) => {
+                            tracing::info!("tunnel USB/IP cifrato: porta {tunnel_bind} di nuovo libera");
+                            server::serve_tunnel(srv, l).await;
+                        }
+                        Err(e) => tracing::warn!("tunnel USB/IP cifrato non attivo (porta {tunnel_bind}): {e}"),
+                    }
+                }))
+            }
             Err(e) => {
                 tracing::warn!("tunnel USB/IP cifrato non attivo (porta {tunnel_bind}): {e}");
                 None

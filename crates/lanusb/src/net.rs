@@ -303,6 +303,16 @@ fn is_local(host: &str) -> bool {
     h.eq_ignore_ascii_case("localhost") || h.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
+/// Apre `addr` appena chi la occupa la lascia; gli altri errori tornano subito.
+pub async fn bind_when_free(addr: std::net::SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
+    loop {
+        match tokio::net::TcpListener::bind(addr).await {
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
+            r => return r,
+        }
+    }
+}
+
 /// Ogni pezzo parte subito. Di serie TCP trattiene la coda di ciascuna
 /// immagine finché non arriva la conferma della precedente, che Windows può
 /// ritardare fino a 200 ms: si vedeva in Guarda live, nei programmi remoti e
