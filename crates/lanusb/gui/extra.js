@@ -151,7 +151,7 @@ async function netTestDialog() {
       <div class="nt-n"><b id="nt-n">–</b><span id="nt-u">Mbit/s</span></div></div>
       <ol class="nt-s" id="nt-s">${[['ping', L('Ritardo', 'Latency')], ['down', L('Dal server', 'From the server')], ['up', L('Al server', 'To the server')]].map(([k, n]) => `<li data-k="${k}"><span>${n}</span><b>–</b></li>`).join('')}</ol></div>
     <div id="nt-r" class="nt-r"></div>
-    <menu><button class="btn" type="button" id="nt-again" disabled>${L('Ripeti', 'Run again')}</button><button class="btn p" value="ok">${L('Chiudi', 'Close')}</button></menu>`, { cls: 'nettest', onOpen: () => {
+    <div class="dlg-actions"><button class="btn" type="button" id="nt-again" disabled>${L('Ripeti', 'Run again')}</button><button class="btn p" value="ok">${L('Chiudi', 'Close')}</button></div>`, { cls: 'nettest', onOpen: () => {
     const gauge = $('#nt-v'), big = $('#nt-n'), unit = $('#nt-u');
     let shown = 0, target = 0, busy = false;
     const tick = () => {
@@ -351,7 +351,7 @@ async function whenDialog(d) {
       ${opt('program', L('Quando apro un programma', 'When I open a program'), L('Il dispositivo arriva quando lo apri e torna libero per gli altri quando lo chiudi.', 'The device arrives when you open it and is free for others when you close it.'), `<div class="sub-o"><input type="text" id="wh-prog" value="${esc(prog)}" placeholder="${L('Nome del programma, es. lightburn', 'Program name, e.g. lightburn')}" list="wh-list" autocomplete="off"><datalist id="wh-list"></datalist><div class="chips" id="wh-run"></div></div>`)}
       ${opt('hours', L('In certi orari', 'At certain times'), L('Per esempio solo in orario di lavoro.', 'For example only in working hours.'), `<div class="sub-o"><input type="time" id="wh-a" value="${hm(h.from)}"> – <input type="time" id="wh-b" value="${hm(h.to)}"><div class="days">${DAYS().map((n, i) => `<label><input type="checkbox" data-day="${i}" ${h.days & (1 << i) ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div></div>`)}
       ${opt('stream', L('Durante lo streaming di giochi', 'While streaming games'), L('Con Sunshine, Apollo o Parsec: volanti e controller.', 'With Sunshine, Apollo or Parsec: wheels and controllers.'))}</div>
-    <menu>${f.key ? `<button class="btn danger" value="off" style="margin-right:auto">${L('Non collegare più da solo', 'Stop connecting')}</button>` : ''}<button class="btn" value="">${L('Annulla', 'Cancel')}</button><button class="btn p" value="ok" id="wh-ok">${L('Salva', 'Save')}</button></menu>`, { onOpen: (dl) => {
+    <div class="dlg-actions">${f.key ? `<button class="btn danger" value="off" style="margin-right:auto">${L('Non collegare più da solo', 'Stop connecting')}</button>` : ''}<button class="btn" value="">${L('Annulla', 'Cancel')}</button><button class="btn p" value="ok" id="wh-ok">${L('Salva', 'Save')}</button></div>`, { onOpen: (dl) => {
     const lay = () => { const w = dl.querySelector('[name=when]:checked'); dl.querySelectorAll('.opt').forEach((o) => o.classList.toggle('on', o.contains(w))); $('#wh-ok').disabled = w && w.value === 'program' && !$('#wh-prog').value.trim(); };
     dl.querySelectorAll('[name=when]').forEach((r) => (r.onchange = lay));
     $('#wh-prog').oninput = lay;

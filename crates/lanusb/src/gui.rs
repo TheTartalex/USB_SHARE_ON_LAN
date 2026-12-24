@@ -101,7 +101,7 @@ pub struct Gui {
     /// Principale chiesto all'apertura (`--server`).
     hint: Option<String>,
     /// File da stampare scelti con «Stampa con LanUSB», per numero.
-    staged: Mutex<HashMap<String, PathBuf>>,
+    staged: Mutex<HashMap<String, Staged>>,
 }
 
 /// Dove si annota l'istanza in corso (per utente).
@@ -164,13 +164,10 @@ fn enc(s: &str) -> String {
 
 /// Apre l'interfaccia (sulla pagina `page`, es. "app/ID"), riusando
 /// l'istanza già avviata se c'è.
-pub async fn run(page: Option<String>, server: Option<String>, open_window: bool, print: Option<PathBuf>) -> anyhow::Result<()> {
+pub async fn run(page: Option<String>, server: Option<String>, open_window: bool, print: Vec<PathBuf>) -> anyhow::Result<()> {
     crate::mem::start_trimmer();
-    // «Stampa con LanUSB» dal menu dei file: la pagina di stampa con il file.
-    let print = match print {
-        Some(f) => Some(std::fs::canonicalize(&f).map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?).filter(|f| f.is_file()),
-        None => None,
-    };
+    // «Stampa con LanUSB» dal menu dei file: la pagina di stampa con le foto.
+    let print = if print.is_empty() { None } else { Some(crate::printmenu::real_files(&print)?) };
     let print_id = print.as_ref().map(|_| lanusb_core::identity::random_nonce());
     let page = match &print_id {
         Some(id) => Some(format!("stampa/{id}")),
@@ -200,7 +197,7 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
                 (Some(f), Some(id)) if alive => reqwest::Client::new()
                     .post(format!("http://127.0.0.1:{}/api/stage", i.port))
                     .header("x-lanusb-gui", &i.token)
-                    .json(&serde_json::json!({ "id": id, "path": f }))
+                    .json(&serde_json::json!({ "id": id, "path": f[0], "paths": f }))
                     .timeout(Duration::from_secs(5))
                     .send()
                     .await
@@ -231,7 +228,7 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
         windows: Mutex::new(Windows::default()),
         uses: tokio::sync::Mutex::new(HashMap::new()),
         hint: server,
-        staged: Mutex::new(print_id.zip(print).into_iter().collect()),
+        staged: Mutex::new(print_id.zip(print).map(|(id, f)| (id, Staged::new(f))).into_iter().collect()),
     });
     let file = instance_file();
     if let Some(d) = file.parent() {
@@ -322,6 +319,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/stage", post(stage_file))
         .route("/api/stage/{id}", get(staged_info))
         .route("/api/stage/{id}/data", get(staged_data))
+        .route("/api/stage/{id}/send", post(staged_send))
         .route("/api/p/{target}/{*rest}", any(proxy).layer(axum::extract::DefaultBodyLimit::max(crate::exchange::MAX_UPLOAD)))
         .route("/ws/{target}/{*rest}", get(ws_proxy))
         .layer(axum::middleware::from_fn(log_operations))
@@ -1679,38 +1677,97 @@ async fn open_float(State(g): State<Arc<Gui>>, Json(r): Json<FloatReq>) -> Statu
     StatusCode::NO_CONTENT
 }
 
+/// Foto scelte con «Stampa con LanUSB», in attesa di essere stampate.
+#[derive(Clone)]
+struct Staged {
+    files: Vec<PathBuf>,
+    sent: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl Staged {
+    fn new(files: Vec<PathBuf>) -> Self {
+        Self { files, sent: Default::default() }
+    }
+
+    /// Nomi per il server: validi su Windows e tutti diversi.
+    fn names(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for f in &self.files {
+            let name = crate::exchange::fix_file_name(&f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+            let (stem, ext) = name.rsplit_once('.').map(|(a, b)| (a.to_string(), format!(".{b}"))).unwrap_or((name.clone(), String::new()));
+            let mut n = name;
+            let mut i = 2;
+            while out.iter().any(|o| o.eq_ignore_ascii_case(&n)) {
+                n = format!("{stem} ({i}){ext}");
+                i += 1;
+            }
+            out.push(n);
+        }
+        out
+    }
+}
+
 #[derive(Deserialize)]
 struct StageReq {
     id: String,
+    #[serde(default)]
     path: PathBuf,
+    /// Più foto (dalla 0.4.4).
+    #[serde(default)]
+    paths: Vec<PathBuf>,
 }
 
-/// Un altro `lanusb gui --print` passa il suo file a questa istanza.
+/// Un altro `lanusb gui --print` passa le sue foto a questa istanza.
 async fn stage_file(State(g): State<Arc<Gui>>, Json(r): Json<StageReq>) -> StatusCode {
-    if r.id.is_empty() || !r.id.chars().all(|c| c.is_ascii_alphanumeric()) || !r.path.is_file() {
+    let files = if r.paths.is_empty() { vec![r.path] } else { r.paths };
+    if r.id.is_empty() || !r.id.chars().all(|c| c.is_ascii_alphanumeric()) || !files.iter().all(|f| f.is_file()) {
         return StatusCode::BAD_REQUEST;
     }
-    g.staged.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(r.id, r.path);
+    g.staged.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(r.id, Staged::new(files));
     StatusCode::NO_CONTENT
 }
 
-fn staged(g: &Gui, id: &str) -> Option<PathBuf> {
+fn staged(g: &Gui, id: &str) -> Option<Staged> {
     g.staged.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(id).cloned()
 }
 
 async fn staged_info(State(g): State<Arc<Gui>>, Path(id): Path<String>) -> Response {
-    let Some(f) = staged(&g, &id) else { return StatusCode::NOT_FOUND.into_response() };
-    let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
-    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Json(serde_json::json!({ "name": name, "size": size, "printable": lanusb_core::autoshare::print::windows_printable(&f) })).into_response()
+    let Some(st) = staged(&g, &id) else { return StatusCode::NOT_FOUND.into_response() };
+    let files: Vec<serde_json::Value> = st
+        .files
+        .iter()
+        .zip(st.names())
+        .map(|(f, name)| serde_json::json!({ "name": name, "size": std::fs::metadata(f).map(|m| m.len()).unwrap_or(0), "printable": lanusb_core::autoshare::print::windows_printable(f) }))
+        .collect();
+    Json(serde_json::json!({ "files": files, "sent": st.sent.load(std::sync::atomic::Ordering::Relaxed) })).into_response()
 }
 
-async fn staged_data(State(g): State<Arc<Gui>>, Path(id): Path<String>) -> Response {
-    let Some(f) = staged(&g, &id) else { return StatusCode::NOT_FOUND.into_response() };
-    match tokio::fs::read(&f).await {
-        Ok(b) => ([(header::CONTENT_TYPE, "application/octet-stream"), (header::CACHE_CONTROL, "no-store")], b).into_response(),
-        Err(e) => (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": e.to_string() }))).into_response(),
+async fn staged_data(State(g): State<Arc<Gui>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap) -> Response {
+    let n: usize = q.get("n").and_then(|n| n.parse().ok()).unwrap_or(0);
+    let Some(f) = staged(&g, &id).and_then(|s| s.files.get(n).cloned()) else { return StatusCode::NOT_FOUND.into_response() };
+    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    crate::transfer::serve_file(&f, &name, None, &headers, true).await
+}
+
+/// Manda le foto al server, dal disco: la finestra guarda l'avanzamento.
+async fn staged_send(State(g): State<Arc<Gui>>, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let Some(st) = staged(&g, &id) else { return StatusCode::NOT_FOUND.into_response() };
+    let api = match g.api("s").await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let chunks = q.contains_key("chunks");
+    let batch = uuid::Uuid::new_v4().simple().to_string();
+    let (names, mut before) = (st.names(), 0u64);
+    st.sent.store(0, std::sync::atomic::Ordering::Relaxed);
+    for (f, name) in st.files.iter().zip(&names) {
+        let r = api.exchange_send(&g.connector.client_name, &batch, name, f, chunks, |n| st.sent.store(before + n, std::sync::atomic::Ordering::Relaxed)).await;
+        if let Err(e) = r {
+            return fail(StatusCode::BAD_GATEWAY, format!("{name}: {e:#}"));
+        }
+        before += tokio::fs::metadata(f).await.map(|m| m.len()).unwrap_or(0);
     }
+    Json(serde_json::json!({ "names": names, "batch": chunks.then_some(batch) })).into_response()
 }
 
 /// Apre `url` in una finestra a sé.

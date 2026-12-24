@@ -69,7 +69,7 @@ function liveTools({ view, stage, canvas, name, key, msg, full }) {
     const [vw, vh] = side() ? [h, w] : [w, h];
     const fullscreen = document.fullscreenElement && document.fullscreenElement.contains(view);
     const W = view.clientWidth || 640;
-    if (!fullscreen) view.style.height = Math.round(Math.min(W * vh / vw, innerHeight * 0.62)) + 'px'; else view.style.height = '';
+    if (!fullscreen) view.style.height = Math.round(Math.min(W * vh / vw, Math.max(220, Math.min(innerHeight * 0.62, innerHeight - 400)))) + 'px'; else view.style.height = '';
     const H = view.clientHeight;
     v.fit = Math.min(W / vw, H / vh);
     const k = v.fit * v.zoom;
@@ -456,7 +456,7 @@ async function pageRegia(main, _arg, alive) {
   main.innerHTML = `<div class="head"><div><h1>${L('Regia', 'Control room')}</h1><p class="sub">${L('Tutte le webcam del server insieme, in piccolo per non pesare. Clic su una per aprirla a piena qualità.', 'All the server webcams together, small to stay light. Click one to open it in full quality.')}</p></div>
     <div class="actions"><label class="meta">${L('Colonne', 'Columns')} <select id="regia-cols">${['auto', '1', '2', '3', '4'].map((c) => `<option value="${c}" ${c === cols ? 'selected' : ''}>${c === 'auto' ? L('automatiche', 'automatic') : c}</option>`).join('')}</select></label>
     <button class="btn" type="button" id="regia-full">⛶ ${L('Schermo intero', 'Full screen')}</button></div></div>
-    ${cams.length ? `<div class="regia" id="regia">${cams.map((d, i) => `<button type="button" class="tile" data-i="${i}" style="--i:${i}"><canvas></canvas><span class="tname"><i></i>${esc(d.name)}</span><span class="tinfo"></span></button>`).join('')}</div>` : `<div class="empty">${L('Nessuna webcam disponibile in questo momento.', 'No webcam available right now.')}</div>`}`;
+    ${cams.length ? `<div class="regia" id="regia">${cams.map((d, i) => `<button type="button" class="shot-tile" data-i="${i}" style="--i:${i}"><canvas></canvas><span class="tname"><i></i>${esc(d.name)}</span><span class="tinfo"></span></button>`).join('')}</div>` : `<div class="empty">${L('Nessuna webcam disponibile in questo momento.', 'No webcam available right now.')}</div>`}`;
   if (!cams.length) return;
   const box = $('#regia');
   const setCols = (c) => { box.style.gridTemplateColumns = c === 'auto' ? '' : `repeat(${c}, minmax(0, 1fr))`; };
@@ -486,12 +486,12 @@ async function pageRegia(main, _arg, alive) {
   const stop = () => { stops.forEach((f) => f()); stops = []; };
   start();
   S.viewer = { close: stop };
-  box.querySelectorAll('.tile').forEach((t) => {
+  box.querySelectorAll('.shot-tile').forEach((t) => {
     t.onclick = async () => {
       if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
       stop();
       await webcamDialog(cams[t.dataset.i]);
-      if (alive()) { box.querySelectorAll('.tile').forEach((x) => x.classList.remove('live')); start(); }
+      if (alive()) { box.querySelectorAll('.shot-tile').forEach((x) => x.classList.remove('live')); start(); }
     };
   });
 }

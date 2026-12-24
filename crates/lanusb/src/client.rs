@@ -1186,6 +1186,53 @@ impl ApiClient {
         Ok(p)
     }
 
+    /// Manda un file nella cartella di scambio, a blocchi se il server li
+    /// conosce: se la rete cade riprende da dove era. `progress`: byte mandati.
+    pub async fn exchange_send(&self, client: &str, batch: &str, name: &str, path: &std::path::Path, chunks: bool, progress: impl Fn(u64)) -> anyhow::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        let total = tokio::fs::metadata(path).await?.len();
+        let url = self.url(&format!("/exchange/{}", enc(name)));
+        let mut f = tokio::fs::File::open(path).await?;
+        if !chunks {
+            anyhow::ensure!(total <= crate::exchange::MAX_UPLOAD as u64, "{}", lanusb_core::tr!("file troppo grande (massimo 1 GB): aggiorna il server", "file too large (1 GB at most): update the server"));
+            let mut b = Vec::new();
+            f.read_to_end(&mut b).await?;
+            Self::decode::<serde_json::Value>(self.send(self.http.put(url).query(&[("client", client)]).body(b).timeout(Duration::from_secs(1800))).await?).await?;
+            progress(total);
+            return Ok(());
+        }
+        let (mut off, mut tries) = (0u64, 0u32);
+        loop {
+            f.seek(std::io::SeekFrom::Start(off)).await?;
+            let mut buf = Vec::new();
+            (&mut f).take(8 << 20).read_to_end(&mut buf).await?;
+            let q = [("client", client), ("batch", batch), ("offset", &off.to_string()), ("total", &total.to_string())];
+            let r = match self.send(self.http.put(&url).query(&q).body(buf).timeout(Duration::from_secs(180))).await {
+                Ok(r) if r.status().is_server_error() && r.status() != reqwest::StatusCode::INSUFFICIENT_STORAGE => Err(anyhow::anyhow!("{}", r.status())),
+                // Rifiuti veri (nome, spazio, permessi): inutile riprovare.
+                Ok(r) => Ok(Self::decode::<crate::exchange::FileEntry>(r).await?),
+                Err(e) => Err(e.into()),
+            };
+            match r {
+                Ok(e) => {
+                    // Il server ha più o meno di quanto pensavamo: si segue lui.
+                    tries = if e.size > off { 0 } else { tries + 1 };
+                    off = e.size;
+                    progress(off);
+                    if off >= total {
+                        return Ok(());
+                    }
+                }
+                Err(e) if tries >= 6 => return Err(e),
+                Err(_) => tries += 1,
+            }
+            anyhow::ensure!(tries <= 6, "{}", lanusb_core::tr!("il server non accetta il file", "the server does not accept the file"));
+            if tries > 0 {
+                tokio::time::sleep(Duration::from_secs(u64::from(tries))).await;
+            }
+        }
+    }
+
     // ------------------------------------------------- prova della rete
 
     pub async fn probe_ping(&self) -> anyhow::Result<()> {

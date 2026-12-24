@@ -486,7 +486,7 @@ mod tests {
     /// una multifunzione qualsiasi.
     #[test]
     fn declares_and_uses_the_real_scanner() {
-        let c = ScanCaps { known: true, resolutions: vec![300, 1200, 6400], deep: true, width_mm: 215.9, height_mm: 297.18, sources: vec![ScanSource::Flatbed] };
+        let c = ScanCaps { known: true, resolutions: vec![300, 1200, 6400], deep: true, width_mm: 215.9, height_mm: 297.18, sources: vec![ScanSource::Flatbed], duplex: false };
         let x = capabilities_xml("V700", "u", false, &c);
         assert!(x.contains("<scan:XResolution>6400</scan:XResolution>") && x.contains("<scan:MaxOpticalXResolution>6400<"));
         assert!(x.contains("RGB48") && x.contains("<scan:MaxHeight>3510</scan:MaxHeight>"));

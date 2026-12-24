@@ -530,9 +530,9 @@ const tip = (k) => `<button class="i" type="button" data-i="${k}" aria-label="${
 // Un solo fumetto, vicino alla «i» premuta. Si chiude con Esc, cliccando
 // fuori o premendo di nuovo.
 let tipDown = null;
-document.addEventListener('pointerdown', (e) => { tipDown = e.target.closest ? e.target.closest('[data-i][aria-expanded]') : null; }, true);
+document.addEventListener('pointerdown', (e) => { tipDown = e.target.closest ? e.target.closest('.i[data-i][aria-expanded]') : null; }, true);
 document.addEventListener('click', (e) => {
-  const b = e.target.closest && e.target.closest('[data-i]');
+  const b = e.target.closest && e.target.closest('.i[data-i]');
   if (!b) return;
   e.preventDefault();
   // La stessa «i»: il fumetto l'ha già chiuso il clic (o lo chiude la tastiera).
@@ -990,7 +990,7 @@ function deviceCard(d, own, manage = own) {
         btn.push(`<button class="btn p" type="button" data-act="use" data-key="${k}" title="${L('Il dispositivo intero passa a questo PC, come se fosse collegato qui', 'The whole device passes to this PC, as if it were plugged in here')}">${L('Usa in USB fisico', 'Use as physical USB')}</button>`);
         if (holder && !mine) btn.push(`<button class="btn" type="button" data-act="urgent" data-key="${k}">${L('Urgente', 'Urgent')}</button>`);
       }
-      btn.push(`<button class="btn" type="button" data-act="when" data-key="${k}" title="${L('Questo PC lo collega da solo: sempre, quando apri un programma, in certi orari o durante lo streaming', 'This PC connects it by itself: always, when you open a program, at certain times or while streaming')}">${fav ? `★ ${esc(favWhen(fav))}` : L('☆ Collega da solo…', '☆ Connect by itself…')}</button>`);
+      btn.push(`<button class="btn" type="button" data-act="when" data-key="${k}" title="${L('Questo PC lo collega da solo: sempre, quando apri un programma, in certi orari o durante lo streaming', 'This PC connects it by itself: always, when you open a program, at certain times or while streaming')}">${fav ? `★ ${esc(favWhen(favOf(d)))}` : L('☆ Automatico…', '☆ Automatic…')}</button>`);
       if (d.usage === 'long_jobs' && mine) text += `<br><span class="meta">${L('Lavoro lungo: finché passano dati non viene tolto a questo PC. Nel programma (LightBurn, PrusaSlicer, OctoPrint) scegli la porta seriale indicata sotto.', 'Long job: while data flows it is not taken from this PC. In your program (LightBurn, PrusaSlicer, OctoPrint) choose the serial port shown below.')}</span>`;
     }
     // AutoShare: il server tiene il dispositivo e lo usano tutti insieme.
@@ -1157,25 +1157,69 @@ async function hotDialog(d) {
 // qui come finestra a sé (stampanti, formati e carta del driver vero).
 async function pagePrint(main, id) {
   if (!(await ensureConnected())) return needServer(main);
-  const show = (h) => (main.innerHTML = `<div class="head"><div><h1>${L('Stampa con LanUSB', 'Print with LanUSB')}</h1>${h}</div></div>`);
-  let f;
-  try { f = await call(`/api/stage/${enc(id)}`); } catch (_) {
-    return show(`<p class="sub">${L('File non più disponibile: sceglilo di nuovo con «Stampa con LanUSB».', 'File no longer available: choose it again with "Print with LanUSB".')}</p>`);
+  const head = (h) => `<div class="head"><div><h1>${L('Stampa con LanUSB', 'Print with LanUSB')}</h1>${h}</div></div>`;
+  let info;
+  try { info = await call(`/api/stage/${enc(id)}`, { fresh: true }); } catch (_) {
+    main.innerHTML = head(`<p class="sub">${L('Foto non più disponibili: sceglile di nuovo con «Stampa con LanUSB».', 'Photos no longer available: choose them again with "Print with LanUSB".')}</p>`);
+    return;
   }
-  show(`<p class="sub">${L(`Invio di ${esc(f.name)} a ${esc(S.current.name)}…`, `Sending ${esc(f.name)} to ${esc(S.current.name)}…`)}</p>`);
-  try {
-    const blob = await (await call(`/api/stage/${enc(id)}/data`)).blob();
-    const q = `?client=${enc(S.me.name)}`;
-    const name = fixName(f.name);
-    await srv(`/exchange/${enc(name)}${q}`, { method: 'PUT', body: blob, headers: { 'content-type': 'application/octet-stream' } });
-    const r = await srv(`/print-wizard${q}`, { method: 'POST', json: { name } });
-    // Questa stessa finestra diventa «Stampa immagini» del server.
-    location.hash = `#/float/${enc(r.id)}/main?close=1`;
-  } catch (e) {
-    const old = /404|not found/i.test(e.message);
-    show(`<p class="sub">${old ? L('Il server va aggiornato a LanUSB 0.3.5 o successiva per «Stampa con LanUSB».', 'The server needs LanUSB 0.3.5 or later for "Print with LanUSB".') : esc(e.message)}</p>`);
+  const files = info.files || [{ name: info.name, size: info.size }], total = files.reduce((n, f) => n + f.size, 0);
+  const url = (i) => `/api/stage/${enc(id)}/data?n=${i}`, what = files.length === 1 ? esc(files[0].name) : L(`${files.length} foto`, `${files.length} photos`);
+  const feats = await features(), many = feats.includes('print-wizard-many');
+  // I server più vecchi aprono «Stampa immagini» con una foto sola.
+  const canWin = many || files.length === 1, studio = async () => {
+    const list = (S.devices.length ? S.devices : (S.devices = await srv('/devices'))).filter((d) => servicesOf(d).includes('print'));
+    const pick = async (d) => {
+      main.querySelectorAll('button').forEach((b) => (b.disabled = true));
+      const out = [];
+      for (let i = 0; i < files.length; i++) { const b = await (await fetch(url(i), { credentials: 'same-origin' })).blob(); out.push(new File([b], files[i].name, { type: mimeOf(files[i].name) })); }
+      main.querySelectorAll('button').forEach((b) => (b.disabled = false));
+      await printStudio(d, out);
+    };
+    main.innerHTML = head(`<p class="sub">${what} · ${size(total)} · ${list.length ? L('scegli la stampante', 'choose the printer') : L('nessuna stampante AutoShare su questo server', 'no AutoShare printer on this server')}</p>`) + thumbs() +
+      `<div class="pickp">${list.map((d, i) => `<button class="btn" type="button" data-i="${i}">🖨️ <b>${esc(d.name)}</b><small>${esc(d.printer_queue || '')}</small></button>`).join('')}</div>${canWin ? `<p><button class="btn" type="button" id="pr-win">${L('Usa «Stampa immagini» di Windows', 'Use Windows "Print Pictures"')}</button></p>` : ''}`;
+    main.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => pick(list[+b.dataset.i]).catch((e) => toast(e.message, true))));
+    if ($('#pr-win')) $('#pr-win').onclick = () => { localStorage.removeItem('print-way'); wizard(); };
+    if (list.length === 1) await pick(list[0]);
+  };
+  const thumbs = () => `<div class="st-files thumbs">${files.slice(0, 24).map((f, i) => `<figure class="st-ph">${/\.tiff?$/i.test(f.name) || f.size > 6e7 ? `<div class="st-raw">${esc(extOf(f.name).toUpperCase())}</div>` : `<img loading="lazy" alt="" src="${url(i)}">`}<figcaption title="${esc(f.name)}">${esc(f.name)}</figcaption></figure>`).join('')}${files.length > 24 ? `<span class="meta">+${files.length - 24}</span>` : ''}</div>`;
+  let gone = false;
+  async function wizard() {
+    gone = false;
+    main.innerHTML = head(`<p class="sub">${L(`Invio di ${what} a ${esc(S.current.name)}…`, `Sending ${what} to ${esc(S.current.name)}…`)} <span class="meta" id="pr-n"></span></p>`) + `<div class="bar big"><i id="pr-bar" style="width:0%"></i></div>${thumbs()}
+      <p class="meta">${L('Si apre «Stampa immagini» del server: lì scegli stampante, formato, qualità e profilo colore del driver.', 'The server\'s "Print Pictures" opens: choose the driver\'s printer, size, quality and colour profile there.')}</p>
+      <p><button class="btn" type="button" id="pr-lan">${L('Impagina qui invece (fototessere, più foto per foglio, provini)', 'Lay out here instead (ID photos, several per sheet, contact sheets)')}</button></p>`;
+    $('#pr-lan').onclick = () => { gone = true; localStorage.setItem('print-way', 'lan'); studio().catch((e) => toast(e.message, true)); };
+    const t0 = performance.now(), look = setInterval(async () => {
+      const r = await call(`/api/stage/${enc(id)}`, { fresh: true }).catch(() => null);
+      if (!r || !$('#pr-bar')) return;
+      const s = (performance.now() - t0) / 1000;
+      $('#pr-bar').style.width = ((r.sent / Math.max(1, total)) * 100).toFixed(1) + '%';
+      $('#pr-n').textContent = r.sent ? `${size(r.sent)} / ${size(total)} · ${size(r.sent / s)}/s` : '';
+    }, 300);
+    try {
+      const up = await call(`/api/stage/${enc(id)}/send${feats.includes('exchange-chunks') ? '?chunks=1' : ''}`, { method: 'POST' });
+      if (gone) return;
+      if ($('#pr-n')) { $('#pr-bar').style.width = '100%'; $('#pr-n').textContent = L('apertura della finestra di stampa…', 'opening the print window…'); }
+      const r = await srv(`/print-wizard?client=${enc(S.me.name)}${up.batch ? '&batch=' + up.batch : ''}`, { method: 'POST', json: { name: up.names[0], names: up.names } });
+      if (gone) return;
+      // Questa stessa finestra diventa «Stampa immagini» del server.
+      location.hash = `#/float/${enc(r.id)}/main?close=1`;
+    } catch (e) {
+      if (gone) return;
+      // Server Debian o Mac: «Stampa immagini» non c'è, si impagina qui.
+      if (/Windows|not implemented/i.test(e.message)) return studio();
+      main.innerHTML = head(`<p class="sub">${esc(e.message)}</p>`) + `<div class="actions"><button class="btn p" type="button" id="pr-again">${L('Riprova', 'Retry')}</button><button class="btn" type="button" id="pr-lan">${L('Impagina qui', 'Lay out here')}</button></div>`;
+      $('#pr-again').onclick = wizard;
+      $('#pr-lan').onclick = () => studio().catch((x) => toast(x.message, true));
+    } finally { clearInterval(look); }
   }
+  // Un server nuovo che non è Windows non ha la finestra di Windows.
+  const linux = feats.includes('exchange-chunks') && !many;
+  if (!canWin || linux || localStorage.getItem('print-way') === 'lan') return studio();
+  return wizard();
 }
+const mimeOf = (n) => ({ jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp', tif: 'image/tiff', tiff: 'image/tiff' }[extOf(n)] || '');
 
 // Impostazioni complete di un dispositivo. Stanno sul server: da un client
 // si aprono e si salvano a distanza le stesse, non una copia di quel client.

@@ -529,7 +529,11 @@ enum Cmd {
     /// Apre «Stampa immagini» di Windows per una foto (lo usa il server
     /// per «Stampa con LanUSB»: la finestra arriva sul client).
     PrintWizard {
-        file: PathBuf,
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Alla fine toglie le foto (copie mandate dal client).
+        #[arg(long)]
+        clean: bool,
     },
     /// Scollega tutto: rilascia i dispositivi presi dalla finestra di LanUSB
     /// e mette in pausa i preferiti fino al prossimo accesso.
@@ -616,9 +620,12 @@ enum Cmd {
         /// Non aprire la finestra: stampa l'indirizzo.
         #[arg(long)]
         no_window: bool,
-        /// Apri la pagina di stampa con questo file (menu «Stampa con LanUSB»).
-        #[arg(long, value_name = "FILE")]
-        print: Option<PathBuf>,
+        /// Apri la pagina di stampa con questi file (menu «Stampa con LanUSB»).
+        #[arg(long, value_name = "FILE", num_args = 1..)]
+        print: Vec<PathBuf>,
+        /// Come --print, con i percorsi scritti in un file (uno per riga).
+        #[arg(long, value_name = "FILE", hide = true)]
+        print_list: Option<PathBuf>,
     },
 }
 
@@ -2151,9 +2158,20 @@ async fn run() -> anyhow::Result<()> {
                 std::process::exit(1);
             }
         }
-        Cmd::Gui { page, server, no_window, print } => lanusb::gui::run(page, server, !no_window, print).await?,
+        Cmd::Gui { page, server, no_window, mut print, print_list } => {
+            if let Some(l) = print_list {
+                print = lanusb::printmenu::read_list(&l)?;
+            } else if !print.is_empty() && !no_window {
+                // Un processo per foto (menu classico di Windows): una finestra sola.
+                match lanusb::printmenu::gather(print) {
+                    Some(f) => print = f,
+                    None => return Ok(()),
+                }
+            }
+            lanusb::gui::run(page, server, !no_window, print).await?
+        }
 
-        Cmd::PrintWizard { file } => lanusb::printwiz::run(&file)?,
+        Cmd::PrintWizard { files, clean } => lanusb::printwiz::run(&files, clean)?,
         Cmd::DisconnectAll => {
             let n = lanusb::favorites::disconnect_all().await;
             lanusb_core::tr!(println!("Scollegati {n} dispositivi; preferiti in pausa fino al prossimo accesso."), println!("Disconnected {n} devices; favorites paused until the next sign-in."));
@@ -2772,7 +2790,7 @@ async fn open_app(app: &str, server: Option<&str>, client_name: &str, on_server:
     let offer = lanusb_core::shortcuts::find_offer(&offers, app).with_context(|| lanusb_core::tr!(format!("«{app}» non è più offerto a {client_name} dal PC {label}"), format!("«{app}» is no longer offered to {client_name} by the PC {label}")))?;
     if !on_server {
         // La finestra del programma arriva qui, nell'interfaccia di LanUSB.
-        return lanusb::gui::run(Some(format!("app/{}", offer.id)), Some(api.host_port()), true, None).await;
+        return lanusb::gui::run(Some(format!("app/{}", offer.id)), Some(api.host_port()), true, vec![]).await;
     }
     let outcome = api.open_app(&offer.id, client_name).await?;
     let how = match outcome {

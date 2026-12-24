@@ -29,6 +29,8 @@ mod imp {
     const SIGDN_FILESYSPATH: i32 = 0x8005_8000_u32 as i32;
     const ECS_ENABLED: u32 = 0;
     const ECS_HIDDEN: u32 = 2;
+    /// Come `printmenu::MAX_FILES`.
+    const MAX_FILES: u32 = 200;
 
     /// Oggetti vivi + LockServer: con zero la DLL si può scaricare.
     static LIVE: AtomicI32 = AtomicI32::new(0);
@@ -118,6 +120,16 @@ mod imp {
         let mut p = module_dir()?;
         p.extend("\\lanusbw.exe".encode_utf16());
         Some(p)
+    }
+
+    /// Elenco delle foto nella cartella temporanea dell'utente, una per riga
+    /// (lo toglie LanUSB dopo averlo letto).
+    fn write_list(files: &[Vec<u16>]) -> Option<Vec<u16>> {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+        let p = std::env::temp_dir().join(format!("lanusb-stampa-{}-{t}.txt", std::process::id()));
+        let text: String = files.iter().map(|f| String::from_utf16_lossy(f) + "\r\n").collect();
+        std::fs::write(&p, text).ok()?;
+        Some(p.to_string_lossy().encode_utf16().collect())
     }
 
     unsafe fn dup(s: &[u16], out: *mut PWSTR) -> HRESULT {
@@ -229,20 +241,27 @@ mod imp {
         if out.is_null() {
             return E_POINTER;
         }
-        // Una foto alla volta: la finestra di stampa del server ne apre una.
-        *out = if count(items) == 1 { ECS_ENABLED } else { ECS_HIDDEN };
+        *out = if (1..=MAX_FILES).contains(&count(items)) { ECS_ENABLED } else { ECS_HIDDEN };
         S_OK
     }
 
     unsafe extern "system" fn invoke(_: *mut Command, items: *mut c_void, _: *mut c_void) -> HRESULT {
-        let (Some(exe), Some(file)) = (lanusbw(), if count(items) >= 1 { path_at(items, 0) } else { None }) else {
-            return E_FAIL;
+        let files: Vec<Vec<u16>> = (0..count(items).min(MAX_FILES)).filter_map(|i| path_at(items, i)).collect();
+        // Più foto: i percorsi in un file (la riga di comando ha un limite).
+        let (verb, file) = match files.len() {
+            0 => return E_FAIL,
+            1 => (" gui --print ", files[0].clone()),
+            _ => match write_list(&files) {
+                Some(l) => (" gui --print-list ", l),
+                None => return E_FAIL,
+            },
         };
+        let Some(exe) = lanusbw() else { return E_FAIL };
         let q = u16::from(b'"');
         let mut cmd = vec![q];
         cmd.extend(&exe);
         cmd.push(q);
-        cmd.extend(" gui --print ".encode_utf16());
+        cmd.extend(verb.encode_utf16());
         cmd.push(q);
         cmd.extend(&file);
         cmd.push(q);

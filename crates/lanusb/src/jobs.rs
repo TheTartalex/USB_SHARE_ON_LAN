@@ -424,10 +424,13 @@ impl JobsService {
                 let queue = dev.printer_queue.clone().ok_or(lanusb_core::tr!("coda di stampa non impostata", "print queue not set"))?;
                 // Nome del documento unico: serve a seguirlo nella coda di sistema.
                 let title = format!("LanUSB {} {name}", &id.0.simple().to_string()[..8]);
-                let r = self.sink.submit(&queue, file, &title, settings).map_err(|e| e.to_string());
+                // CUPS non guarda orientamento e profilo colore delle foto.
+                let ready = if cfg!(windows) { None } else { crate::photo_prep::for_cups(file) };
+                let r = self.sink.submit(&queue, ready.as_deref().unwrap_or(file), &title, settings).map_err(|e| e.to_string());
                 let r = r.and_then(|job_ref| self.watch_print(id, &queue, &job_ref));
                 self.notes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
                 let _ = std::fs::remove_file(file);
+                let _ = ready.map(std::fs::remove_file);
                 r.map(|_| vec![])
             }
         }

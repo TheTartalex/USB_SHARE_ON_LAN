@@ -301,7 +301,7 @@ pub fn print_desktop_entry(launcher: &Path) -> String {
     let exe = launcher.to_string_lossy();
     let exe = if exe.contains([' ', '"', '\\', '$', '`']) { format!("\"{}\"", exe.replace('\\', "\\\\\\\\").replace('"', "\\\\\"")) } else { exe.into_owned() };
     format!(
-        "[Desktop Entry]\nType=Application\nName=Print with LanUSB\nName[it]=Stampa con LanUSB\nComment=Print on an AutoShare printer of the LanUSB server\nComment[it]=Stampa su una stampante AutoShare del server LanUSB\nExec={exe} gui --print %f\nIcon=lanusb\nTerminal=false\nNoDisplay=true\nMimeType=image/jpeg;image/png;image/tiff;image/bmp;image/gif;\nStartupNotify=false\n"
+        "[Desktop Entry]\nType=Application\nName=Print with LanUSB\nName[it]=Stampa con LanUSB\nComment=Print on an AutoShare printer of the LanUSB server\nComment[it]=Stampa su una stampante AutoShare del server LanUSB\nExec={exe} gui --print %F\nIcon=lanusb\nTerminal=false\nNoDisplay=true\nMimeType=image/jpeg;image/png;image/tiff;image/bmp;image/gif;\nStartupNotify=false\n"
     )
 }
 
@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn print_entry_for_linux() {
         let t = print_desktop_entry(Path::new("/opt/Lan USB/lanusb"));
-        assert!(t.contains("MimeType=image/jpeg;") && t.contains("--print %f") && t.contains("NoDisplay=true"));
+        assert!(t.contains("MimeType=image/jpeg;") && t.contains("--print %F") && t.contains("NoDisplay=true"));
         assert!(t.lines().any(|l| l.starts_with("Exec=\"") && l.contains("Lan USB")), "{t}");
     }
 }

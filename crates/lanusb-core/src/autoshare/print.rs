@@ -249,11 +249,24 @@ pub struct WindowsPrintSink;
 /// nome, riempi/adatta, orientamento secondo la foto. Le opzioni private
 /// del driver (finitura, taglio) restano quelle predefinite della
 /// stampante sul principale.
+///
+/// Dalla 0.4.4: le foto dei telefoni si raddrizzano secondo l'EXIF, il
+/// profilo colore del file (Adobe RGB, Display P3…) viene rispettato, i TIFF
+/// con più pagine si stampano tutti e le foto molto più fitte della stampante
+/// si riducono qui con buona qualità (oltre 600 dpi non si vede e lo spooler
+/// si riempie).
 pub const WINDOWS_PRINT_SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
-$img = [System.Drawing.Image]::FromFile($env:LANUSB_FILE)
+$img = [System.Drawing.Image]::FromFile($env:LANUSB_FILE, $true)
 try {
+  if ($img.PropertyIdList -contains 274) {
+    $turn = @{ 2 = 'RotateNoneFlipX'; 3 = 'Rotate180FlipNone'; 4 = 'Rotate180FlipX'; 5 = 'Rotate90FlipX'; 6 = 'Rotate90FlipNone'; 7 = 'Rotate270FlipX'; 8 = 'Rotate270FlipNone' }[[int][BitConverter]::ToUInt16($img.GetPropertyItem(274).Value, 0)]
+    if ($turn) { $img.RotateFlip([System.Drawing.RotateFlipType]$turn) }
+  }
+  $st = @{ page = 0; pages = 1 }
+  $dim = [System.Drawing.Imaging.FrameDimension]::Page
+  if ($img.FrameDimensionsList -contains $dim.Guid) { $st.pages = $img.GetFrameCount($dim) }
   $doc = New-Object System.Drawing.Printing.PrintDocument
   $doc.PrinterSettings.PrinterName = $env:LANUSB_QUEUE
   if (-not $doc.PrinterSettings.IsValid) { throw "stampante non trovata: $($env:LANUSB_QUEUE)" }
@@ -266,9 +279,13 @@ try {
     if (-not $ps) { throw "formato «$m» non disponibile sulla stampante" }
     $doc.DefaultPageSettings.PaperSize = $ps
   }
-  $paper = $doc.DefaultPageSettings.PaperSize
-  $doc.DefaultPageSettings.Landscape = (($img.Width -gt $img.Height) -ne ($paper.Width -gt $paper.Height))
   $fill = $env:LANUSB_FIT -ne 'fit'
+  $doc.add_QueryPageSettings({
+    param($sender, $e)
+    if ($st.pages -gt 1) { [void]$img.SelectActiveFrame($dim, $st.page) }
+    $paper = $e.PageSettings.PaperSize
+    $e.PageSettings.Landscape = (($img.Width -gt $img.Height) -ne ($paper.Width -gt $paper.Height))
+  })
   $doc.add_PrintPage({
     param($sender, $e)
     $b = $e.PageSettings.Bounds
@@ -277,8 +294,25 @@ try {
     if (($ir -gt $pr) -eq $fill) { $h = $b.Height; $w = $h * $ir } else { $w = $b.Width; $h = $w / $ir }
     $x = ($b.Width - $w) / 2 - $e.PageSettings.HardMarginX
     $y = ($b.Height - $h) / 2 - $e.PageSettings.HardMarginY
-    $e.Graphics.DrawImage($img, [float]$x, [float]$y, [float]$w, [float]$h)
-    $e.HasMorePages = $false
+    # I bordi non si sfumano con il bianco (filetto chiaro nelle stampe a vivo).
+    $at = New-Object System.Drawing.Imaging.ImageAttributes
+    $at.SetWrapMode([System.Drawing.Drawing2D.WrapMode]::TileFlipXY)
+    $src = $img
+    if ($img.Width / ($w / 100) -gt 700) {
+      $nw = [int]($w * 6); $nh = [int]($h * 6)
+      $src = New-Object System.Drawing.Bitmap $nw, $nh, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+      $g = [System.Drawing.Graphics]::FromImage($src)
+      $g.Clear([System.Drawing.Color]::White)
+      $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+      $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+      $g.DrawImage($img, (New-Object System.Drawing.Rectangle 0, 0, $nw, $nh), 0, 0, $img.Width, $img.Height, [System.Drawing.GraphicsUnit]::Pixel, $at)
+      $g.Dispose()
+    }
+    $pt = [System.Drawing.PointF[]]@((New-Object System.Drawing.PointF $x, $y), (New-Object System.Drawing.PointF ($x + $w), $y), (New-Object System.Drawing.PointF $x, ($y + $h)))
+    $e.Graphics.DrawImage($src, $pt, (New-Object System.Drawing.RectangleF 0, 0, $src.Width, $src.Height), [System.Drawing.GraphicsUnit]::Pixel, $at)
+    if (-not [object]::ReferenceEquals($src, $img)) { $src.Dispose() }
+    $st.page++
+    $e.HasMorePages = $st.page -lt $st.pages
   })
   $doc.Print()
 } finally { $img.Dispose() }
@@ -304,7 +338,9 @@ $ErrorActionPreference = 'Stop'
 
 /// Formati che il principale Windows sa stampare da sé.
 pub fn windows_printable(file: &Path) -> bool {
-    let head = std::fs::read(file).map(|b| b.into_iter().take(8).collect::<Vec<u8>>()).unwrap_or_default();
+    // Solo i primi byte: un TIFF può essere di centinaia di MB.
+    let mut head = Vec::new();
+    let _ = std::fs::File::open(file).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 8), &mut head));
     head.starts_with(&[0xFF, 0xD8]) // JPEG
         || head.starts_with(b"\x89PNG")
         || head.starts_with(b"II*\0")

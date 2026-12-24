@@ -159,7 +159,7 @@ async function printStudio(d, files = []) {
   const capsWait = feats.includes('print-caps') ? srv(`/devices/${enc(d.key)}/print-caps?client=${enc(S.me.name)}`).catch(() => null) : Promise.resolve(null);
   const memKey = `lanusb-print:${d.key}`;
   let mem = {}; try { mem = JSON.parse(localStorage.getItem(memKey) || '{}'); } catch (e) { mem = {}; }
-  const o = { layout: 'one', fit: 'fill', gap: 2, border: 0, fw: 90, fh: 130, frames: 3, tiles: 2, bri: 100, con: 100, sat: 100, bw: false, cut: true, turn: true, repeat: true, caption: '', scale: 100, ...mem };
+  const o = { layout: 'one', fit: 'fill', gap: 2, border: 0, fw: 90, fh: 130, frames: 3, tiles: 2, bri: 100, con: 100, sat: 100, bw: false, cut: true, turn: true, repeat: true, caption: '', scale: 100, dpi: 300, ...mem };
   o.id = ID_SIZES.find((x) => x[0] === mem.idName) || ID_SIZES[0]; Object.assign(o, { bri: 100, con: 100, sat: 100, bw: false, caption: '' });
   let papers = PAPERS_STD().map(([name, label, w, h]) => ({ name, label, w, h }));
   o.paper = papers[0];
@@ -173,7 +173,8 @@ async function printStudio(d, files = []) {
         <label class="field">${L('Impaginazione', 'Layout')} <select name="layout">${LAYOUTS().map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>
         <label class="field">${L('Carta', 'Paper')} <select name="paper"></select></label>
         <div id="st-opts" class="fields"></div>
-        <details class="more"><summary>${L('Colori', 'Colours')}</summary><div class="cam-set">${sld('bri', L('Luminosità', 'Brightness'))}${sld('con', L('Contrasto', 'Contrast'))}${sld('sat', L('Saturazione', 'Saturation'))}<label class="chk"><input type="checkbox" name="bw"> ${L('Bianco e nero', 'Black and white')}</label></div></details>
+        <label class="field">${L('Qualità', 'Quality')} <select name="dpi"><option value="300">${L('Alta, 300 punti per pollice', 'High, 300 dots per inch')}</option><option value="600">${L('Massima, 600: testi, disegni, stampe piccole', 'Maximum, 600: texts, drawings, small prints')}</option></select></label>
+        <details class="more"><summary>${L('Colori', 'Colours')}</summary><div class="cam-set">${sld('bri', L('Luminosità', 'Brightness'))}${sld('con', L('Contrasto', 'Contrast'))}${sld('sat', L('Saturazione', 'Saturation'))}<label class="chk"><input type="checkbox" name="bw"> ${L('Bianco e nero', 'Black and white')}</label></div><p class="meta">${L('Il profilo colore di ogni foto (Adobe RGB, Display P3…) viene letto e i fogli partono in sRGB: il resto lo fa il driver della stampante.', 'The colour profile of each photo (Adobe RGB, Display P3…) is honoured and the sheets are sent in sRGB: the printer driver does the rest.')}</p></details>
       </div>
       <div class="st-right">
         <div class="st-paper"><canvas id="st-view" aria-label="${L('Anteprima del foglio', 'Sheet preview')}"></canvas><p class="st-empty meta" id="st-empty">${L('Qui vedi il foglio come esce dalla stampante', 'Here you see the sheet as it comes out of the printer')}</p></div>
@@ -185,7 +186,7 @@ async function printStudio(d, files = []) {
     <div class="dlg-actions"><label class="meta">${L('Copie di ogni foglio', 'Copies of each sheet')} <input type="number" name="copies" min="1" max="99" value="1" style="width:64px"></label><span class="grow"></span><button class="btn" value="" formnovalidate>${L('Annulla', 'Cancel')}</button><button class="btn" type="button" id="st-save">${L('Salva i fogli', 'Save the sheets')}</button><button class="btn p" type="button" id="st-go" disabled>${L('Stampa', 'Print')}</button></div>`, { wide: true, cls: 'dlg-studio' });
   const form = $('#dlg-form'); const view = $('#st-view'); const el = form.elements;
   const msg = (t) => { if ($('#st-msg')) $('#st-msg').textContent = t; };
-  const remember = () => localStorage.setItem(memKey, JSON.stringify({ layout: o.layout, fit: o.fit, gap: o.gap, border: o.border, fw: o.fw, fh: o.fh, frames: o.frames, tiles: o.tiles, cut: o.cut, turn: o.turn, repeat: o.repeat, scale: o.scale, idName: o.id[0], paperName: o.paper.name || o.paper.label }));
+  const remember = () => localStorage.setItem(memKey, JSON.stringify({ dpi: o.dpi, layout: o.layout, fit: o.fit, gap: o.gap, border: o.border, fw: o.fw, fh: o.fh, frames: o.frames, tiles: o.tiles, cut: o.cut, turn: o.turn, repeat: o.repeat, scale: o.scale, idName: o.id[0], paperName: o.paper.name || o.paper.label }));
   const fillPapers = (def) => {
     el.paper.innerHTML = papers.map((p, i) => `<option value="${i}">${esc(p.label)}</option>`).join('');
     const want = mem.paperName || def;
@@ -194,6 +195,8 @@ async function printStudio(d, files = []) {
   };
   fillPapers();
   el.layout.value = o.layout;
+  el.dpi.value = String(o.dpi);
+  el.dpi.onchange = () => { o.dpi = +el.dpi.value; };
   capsWait.then((c) => {
     if (!c || !c.known || !c.papers.length || !document.contains(view)) return;
     papers = c.papers.map((p) => ({ name: p.name, w: p.w_mm, h: p.h_mm, label: `${p.name} · ${(p.w_mm / 10).toFixed(1).replace('.', IT ? ',' : '.')} × ${(p.h_mm / 10).toFixed(1).replace('.', IT ? ',' : '.')} cm${p.name === c.default ? L(' (impostata adesso)', ' (set now)') : ''}` }));
@@ -300,9 +303,12 @@ async function printStudio(d, files = []) {
   view.onpointerup = view.onpointercancel = () => { drag = null; };
   view.onwheel = (e) => { const h = hit(e); if (!h) return; e.preventDefault(); sel = h.photo; sel.zoom = Math.max(1, Math.min(6, sel.zoom * Math.exp(-e.deltaY * 0.0015))); paint(); };
 
-  // Fogli veri a 300 dpi: una foto intera in memoria alla volta (o poche).
+  // Fogli veri a 300 o 600 dpi: una foto intera in memoria alla volta (o poche).
   async function render(i, cache) {
-    const s = sheets[i]; const k = 300 / 25.4; const c = document.createElement('canvas'); c.width = Math.round(s.w * k); c.height = Math.round(s.h * k);
+    const s = sheets[i]; let k = (+o.dpi || 300) / 25.4;
+    // Un poster a 600 dpi non sta in un canvas: si resta sotto i 120 megapixel.
+    k = Math.min(k, 16000 / Math.max(s.w, s.h), Math.sqrt(120e6 / (s.w * s.h)));
+    const c = document.createElement('canvas'); c.width = Math.round(s.w * k); c.height = Math.round(s.h * k);
     const need = new Set(s.items.map((x) => x.photo));
     for (const [p, b] of cache) if (!need.has(p)) { b.close(); cache.delete(p); }
     for (const p of need) if (!cache.has(p)) {
@@ -312,7 +318,7 @@ async function printStudio(d, files = []) {
       if (f < 0.7) { cache.set(p, await createImageBitmap(b, { resizeWidth: Math.round(b.width * f), resizeHeight: Math.round(b.height * f), resizeQuality: 'high' })); b.close(); } else cache.set(p, b);
     }
     drawSheet(c.getContext('2d'), s, o, k, (p) => cache.get(p));
-    return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error(L('foglio non creato', 'sheet not created')))), 'image/jpeg', 0.95));
+    return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error(L('foglio non creato', 'sheet not created')))), 'image/jpeg', +o.dpi > 300 ? 1 : 0.97));
   }
   const title = (i) => { const s = sheets[i]; const base = fixName((s.items[0] ? s.items[0].photo.name : 'foto').replace(/\.[^.]+$/, '')); return `${base}${sheets.length > 1 ? `-${i + 1}` : ''}.jpg`; };
   $('#st-save').onclick = async () => {

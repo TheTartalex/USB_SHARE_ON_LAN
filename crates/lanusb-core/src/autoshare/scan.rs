@@ -771,6 +771,11 @@ impl ScanBackend for MockScanner {
     fn scan(&self, target: &ScanTarget, settings: &ScanSettings, out: &Path) -> Result<()> {
         std::thread::sleep(self.delay);
         let s = settings.effective();
+        // Prove dell'interfaccia: un'immagine vera al posto del testo.
+        if let Some(img) = std::env::var_os("LANUSB_MOCK_SCAN").filter(|_| s.format == ScanFormat::Jpeg) {
+            std::fs::copy(img, out)?;
+            return Ok(());
+        }
         std::fs::write(out, format!("LANUSB-MOCK-SCAN {} {} dpi {:?} {:?}", target.description, s.dpi, s.color, s.source))?;
         Ok(())
     }
