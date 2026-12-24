@@ -1486,6 +1486,15 @@ fn attach_reason(e: &lanusb_core::backend::BackendError) -> String {
     match e {
         BackendError::Failed { code, stderr, .. } => {
             let why = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" · ");
+            // Il server risponde così quando non riesce a prendersi il
+            // dispositivo: di solito lo tiene un programma aperto lì.
+            if why.to_ascii_lowercase().contains("device busy") {
+                return lanusb_core::tr!(
+                    "occupato sul server: chiudi lì i programmi che lo usano (es. Epson Scan) oppure stacca e riattacca il cavo USB",
+                    "busy on the server: close the programs using it there (e.g. Epson Scan) or unplug and replug its USB cable"
+                )
+                .to_string();
+            }
             match (why.is_empty(), code) {
                 (false, _) => format!("usbip: {why}"),
                 (true, Some(c)) => lanusb_core::tr!(format!("usbip non riuscito (codice {c}), nessun messaggio"), format!("usbip failed (code {c}), no message")),
@@ -1775,7 +1784,23 @@ pub async fn run_use(
             _ => (host.clone(), lanusb_core::USBIP_PORT),
         };
         let (b, id) = (backend.clone(), busid.clone());
-        match tokio::task::spawn_blocking(move || b.attach(&target.0, target.1, &id)).await? {
+        let mut job = tokio::task::spawn_blocking(move || b.attach(&target.0, target.1, &id));
+        // «Rilascia» premuto mentre si collega: si smette subito. Prima si
+        // finivano tutti i tentativi e il dispositivo restava occupato (e
+        // quello scelto dopo non si collegava) anche per mezzo minuto.
+        let attached = tokio::select! {
+            r = &mut job => r?,
+            _ = &mut stop => {
+                drop(endpoint.take());
+                api.release(session).await.ok();
+                if let Ok(Ok(Ok(p))) = tokio::time::timeout(Duration::from_secs(8), job).await {
+                    let b = backend.clone();
+                    let _ = tokio::task::spawn_blocking(move || b.detach(p.port)).await;
+                }
+                return Ok(UseEnd::Released);
+            }
+        };
+        match attached {
             Ok(p) => {
                 port = Some(p.port);
                 on_event(UseEvent::Attached { port: p.port });
@@ -1802,7 +1827,13 @@ pub async fn run_use(
                 // Dopo un collegamento caduto il server reimposta il
                 // dispositivo (una webcam ci mette qualche secondo): si
                 // lascia sempre un po' più di tempo.
-                tokio::time::sleep(Duration::from_secs(u64::from(attempt.clamp(1, 4)))).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(u64::from(attempt.clamp(1, 4)))) => {}
+                    _ = &mut stop => {
+                        api.release(session).await.ok();
+                        return Ok(UseEnd::Released);
+                    }
+                }
             }
         }
     }

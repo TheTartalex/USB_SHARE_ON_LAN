@@ -139,7 +139,7 @@ impl ClientBackend for UsbipClient {
     }
 
     fn detach(&self, port: u32) -> Result<()> {
-        self.run(&["detach", "-p", &port.to_string()]).map(drop)
+        super::detached(self.run(&["detach", "-p", &port.to_string()]))
     }
 
     fn ports(&self) -> Result<Vec<ImportedPort>> {

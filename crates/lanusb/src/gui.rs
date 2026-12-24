@@ -1297,11 +1297,12 @@ fn run_as_admin(exe: &std::path::Path, args: &[&str]) -> Result<(), String> {
             q(&exe.to_string_lossy()),
             list
         );
+        let since = std::time::SystemTime::now() - Duration::from_secs(1);
         let st = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).creation_flags(0x0800_0000).status().map_err(|e| e.to_string())?;
         return match st.code() {
             Some(0) => Ok(()),
             Some(1223) => Err(denied()),
-            c => Err(format!("{} ({c:?})", lanusb_core::tr!("operazione non riuscita", "operation failed"))),
+            c => Err(crate::doctor::fix_errors_since(since).unwrap_or_else(|| format!("{} ({})", lanusb_core::tr!("operazione non riuscita", "operation failed"), c.unwrap_or(-1)))),
         };
     }
     #[cfg(target_os = "macos")]

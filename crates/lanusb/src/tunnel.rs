@@ -395,7 +395,12 @@ pub async fn serve(gate: Arc<dyn Gate>, listener: TcpListener) {
         let gate = gate.clone();
         tokio::spawn(async move {
             if let Err(e) = handle(gate, stream, peer, permit).await {
-                tracing::info!("tunnel USB/IP da {peer}: {e}");
+                // Dallo stesso PC è la Diagnostica che prova la porta.
+                if peer.ip().is_loopback() {
+                    tracing::debug!("tunnel USB/IP da {peer}: {e}");
+                } else {
+                    tracing::info!("tunnel USB/IP da {peer}: {e}");
+                }
             }
         });
     }

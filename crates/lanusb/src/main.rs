@@ -2370,6 +2370,7 @@ async fn run() -> anyhow::Result<()> {
                     lanusb_core::tr!(println!("Niente da riparare."), println!("Nothing to repair."));
                 }
                 let mut failed = 0;
+                let mut errors: Vec<String> = Vec::new();
                 for id in ids {
                     let label = doctor::fix_info(&id).map(|f| f.label).unwrap_or_else(|| id.clone());
                     match tokio::task::spawn_blocking({
@@ -2378,9 +2379,14 @@ async fn run() -> anyhow::Result<()> {
                     })
                     .await?
                     {
-                        Ok(_) => println!("✓ {label} ({id})"),
+                        Ok(done) => {
+                            tracing::info!("riparazione {id}: {done}");
+                            println!("✓ {label} ({id})");
+                        }
                         Err(e) => {
                             failed += 1;
+                            tracing::warn!("riparazione {id} non riuscita: {e}");
+                            errors.push(e.clone());
                             println!("✗ {label} ({id}): {e}");
                         }
                     }
@@ -2392,7 +2398,12 @@ async fn run() -> anyhow::Result<()> {
                     );
                 }
                 if json {
-                    // Dall'interfaccia: solo l'esito.
+                    // Dall'interfaccia: solo l'esito. Il motivo passa da un
+                    // file: chi ha i permessi di amministratore non può
+                    // scrivere sull'uscita di chi l'ha chiamato.
+                    if doctor::is_admin() {
+                        doctor::save_fix_errors(&errors);
+                    }
                     std::process::exit(if failed > 0 { 1 } else { 0 });
                 }
                 println!();
@@ -3153,6 +3164,23 @@ impl UseNotifier {
             UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::IdleAlone) => show_now(Note {
                 title: tr!(format!("{d} è stato scollegato da questo PC"), format!("{d} was detached from this PC")),
                 body: tr!("Era fermo da tempo. Per usarlo ancora apri LanUSB e premi «Usa in USB fisico».", "It had been idle for a long time. To use it again open LanUSB and press «Use as physical USB».").into(),
+                actions: vec![],
+            }),
+            // Tolto senza che nessun altro l'abbia preso: fino alla 0.4.5
+            // si leggeva «è passato a un altro client» anche qui.
+            UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::DeviceRemoved) => show_now(Note {
+                title: tr!(format!("{d} non è più collegato al server"), format!("{d} is no longer connected to the server")),
+                body: tr!("Spento, riavviato o senza cavo. Quando torna lo riprendi da LanUSB.", "Switched off, restarted or unplugged. When it comes back you can take it again from LanUSB.").into(),
+                actions: vec![],
+            }),
+            UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::HeartbeatLost) => show_now(Note {
+                title: tr!(format!("{d}: collegamento perso"), format!("{d}: connection lost")),
+                body: tr!("Per qualche secondo il server non ha più sentito questo PC. Puoi riprenderlo da LanUSB.", "For a few seconds the server could not hear this PC. You can take it again from LanUSB.").into(),
+                actions: vec![],
+            }),
+            UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::ModeChanged) => show_now(Note {
+                title: tr!(format!("{d} è stato scollegato da questo PC"), format!("{d} was detached from this PC")),
+                body: tr!("Sul server è cambiato il modo in cui è condiviso.", "The way it is shared was changed on the server.").into(),
                 actions: vec![],
             }),
             UseEnd::Revoked(r) => show_now(Note {

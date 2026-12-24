@@ -213,7 +213,7 @@ impl HostBackend for UsbipdBackend {
     }
 
     fn disconnect(&self, busid: &str) -> Result<()> {
-        run(&self.exe, &["detach", "--busid", busid]).map(drop)
+        super::detached(run(&self.exe, &["detach", "--busid", busid]))
     }
 }
 

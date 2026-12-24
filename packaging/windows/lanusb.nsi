@@ -371,6 +371,15 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; Icona vicino all'orologio, notifiche e domande: l'attività parte solo
+; all'accesso, quindi dopo un aggiornamento restavano spente fino al
+; giorno dopo. Avviata da qui gira con l'utente collegato, senza permessi
+; di amministratore; se c'è già non ne parte un'altra.
+!macro StartAgent
+  nsExec::Exec `powershell.exe -NoProfile -NonInteractive -Command "Start-ScheduledTask -TaskPath '\LanUSB\' -TaskName 'Agente' -ErrorAction SilentlyContinue"`
+  Pop $0
+!macroend
+
 Function ShortcutsPage
   IfFileExists "$INSTDIR\lanusb.exe" +2
     Abort
@@ -430,6 +439,7 @@ Function ShortcutsPageLeave
   ; icone dei programmi remoti le mette l'agente).
   nsExec::Exec '"$INSTDIR\lanusb.exe" shortcuts$R8 --show'
   Pop $0
+  !insertmacro StartAgent
 FunctionEnd
 
 ; Ferma LanUSB prima di sostituire i file.
@@ -684,6 +694,7 @@ Section "LanUSB" SecMain
     Pop $0
     nsExec::Exec `powershell.exe -NoProfile -NonInteractive -Command "Start-ScheduledTask -TaskPath '\LanUSB\' -TaskName 'Servizio'"`
     Pop $0
+    !insertmacro StartAgent
   ${Else}
     StrCpy $1 ""
     ${If} $Server != ""

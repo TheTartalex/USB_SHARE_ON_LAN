@@ -247,6 +247,7 @@ pub fn attach_virtual_display(extend: bool) -> bool {
     }
     let real: Vec<Rect> = monitors().iter().filter(|m| !m.2).map(|m| m.1).collect();
     let (ox, oy) = virtual_monitor_origin(&real);
+    let mut found = false;
     // Con due schede video le uscite sono anche più di 16: quella virtuale,
     // ultima arrivata, restava fuori dall'elenco.
     for i in 0..128u32 {
@@ -268,35 +269,79 @@ pub fn attach_virtual_display(extend: bool) -> bool {
         }
         let mut dm: DEVMODEW = unsafe { std::mem::zeroed() };
         dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
-        unsafe {
-            // Ultima modalità salvata (ENUM_REGISTRY_SETTINGS), se c'è.
-            let saved = EnumDisplaySettingsW(wname.as_ptr(), u32::MAX - 1, &mut dm) != 0 && dm.dmPelsWidth > 0;
-            if !saved {
-                dm = std::mem::zeroed();
-                dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
-                dm.dmPelsWidth = 1920;
-                dm.dmPelsHeight = 1080;
+        found = true;
+        // Dimensioni da provare: l'ultima salvata (ENUM_REGISTRY_SETTINGS),
+        // Full HD, poi la prima che il driver dice di avere. Una salvata che
+        // il driver non ha più veniva rifiutata e ci si fermava lì.
+        let mut sizes: Vec<(u32, u32)> = Vec::new();
+        for (n, first) in [(u32::MAX - 1, true), (0, false)] {
+            // SAFETY: nome terminato da zero e struttura con la sua dimensione.
+            if unsafe { EnumDisplaySettingsW(wname.as_ptr(), n, &mut dm) } != 0 && dm.dmPelsWidth > 0 {
+                sizes.push((dm.dmPelsWidth, dm.dmPelsHeight));
             }
-            dm.Anonymous1.Anonymous2.dmPosition.x = ox;
-            dm.Anonymous1.Anonymous2.dmPosition.y = oy;
-            // DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT
-            dm.dmFields = 0x20 | 0x80000 | 0x100000;
-            // CDS_UPDATEREGISTRY | CDS_NORESET, poi si applica tutto insieme.
-            let r = ChangeDisplaySettingsExW(wname.as_ptr(), &dm, std::ptr::null_mut(), 0x1 | 0x1000_0000, std::ptr::null());
-            tracing::info!("schermo virtuale: aggiunto al desktop ({}x{} in {ox},{oy}): risultato {r}", dm.dmPelsWidth, dm.dmPelsHeight);
-            if r == 0 {
-                ChangeDisplaySettingsExW(std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), 0, std::ptr::null());
-                break;
+            if first {
+                sizes.push((1920, 1080));
             }
         }
+        sizes.dedup();
+        let mut done = false;
+        for (w, h) in sizes {
+            // SAFETY: come sopra; i puntatori nulli sono ammessi da Windows.
+            unsafe {
+                dm = std::mem::zeroed();
+                dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+                (dm.dmPelsWidth, dm.dmPelsHeight) = (w, h);
+                dm.Anonymous1.Anonymous2.dmPosition.x = ox;
+                dm.Anonymous1.Anonymous2.dmPosition.y = oy;
+                // DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT
+                dm.dmFields = 0x20 | 0x80000 | 0x100000;
+                // CDS_UPDATEREGISTRY | CDS_NORESET, poi si applica tutto insieme.
+                let r = ChangeDisplaySettingsExW(wname.as_ptr(), &dm, std::ptr::null_mut(), 0x1 | 0x1000_0000, std::ptr::null());
+                tracing::info!("schermo virtuale: aggiunto al desktop ({w}x{h} in {ox},{oy}): risultato {r}");
+                if r == 0 {
+                    let r = ChangeDisplaySettingsExW(std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), 0, std::ptr::null());
+                    tracing::info!("schermo virtuale: disposizione applicata: risultato {r}");
+                    done = true;
+                    break;
+                }
+            }
+        }
+        if done {
+            break;
+        }
+    }
+    if !found {
+        tracing::info!("schermo virtuale: nessuna uscita con un monitor; schermi visti: {}", describe_displays());
     }
     if !virtual_display_present() && extend {
         use windows_sys::Win32::Devices::Display::{SetDisplayConfig, SDC_APPLY, SDC_TOPOLOGY_EXTEND};
         let r = unsafe { SetDisplayConfig(0, std::ptr::null(), 0, std::ptr::null(), SDC_APPLY | SDC_TOPOLOGY_EXTEND) };
         tracing::info!("schermo virtuale: schermi in «Estendi»: risultato {r}");
-        std::thread::sleep(std::time::Duration::from_millis(1500));
+        if !wait_virtual_display(3000) {
+            // Senza una disposizione estesa già salvata la chiamata sopra può
+            // non bastare: lo stesso comando di Win+P la crea.
+            use std::os::windows::process::CommandExt;
+            let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join(r"System32\DisplaySwitch.exe");
+            let r = std::process::Command::new(&exe).arg("/extend").creation_flags(0x0800_0000).spawn().map(drop);
+            tracing::info!("schermo virtuale: DisplaySwitch /extend: {r:?}");
+            wait_virtual_display(5000);
+        }
     }
     virtual_display_present()
+}
+
+/// Aspetta che lo schermo virtuale compaia nel desktop.
+fn wait_virtual_display(ms: u64) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    loop {
+        if virtual_display_present() {
+            return true;
+        }
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
 }
 
 /// Questa sessione è un Desktop remoto di Windows (vede solo i suoi schermi)?

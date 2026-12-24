@@ -195,6 +195,9 @@ pub struct Server {
     /// Programmi aperti per una sola volta («Stampa immagini» di una foto),
     /// per numero, con il client che li ha chiesti.
     adhoc_apps: Mutex<HashMap<String, RemoteAppConfig>>,
+    /// Programmi senza icona (programma e quando si è cercata): i client la
+    /// chiedono ogni minuto e cercarla costa mezzo secondo di processore.
+    no_icon: Mutex<HashMap<String, std::time::Instant>>,
     /// Trasmissioni da avviare nell'agente della sessione utente.
     streams: Mutex<std::collections::VecDeque<StreamRequest>>,
     stream_ready: tokio::sync::Notify,
@@ -310,6 +313,7 @@ impl Server {
             images: Arc::new(crate::device_image::DeviceImages::new(&cfg.data_dir)),
             remote: crate::remote::RemoteHubs::default(),
             adhoc_apps: Mutex::new(HashMap::new()),
+            no_icon: Mutex::new(HashMap::new()),
             streams: Mutex::new(Default::default()),
             stream_ready: tokio::sync::Notify::new(),
             events: Arc::new(crate::events::EventLog::with_usage(cfg.data_dir.join("uso.json"))),
@@ -1530,7 +1534,15 @@ impl Server {
         if !self.cfg.gather_facts {
             return None;
         }
-        let png = apphost::icon_png(&app.exe)?;
+        let missing = || self.no_icon.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if missing().get(&app.exe).is_some_and(|t| t.elapsed() < Duration::from_secs(6 * 3600)) {
+            return None;
+        }
+        let Some(png) = apphost::icon_png(&app.exe) else {
+            tracing::info!("nessuna icona per «{}» ({}): non si cerca più per 6 ore", app.name, app.exe);
+            missing().insert(app.exe.clone(), std::time::Instant::now());
+            return None;
+        };
         let _ = std::fs::create_dir_all(cache.parent()?);
         let _ = std::fs::write(&cache, &png);
         Some(png)
