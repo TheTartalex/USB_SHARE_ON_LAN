@@ -69,6 +69,13 @@ programmi funzionano senza modifiche.
   Raspberry (`--role client`, vedi [HOMELAB](HOMELAB.md)). Imposta come
   porta il nome `/dev/serial/by-id/…`, che non cambia.
 
+## Solo guardare i dati
+
+Per leggere le temperature o mandare un comando non serve prendere il
+dispositivo: **Console seriale** lo apre sul server e lo vedono più PC insieme
+(dalla 0.4.4, vedi [FUNZIONI](FUNZIONI.md#porte-seriali)). Aprire la porta
+riavvia molte schede: **mai durante una stampa**.
+
 ## Rilasciare il dispositivo
 
 **Prima scollega nel programma** (Disconnetti in LightBurn o PrusaSlicer),

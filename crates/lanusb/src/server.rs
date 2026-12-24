@@ -131,6 +131,10 @@ impl DeviceEntry {
     fn can_scan(&self) -> bool {
         self.kind == DeviceKind::Scanner || self.functions().contains(&lanusb_core::model::Function::Scan)
     }
+    /// Porta seriale da aprire sul server e vedere da più PC.
+    fn has_serial(&self) -> bool {
+        self.functions().contains(&lanusb_core::model::Function::Serial) && self.special != Some(lanusb_core::special::Special::LicenseKey)
+    }
     /// Ha un ingresso audio da offrire in rete: microfoni e schede audio,
     /// webcam con microfono e schede di acquisizione (non i controller).
     fn has_audio(&self) -> bool {
@@ -203,6 +207,8 @@ pub struct Server {
     /// Appunti condivisi tra i PC.
     clip: Arc<crate::clip::hub::Hub>,
     desk: Arc<crate::desk::hub::Hub>,
+    /// Porte seriali aperte in AutoShare.
+    serial: crate::serialmon::Ports,
     /// Stampanti senza coda: ultimo tentativo di trovarla da soli.
     queue_probe: Mutex<HashMap<DeviceKey, std::time::Instant>>,
     /// Code di stampa del sistema: lavori fermi, ripartenze, «Stampa immagini».
@@ -326,6 +332,7 @@ impl Server {
             tunnel_port: std::sync::atomic::AtomicU16::new(0),
             clip: Arc::default(),
             desk: Arc::default(),
+            serial: Default::default(),
             queue_probe: Mutex::new(HashMap::new()),
             print_watch: Mutex::new(Default::default()),
             paused: Mutex::new(crate::printq::PausedQueues::open(&cfg.data_dir)),
@@ -404,6 +411,8 @@ impl Server {
             .route("/api/v1/devices/{key}/audio", get(audio_stream))
             .route("/api/v1/devices/{key}/audio/info", get(audio_info))
             .route("/api/v1/devices/{key}/restart", post(restart_device))
+            .route("/api/v1/devices/{key}/serial", get(serial_read).post(serial_open).delete(serial_close))
+            .route("/api/v1/devices/{key}/serial/send", post(serial_send))
             .route("/api/v1/devices/{key}/storage", get(storage_info))
             .route("/api/v1/devices/{key}/files", get(storage_list))
             .route("/api/v1/devices/{key}/file", get(storage_get).put(storage_put).delete(storage_delete).layer(axum::extract::DefaultBodyLimit::disable()))
@@ -782,6 +791,7 @@ impl Server {
         for eff in effects {
             let b = &self.cfg.backend;
             if let Effect::Share(busid) = &eff {
+                self.serial.free(busid);
                 self.release_disk(busid);
             }
             let res = match &eff {
@@ -996,6 +1006,9 @@ fn services(e: &DeviceEntry) -> Vec<String> {
     if e.settings.mode == Mode::AutoShare && e.has_audio() {
         v.push("audio");
     }
+    if e.settings.mode == Mode::AutoShare && e.has_serial() {
+        v.push("serial");
+    }
     v.into_iter().map(String::from).collect()
 }
 
@@ -1147,7 +1160,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "motion", "guests"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "motion", "guests", "serial"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -2877,6 +2890,114 @@ async fn restart_device(State(s): State<Arc<Server>>, who: Option<axum::Extensio
             Err(api_err(StatusCode::CONFLICT, e))
         }
     }
+}
+
+// ------------------------------------------------- porte seriali (0.4.4)
+
+#[derive(serde::Deserialize, Default)]
+struct SerialQuery {
+    #[serde(default)]
+    client: Option<String>,
+    #[serde(default)]
+    since: u64,
+    #[serde(default)]
+    wait: u64,
+}
+
+#[derive(serde::Deserialize)]
+struct SerialOpen {
+    #[serde(flatten)]
+    line: crate::serialmon::Line,
+    /// Quale porta, se il dispositivo ne ha più d'una.
+    #[serde(default)]
+    port: String,
+}
+
+#[derive(serde::Deserialize)]
+struct SerialSend {
+    /// In base64.
+    #[serde(default)]
+    data: String,
+    /// Riavvia la scheda (impulso su DTR).
+    #[serde(default)]
+    reset: bool,
+}
+
+impl Server {
+    /// Il dispositivo, se ha una seriale che questo client può usare adesso.
+    fn serial_target(&self, key: &str, who: &Option<axum::Extension<AuthClient>>, client: Option<&str>) -> Result<(lanusb_core::model::UsbDeviceInfo, String), ApiErr> {
+        let by = requester(who, client).unwrap_or_else(|| lanusb_core::tr!("server", "server").into());
+        let now = self.now();
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let e = g.devices.get(&DeviceKey(key.into())).ok_or_else(|| api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("dispositivo sconosciuto", "unknown device")))?;
+        if !e.has_serial() || e.settings.mode != Mode::AutoShare {
+            return Err(api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!("non è una porta seriale condivisa", "not a shared serial port")));
+        }
+        if requester(who, client).is_some_and(|c| !e.settings.is_allowed(&c)) {
+            return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("questo client non può usare il dispositivo", "this client cannot use the device")));
+        }
+        if !e.online {
+            return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è collegato al server", "the device is not plugged into the server")));
+        }
+        if let Some(h) = e.arbiter.snapshot(now).holder {
+            return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!(format!("lo sta usando {} in USB fisico", h.client), format!("{} is using it as physical USB", h.client))));
+        }
+        Ok((e.info.clone(), by))
+    }
+}
+
+async fn serial_read(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<SerialQuery>) -> Result<Json<serde_json::Value>, ApiErr> {
+    let (info, by) = s.serial_target(&key, &who, q.client.as_deref())?;
+    let page = s.serial.page(&key, &by, q.since, Duration::from_secs(q.wait.min(30))).await;
+    // L'elenco delle porte serve solo prima di aprire.
+    let ports = if page.open {
+        vec![page.path.clone()]
+    } else if !s.cfg.gather_facts {
+        vec!["demo".into()]
+    } else {
+        tokio::task::spawn_blocking(move || crate::serial::ports_here(info.vid.unwrap_or(0), info.pid.unwrap_or(0), &info.busid)).await.unwrap_or_default()
+    };
+    let mut v = serde_json::to_value(page).unwrap_or_default();
+    v["ports"] = serde_json::json!(ports);
+    Ok(Json(v))
+}
+
+async fn serial_open(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<SerialQuery>, Json(o): Json<SerialOpen>) -> Result<StatusCode, ApiErr> {
+    let (info, by) = s.serial_target(&key, &who, q.client.as_deref())?;
+    o.line.check().map_err(|e| api_err(StatusCode::BAD_REQUEST, e))?;
+    tokio::task::spawn_blocking(move || {
+        if !s.cfg.gather_facts {
+            return s.serial.open(&key, &info.busid, "demo", &o.line, &by, || Ok(Box::new(crate::serialmon::Fake::new())));
+        }
+        let ports = crate::serial::ports_here(info.vid.unwrap_or(0), info.pid.unwrap_or(0), &info.busid);
+        let path = match (o.port.as_str(), ports.as_slice()) {
+            (_, []) => return Err(lanusb_core::tr!("il server non vede la porta seriale: manca il driver della scheda, o è appena stata collegata", "the server does not see the serial port: the board driver is missing, or it was just plugged in").into()),
+            ("", [one]) => one.clone(),
+            ("", many) => return Err(lanusb_core::tr!(format!("scegli la porta: {}", many.join(", ")), format!("choose the port: {}", many.join(", ")))),
+            (want, many) if many.iter().any(|p| p == want) => want.into(),
+            _ => return Err(lanusb_core::tr!("porta sconosciuta", "unknown port").into()),
+        };
+        tracing::info!("seriale {path} a {} baud per {by}", o.line.baud);
+        s.serial.open(&key, &info.busid, &path, &o.line, &by, || crate::serialmon::system(&path, &o.line))
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map(|()| StatusCode::NO_CONTENT)
+    .map_err(|e| api_err(StatusCode::CONFLICT, e))
+}
+
+async fn serial_send(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<SerialQuery>, Json(b): Json<SerialSend>) -> Result<StatusCode, ApiErr> {
+    use base64::Engine;
+    let (_, by) = s.serial_target(&key, &who, q.client.as_deref())?;
+    let data = base64::engine::general_purpose::STANDARD.decode(&b.data).ok().filter(|d| d.len() <= crate::serialmon::MAX_SEND).ok_or_else(|| api_err(StatusCode::BAD_REQUEST, "data"))?;
+    let r = if b.reset { s.serial.reset(&key, &by) } else { s.serial.send(&key, &by, data) };
+    r.map(|()| StatusCode::NO_CONTENT).map_err(|e| api_err(StatusCode::CONFLICT, e))
+}
+
+async fn serial_close(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<SerialQuery>) -> Result<StatusCode, ApiErr> {
+    s.serial_target(&key, &who, q.client.as_deref())?;
+    let _ = tokio::task::spawn_blocking(move || s.serial.close(&key)).await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn storage_info(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> ApiResult<crate::storage::StorageInfo> {

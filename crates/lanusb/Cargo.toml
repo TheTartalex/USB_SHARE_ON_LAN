@@ -61,6 +61,7 @@ x11rb = { version = "0.14", features = ["xfixes", "xinput", "xtest"] }
 cpal = "0.15"
 windows-sys = { version = "0.59", features = [
     "Win32_Devices_Bluetooth",
+    "Win32_Devices_Communication",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
     "Win32_Foundation",

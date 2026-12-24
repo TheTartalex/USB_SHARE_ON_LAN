@@ -134,48 +134,6 @@ async function padDialog() {
   cancelAnimationFrame(raf);
 }
 
-// ---------------------------------------------------------------- console seriale
-
-const BAUDS = [9600, 19200, 38400, 57600, 74880, 115200, 230400, 250000, 460800, 500000, 921600, 1000000];
-
-async function serialDialog(d) {
-  if (!('serial' in navigator)) { await dialog(`<h3>${L('Console seriale', 'Serial console')}</h3><p>${L('Serve la finestra di LanUSB con Microsoft Edge o Google Chrome.', 'It needs the LanUSB window with Microsoft Edge or Google Chrome.')}</p><div class="dlg-actions"><button class="btn p" value="">${L('Chiudi', 'Close')}</button></div>`); return; }
-  let port = null, reader = null, open = false, text = ''; const past = []; let at = 0; const MAX = 400000;
-  const gcode = !d || d.special === 'printer3d' || d.special === 'laser' || d.usage === 'long_jobs';
-  const saved = (() => { try { return JSON.parse(localStorage.getItem('lanusb-serial') || '{}'); } catch (e) { return {}; } })();
-  const stop = async () => { open = false; if (reader) await reader.cancel().catch(() => {}); if (port) await port.close().catch(() => {}); reader = null; port = null; };
-  await dialog(`<h3>${L('Console seriale', 'Serial console')}${d ? ` · ${esc(d.name)}` : ''}</h3>
-    <div class="row wrap"><label>${L('Velocità', 'Speed')} <select id="se-baud">${BAUDS.map((b) => `<option${b === (saved.baud || 115200) ? ' selected' : ''}>${b}</option>`).join('')}</select></label>
-      <label>${L('Fine riga', 'Line end')} <select id="se-eol">${[['\n', 'LF'], ['\r\n', 'CR+LF'], ['\r', 'CR'], ['', L('niente', 'none')]].map(([v, t]) => `<option value="${esc(encodeURIComponent(v))}"${encodeURIComponent(v) === saved.eol ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
-      <button class="btn p" type="button" id="se-go">${L('Scegli la porta e collega…', 'Choose the port and connect…')}</button><span class="meta" id="se-st" role="status"></span></div>
-    <pre class="serial" id="se-out" tabindex="0" aria-label="${L('Messaggi ricevuti', 'Received messages')}"></pre>
-    ${gcode ? `<div class="chips" id="se-quick">${[['M115', L('Che macchina è', 'Which machine')], ['M105', L('Temperature', 'Temperatures')], ['M114', L('Posizione', 'Position')], ['M27', L('Avanzamento', 'Progress')]].map(([c, t]) => `<button type="button" class="chip" data-c="${c}" title="${c}" disabled>${t}</button>`).join('')}</div>` : ''}
-    <div class="row"><input type="text" id="se-in" style="flex:1" spellcheck="false" autocomplete="off" disabled placeholder="${L('Comando, poi Invio (freccia su: quelli di prima)', 'Command, then Enter (up arrow: previous ones)')}"><button class="btn" type="button" id="se-clear">${L('Pulisci', 'Clear')}</button><button class="btn" type="button" id="se-save">${L('Salva', 'Save')}</button></div>
-    <p class="meta">${L('Una porta la usa un programma alla volta: chiudi prima PrusaSlicer, LightBurn, Arduino IDE o quello che la sta usando. Collegarsi può riavviare la scheda: non farlo durante una stampa.', 'A port is used by one program at a time: first close PrusaSlicer, LightBurn, Arduino IDE or whatever is using it. Connecting may restart the board: do not do it during a print.')}</p>
-    <div class="dlg-actions"><button class="btn" value="">${L('Chiudi', 'Close')}</button></div>`, { wide: true,
-    onOpen: () => {
-      const out = $('#se-out'), inp = $('#se-in'); let dirty = false;
-      const say = (t) => { const e = $('#se-st'); if (e) e.textContent = t; };
-      const add = (t) => { text += t; if (text.length > MAX) text = text.slice(-MAX * 0.8); if (dirty) return; dirty = true; requestAnimationFrame(() => { dirty = false; if (!out.isConnected) return; const end = out.scrollHeight - out.scrollTop - out.clientHeight < 40; out.textContent = text.slice(-60000); if (end) out.scrollTop = out.scrollHeight; }); };
-      const live = (on) => { open = on; inp.disabled = !on; document.querySelectorAll('#se-quick button').forEach((b) => (b.disabled = !on)); $('#se-go').textContent = on ? L('Scollega', 'Disconnect') : L('Scegli la porta e collega…', 'Choose the port and connect…'); if (on) inp.focus(); };
-      const send = async (c) => { if (!open) return; const w = port.writable.getWriter(); add(`${text && !text.endsWith('\n') ? '\n' : ''}› ${c}\n`); try { await w.write(new TextEncoder().encode(c + decodeURIComponent($('#se-eol').value))); } catch (e) { say(e.message); } finally { w.releaseLock(); } };
-      $('#se-go').onclick = async () => {
-        if (open) { await stop(); live(false); say(L('Scollegata', 'Disconnected')); return; }
-        try { port = await navigator.serial.requestPort(); } catch (e) { return; }
-        const baud = +$('#se-baud').value; localStorage.setItem('lanusb-serial', JSON.stringify({ baud, eol: $('#se-eol').value }));
-        try { await port.open({ baudRate: baud, bufferSize: 65536 }); } catch (e) { port = null; say(L('La porta non si apre: la sta usando un altro programma?', 'The port does not open: is another program using it?')); return; }
-        live(true); say(`${L('Collegata', 'Connected')} · ${baud}`);
-        const dec = new TextDecoder();
-        (async () => { while (open && port && port.readable) { reader = port.readable.getReader(); try { for (;;) { const { value, done } = await reader.read(); if (done) break; add(dec.decode(value, { stream: true })); } } catch (e) { if (open) say(e.message); if (e.name === 'NetworkError') { open = false; } } finally { reader && reader.releaseLock(); } } if (out.isConnected && !open) live(false); })();
-      };
-      inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); if (inp.value) past.push(inp.value); at = past.length; send(inp.value); inp.value = ''; } else if (e.key === 'ArrowUp' && at > 0) { e.preventDefault(); inp.value = past[--at]; } else if (e.key === 'ArrowDown') { e.preventDefault(); at = Math.min(past.length, at + 1); inp.value = past[at] || ''; } };
-      document.querySelectorAll('#se-quick button').forEach((b) => { b.onclick = () => send(b.dataset.c); });
-      $('#se-clear').onclick = () => { text = ''; add(''); };
-      $('#se-save').onclick = () => { const u = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); downloadUrl(u, fixName(`${L('seriale', 'serial')} ${stamp()}.txt`)); setTimeout(() => URL.revokeObjectURL(u), 60000); };
-    } });
-  await stop();
-}
-
 // ------------------------------------------------------------ importa foto
 
 /** Foto e video di una scheda su questo PC, per giorno e senza doppioni. */

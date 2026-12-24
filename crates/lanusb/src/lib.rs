@@ -51,6 +51,7 @@ pub mod camctl;
 pub mod remote;
 pub mod restart;
 pub mod serial;
+pub mod serialmon;
 pub mod server;
 pub mod server_admin;
 pub mod single;

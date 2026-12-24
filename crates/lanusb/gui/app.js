@@ -1040,6 +1040,7 @@ function deviceCard(d, own, manage = own) {
         if (ao) text += `<br><b>Webserver</b>: ${audioUrlText(ao)}`;
       }
     }
+    if (sv.includes('serial') && !mine) live.push(`<button class="btn" type="button" data-act="serial-net" data-key="${k}" title="${L('Dati dal vivo, grafico e comandi, senza driver su questo PC: la porta resta sul server e la vedono più PC insieme', 'Live data, chart and commands, no driver on this PC: the port stays on the server and several PCs see it together')}">${L('Console seriale', 'Serial console')}</button>`);
     as.push(...live, ...virt, ...web);
     if (sv.includes('camera')) {
       as.push(`<button class="btn" type="button" data-act="camera" data-key="${k}" title="${L('Foto sulla scheda, scatto e anteprima, dal server (serve gphoto2 sul server)', 'Photos on the card, shooting and preview, from the server (needs gphoto2 on the server)')}">${L('Foto e scatto…', 'Photos and shooting…')}</button>`);
@@ -1111,6 +1112,7 @@ async function deviceAction(a, key) {
   else if (a === 'listen') return audioDialog(d);
   else if (a === 'pad') return padDialog();
   else if (a === 'serial') return serialDialog(d);
+  else if (a === 'serial-net') return serialDialog(d, true);
   else if (a === 'mic') await act(() => call(`/api/use/${enc('mic:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: microfono virtuale in avvio…`, `${d.name}: virtual microphone starting…`));
   else if (a === 'mic-stop') await act(() => call(`/api/use/${enc('mic:' + key)}`, { method: 'DELETE' }), L('Microfono virtuale fermato', 'Virtual microphone stopped'));
   else if (a === 'aobs') await act(() => call(`/api/use/${enc('aobs:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: webserver attivo (indirizzo nella scheda del dispositivo)`, `${d.name}: web server on (address on the device card)`));

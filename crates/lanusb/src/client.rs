@@ -1276,6 +1276,57 @@ impl ApiClient {
         Ok(r["done"].as_str().unwrap_or_default().to_string())
     }
 
+    /// Console seriale nel terminale, finché la porta resta aperta.
+    pub async fn serial(&self, key: &str, client: &str, baud: u32, port: &str) -> anyhow::Result<()> {
+        use base64::Engine;
+        use std::io::Write;
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let url = self.url(&format!("/devices/{}/serial", enc(key)));
+        let open = self.http.post(&url).query(&[("client", client)]).json(&serde_json::json!({ "baud": baud, "port": port })).timeout(Duration::from_secs(30));
+        Self::expect_ok(self.send(open).await?).await?;
+        eprintln!("{}", lanusb_core::tr!(format!("Porta aperta a {baud} baud. Ctrl+C per uscire."), format!("Port open at {baud} baud. Ctrl+C to leave.")));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        std::thread::spawn(move || {
+            for l in std::io::stdin().lines().map_while(Result::ok) {
+                if tx.send(l).is_err() {
+                    break;
+                }
+            }
+        });
+        let write = async {
+            while let Some(l) = rx.recv().await {
+                let r = self.http.post(format!("{url}/send")).query(&[("client", client)]).json(&serde_json::json!({ "data": b64.encode(l + "\n") })).timeout(Duration::from_secs(15));
+                let sent = match self.send(r).await {
+                    Ok(r) => Self::expect_ok(r).await,
+                    Err(e) => Err(e.into()),
+                };
+                if let Err(e) = sent {
+                    eprintln!("{e}");
+                }
+            }
+            // Finito l'ingresso (una pipe): si continua ad ascoltare.
+            std::future::pending::<()>().await
+        };
+        let read = async {
+            let mut seq = 0u64;
+            loop {
+                let q = self.http.get(&url).query(&[("client", client), ("since", &seq.to_string()), ("wait", "20")]).timeout(Duration::from_secs(35));
+                let p: serde_json::Value = Self::decode(self.send(q).await?).await?;
+                seq = p["seq"].as_u64().unwrap_or(seq);
+                let mut out = std::io::stdout().lock();
+                for c in p["chunks"].as_array().into_iter().flatten().filter(|c| c["dir"] == "in") {
+                    out.write_all(&b64.decode(c["data"].as_str().unwrap_or_default()).unwrap_or_default())?;
+                }
+                out.flush()?;
+                if p["open"] != true {
+                    anyhow::ensure!(p["error"].is_null(), "{}", p["error"].as_str().unwrap_or_default());
+                    return Ok(());
+                }
+            }
+        };
+        tokio::select! { r = read => r, () = write => Ok(()) }
+    }
+
     pub async fn wake_pc(&self, name: &str) -> anyhow::Result<()> {
         Self::decode::<serde_json::Value>(self.send(self.http.post(self.url("/wake")).json(&serde_json::json!({ "name": name }))).await?).await.map(drop)
     }

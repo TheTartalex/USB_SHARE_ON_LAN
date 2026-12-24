@@ -101,6 +101,8 @@ server non si raggiunge mostrano il motivo e riprovano da sole.
 - **Cabina foto**: webcam, conto alla rovescia, striscia e stampa.
 - **Clienti con il telefono**: un QR sul banco e mandano le foto da stampare, o
   guardano e scelgono le loro. Niente app.
+- **Console seriale** per Arduino, bilance e stampanti 3D, da più PC insieme,
+  con il grafico dei valori.
 - **Etichette** con QR e codici a barre, anche in serie da una tabella.
 - **Appunti condivisi** tra i PC: testo, immagini, file e cartelle, subito.
 - **Un mouse e una tastiera per più PC**, passando dal bordo dello schermo; anche

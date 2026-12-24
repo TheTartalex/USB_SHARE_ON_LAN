@@ -19,6 +19,20 @@ pub fn find_ports(vid: u16, pid: u16, wait: Duration) -> Vec<String> {
     }
 }
 
+/// Porte del dispositivo collegato a questo PC (il server), senza i nomi
+/// alternativi. Su Linux solo quelle della sua presa; su Windows, con più
+/// schede uguali, sono tutte e si sceglie.
+pub fn ports_here(vid: u16, pid: u16, busid: &str) -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    let v = ports_at(std::path::Path::new("/sys/class/tty"), std::path::Path::new("/dev/serial/by-id"), vid, pid, Some(busid));
+    #[cfg(not(target_os = "linux"))]
+    let v = {
+        let _ = busid;
+        ports_now(vid, pid)
+    };
+    v.into_iter().map(|p| p.split(" (").next().unwrap_or_default().to_string()).collect()
+}
+
 #[cfg(windows)]
 fn ports_now(vid: u16, pid: u16) -> Vec<String> {
     use std::os::windows::process::CommandExt;
@@ -50,6 +64,11 @@ fn ports_now(vid: u16, pid: u16) -> Vec<String> {
 /// (con `idVendor`/`idProduct`) è una delle cartelle sopra.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn ports_in(class_tty: &std::path::Path, by_id: &std::path::Path, vid: u16, pid: u16) -> Vec<String> {
+    ports_at(class_tty, by_id, vid, pid, None)
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn ports_at(class_tty: &std::path::Path, by_id: &std::path::Path, vid: u16, pid: u16, busid: Option<&str>) -> Vec<String> {
     let read_hex = |p: std::path::PathBuf| std::fs::read_to_string(p).ok().and_then(|s| u16::from_str_radix(s.trim(), 16).ok());
     let mut out = Vec::new();
     let Ok(rd) = std::fs::read_dir(class_tty) else { return out };
@@ -63,6 +82,9 @@ fn ports_in(class_tty: &std::path::Path, by_id: &std::path::Path, vid: u16, pid:
         let usb = dev.ancestors().find(|d| d.join("idVendor").is_file());
         let Some(usb) = usb else { continue };
         if read_hex(usb.join("idVendor")) != Some(vid) || read_hex(usb.join("idProduct")) != Some(pid) {
+            continue;
+        }
+        if busid.is_some_and(|b| usb.file_name().is_none_or(|n| n != b)) {
             continue;
         }
         let node = std::path::Path::new("/dev").join(&name);
@@ -117,5 +139,7 @@ mod tests {
         assert!(found[0].starts_with("/dev/ttyUSB0 ("), "{found:?}");
         assert!(found[0].contains("usb-1a86_USB_Serial-if00-port0"));
         assert!(ports_in(&class, &by_id, 0x0403, 0x6001).is_empty());
+        assert_eq!(ports_at(&class, &by_id, 0x1a86, 0x7523, Some("3-1")).len(), 1);
+        assert!(ports_at(&class, &by_id, 0x1a86, 0x7523, Some("1-1")).is_empty(), "un'altra scheda uguale");
     }
 }

@@ -167,6 +167,25 @@ Funziona su Windows e su Linux con X11; non con Wayland, né su Mac. Windows non
 lascia comandare la schermata di accesso, le richieste di amministratore e le
 finestre dei programmi aperti come amministratore.
 
+## Porte seriali
+
+Arduino, ESP32, bilance, strumenti di misura, stampanti 3D: la porta può restare
+sul server e la vedono **più PC insieme**, senza installare driver. Dalla scheda
+del dispositivo → **Console seriale**.
+
+- **Testo** dal vivo, con l'ora di ogni riga o in esadecimale.
+- **Grafico** dei numeri che arrivano: basta che la scheda scriva `temp:22.5
+  umid:48`, oppure numeri separati da virgole o spazi. Si nasconde una linea con
+  un clic e si salvano i valori in una tabella.
+- **Comandi** con la freccia su per quelli di prima, e pulsanti rapidi tuoi per
+  ogni dispositivo. Si vede quale PC ha scritto cosa.
+- Tutte le velocità, anche 250000 e quelle fuori elenco, e **Riavvia la scheda**.
+- Da terminale: `lanusb serial CH340 --baud 9600`.
+
+**Attenzione**: aprire la porta riavvia molte schede. Non farlo durante una
+stampa 3D. Per i programmi (Arduino IDE, PrusaSlicer, LightBurn) serve invece
+**Usa in USB fisico**: la porta passa a quel PC e la console condivisa si chiude.
+
 ## Prove e diagnosi
 
 - **Prova della rete**: ritardo, stabilità e velocità verso il server, con un
@@ -175,7 +194,7 @@ finestre dei programmi aperti come amministratore.
 - **Riavvia dispositivo**: come staccare e riattaccare il cavo, senza alzarsi.
   Non si può mentre qualcuno lo usa.
 - **Statistiche**: quanto e da chi è usato ogni dispositivo.
-- Prove per microfoni, controller e porte seriali dalla loro scheda.
+- Prove per microfoni e controller dalla loro scheda.
 - **Quando collegarlo da solo**: a ogni accesso, a certe ore o quando si apre
   un programma.
 
@@ -196,6 +215,7 @@ lanusb nettest                          prova della rete
 lanusb wake BANCO-1                     accende un PC
 lanusb import scheda --eject            importa le foto e toglie la scheda
 lanusb restart webcam                   riavvia un dispositivo
+lanusb serial CH340 --baud 9600         console seriale
 ```
 
 `lanusb COMANDO --help` spiega tutte le opzioni.
