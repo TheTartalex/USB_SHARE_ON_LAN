@@ -1,17 +1,18 @@
 # Le funzioni, una per una (dalla 0.4.4)
 
-Tutto quello che si può fare oltre a collegare un dispositivo. Dalla finestra
-di LanUSB premi **Ctrl+K** e scrivi quello che cerchi: trova pagine,
-dispositivi e comandi.
+Tutto quello che si può fare oltre a collegare un dispositivo. Nella finestra di
+LanUSB sta quasi tutto nella pagina **Strumenti**; con **Ctrl+K** si cercano
+pagine, dispositivi e comandi.
 
 Client e server vanno aggiornati tutti e due: una funzione che il server non
 conosce ancora semplicemente non compare.
 
-- [Stampare](#stampare) · [Cabina foto](#cabina-foto) ·
+- [Stampare](#stampare) · [Ristampa](#ristampa) ·
+  [Cabina foto](#cabina-foto) · [Scatto in studio](#scatto-in-studio) ·
   [Clienti con il telefono](#clienti-con-il-telefono) · [Etichette](#etichette)
 - [Scanner](#scanner) · [Webcam](#webcam) · [Dischi e schede](#dischi-e-schede)
 - [Tra i PC](#tra-i-pc): invio di file, appunti condivisi, un mouse per più PC
-- [Prove e diagnosi](#prove-e-diagnosi) · [Avvisi ad altri programmi](#avvisi-ad-altri-programmi)
+- [Porte seriali](#porte-seriali) · [Prove e diagnosi](#prove-e-diagnosi) · [Avvisi ad altri programmi](#avvisi-ad-altri-programmi)
 - [Riga di comando](#riga-di-comando)
 
 ## Stampare
@@ -51,8 +52,7 @@ stampante in USB fisico o dalla finestra «Stampa immagini» di Windows.
 
 ## Cabina foto
 
-Pagina **Cabina foto** (pulsante in «Dispositivi» se ci sono una webcam e una
-stampante condivise). Una webcam, un conto alla rovescia, da uno a quattro
+In **Strumenti → Cabina foto**. Una webcam, un conto alla rovescia, da uno a quattro
 scatti e la stampa: chi è davanti fa tutto con un tocco o con la barra
 spaziatrice.
 
@@ -80,13 +80,18 @@ Dalla scheda della fotocamera → **Scatto in studio**.
   e bilanciamento del bianco, se la fotocamera lo permette.
 - Negativo e JPEG dello stesso scatto contano come una foto sola.
 
-Serve `gphoto2` sul server (`sudo apt install gphoto2`; su Windows non c'è, lì
-la fotocamera si usa in USB fisico). Le foto restano anche sulla scheda della
+Con la fotocamera collegata al server serve `gphoto2` (`sudo apt install gphoto2`,
+su Linux e Mac). Le foto restano anche sulla scheda della
 macchina, se lei le salva lì; sul server si tengono al massimo sette giorni.
+
+**Con Windows, o con qualsiasi fotocamera**: da **Strumenti → Scatto in studio**
+scegli **Una cartella di questo PC**, quella in cui salva il
+programma della fotocamera (NX Tether, EOS Utility, Imaging Edge) o l'invio
+Wi‑Fi. Ogni foto nuova compare da sola, con gli stessi strumenti.
 
 ## Clienti con il telefono
 
-In **Condivisi → Foto dei clienti** (o Ctrl+K, «clienti»). Il cliente inquadra un
+In **Strumenti → Clienti con il telefono**. Il cliente inquadra un
 QR con la fotocamera: nessuna app, nessun abbinamento, pagina nella sua lingua
 (italiano, inglese, tedesco, francese, spagnolo).
 
@@ -120,7 +125,7 @@ scaricano, ma dal browser non si stampano.
 
 ## Etichette
 
-Pagina **Etichette**: testo, **QR**, **Code 128** ed **EAN-13/EAN-8**, una per
+In **Strumenti → Etichette**: testo, **QR**, **Code 128** ed **EAN-13/EAN-8**, una per
 volta su una stampante di etichette o su fogli A4 adesivi (24, 21, 14 o 65 per
 foglio, anche partendo da un foglio già iniziato).
 
@@ -154,7 +159,7 @@ In **Guarda live**:
   movimento e avvisa con una notifica. Serve una webcam che manda immagini
   MJPEG, cioè quasi tutte. Se nell'inquadratura passano altre persone, avvisale.
 
-**Regia** mostra tutte le webcam del server insieme.
+**Strumenti → Regia** mostra tutte le webcam del server insieme.
 
 ## Dischi e schede
 

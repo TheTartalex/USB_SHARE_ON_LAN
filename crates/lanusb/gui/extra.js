@@ -410,7 +410,8 @@ function paletteItems() {
   page('🧩', L('Programmi remoti', 'Remote programs'), 'app', '#/programmi');
   page('➤', L('Invia a un PC', 'Send to a PC'), L('file testo link condivisi', 'files text link shared'), '#/condivisi');
   page('📈', L('Statistiche', 'Statistics'), L('uso ore conteggi', 'usage hours counts'), '#/statistiche');
-  if (S.current && S.devices.some((d) => d.online && servicesOf(d).includes('camera'))) page('📸', L('Scatto in studio', 'Studio shooting'), L('fotocamera collegata tethering reflex nikon canon sala di posa', 'tethered shooting camera dslr nikon canon'), '#/scatto');
+  if (S.current) page('✨', L('Strumenti', 'Tools'), L('tutte le funzioni cosa posso fare', 'all functions what can I do'), '#/strumenti');
+  if (S.current) page('📸', L('Scatto in studio', 'Studio shooting'), L('fotocamera collegata tethering reflex nikon canon sala di posa', 'tethered shooting camera dslr nikon canon'), '#/scatto');
   if (S.current) page('🔁', L('Ristampa', 'Reprint'), L('rifare stampa ancora copie ultime stampe', 'print again copies last prints'), '#/attivita/ristampa');
   page('📋', L('Attività e code', 'Activity and queues'), L('stampe registro', 'prints log'), '#/attivita');
   page('🌐', 'Internet', L('rete wifi', 'network wifi'), '#/rete');

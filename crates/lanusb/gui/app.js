@@ -264,7 +264,7 @@ function needServer(main) {
 
 // ------------------------------------------------------------ navigazione
 
-const PAGES = { scatto: pageTether, clienti: pageGuests, etichette: pageLabels, cabina: pageBooth, condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, invia: pageSendFiles, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
+const PAGES = { strumenti: pageKit, scatto: pageTether, clienti: pageGuests, etichette: pageLabels, cabina: pageBooth, condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, invia: pageSendFiles, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -285,7 +285,7 @@ async function route(how = {}) {
     await ensureConnected(server);
     history.replaceState(null, '', '#/' + page + (arg ? '/' + enc(arg) : ''));
   }
-  document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('sel', a.dataset.r === (page === 'app' ? 'programmi' : page)));
+  document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('sel', a.dataset.r === (page === 'app' ? 'programmi' : ['cabina', 'scatto', 'clienti', 'etichette', 'regia'].includes(page) ? 'strumenti' : page)));
   const main = $('#view');
   const seq = ++S.renderSeq;
   // «Caricamento…» solo se la pagina non si disegna subito (con i dati in
@@ -331,7 +331,7 @@ const hotOf = (d) => (S.hot && S.current ? S.hot.find((h) => h.key === d.key && 
 
 async function pageDevices(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
-  main.innerHTML = `<div class="head"><div><h1>${L('Dispositivi', 'Devices')}</h1><p class="sub" id="dev-sub"></p></div><div class="actions"><span id="dev-fav"></span><a class="btn" id="dev-regia" href="#/regia" hidden title="${L('Tutte le webcam insieme', 'All the webcams together')}">${L('Regia', 'Control room')}</a><a class="btn" id="dev-booth" href="#/cabina" hidden>${L('Cabina foto', 'Photo booth')}</a><a class="btn" id="dev-labels" href="#/etichette" hidden>${L('Etichette', 'Labels')}</a><select id="dev-filter" aria-label="${L('Filtra', 'Filter')}">${[['', L('Tutti', 'All')], ['free', L('Liberi', 'Free')], ['mine', L('In uso qui', 'In use here')], ['printer', L('Stampanti', 'Printers')], ['scanner', L('Scanner', 'Scanners')], ['webcam', L('Webcam', 'Webcams')], ['storage', L('Dischi', 'Disks')], ['fav', L('Preferiti', 'Favorites')]].map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select><button class="btn" type="button" id="dev-disc" title="${L('Rilascia i dispositivi presi da questo PC e mette in pausa i preferiti (combinazione di tasti nelle Impostazioni)', 'Releases the devices taken by this PC and pauses favorites (key combination in Settings)')}">${L('Scollega tutto', 'Disconnect all')}</button><button class="btn" type="button" id="dev-refresh">${L('Aggiorna', 'Refresh')}</button></div></div><div class="grid" id="devs"></div><div class="recent" id="dev-recent" hidden></div>`;
+  main.innerHTML = `<div class="head"><div><h1>${L('Dispositivi', 'Devices')}</h1><p class="sub" id="dev-sub"></p></div><div class="actions"><span id="dev-fav"></span><select id="dev-filter" aria-label="${L('Filtra', 'Filter')}">${[['', L('Tutti', 'All')], ['free', L('Liberi', 'Free')], ['mine', L('In uso qui', 'In use here')], ['printer', L('Stampanti', 'Printers')], ['scanner', L('Scanner', 'Scanners')], ['webcam', L('Webcam', 'Webcams')], ['storage', L('Dischi', 'Disks')], ['fav', L('Preferiti', 'Favorites')]].map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select><button class="btn" type="button" id="dev-disc" title="${L('Rilascia i dispositivi presi da questo PC e mette in pausa i preferiti (combinazione di tasti nelle Impostazioni)', 'Releases the devices taken by this PC and pauses favorites (key combination in Settings)')}">${L('Scollega tutto', 'Disconnect all')}</button><button class="btn" type="button" id="dev-refresh">${L('Aggiorna', 'Refresh')}</button></div></div><div class="grid" id="devs"></div><div class="recent" id="dev-recent" hidden></div>`;
   $('#dev-filter').value = S.filter || '';
   $('#dev-filter').onchange = (e) => { S.filter = e.target.value; draw(); };
   $('#dev-refresh').onclick = () => draw();
@@ -356,8 +356,6 @@ async function pageDevices(main, _arg, alive) {
     if (!alive()) return;
     S.devices = devs;
     refreshSupplies(devs);
-    { const can = (x) => devs.some((d) => d.online && isShared(d) && servicesOf(d).includes(x)); $('#dev-booth').hidden = !(can('video') && can('print')); $('#dev-labels').hidden = !can('print'); }
-    $('#dev-regia').hidden = devs.filter((d) => d.online && isShared(d) && servicesOf(d).includes('video')).length < 2;
     // Appena rilasciato da qui: il server se ne accorge un attimo dopo.
     for (const d of devs) if (holderOf(d) === S.me.name && Date.now() - ((S.released || {})[d.key] || 0) < 20000 && !S.uses.some((u) => u.key === d.key && u.running)) d.state.holder = null;
     const all = devs.filter((d) => own || blocked || d.mode !== 'disabled');
@@ -2989,15 +2987,16 @@ class FloatHost extends FloatView {
 const JOB_STATE = { queued: [L('In coda', 'Queued'), ''], waiting_confirm: [L("Tocca a te: posiziona l'originale", 'Your turn: place the original'), 'warn'], running: [L('In corso', 'Running'), 'blue'], done: [L('Fatto', 'Done'), 'ok'], failed: [L('Non riuscito', 'Failed'), 'bad'], cancelled: [L('Annullato', 'Cancelled'), ''] };
 
 // File condivisi del server con i telefoni e le altre postazioni (dalla 0.4).
-async function pageShared(main, _arg, alive) {
+async function pageShared(main, arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
   main.innerHTML = `<div class="head"><div><h1>${L('Condivisi', 'Shared')}</h1><p class="sub">${L('Quello che passa tra i tuoi PC e i telefoni.', 'What goes between your PCs and phones.')}</p></div><div class="actions"><a class="btn" id="sh-guests" href="#/clienti">📷 ${L('Foto dei clienti…', 'Customers’ photos…')}</a></div></div>
     <div id="sd"></div><div id="cb"></div><div id="dk2"></div>
     <div class="head sub-h"><div><h2>${L('File in comune', 'Common files')}</h2><p class="sub">${L(`Su ${esc(S.current.name)}: li vedono tutti i PC e i telefoni autorizzati.`, `On ${esc(S.current.name)}: every authorised PC and phone sees them.`)}</p></div>
     <div class="btns"><label class="btn p">${L('Carica file…', 'Upload files…')}<input type="file" id="sh-pick" multiple hidden></label></div></div>
     <div id="sh-up"></div><div id="sh-list"><div class="empty">…</div></div>`;
-  clipBox($('#cb'), alive).catch(() => {});
-  deskBox($('#dk2'), alive).catch(() => {});
+  // Dagli Strumenti si arriva dritti al riquadro.
+  const seeBox = { appunti: '#cb', mouse: '#dk2' }[arg];
+  Promise.allSettled([clipBox($('#cb'), alive), deskBox($('#dk2'), alive)]).then(() => { if (seeBox && alive()) $(seeBox).scrollIntoView({ block: 'start', behavior: fxCalm() ? 'auto' : 'smooth' }); });
   const drawSend = await sendBox($('#sd'), alive);
   if (!alive()) return;
   const url = (n) => '/m/files/' + enc(n);

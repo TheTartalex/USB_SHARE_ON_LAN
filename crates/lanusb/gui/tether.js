@@ -2,12 +2,43 @@
 // compare subito grande qui, si sceglie, si salva e si stampa.
 'use strict';
 
+/** Le foto che arrivano in una cartella di questo PC, nella stessa forma del server. */
+function dirSource(dir) {
+  const seen = new Map(), files = new Map(), urls = new Map(), gone = new Set(); let rev = 1, n = 0, stop = false, from = Date.now() - 2 * 3600e3;
+  async function scan() {
+    let grew = false;
+    for await (const [name, h] of dir.entries()) {
+      if (h.kind !== 'file' || files.has(name) || gone.has(name) || !(isRaw(name) || /\.(jpe?g|png|webp)$/i.test(name))) continue;
+      const f = await h.getFile().catch(() => null); if (!f || !f.size) continue; if (f.lastModified < from) { gone.add(name); continue; }
+      // Pronta quando non cresce più.
+      if (seen.get(name) !== f.size) { seen.set(name, f.size); continue; } seen.delete(name); files.set(name, { n: 0, name, size: f.size, at: f.lastModified, file: f }); grew = true;
+    }
+    if (grew) { [...files.values()].filter((f) => !f.n).sort((a, b) => a.at - b.at).forEach((f) => (f.n = ++n)); rev++; }
+    return grew;
+  }
+  const page = (error = null) => ({ on: !stop, ready: true, error, rev, shots: [...files.values()].sort((a, b) => a.n - b.n).map(({ file, th, ...x }) => x) });
+  return {
+    url: (name) => { if (!urls.has(name) && files.has(name)) urls.set(name, URL.createObjectURL(files.get(name).file)); return urls.get(name) || ''; },
+    file: (name) => (files.has(name) ? files.get(name).file : null),
+    // Miniature vere: cento foto da 24 milioni di punti non stanno in memoria.
+    async thumb(name) { const f = files.get(name); if (!f) return ''; if (!f.th) { const b = await createImageBitmap(f.file, { resizeWidth: 260, resizeQuality: 'medium' }).catch(() => null); if (!b) return ''; const c = canvasOf(b.width, b.height); c.getContext('2d').drawImage(b, 0, 0); b.close(); f.th = URL.createObjectURL(await blobOf(c, 'image/jpeg', 0.8)); urls.set('~' + name, f.th); } return f.th; },
+    async start(fresh) { stop = false; if (fresh) { for (const k of files.keys()) gone.add(k); files.clear(); from = Date.now(); rev++; } else { await scan(); await scan(); } return page(); },
+    async next(r) { for (const end = Date.now() + 20000; rev === r && !stop && Date.now() < end;) { const t = performance.now(); await scan(); if (rev !== r) break; await new Promise((ok) => setTimeout(ok, Math.max(seen.size ? 60 : 300, 4 * (performance.now() - t)))); } return page(); },
+    async drop(name) { files.delete(name); gone.add(name); rev++; }, stop() { stop = true; urls.forEach((u) => URL.revokeObjectURL(u)); urls.clear(); },
+  };
+}
+
 async function pageTether(main, key, alive) {
   if (!(await ensureConnected())) return needServer(main);
   S.devices = await srv('/devices').then((r) => r.devices || r); if (!alive()) return;
-  const cams = S.devices.filter((x) => x.online && isShared(x) && servicesOf(x).includes('camera')), d = cams.find((x) => x.key === key) || (key ? null : cams[0]);
-  if (!d) { main.innerHTML = `<div class="head"><div><h1>${L('Scatto in studio', 'Studio shooting')}</h1></div></div><div class="empty">${L('Serve una fotocamera collegata al server e condivisa in AutoShare.', 'A camera plugged into the server and shared with AutoShare is needed.')}</div>`; return; }
-  const base = `/devices/${enc(d.key)}/camera`, q = `client=${enc(S.me.name)}`, url = (n, t) => `/api/p/s${base}/studio/${enc(n)}?${q}${t === undefined ? '' : `&thumb=${t}`}`;
+  const cams = S.devices.filter((x) => x.online && isShared(x) && servicesOf(x).includes('camera')), here = key === 'cartella', d = here ? { key: 'cartella', name: pageTether.dir ? pageTether.dir.name : '' } : cams.find((x) => x.key === key);
+  if (!d || (here && !pageTether.dir)) {
+    main.innerHTML = `<div class="head"><div><h1>${L('Scatto in studio', 'Studio shooting')}</h1><p class="sub">${L('Ogni foto scattata compare subito grande sullo schermo: si sceglie, si salva e si stampa.', 'Every photo you take shows up large on the screen at once: choose, save and print.')}</p></div></div><div class="tt-from">${cams.map((c) => `<a class="card" href="#/scatto/${enc(c.key)}"><b>📸 ${esc(c.name)}</b><span class="meta">${L(`Collegata a ${esc(S.current.name)}`, `Plugged into ${esc(S.current.name)}`)}</span></a>`).join('')}
+      <button class="card" type="button" id="tt-dir" ${window.showDirectoryPicker ? '' : 'disabled'}><b>📁 ${L('Una cartella di questo PC…', 'A folder on this PC…')}</b><span class="meta">${L('Quella in cui salva il programma della fotocamera (NX Tether, EOS Utility, Imaging Edge) o l’invio Wi‑Fi. Le foto nuove compaiono da sole.', 'The one where the camera program saves (NX Tether, EOS Utility, Imaging Edge) or the Wi‑Fi transfer. New photos show up by themselves.')}</span></button></div>${cams.length ? '' : `<p class="meta">${L('Per usare una fotocamera collegata al server deve essere condivisa in AutoShare e sul server serve gphoto2 (Linux o Mac).', 'To use a camera plugged into the server it must be shared with AutoShare and the server needs gphoto2 (Linux or Mac).')}</p>`}`;
+    $('#tt-dir').onclick = async () => { try { pageTether.dir = await showDirectoryPicker({ id: 'lanusb-studio' }); } catch (e) { return; } if (here) route(); else location.hash = '#/scatto/cartella'; };
+    return;
+  }
+  const base = `/devices/${enc(d.key)}/camera`, q = `client=${enc(S.me.name)}`, local = here ? dirSource(pageTether.dir) : null, url = local ? (n) => local.url(n) : (n, t) => `/api/p/s${base}/studio/${enc(n)}?${q}${t === undefined ? '' : `&thumb=${t}`}`;
   const o = { follow: true, clip: false, grid: false, ...jsonOf('lanusb-studio-view', {}) }, keep = () => localStorage.setItem('lanusb-studio-view', JSON.stringify(o));
   const stars = new Set(jsonOf(`lanusb-studio-stars:${d.key}`, [])), starKeep = () => localStorage.setItem(`lanusb-studio-stars:${d.key}`, JSON.stringify([...stars]));
   let shots = [], cur = null, only = false, dirH = null, busy = false, first = true, page = {}; const saved = new Set();
@@ -28,9 +59,10 @@ async function pageTether(main, key, alive) {
   // Negativo e JPEG dello stesso scatto: una foto sola.
   const group = (l) => { const m = new Map(); for (const s of l) { const k = stem(s.name), g = m.get(k); if (!g) m.set(k, { k, n: s.n, at: s.at, files: [s] }); else g.files.push(s); } for (const g of m.values()) g.show = (g.files.find((f) => /\.jpe?g$/i.test(f.name)) || g.files[0]).name; return [...m.values()]; };
   const view = () => (only ? shots.filter((s) => stars.has(s.k)) : shots), full = (g) => (isRaw(g.show) ? url(g.show, 2) : url(g.show));
+  const api = local || { start: (fresh) => srv(`${base}/studio?${q}${fresh ? '&fresh=1' : ''}`, { method: 'POST' }), next: (rev) => srv(`${base}/studio?${q}&rev=${rev}&wait=20`, { fresh: true }), drop: (n) => act(() => srv(`${base}/studio/${enc(n)}?${q}`, { method: 'DELETE' })) };
   function strip() {
     const f = $('#tt-film'), list = view(), have = new Map([...f.children].map((b) => [b.dataset.k, b])); let prev = null;
-    for (const g of list) { let b = have.get(g.k); if (!b) { b = document.createElement('button'); b.type = 'button'; b.dataset.k = g.k; b.setAttribute('role', 'option'); b.innerHTML = '<img><i>★</i>'; b.onclick = () => { if (g !== shots[shots.length - 1] && o.follow) { o.follow = false; box.querySelector('[data-o=follow]').checked = false; } show(g); }; } have.delete(g.k); if (b.dataset.f !== g.show) { b.dataset.f = g.show; const t = b.firstChild; t.alt = g.show; t.src = url(g.show, isRaw(g.show) ? 1 : 0); } const next = prev ? prev.nextSibling : f.firstChild; if (next !== b) f.insertBefore(b, next); prev = b; b.classList.toggle('star', stars.has(g.k)); b.classList.toggle('on', cur && cur.k === g.k); b.setAttribute('aria-selected', !!(cur && cur.k === g.k)); }
+    for (const g of list) { let b = have.get(g.k); if (!b) { b = document.createElement('button'); b.type = 'button'; b.dataset.k = g.k; b.setAttribute('role', 'option'); b.innerHTML = '<img><i>★</i>'; b.onclick = () => { if (g !== shots[shots.length - 1] && o.follow) { o.follow = false; box.querySelector('[data-o=follow]').checked = false; } show(g); }; } have.delete(g.k); if (b.dataset.f !== g.show) { b.dataset.f = g.show; const t = b.firstChild; t.alt = g.show; if (local) local.thumb(g.show).then((u) => (t.src = u)); else t.src = url(g.show, isRaw(g.show) ? 1 : 0); } const next = prev ? prev.nextSibling : f.firstChild; if (next !== b) f.insertBefore(b, next); prev = b; b.classList.toggle('star', stars.has(g.k)); b.classList.toggle('on', cur && cur.k === g.k); b.setAttribute('aria-selected', !!(cur && cur.k === g.k)); }
     have.forEach((b) => b.remove()); $('#tt-n').textContent = shots.length || ''; $('#tt-ns').textContent = shots.filter((s) => stars.has(s.k)).length || '';
   }
   function info() {
@@ -44,9 +76,9 @@ async function pageTether(main, key, alive) {
     const on = $('#tt-film .on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     // Prima la miniatura che è già nel file, poi la foto vera: niente attese.
     const load = (u) => new Promise((ok) => { const i = new Image(); i.onload = () => (i.decode ? i.decode().catch(() => {}) : Promise.resolve()).then(() => ok(i)); i.onerror = () => ok(null); i.src = u; });
-    let done = false; load(url(g.show, 0)).then((i) => { if (i && !done && me === turn) { img.src = i.src; img.classList.add('soft'); fit(); } });
+    let done = false; if (!local) load(url(g.show, 0)).then((i) => { if (i && !done && me === turn) { img.src = i.src; img.classList.add('soft'); fit(); } });
     const i = await load(full(g)); done = true; if (me !== turn || !box.isConnected) return;
-    if (!i) { say(L('Questa foto non si può mostrare qui: salvala o stampala.', 'This photo cannot be shown here: save or print it.'), 'warn'); return; }
+    if (!i) { say(local ? L('Dai negativi di una cartella non c’è anteprima: fai salvare anche il JPEG', 'No preview for raw files from a folder: have the JPEG saved too') : L('Questa foto non si può mostrare qui: salvala o stampala.', 'This photo cannot be shown here: save or print it.'), 'warn'); return; }
     img.src = i.src; img.classList.remove('soft'); await img.decode().catch(() => {}); if (me !== turn) return; fit(i); hist(i); info();
     const l = view(), at = l.indexOf(g), near = l[at + 1] || l[at - 1]; if (near && !o.follow) new Image().src = full(near);
   }
@@ -64,16 +96,16 @@ async function pageTether(main, key, alive) {
   pic.onpointerdown = (e) => { e.preventDefault(); pic.setPointerCapture(e.pointerId); const sx = e.clientX, sy = e.clientY, from = z && { ...z }; let moved = false; pic.onpointermove = (m) => { if (!from) return; const dx = m.clientX - sx, dy = m.clientY - sy; if (Math.hypot(dx, dy) > 4) moved = true; if (moved) zoom({ ...from, x: from.x + dx, y: from.y + dy }); }; pic.onpointerup = () => { pic.onpointermove = pic.onpointerup = null; if (moved) return; if (from) return zoom(null); const r = pic.getBoundingClientRect(), k = Math.max(1.5, img.naturalWidth / r.width / (devicePixelRatio || 1)), cx = e.clientX - r.left - r.width / 2, cy = e.clientY - r.top - r.height / 2; zoom({ k, x: -cx * (k - 1), y: -cy * (k - 1) }); }; };
   const star = () => { if (!cur) return; stars.has(cur.k) ? stars.delete(cur.k) : stars.add(cur.k); starKeep(); strip(); info(); };
   const move = (n) => { const l = view(), i = l.findIndex((s) => cur && s.k === cur.k), t = l[Math.max(0, Math.min(l.length - 1, i + n))]; if (t && t !== cur) { if (n < 0 && o.follow) { o.follow = false; box.querySelector('[data-o=follow]').checked = false; } show(t); } };
-  const shoot = async () => { if (busy) return; busy = true; $('#tt-shot').disabled = true; say(L('Scatto…', 'Shooting…'), 'on'); const r = await fetch(`/api/p/s${base}/capture?${q}`, { method: 'POST' }).catch((e) => ({ ok: false, json: async () => ({ error: e.message }) })); busy = false; if (!box.isConnected) return; $('#tt-shot').disabled = false; if (!r.ok) { const j = await r.json().catch(() => null); toast((j && j.error) || L('Scatto non riuscito', 'Shot failed'), true); } };
+  const shoot = async () => { if (busy || local) return; busy = true; $('#tt-shot').disabled = true; say(L('Scatto…', 'Shooting…'), 'on'); const r = await fetch(`/api/p/s${base}/capture?${q}`, { method: 'POST' }).catch((e) => ({ ok: false, json: async () => ({ error: e.message }) })); busy = false; if (!box.isConnected) return; $('#tt-shot').disabled = false; if (!r.ok) { const j = await r.json().catch(() => null); toast((j && j.error) || L('Scatto non riuscito', 'Shot failed'), true); } };
   const picks = () => { const s = shots.filter((x) => stars.has(x.k)); return s.length ? s : cur ? [cur] : []; };
   async function toDir(list) { for (const g of list) for (const f of g.files) { if (saved.has(f.name)) continue; const r = await fetch(url(f.name)); if (!r.ok) continue; const h = await dirH.getFileHandle(fixName(f.name), { create: true }), w = await h.createWritable(); await r.body.pipeTo(w); saved.add(f.name); } const b = $('#tt-auto'); if (b) b.textContent = L(`Salvo tutte in «${dirH.name}» · ${saved.size}`, `Saving all to “${dirH.name}” · ${saved.size}`); }
   let chain = Promise.resolve(); const autoSave = () => { if (dirH) chain = chain.then(() => toDir(shots)).catch((e) => { dirH = null; const b = $('#tt-auto'); if (b) { b.setAttribute('aria-pressed', 'false'); b.classList.remove('on'); b.textContent = L('Salva tutte in una cartella…', 'Save all to a folder…'); } toast(e.message, true); }); };
   $('#tt-shot').onclick = shoot; $('#tt-star').onclick = star; $('#tt-full').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen()).catch(() => {});
-  $('#tt-print').onclick = async () => { if (document.fullscreenElement) await document.exitFullscreen().catch(() => {}); await printFromDisk(picks().map((g) => ({ name: g.show })), { url: (n) => url(n), thumb: (f) => url(f.name, 2), bar: (t) => say(t, 'on') }); state(); };
+  $('#tt-print').onclick = async () => { if (document.fullscreenElement) await document.exitFullscreen().catch(() => {}); await printFromDisk(picks().map((g) => ({ name: g.show, file: local && local.file(g.show) })), { url: (n) => url(n), thumb: (f) => url(f.name, 2), bar: (t) => say(t, 'on') }); state(); };
   $('#tt-save').onclick = async () => { for (const g of picks()) for (const f of g.files) { downloadUrl(url(f.name), fixName(f.name)); await new Promise((r) => setTimeout(r, 250)); } };
   if ($('#tt-auto')) $('#tt-auto').onclick = async () => { const b = $('#tt-auto'); if (dirH) { dirH = null; b.textContent = L('Salva tutte in una cartella…', 'Save all to a folder…'); } else { try { dirH = await showDirectoryPicker({ mode: 'readwrite' }); } catch (e) { return; } saved.clear(); autoSave(); } b.classList.toggle('on', !!dirH); b.setAttribute('aria-pressed', !!dirH); };
-  $('#tt-del').onclick = async () => { const g = cur; if (!g || !confirm(L(`Togliere ${g.show} da questo elenco? Se la macchina l’ha salvata sulla scheda, lì resta.`, `Remove ${g.show} from this list? If the camera saved it on its card, it stays there.`))) return; const l = view(), i = l.indexOf(g); for (const f of g.files) await act(() => srv(`${base}/studio/${enc(f.name)}?${q}`, { method: 'DELETE' })); stars.delete(g.k); starKeep(); shots = shots.filter((x) => x !== g); show(l[i + 1] || l[i - 1] || null); };
-  $('#tt-new').onclick = async () => { if (shots.length && !confirm(L(`Cominciare una sessione nuova? Le ${shots.length} foto spariscono da qui e dal server; quelle salvate sulla scheda della macchina restano.`, `Start a new session? The ${shots.length} photos disappear from here and from the server; those saved on the camera card stay.`))) return; say(L('Un momento…', 'One moment…')); run++; await srv(`${base}/studio?${q}`, { method: 'DELETE' }).catch(() => {}); for (let i = 0; i < 25; i++) { const p = await srv(`${base}/studio?${q}`, { fresh: true }).catch(() => ({})); if (!p.on) break; await new Promise((r) => setTimeout(r, 200)); } stars.clear(); starKeep(); saved.clear(); shots = []; show(null); follow(true); };
+  $('#tt-del').onclick = async () => { const g = cur; if (!g || !local && !confirm(L(`Togliere ${g.show} da questo elenco? Se la macchina l’ha salvata sulla scheda, lì resta.`, `Remove ${g.show} from this list? If the camera saved it on its card, it stays there.`))) return; const l = view(), i = l.indexOf(g); for (const f of g.files) await api.drop(f.name); stars.delete(g.k); starKeep(); shots = shots.filter((x) => x !== g); show(l[i + 1] || l[i - 1] || null); };
+  $('#tt-new').onclick = async () => { if (shots.length && !confirm(local ? L('Cominciare con un elenco vuoto? Le foto restano nella cartella.', 'Start with an empty list? The photos stay in the folder.') : L(`Cominciare una sessione nuova? Le ${shots.length} foto spariscono da qui e dal server; quelle salvate sulla scheda della macchina restano.`, `Start a new session? The ${shots.length} photos disappear from here and from the server; those saved on the camera card stay.`))) return; say(L('Un momento…', 'One moment…')); run++; if (!local) { await srv(`${base}/studio?${q}`, { method: 'DELETE' }).catch(() => {}); for (let i = 0; i < 25; i++) { const p = await srv(`${base}/studio?${q}`, { fresh: true }).catch(() => ({})); if (!p.on) break; await new Promise((r) => setTimeout(r, 200)); } } stars.clear(); starKeep(); saved.clear(); shots = []; show(null); follow(true); };
   $('#tt-set').onclick = async () => {
     const c = $('#tt-cam'), b = $('#tt-set'); if (!c.hidden) { c.hidden = true; b.setAttribute('aria-expanded', 'false'); requestAnimationFrame(() => fit()); return; }
     const draw = (l) => { c.innerHTML = l.length ? l.map((s) => `<label>${esc(s.label)}${s.readonly || !s.choices.length ? `<span class="meta">${esc(s.value)}</span>` : `<select data-name="${esc(s.name)}">${s.choices.map((v) => `<option ${v === s.value ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`}</label>`).join('') : `<p class="meta">${L('Questa fotocamera non offre impostazioni di scatto da computer.', 'This camera offers no shooting settings from the computer.')}</p>`; c.querySelectorAll('select').forEach((s) => (s.onchange = async () => { c.querySelectorAll('select').forEach((x) => (x.disabled = true)); const v = await act(() => srv(`${base}/settings?${q}`, { method: 'PUT', json: { [s.dataset.name]: s.value } })); draw(v || l); })); };
@@ -83,18 +115,20 @@ async function pageTether(main, key, alive) {
   box.querySelectorAll('[data-only]').forEach((b) => (b.onclick = () => { only = !!b.dataset.only; box.querySelectorAll('[data-only]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); }); strip(); if (only && cur && !stars.has(cur.k)) show(view()[0] || cur); }));
   const keys = (e) => { if (!box.isConnected) { removeEventListener('keydown', keys); removeEventListener('resize', fitR); return; } if (e.ctrlKey || e.altKey || e.metaKey || document.querySelector('dialog[open]') || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'checkbox') return; const k = e.key.toLowerCase(), f = { ' ': shoot, s: star, arrowleft: () => move(-1), arrowright: () => move(1), f: () => $('#tt-full').click(), z: () => { if (z) zoom(null); else { const r = pic.getBoundingClientRect(); zoom({ k: Math.max(1.5, img.naturalWidth / r.width / (devicePixelRatio || 1)), x: 0, y: 0 }); } } }[k]; if (f && !e.repeat || f && k.startsWith('arrow')) { e.preventDefault(); f(); } };
   const fitR = () => fit(); addEventListener('keydown', keys); addEventListener('resize', fitR); box.addEventListener('fullscreenchange', () => setTimeout(fitR, 60));
-  function state() { if (busy) return; if (page.error) say(page.error, 'bad'); else if (page.on && page.ready) say(L('Pronta', 'Ready'), 'ok'); else if (page.on) say(L('Collegamento alla fotocamera…', 'Connecting to the camera…'), 'on'); else say(L('Ferma', 'Stopped'), ''); }
+  function state() { if (busy) return; if (page.error) say(page.error, 'bad'); else if (page.on && page.ready) say(local ? L('In ascolto', 'Watching') : L('Pronta', 'Ready'), 'ok'); else if (page.on) say(L('Collegamento alla fotocamera…', 'Connecting to the camera…'), 'on'); else say(L('Ferma', 'Stopped'), ''); }
   let run = 0;
   async function follow(fresh) {
-    const me = ++run; try { page = await srv(`${base}/studio?${q}${fresh ? '&fresh=1' : ''}`, { method: 'POST' }); } catch (e) { say(e.message, 'bad'); $('#tt-shot').disabled = true; return; }
+    const me = ++run; try { page = await api.start(fresh); } catch (e) { say(e.message, 'bad'); $('#tt-shot').disabled = true; return; }
     for (let bad = 0; me === run && box.isConnected && alive();) {
       const list = group(page.shots || []), fresh1 = list.length && (!shots.length || list[list.length - 1].k !== shots[shots.length - 1].k), was = cur && list.find((s) => s.k === cur.k); const grew = JSON.stringify(list) !== JSON.stringify(shots); shots = list; state();
       if (grew) { if (fresh1 && (o.follow || first || !cur)) show(list[list.length - 1]); else { const other = was && was.show !== cur.show; if (was) cur = was; if (other) show(cur); else { strip(); info(); } } autoSave(); } first = false;
       if (!page.on) { $('#tt-shot').disabled = false; return; }
-      try { page = await srv(`${base}/studio?${q}&rev=${page.rev}&wait=20`, { fresh: true }); bad = 0; } catch (e) { if (++bad > 5) { say(e.message, 'bad'); return; } await new Promise((r) => setTimeout(r, 1000)); }
+      try { page = await api.next(page.rev); bad = 0; } catch (e) { if (++bad > 5) { say(e.message, 'bad'); return; } await new Promise((r) => setTimeout(r, 1000)); }
     }
-    // Uscendo si lascia la fotocamera (il server la libera comunque da solo).
-    if (me === run) srv(`${base}/studio?${q}&rev=${page.rev}`, { fresh: true }).then(() => {}, () => {});
+    // La fotocamera la lascia il server da solo, quando nessuno guarda più.
+    if (local && me === run) local.stop();
   }
+  // Con una cartella si scatta dal programma della fotocamera, e le foto sono già qui.
+  if (local) { ['#tt-shot', '#tt-set', '#tt-save', '#tt-auto'].forEach((i) => { const b = $(i); if (b) b.hidden = true; }); $('#tt-wait b').textContent = L('In attesa di foto nuove', 'Waiting for new photos'); $('#tt-wait span:last-child').textContent = L(`Appena una foto arriva in «${d.name}» compare qui`, `As soon as a photo lands in “${d.name}” it shows up here`); }
   info(); state(); follow(false);
 }
