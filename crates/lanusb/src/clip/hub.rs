@@ -75,7 +75,10 @@ impl Hub {
 
     /// Chi condivide con il telefono `phone`.
     pub fn for_phone(&self, phone: &str) -> Vec<String> {
-        lock(&self.peers).iter().filter(|p| p.names(phone)).map(|p| p.name.clone()).collect()
+        let mut v: Vec<String> = lock(&self.peers).iter().filter(|p| p.names(phone)).map(|p| p.name.clone()).collect();
+        v.sort();
+        v.dedup();
+        v
     }
 
     pub fn latest(&self, phone: &str) -> Option<Kept> {
@@ -141,6 +144,8 @@ impl Hub {
             }
             done.push(name);
         }
+        done.sort();
+        done.dedup();
         done
     }
 

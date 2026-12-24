@@ -120,10 +120,15 @@ function drawSheet(g, sheet, o, k, img, { guides = false, sel = null } = {}) {
     g.beginPath(); g.rect(s.x * k, s.y * k, s.w * k, s.h * k); g.clip();
     const cx = s.x + (part ? W / 2 - part[0] * s.w : s.w / 2) + ox * p.dx, cy = s.y + (part ? H / 2 - part[1] * s.h : s.h / 2) + oy * p.dy;
     g.translate(cx * k, cy * k); g.rotate(rot * Math.PI / 180);
-    g.filter = `brightness(${o.bri}%) contrast(${o.con}%) saturate(${o.bw ? 0 : o.sat}%)`;
+    g.filter = `${o.auto ? `url(#${levelsFilter(p)}) ` : ''}brightness(${o.bri}%) contrast(${o.con}%) saturate(${o.bw ? 0 : o.sat}%)`;
     g.drawImage(im, -im.width * z * k / 2, -im.height * z * k / 2, im.width * z * k, im.height * z * k);
     g.restore();
     g.filter = 'none';
+    if (o.logo && !part && !['id', 'proof', 'poster'].includes(o.layout)) {
+      const L0 = o.logo, w = Math.min(s.w, s.h) * o.logoSize / 100, h = w * L0.height / L0.width, m = Math.min(s.w, s.h) * 0.04, at = o.logoAt;
+      const x = at === 'c' ? s.x + (s.w - w) / 2 : at[1] === 'r' ? s.x + s.w - w - m : s.x + m, y = at === 'c' ? s.y + (s.h - h) / 2 : at[0] === 'b' ? s.y + s.h - h - m : s.y + m;
+      g.globalAlpha = at === 'c' ? 0.28 : 0.92; g.drawImage(L0, x * k, y * k, w * k, h * k); g.globalAlpha = 1;
+    }
     if (s.cap) { g.fillStyle = '#222'; g.font = `${2.7 * k}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'top'; g.fillText(p.name.slice(0, 34), (s.x + s.w / 2) * k, (s.y + s.h + 1) * k, s.w * k); }
     if (guides && o.layout === 'id') {
       // Guida del viso: ovale con l'altezza giusta. Non si stampa.
@@ -154,12 +159,48 @@ function scaled(sheet, pct) {
   return { ...sheet, items: sheet.items.map((i) => ({ ...i, slot: t(i.slot) })) };
 }
 
+// «Migliora»: toglie la velatura e le dominanti leggere (livelli per canale
+// presi dalla foto stessa) e schiarisce le foto buie. Mai di più di tanto.
+function autoLevels(p) {
+  if (p.auto) return p.auto;
+  const n = 160, c = document.createElement('canvas'); const k = Math.min(1, n / Math.max(p.small.width, p.small.height));
+  c.width = Math.max(1, Math.round(p.small.width * k)); c.height = Math.max(1, Math.round(p.small.height * k));
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(p.small, 0, 0, c.width, c.height);
+  const px = g.getImageData(0, 0, c.width, c.height).data, h = [0, 1, 2, 3].map(() => new Uint32Array(256)); let count = 0;
+  for (let i = 0; i < px.length; i += 4) { if (px[i + 3] < 128) continue; count++; for (let j = 0; j < 3; j++) h[j][px[i + j]]++; h[3][Math.round(px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11)]++; }
+  const at = (l, f) => { let s = 0; for (let v = 0; v < 256; v++) { s += l[v]; if (s >= count * f) return v / 255; } return 1; };
+  const lo = at(h[3], 0.004), hi = at(h[3], 0.996), mid = at(h[3], 0.5);
+  // Più dal canale che dall'insieme: toglie la dominante, ma un tramonto
+  // resta un tramonto.
+  p.auto = [0, 1, 2].map((j) => {
+    const a = Math.min(0.2, at(h[j], 0.004) * 0.75 + lo * 0.25), b = Math.max(0.72, at(h[j], 0.996) * 0.75 + hi * 0.25), f = 1 / Math.max(0.55, b - a);
+    return [f, -a * f];
+  });
+  const m = Math.max(0.02, Math.min(0.98, (mid - lo) / Math.max(0.1, hi - lo)));
+  p.auto.gamma = Math.max(0.72, Math.min(1.12, Math.log(0.44) / Math.log(m))) * 0.6 + 0.4;
+  return p.auto;
+}
+/** Il filtro SVG della correzione di una foto, creato una volta. */
+function levelsFilter(p) {
+  if (p.fid && document.getElementById(p.fid)) return p.fid;
+  let host = document.getElementById('st-filters');
+  if (!host) { document.body.insertAdjacentHTML('beforeend', '<svg id="st-filters" width="0" height="0" style="position:absolute" aria-hidden="true"></svg>'); host = document.getElementById('st-filters'); }
+  const a = autoLevels(p); p.fid = 'lv' + (levelsFilter.n = (levelsFilter.n || 0) + 1);
+  const ch = (t) => ['R', 'G', 'B'].map((c, i) => `<feFunc${c} ${t(a[i])}/>`).join('');
+  host.insertAdjacentHTML('beforeend', `<filter id="${p.fid}" color-interpolation-filters="sRGB" x="0" y="0" width="1" height="1"><feComponentTransfer>${ch((l) => `type="linear" slope="${l[0].toFixed(4)}" intercept="${l[1].toFixed(4)}"`)}</feComponentTransfer><feComponentTransfer>${ch(() => `type="gamma" amplitude="1" exponent="${a.gamma.toFixed(4)}" offset="0"`)}</feComponentTransfer></filter>`);
+  return p.fid;
+}
+
+const LOGO_AT = () => [['br', L('In basso a destra', 'Bottom right')], ['bl', L('In basso a sinistra', 'Bottom left')], ['tr', L('In alto a destra', 'Top right')], ['tl', L('In alto a sinistra', 'Top left')], ['c', L('Al centro, leggero', 'Centre, faint')]];
+const jsonOf = (k, def) => { try { return JSON.parse(localStorage.getItem(k)) || def; } catch (_) { return def; } };
+
 async function printStudio(d, files = []) {
   const feats = await features();
   const capsWait = feats.includes('print-caps') ? srv(`/devices/${enc(d.key)}/print-caps?client=${enc(S.me.name)}`).catch(() => null) : Promise.resolve(null);
   const memKey = `lanusb-print:${d.key}`;
   let mem = {}; try { mem = JSON.parse(localStorage.getItem(memKey) || '{}'); } catch (e) { mem = {}; }
-  const o = { layout: 'one', fit: 'fill', gap: 2, border: 0, fw: 90, fh: 130, frames: 3, tiles: 2, bri: 100, con: 100, sat: 100, bw: false, cut: true, turn: true, repeat: true, caption: '', scale: 100, dpi: 300, ...mem };
+  const o = { layout: 'one', fit: 'fill', gap: 2, border: 0, fw: 90, fh: 130, frames: 3, tiles: 2, bri: 100, con: 100, sat: 100, bw: false, cut: true, turn: true, repeat: true, caption: '', scale: 100, dpi: 300, auto: false, logoAt: 'br', logoSize: 22, ...mem };
+  o.logo = null;
   o.id = ID_SIZES.find((x) => x[0] === mem.idName) || ID_SIZES[0]; Object.assign(o, { bri: 100, con: 100, sat: 100, bw: false, caption: '' });
   let papers = PAPERS_STD().map(([name, label, w, h]) => ({ name, label, w, h }));
   o.paper = papers[0];
@@ -168,13 +209,17 @@ async function printStudio(d, files = []) {
   const done = dialog(`<h3>${L('Stampa foto', 'Print photos')} · ${esc(d.name)}</h3>
     <div class="studio">
       <div class="st-left">
-        <label class="drop" id="st-drop"><b>${L('Trascina qui le foto', 'Drop the photos here')}</b><span class="meta">${L('oppure clic per sceglierle (JPEG, PNG, WebP; anche tante insieme)', 'or click to choose them (JPEG, PNG, WebP; many at once too)')}</span><input type="file" id="st-files" accept="image/*" multiple></label>
+        <label class="drop" id="st-drop"><b>${L('Trascina qui le foto', 'Drop the photos here')}</b><span class="meta">${L('oppure clic per sceglierle, o incolla con Ctrl+V (JPEG, PNG, WebP; anche tante insieme)', 'or click to choose them, or paste with Ctrl+V (JPEG, PNG, WebP; many at once too)')}</span><input type="file" id="st-files" accept="image/*" multiple></label>
         <div class="st-photos" id="st-photos"></div>
+        <div class="st-pre" id="st-pre"></div>
         <label class="field">${L('Impaginazione', 'Layout')} <select name="layout">${LAYOUTS().map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>
         <label class="field">${L('Carta', 'Paper')} <select name="paper"></select></label>
         <div id="st-opts" class="fields"></div>
         <label class="field">${L('Qualità', 'Quality')} <select name="dpi"><option value="300">${L('Alta, 300 punti per pollice', 'High, 300 dots per inch')}</option><option value="600">${L('Massima, 600: testi, disegni, stampe piccole', 'Maximum, 600: texts, drawings, small prints')}</option></select></label>
-        <details class="more"><summary>${L('Colori', 'Colours')}</summary><div class="cam-set">${sld('bri', L('Luminosità', 'Brightness'))}${sld('con', L('Contrasto', 'Contrast'))}${sld('sat', L('Saturazione', 'Saturation'))}<label class="chk"><input type="checkbox" name="bw"> ${L('Bianco e nero', 'Black and white')}</label></div><p class="meta">${L('Il profilo colore di ogni foto (Adobe RGB, Display P3…) viene letto e i fogli partono in sRGB: il resto lo fa il driver della stampante.', 'The colour profile of each photo (Adobe RGB, Display P3…) is honoured and the sheets are sent in sRGB: the printer driver does the rest.')}</p></details>
+        <details class="more"><summary>${L('Colori', 'Colours')}</summary><label class="chk"><input type="checkbox" name="auto" ${o.auto ? 'checked' : ''}> ${L('Migliora ogni foto da sola (luce, contrasto, dominanti)', 'Improve each photo automatically (light, contrast, colour casts)')}</label><div class="cam-set">${sld('bri', L('Luminosità', 'Brightness'))}${sld('con', L('Contrasto', 'Contrast'))}${sld('sat', L('Saturazione', 'Saturation'))}<label class="chk"><input type="checkbox" name="bw"> ${L('Bianco e nero', 'Black and white')}</label></div><p class="meta">${L('Il profilo colore di ogni foto (Adobe RGB, Display P3…) viene letto e i fogli partono in sRGB: il resto lo fa il driver della stampante.', 'The colour profile of each photo (Adobe RGB, Display P3…) is honoured and the sheets are sent in sRGB: the printer driver does the rest.')}</p></details>
+        <details class="more"><summary>${L('Logo o firma', 'Logo or signature')}</summary><div class="st-logo"><label class="btn">${L('Scegli immagine…', 'Choose a picture…')}<input type="file" id="st-logo" accept="image/png,image/webp,image/jpeg,image/svg+xml" hidden></label><button class="btn x" type="button" id="st-logo-x" hidden>${L('Togli', 'Remove')}</button>
+          <label class="field">${L('Dove', 'Where')} <select name="logoAt">${LOGO_AT().map(([v, t]) => `<option value="${v}" ${v === o.logoAt ? 'selected' : ''}>${t}</option>`).join('')}</select></label><label>${L('Grandezza', 'Size')} <span class="meta" data-sv="logoSize">${o.logoSize}%</span><input type="range" name="logoSize" min="8" max="60" value="${o.logoSize}"></label></div>
+          <p class="meta">${L('Meglio un PNG con lo sfondo trasparente. Resta salvato su questo PC per le prossime stampe.', 'Best a PNG with a transparent background. It stays saved on this PC for the next prints.')}</p></details>
       </div>
       <div class="st-right">
         <div class="st-paper"><canvas id="st-view" aria-label="${L('Anteprima del foglio', 'Sheet preview')}"></canvas><p class="st-empty meta" id="st-empty">${L('Qui vedi il foglio come esce dalla stampante', 'Here you see the sheet as it comes out of the printer')}</p></div>
@@ -186,7 +231,7 @@ async function printStudio(d, files = []) {
     <div class="dlg-actions"><label class="meta">${L('Copie di ogni foglio', 'Copies of each sheet')} <input type="number" name="copies" min="1" max="99" value="1" style="width:64px"></label><span class="grow"></span><button class="btn" value="" formnovalidate>${L('Annulla', 'Cancel')}</button><button class="btn" type="button" id="st-save">${L('Salva i fogli', 'Save the sheets')}</button><button class="btn p" type="button" id="st-go" disabled>${L('Stampa', 'Print')}</button></div>`, { wide: true, cls: 'dlg-studio' });
   const form = $('#dlg-form'); const view = $('#st-view'); const el = form.elements;
   const msg = (t) => { if ($('#st-msg')) $('#st-msg').textContent = t; };
-  const remember = () => localStorage.setItem(memKey, JSON.stringify({ dpi: o.dpi, layout: o.layout, fit: o.fit, gap: o.gap, border: o.border, fw: o.fw, fh: o.fh, frames: o.frames, tiles: o.tiles, cut: o.cut, turn: o.turn, repeat: o.repeat, scale: o.scale, idName: o.id[0], paperName: o.paper.name || o.paper.label }));
+  const remember = () => localStorage.setItem(memKey, JSON.stringify({ dpi: o.dpi, auto: o.auto, logoAt: o.logoAt, logoSize: o.logoSize, layout: o.layout, fit: o.fit, gap: o.gap, border: o.border, fw: o.fw, fh: o.fh, frames: o.frames, tiles: o.tiles, cut: o.cut, turn: o.turn, repeat: o.repeat, scale: o.scale, idName: o.id[0], paperName: o.paper.name || o.paper.label }));
   const fillPapers = (def) => {
     el.paper.innerHTML = papers.map((p, i) => `<option value="${i}">${esc(p.label)}</option>`).join('');
     const want = mem.paperName || def;
@@ -282,6 +327,55 @@ async function printStudio(d, files = []) {
     msg(direct.length ? L('I TIFF si stampano così come sono, uno per foglio.', 'TIFF files are printed as they are, one per sheet.') : '');
     thumbs(); draw();
   }
+  // Formati preferiti: impaginazione, carta e opzioni con un nome.
+  const KEEP = ['layout', 'fit', 'gap', 'border', 'fw', 'fh', 'frames', 'tiles', 'cut', 'turn', 'repeat', 'scale', 'dpi', 'auto', 'caption', 'bri', 'con', 'sat', 'bw'];
+  const presets = () => jsonOf('lanusb-print-presets', []);
+  function drawPresets(on = '') {
+    const l = presets();
+    $('#st-pre').innerHTML = l.map((x, i) => `<span class="chip-b${x.name === on ? ' on' : ''}"><button type="button" data-pr="${i}">${esc(x.name)}</button><button type="button" data-prx="${i}" title="${L('Togli questo formato', 'Remove this format')}" aria-label="${L('Togli', 'Remove')} ${esc(x.name)}">×</button></span>`).join('') + `<button type="button" class="chip-n" id="st-pre-add" title="${L('Salva impaginazione, carta e opzioni di adesso con un nome', 'Save the current layout, paper and options with a name')}">＋ ${L('Salva formato', 'Save format')}</button>`;
+    $('#st-pre').querySelectorAll('[data-pr]').forEach((b) => { b.onclick = () => {
+      const x = l[b.dataset.pr]; for (const k of KEEP) if (k in x) o[k] = x[k];
+      o.id = ID_SIZES.find((z) => z[0] === x.idName) || o.id;
+      const i = papers.findIndex((q) => (q.name || q.label) === x.paperName);
+      if (i >= 0) { el.paper.value = i; o.paper = papers[i]; }
+      el.layout.value = o.layout; el.dpi.value = String(o.dpi); el.auto.checked = o.auto; el.bw.checked = o.bw;
+      for (const n of ['bri', 'con', 'sat']) { el[n].value = o[n]; form.querySelector(`[data-sv="${n}"]`).textContent = o[n] + '%'; }
+      page = 0; options(); draw(); drawPresets(x.name);
+      if (i < 0) toast(L(`La carta «${x.paperName}» non c'è su questa stampante: controlla quella scelta`, `This printer does not have the paper “${x.paperName}”: check the chosen one`), true);
+    }; });
+    $('#st-pre').querySelectorAll('[data-prx]').forEach((b) => { b.onclick = () => { l.splice(b.dataset.prx, 1); localStorage.setItem('lanusb-print-presets', JSON.stringify(l)); drawPresets(); }; });
+    $('#st-pre-add').onclick = () => {
+      const box = $('#st-pre'); box.innerHTML = `<input type="text" id="st-pre-n" maxlength="30" placeholder="${L('Nome, es. Fototessere DNP', 'Name, e.g. ID photos DNP')}"><button type="button" class="btn p" id="st-pre-ok">${L('Salva', 'Save')}</button>`;
+      const n = $('#st-pre-n'); n.focus();
+      const ok = () => { const name = n.value.trim(); if (!name) return drawPresets(); const x = { name, idName: o.id[0], paperName: o.paper.name || o.paper.label }; for (const k of KEEP) x[k] = o[k]; localStorage.setItem('lanusb-print-presets', JSON.stringify([...presets().filter((q) => q.name !== name), x].slice(-24))); drawPresets(name); };
+      $('#st-pre-ok').onclick = ok; n.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); drawPresets(); } };
+    };
+  }
+  // Logo: rimpicciolito e tenuto su questo PC.
+  async function setLogo(src) {
+    o.logo = null;
+    if (src) { const im = new Image(); im.src = src; try { await im.decode(); o.logo = im; } catch (_) { toast(L('Immagine non leggibile', 'Unreadable image'), true); } }
+    if (!document.contains(view)) return;
+    $('#st-logo-x').hidden = !o.logo; draw();
+  }
+  $('#st-logo').onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    const u = URL.createObjectURL(f), im = new Image(); im.src = u;
+    try {
+      await im.decode(); const W = im.naturalWidth || 800, H = im.naturalHeight || 800, k = /svg/.test(f.type) ? 1200 / Math.max(W, H) : Math.min(1, 1200 / Math.max(W, H)); const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      const src = c.toDataURL('image/png'); try { localStorage.setItem('lanusb-print-logo', src); } catch (_) { toast(L('Logo troppo grande per essere ricordato: vale solo adesso', 'Logo too big to be remembered: it only counts now')); }
+      await setLogo(src);
+    } catch (_) { toast(L('Immagine non leggibile', 'Unreadable image'), true); }
+    URL.revokeObjectURL(u);
+  };
+  $('#st-logo-x').onclick = () => { localStorage.removeItem('lanusb-print-logo'); setLogo(null); };
+  el.logoAt.onchange = () => { o.logoAt = el.logoAt.value; draw(); };
+  el.logoSize.oninput = () => { o.logoSize = +el.logoSize.value; form.querySelector('[data-sv="logoSize"]').textContent = o.logoSize + '%'; paint(); };
+  el.auto.onchange = () => { o.auto = el.auto.checked; draw(); };
+  drawPresets(); if (localStorage.getItem('lanusb-print-logo')) setLogo(localStorage.getItem('lanusb-print-logo'));
+  // Foto copiate (Ctrl+C da qualunque programma, anche su un altro PC).
+  const paste = (e) => { const f = [...(e.clipboardData ? e.clipboardData.files : [])].filter((x) => /^image\//.test(x.type)); if (f.length) { e.preventDefault(); add(f.map((x, i) => (x.name && x.name !== 'image.png' ? x : new File([x], L('incollata', 'pasted') + (photos.length + i + 1) + '.png', { type: x.type })))); } };
+  document.addEventListener('paste', paste);
   $('#st-files').onchange = (e) => { add(e.target.files); e.target.value = ''; };
   const drop = $('#dlg'); const over = (e) => { e.preventDefault(); $('#st-drop').classList.toggle('over', e.type === 'dragover'); };
   drop.ondragover = over; drop.ondragleave = over; drop.ondrop = (e) => { over(e); if (e.dataTransfer) add(e.dataTransfer.files); };
@@ -341,6 +435,8 @@ async function printStudio(d, files = []) {
   options(); draw();
   if (files.length) add(files);
   await done;
+  document.removeEventListener('paste', paste);
+  const fs = document.getElementById('st-filters'); if (fs) fs.remove();
   drop.ondragover = drop.ondragleave = drop.ondrop = null;
   photos.forEach((p) => p.small.close());
   if (result) location.hash = '#/attivita';

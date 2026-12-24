@@ -4321,8 +4321,13 @@ async fn remove_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
     }
     let Ok(id) = find_client(&s, &q) else { return StatusCode::NOT_FOUND };
     let mut a = s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    a.registry.remove(&id);
+    let gone = a.registry.remove(&id);
     Server::revoke_tokens(&mut a, &id);
+    drop(a);
+    // Quello che lo aspettava non deve andare a un altro con lo stesso nome.
+    if let Some(c) = gone {
+        s.post.drop_person(&c.name);
+    }
     s.clip.kick(&id);
     tracing::info!("client {id} dimenticato");
     StatusCode::NO_CONTENT
