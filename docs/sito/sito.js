@@ -46,9 +46,9 @@ fetch('https://api.github.com/repos/TheTartalex/USB_SHARE_ON_LAN/releases/latest
   .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
   .then((r) => {
     rel = r; links();
-    const v = r.tag_name.replace(/^v/, ''), n = v.split('.').map(Number), out = n[0] > 0 || n[1] > 4 || (n[1] === 4 && n[2] >= 4);
+    const v = r.tag_name.replace(/^v/, ''), n = v.split('.').map(Number), out = n[0] > 0 || n[1] > 4 || (n[1] === 4 && n[2] > 2);
     $('.ver').textContent = $('.ver').dataset.text.replace('%', v);
-    document.documentElement.classList.toggle('out', out);       // 0.4.4 uscita: via i segni
+    document.documentElement.classList.toggle('out', out);       // uscita la versione dopo la 0.4.2: via i segni «Presto»
   })
   .catch(() => {});
 
@@ -157,3 +157,16 @@ b.addEventListener('click', async () => {
     getSelection().selectAllChildren(code);
   }
 });
+
+// «Il tuo dispositivo funziona?»: tutte le parole scritte, senza badare ad accenti e trattini.
+{
+  const box = $('#find'), q = $('#q'), all = $('.all', box), none = $('.none', box), flat = (t) => t.toLowerCase().normalize('NFD').replace(/[^a-z0-9 ]/g, '');
+  const rows = [...box.querySelectorAll('li')].map((li) => [li, flat(li.textContent + ' ' + li.dataset.k)]);
+  let open = false;
+  const run = () => {
+    const words = flat(q.value).split(' ').filter(Boolean); let n = 0;
+    for (const [li, t] of rows) { const v = words.every((w) => t.includes(w)) && (words.length || open || n < 6); li.hidden = !v; if (v) n++; }
+    none.hidden = n > 0; all.hidden = open || words.length > 0;
+  };
+  q.oninput = run; all.onclick = () => { open = true; run(); }; run();
+}

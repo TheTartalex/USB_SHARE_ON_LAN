@@ -1,6 +1,6 @@
 """Sito di LanUSB (GitHub Pages, cartella docs): python3 packaging/sito/crea.py"""
 import json, pathlib, re
-from testi import BASE, DEV, N, REL, T
+from testi import BASE, DEV, FIND, REL, T
 
 DOCS = pathlib.Path(__file__).resolve().parents[2] / 'docs'
 RAW = 'https://raw.githubusercontent.com/TheTartalex/USB_SHARE_ON_LAN/main/scripts/install.sh'
@@ -70,7 +70,7 @@ def page(t):
     ld = json.dumps({'@context': 'https://schema.org', '@graph': [
         {'@type': 'SoftwareApplication', 'name': 'LanUSB', 'alternateName': 'USB_SHARE_ON_LAN', 'applicationCategory': 'UtilitiesApplication', 'operatingSystem': 'Windows 10, Windows 11, Debian 13, macOS', 'description': e, 'url': t['url'], 'downloadUrl': REL, 'image': BASE + 'sito/anteprima.png', 'inLanguage': l},
         {'@type': 'FAQPage', 'inLanguage': l, 'mainEntity': [{'@type': 'Question', 'name': a, 'acceptedAnswer': {'@type': 'Answer', 'text': re.sub('<[^>]+>', '', b)}} for a, b in t['faq']]}]}, ensure_ascii=False)
-    tag = lambda n: ' ' + N if n else ''
+    tag = lambda n: ' ' + t['new'] if n else ''
     ul = lambda items: '<ul class="ok">' + ''.join(f'<li>{CHECK}<span>{x}{tag(n)}</span></li>' for x, n in items) + '</ul>'
     alt = ''.join(f'<link rel="alternate" hreflang="{h}" href="{u}">\n' for h, u in (('it', BASE), ('en', BASE + 'en/'), ('x-default', BASE + 'en/')))
     lang = f'<a href="{t["other"][0]}" hreflang="{t["other"][2]}" lang="{t["other"][2]}">{t["other"][1]}</a>'
@@ -124,6 +124,12 @@ def page(t):
 <ul class="dev">
 {chr(10).join(f'<li><span class="m3" data-m="{d[0]}"><img src="{r}sito/m3/{d[0]}.webp" width="200" height="200" loading="lazy" alt="" draggable="false"></span><h3>{d[1 + i][0]}</h3><p>{d[1 + i][1]}</p></li>' for d in DEV)}
 </ul>
+<div class="find" id="find"><h3>{t['fd']['h']}</h3>
+<label><span>{t['fd']['p']}</span><input type="search" id="q" aria-label="{t['fd']['l']}" placeholder="{t['fd']['e']}" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>
+<ul>
+{chr(10).join(f'<li data-k="{d[1 + i][2]}"><b class="{d[0]}">{t["fd"][d[0]]}</b><div><strong>{d[1 + i][0]}</strong><p>{d[1 + i][1]}</p></div></li>' for d in FIND)}
+</ul>
+<p class="none" role="status" hidden>{t['fd']['none']}</p><button type="button" class="btn line all" hidden>{t['fd']['all']}</button></div>
 </div></section>
 
 <section class="band blue" id="funzioni"><div class="in">
@@ -136,7 +142,7 @@ def page(t):
 
 <section class="band" id="telefono"><div class="in side">
 <div><h2>{t['p']}</h2><p>{t['pp']}</p>{ul(t['pl'])}</div>
-<div class="phones">{''.join(f'<img src="{r}sito/tel-{n}-{l}.webp" width="480" height="{h}" loading="lazy" alt="{a}">' for n, h, a in zip((1, 2, 3), PH, t['pa']))}</div>
+<div class="phones">{''.join(f'<img src="{r}sito/tel-{n}-{l}.webp" width="480" height="{h}" loading="lazy" alt="{a}">' for n, h, a in zip((1, 2, 3), PH[l], t['pa']))}</div>
 </div></section>
 
 <section class="band tint" id="compatibile"><div class="in">
@@ -167,7 +173,7 @@ def page(t):
 '''
 
 
-PH = (817, 976, 817)           # altezze delle schermate dei telefoni
+PH = {'it': (817, 976, 817), 'en': (817, 817, 817)}           # altezze delle schermate dei telefoni
 if __name__ == '__main__':
     (DOCS / 'index.html').write_text(page(T['it']), encoding='utf-8')
     (DOCS / 'en/index.html').write_text(page(T['en']), encoding='utf-8')

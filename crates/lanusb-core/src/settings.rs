@@ -177,7 +177,9 @@ impl Hours {
     /// la sera del giorno scelto e la mattina dopo.
     pub fn contains(&self, day: u8, minute: u16) -> bool {
         let on = |d: u8| self.days & (1 << (d % 7)) != 0;
-        if self.from <= self.to {
+        if self.from == self.to {
+            on(day) // stessa ora: tutto il giorno
+        } else if self.from < self.to {
             on(day) && (self.from..self.to).contains(&minute)
         } else {
             (on(day) && minute >= self.from) || (on(day + 6) && minute < self.to)
@@ -280,6 +282,21 @@ impl SettingsStore {
 mod tests {
     use super::*;
     use crate::time::Dur;
+
+    #[test]
+    fn sharing_hours() {
+        let work = Hours { from: 540, to: 1080, days: 0x1f };
+        assert!(work.contains(0, 540) && work.contains(4, 1079));
+        assert!(!work.contains(0, 1080) && !work.contains(5, 600));
+        assert!(work.text().ends_with("09:00–18:00"), "{}", work.text());
+        let night = Hours { from: 1320, to: 360, days: 1 }; // lunedì sera
+        assert!(night.contains(0, 1330) && night.contains(1, 100) && !night.contains(0, 100));
+        let day = Hours { from: 0, to: 0, days: 0x7f };
+        assert!(day.contains(3, 0) && day.contains(6, 1439));
+        // Senza orari è sempre aperto, e un file vecchio si legge ancora.
+        let old: DeviceSettings = serde_json::from_str("{}").unwrap();
+        assert!(old.hours.is_none() && old.group.is_none() && old.open_at((0, 0)));
+    }
 
     #[test]
     fn settings_persist_across_reopen() {

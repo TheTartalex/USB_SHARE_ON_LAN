@@ -17,6 +17,15 @@ const BOOTH_PICS = { back: 'lanusb-booth-back', frame: 'lanusb-booth-frame' };
 async function boothPic(k) { const src = localStorage.getItem(BOOTH_PICS[k]); if (!src) return null; const im = new Image(); im.src = src; try { await im.decode(); return im; } catch (_) { return null; } }
 /** Disegna `im` ritagliata al centro per riempire il riquadro. */
 function cover(g, im, x, y, w, h) { const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height, z = Math.max(w / iw, h / ih); g.drawImage(im, (iw - w / z) / 2, (ih - h / z) / 2, w / z, h / z, x, y, w, h); }
+/** La cornice sul foglio. Con altre proporzioni gli angoli restano come sono e si allungano solo i lati. */
+function frameOn(g, im, x, y, w, h) {
+  const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
+  if (Math.abs(Math.log((iw / ih) / (w / h))) < 0.05) { g.drawImage(im, x, y, w, h); return; }
+  const c = Math.min(iw, ih) * 0.3, k = Math.min(w, h) / Math.min(iw, ih), e = c * k;
+  const sx = [0, c, iw - c, iw], sy = [0, c, ih - c, ih], dx = [0, e, w - e, w].map((v) => Math.round(x + v)), dy = [0, e, h - e, h].map((v) => Math.round(y + v));
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) g.drawImage(im, sx[i], sy[j], sx[i + 1] - sx[i], sy[j + 1] - sy[j], dx[i], dy[j], dx[i + 1] - dx[i], dy[j + 1] - dy[j]);
+}
+
 /** Toglie il telo verde (o blu) e mette il fondale. `tol`: quanto essere severi, 0-100. */
 function keyOut(src, w, back, { key, tol }) {
   const h = Math.round(w * src.height / src.width), c = canvasOf(w, h), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, w, h);
@@ -99,7 +108,7 @@ async function pageBooth(main, arg, alive) {
   function compose(shots, k, o = sheetOpts()) {
     const photos = shots.map((b, i) => ({ name: `${i + 1}`, w: b.width, h: b.height, rot: 0, zoom: 1, dx: 0, dy: 0, count: 1, small: b, bmp: b }));
     const s = paginate(o, photos)[0], cv = canvasOf(Math.round(s.w * k), Math.round(s.h * k)); const g = cv.getContext('2d'); drawSheet(g, s, o, k, (p) => p.bmp);
-    if (pics.frame) { const n = s.strips || 1; for (let i = 0; i < n; i++) g.drawImage(pics.frame, i * cv.width / n, 0, cv.width / n, cv.height); }
+    if (pics.frame) { const n = s.strips || 1; for (let i = 0; i < n; i++) frameOn(g, pics.frame, i * cv.width / n, 0, cv.width / n, cv.height); }
     return cv;
   }
   /** Proporzioni del riquadro: di là dal bordo la foto viene tagliata. */

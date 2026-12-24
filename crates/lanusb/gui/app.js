@@ -966,7 +966,7 @@ function groupedCards(list, card) {
   }).join('');
 }
 /** «lun–ven 09:00–18:00». */
-function hoursText(h) {
+function openHours(h) {
   const n = IT ? ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'] : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], d = h.days & 127;
   return `${{ 127: L('ogni giorno', 'every day'), 31: `${n[0]}–${n[4]}`, 63: `${n[0]}–${n[5]}` }[d] || n.filter((_, i) => d & (1 << i)).join(' ')} ${hm(h.from)}–${hm(h.to)}`;
 }
@@ -991,9 +991,9 @@ function deviceCard(d, own, manage = own) {
   if (!d.online) state('bad', L('Non disponibile', 'Unavailable'), L('scollegato dal server', 'unplugged from the server'));
   else if (!isShared(d)) state('bad', L('Non disponibile', 'Unavailable'), L('bloccato dal server', 'blocked by the server'));
   else if (holder) state(mine ? 'ok' : 'warn', L('In uso', 'In use'), mine ? L('questo PC', 'this PC') : esc(holder));
-  else if (d.closed) state('warn', L('Fuori orario', 'Closed'), esc(hoursText(d.hours)));
+  else if (d.closed) state('warn', L('Fuori orario', 'Closed'), esc(openHours(d.hours)));
   else state('ok', L('Libero', 'Free'), L('in locale', 'local'));
-  if (d.hours && !d.closed && isShared(d)) pills.push(`<span class="pill" title="${L('Il server lo condivide solo in questi orari', 'The server shares it only at these times')}">${esc(hoursText(d.hours))}</span>`);
+  if (d.hours && !d.closed && isShared(d)) pills.push(`<span class="pill" title="${L('Il server lo condivide solo in questi orari', 'The server shares it only at these times')}">${esc(openHours(d.hours))}</span>`);
   const fav = isFav(d);
   const favStream = fav && favOf(d).when === 'stream';
   if (fav && favStream) {
@@ -1007,7 +1007,7 @@ function deviceCard(d, own, manage = own) {
   if (!isShared(d)) {
     text = own ? L('I client non lo vedono tra quelli da usare e le loro richieste vengono rifiutate. Per sbloccarlo: «Sul server» → «Condiviso».', 'Clients do not get it among the usable devices and their requests are refused. To unblock it: «On the server» → «Shared».') : '';
   } else if (d.closed && !own && !mine && !using) {
-    text = L(`Il server lo condivide <b>${esc(hoursText(d.hours))}</b>.`, `The server shares it <b>${esc(hoursText(d.hours))}</b>.`);
+    text = L(`Il server lo condivide <b>${esc(openHours(d.hours))}</b>.`, `The server shares it <b>${esc(openHours(d.hours))}</b>.`);
   } else {
     // USB fisico: intero su questo PC, uno alla volta, con passaggio automatico.
     if (sv.includes('physical')) {

@@ -247,14 +247,17 @@ const METRICS = () => ({
   secs: { name: L('Tempo in USB fisico', 'Physical USB time'), f: hoursText, of: (r) => r.secs },
   prints: { name: L('Stampe', 'Prints'), f: (v) => num(v), of: (r) => r.prints },
   scans: { name: L('Scansioni', 'Scans'), f: (v) => num(v), of: (r) => r.scans },
+  cost: { name: L('Costo stampe', 'Print cost'), f: (v) => money(Math.round(v)), of: (r) => r.prints * (printCosts()[r.key] || 0) },
 });
+/** Quanto costa una stampa, in centesimi, per ogni stampante: resta su questo PC. */
+const printCosts = () => jsonOf('lanusb-print-costs', {});
 
 async function pageUsage(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
   const M = METRICS();
   let days = 30, metric = '', by = 'device', only = '';
   main.innerHTML = `<div class="head"><div><h1>${L('Statistiche', 'Statistics')}</h1><p class="sub">${L(`Quanto e da chi sono usati i dispositivi di ${esc(S.current.name)}.`, `How much, and by whom, the devices of ${esc(S.current.name)} are used.`)}</p></div>
-    <div class="actions"><button class="btn" type="button" id="us-csv" disabled>${L('Esporta CSV', 'Export CSV')}</button><a class="btn" href="#/attivita">${L('Attività e code', 'Activity and queues')}</a></div></div>
+    <div class="actions"><button class="btn" type="button" id="us-cost">${L('Costo delle stampe…', 'Cost of prints…')}</button><button class="btn" type="button" id="us-csv" disabled>${L('Esporta CSV', 'Export CSV')}</button><a class="btn" href="#/attivita">${L('Attività e code', 'Activity and queues')}</a></div></div>
     <div class="us-f"><div class="seg" id="us-days">${[[7, L('7 giorni', '7 days')], [30, L('30 giorni', '30 days')], [90, L('3 mesi', '3 months')], [365, L('1 anno', '1 year')]].map(([d, n]) => `<button type="button" data-d="${d}">${n}</button>`).join('')}</div><div class="seg" id="us-m">${Object.entries(M).map(([k, m]) => `<button type="button" data-m="${k}">${m.name}</button>`).join('')}</div></div><div id="us"></div>`;
   if (!(await features()).includes('usage')) { $('#us').innerHTML = `<div class="empty">${L('Il server va aggiornato a LanUSB 0.4.4: da quel momento comincia a contare.', 'The server needs LanUSB 0.4.4: it starts counting from then.')}</div>`; return; }
   let data = null;
@@ -266,6 +269,7 @@ async function pageUsage(main, _arg, alive) {
     $('#us-days').querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.d === days));
     $('#us-m').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.m === metric));
     $('#us-csv').disabled = !rows.length;
+    const costs = Object.values(printCosts()).some((v) => v > 0); $('#us-m').querySelector('[data-m=cost]').hidden = !costs; if (metric === 'cost' && !costs) { metric = 'prints'; return paint(); }
     if (!rows.length) { $('#us').innerHTML = `<div class="empty">${L('Ancora niente in questo periodo: i conteggi partono dalla 0.4.4 e si riempiono usando i dispositivi.', 'Nothing in this period yet: counting starts with 0.4.4 and fills in as devices are used.')}</div>`; return; }
     const m = M[metric], tile = (t, b, s) => `<div class="card tile"><div class="meta">${t}</div><div class="big">${b}</div><div class="meta">${s}</div></div>`;
     const id = by === 'device' ? 'key' : 'client', label = by === 'device' ? 'device' : 'client';
@@ -287,7 +291,7 @@ async function pageUsage(main, _arg, alive) {
     const day = (d) => d.toLocaleDateString(IT ? 'it-IT' : 'en-GB', { day: 'numeric', month: 'short' }), full = (c) => (step > 1 ? L('settimana dal ', 'week of ') : '') + c.a.toLocaleDateString(IT ? 'it-IT' : 'en-GB', { weekday: step > 1 ? undefined : 'short', day: 'numeric', month: 'long' });
     const every_ = Math.ceil(cols.length / 7);
     const failed = sum('failed'), jobs = sum('prints') + sum('scans');
-    $('#us').innerHTML = `<div class="tiles">${tile(L('In USB fisico', 'As physical USB'), hoursText(sum('secs')), L(`${num(sum('uses'))} collegamenti`, `${num(sum('uses'))} connections`))}${tile(L('Stampe', 'Prints'), num(sum('prints')), L('in AutoShare', 'with AutoShare'))}${tile(L('Scansioni', 'Scans'), num(sum('scans')), L('in AutoShare', 'with AutoShare'))}${tile(L('Lavori non riusciti', 'Failed jobs'), num(failed), jobs + failed ? L(`${num((failed / (jobs + failed)) * 100, 1)}% di tutti i lavori`, `${num((failed / (jobs + failed)) * 100, 1)}% of all jobs`) : '')}</div>
+    $('#us').innerHTML = `<div class="tiles">${tile(L('In USB fisico', 'As physical USB'), hoursText(sum('secs')), L(`${num(sum('uses'))} collegamenti`, `${num(sum('uses'))} connections`))}${tile(L('Stampe', 'Prints'), num(sum('prints')), costs ? L(`costo ${M.cost.f(rows.reduce((n, r) => n + M.cost.of(r), 0))}`, `cost ${M.cost.f(rows.reduce((n, r) => n + M.cost.of(r), 0))}`) : L('in AutoShare', 'with AutoShare'))}${tile(L('Scansioni', 'Scans'), num(sum('scans')), L('in AutoShare', 'with AutoShare'))}${tile(L('Lavori non riusciti', 'Failed jobs'), num(failed), jobs + failed ? L(`${num((failed / (jobs + failed)) * 100, 1)}% di tutti i lavori`, `${num((failed / (jobs + failed)) * 100, 1)}% of all jobs`) : '')}</div>
       <section class="card us-c"><h2>${m.name}${only ? ` · ${esc(groups.get(only).name)} <button type="button" class="btn x" id="us-all" title="${L('Mostra tutti', 'Show all')}">✕</button>` : ''} <small>${step > 1 ? L('per settimana', 'per week') : L('per giorno', 'per day')}</small></h2>
         <div class="us-p"><svg viewBox="-54 -8 ${W + 60} ${H + 32}" role="img" aria-label="${m.name}">${[0, 0.5, 1].map((f) => `<line x1="0" x2="${W}" y1="${H - f * H}" y2="${H - f * H}" class="${f ? 'gl' : 'bl'}"/><text x="-8" y="${H - f * H + 4}" text-anchor="end">${m.f(nice * f)}</text>`).join('')}
         ${cols.map((c, i) => { const h = (c.v / nice) * H, w = Math.min(28, Math.max(2, bw - 2)), x = i * bw + (bw - w) / 2, r = Math.min(4, w / 2, h); return `${c.v ? `<path class="col" style="--i:${(i / cols.length).toFixed(2)}" d="M${x} ${H}v${-(h - r)}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}v${h - r}z"/>` : ''}${i % every_ === 0 ? `<text x="${i * bw + bw / 2}" y="${H + 18}" text-anchor="middle">${day(c.a)}</text>` : ''}<rect class="hit" x="${i * bw}" y="-8" width="${bw}" height="${H + 8}" data-i="${i}"/>`; }).join('')}</svg><div class="us-t" id="us-t" hidden></div></div></section>
@@ -310,6 +314,19 @@ async function pageUsage(main, _arg, alive) {
   }
   $('#us-days').onclick = (e) => { const b = e.target.closest('button'); if (b) { days = +b.dataset.d; load().catch((x) => toast(x.message, true)); } };
   $('#us-m').onclick = (e) => { const b = e.target.closest('button'); if (b && data) { metric = b.dataset.m; paint(); } };
+  $('#us-cost').onclick = async () => {
+    const have = printCosts(), prs = new Map(data ? data.rows.filter((r) => r.prints).map((r) => [r.key, r.device]) : []);
+    for (const d of await srv('/devices').catch(() => [])) if (d.kind === 'printer') prs.set(d.key, d.name);
+    if (!prs.size) { toast(L('Nessuna stampante su questo server', 'No printer on this server'), true); return; }
+    const r = await dialog(`<h3>${L('Quanto costa una stampa', 'What one print costs')}</h3><p class="meta">${L('Carta e nastro, o inchiostro. Lascia vuoto per non contarla. Vale solo per i conti su questo PC.', 'Paper and ribbon, or ink. Leave empty not to count it. Only used for the figures on this PC.')}</p>
+      <div class="fields">${[...prs].map(([k, n]) => `<label class="field">${esc(n)} (€) <input type="text" inputmode="decimal" data-cost="${esc(k)}" value="${have[k] ? (have[k] / 100).toLocaleString(IT ? 'it-IT' : 'en-GB', { maximumFractionDigits: 3 }) : ''}" placeholder="${L('es. 0,12', 'e.g. 0.12')}"></label>`).join('')}</div>
+      <div class="actions"><button class="btn" value="">${L('Annulla', 'Cancel')}</button><button class="btn p" value="ok">${L('Salva', 'Save')}</button></div>`);
+    if (!r) return;
+    const next = { ...have }; let wrong = false;
+    for (const [k, v] of [...document.querySelectorAll('#dlg [data-cost]')].map((i) => [i.dataset.cost, i.value])) { const n = parseFloat(v.trim().replace(',', '.')); if (!v.trim()) delete next[k]; else if (n >= 0 && n < 1000) next[k] = Math.round(n * 1e5) / 1e3; else wrong = true; }
+    if (wrong) toast(L('Un prezzo non è un numero: non l\'ho cambiato', 'One price is not a number: left as it was'), true);
+    localStorage.setItem('lanusb-print-costs', JSON.stringify(next)); if (data) paint();
+  };
   $('#us-csv').onclick = () => {
     // «;» e BOM: Excel italiano lo apre già in colonne. Una formula in un
     // nome non deve partire.

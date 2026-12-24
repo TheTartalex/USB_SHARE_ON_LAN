@@ -1,14 +1,15 @@
 @font-face { font-family: 'Red Hat Display'; src: url(red-hat-display.woff2) format('woff2'); font-weight: 300 900; font-display: swap; }
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#ffffff, #081426); --ink: light-dark(#0a1b33, #eaf2fc); --soft: light-dark(#44556d, #a9bcd4);
-  --line: light-dark(#cfd9e6, #24395a); --link: light-dark(#0059a8, #7cc0ff); --tint: light-dark(#e6f0fb, #0d1e37);
-  --blue: #0b4f9e; --deep: #07305f; --sun: #ffc83d; --night: #14213a;
+  --bg: #ffffff; --ink: #0a1b33; --soft: #44556d;
+  --line: #cfd9e6; --link: #0059a8; --tint: #e6f0fb;
+  --yes: #157a45; --blue: #0b4f9e; --deep: #07305f; --sun: #ffc83d; --night: #14213a;
   --ease: cubic-bezier(.2, .8, .2, 1);
 }
+@media (prefers-color-scheme: dark) { :root { --bg: #081426; --ink: #eaf2fc; --soft: #a9bcd4; --line: #24395a; --link: #7cc0ff; --tint: #0d1e37; --yes: #5fd394; } }
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-behavior: smooth; scroll-padding-top: 84px; -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.55 'Segoe UI', system-ui, -apple-system, 'Noto Sans', Ubuntu, sans-serif; overflow-x: clip; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.55 'Segoe UI', system-ui, -apple-system, 'Noto Sans', Ubuntu, sans-serif; overflow-x: hidden; overflow-x: clip; }
 h1, h2, h3, h4 { font-family: 'Red Hat Display', 'Segoe UI', system-ui, sans-serif; font-weight: 750; line-height: 1.08; letter-spacing: -.015em; margin: 0; text-wrap: balance; }
 h1 { font-size: clamp(34px, 3.9vw, 52px); }
 h2 { font-size: clamp(28px, 3.4vw, 44px); }
@@ -109,6 +110,24 @@ header nav a:hover, header nav a.at { background-size: 100% 3px; }
 .m3:active { cursor: grabbing; }
 .dev p { color: var(--soft); font-size: 16px; }
 
+/* Il tuo dispositivo funziona? */
+.find { margin-top: 64px; padding: clamp(22px, 3.4vw, 40px); border-radius: 20px; background: var(--tint); }
+.find h3 { font-size: clamp(24px, 2.6vw, 32px); }
+.find label { display: block; margin-top: 10px; } .find label span { display: block; color: var(--soft); margin-bottom: 12px; }
+.find input { width: 100%; max-width: 560px; min-height: 52px; padding: 0 18px; font: inherit; color: var(--ink); background: var(--bg); border: 2px solid var(--line); border-radius: 12px; }
+.find input:focus { outline: 0; border-color: var(--link); }
+.find ul { list-style: none; margin: 22px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 40px; }
+.find li { display: grid; grid-template-columns: 108px 1fr; gap: 16px; align-items: start; padding: 15px 0; border-top: 1px solid var(--line); animation: su .35s var(--ease) both; }
+.find li[hidden] { display: none; }
+.find li b { justify-self: start; margin-top: 2px; padding: 5px 9px; border-radius: 6px; font: 700 13px/1.2 'Segoe UI', system-ui, sans-serif; background: var(--blue); color: #fff; }
+.find li b.A { background: var(--sun); color: var(--night); }
+.find li strong { font-weight: 650; } .find li p { color: var(--soft); font-size: 15.5px; }
+.find .none { margin-top: 20px; } .find .all { margin-top: 20px; border: 0; color: var(--link); box-shadow: inset 0 0 0 2px var(--link); }
+.find .all:hover { background: var(--bg); } .find .all[hidden] { display: none; }
+@media (max-width: 900px) { .find ul { grid-template-columns: 1fr; } }
+@media (max-width: 440px) { .find { margin-inline: -8px; } .find li { grid-template-columns: 1fr; gap: 6px; } }
+@keyframes su { from { opacity: 0; transform: translateY(8px); } }
+
 #funzioni { overflow-x: clip; }
 .tabs { display: flex; gap: 8px; margin-top: 30px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; padding: 4px; margin-inline: -4px; }
 .tabs button { flex: none; border: 0; min-height: 46px; padding: 0 18px; border-radius: 23px; background: #0a4489; color: #fff; transition: background .2s, color .2s; }
@@ -141,7 +160,7 @@ thead th { font: 750 19px 'Red Hat Display', 'Segoe UI', sans-serif; border-bott
 thead td { border-bottom: 3px solid var(--link); }
 tbody th { font-weight: 650; }
 .yes { display: inline-flex; gap: 6px; align-items: center; font-weight: 650; }
-.yes svg { color: light-dark(#157a45, #5fd394); }
+.yes svg { color: var(--yes); }
 .no { color: var(--soft); }
 .again { margin-top: clamp(48px, 6vw, 84px); }
 .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 44px; margin-top: 28px; }
