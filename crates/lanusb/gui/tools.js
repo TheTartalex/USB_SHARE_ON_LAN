@@ -237,6 +237,52 @@ async function importDialog(d) {
   clearTimeout(timer);
 }
 
+// ------------------------------------------------------------ prova di un disco
+
+/** Velocità vera e capacità vera di una chiavetta: il lavoro lo fa il server. */
+async function diskTestDialog(d, vol, v) {
+  const url = `/devices/${enc(d.key)}/storage/test?client=${enc(S.me.name)}&vol=${vol}`, mb = (x) => size(x * 1048576), spd = (x) => num(x, x < 10 ? 1 : 0);
+  const avg = (s, k) => { const p = s[k]; return p.length ? p.length / p.reduce((a, x) => a + 1 / Math.max(x, 0.01), 0) : 0; };
+  let timer = 0, open = true, mine = false;
+  const W = 460, H = 130;
+  const chart = (s) => {
+    const all = [...s.write, ...s.read]; if (!all.length) return '';
+    const top = niceMax(Math.max(...all), 1), n = Math.max(2, s.running && s.phase === 'write' ? 100 : Math.max(s.write.length, s.read.length)), x = (i) => (i + 0.5) / n * W, y = (q) => H - q / top * H;
+    const line = (p, c) => (p.length > 1 ? `<polyline class="${c}" points="${p.map((q, i) => `${x(i).toFixed(1)},${y(q).toFixed(1)}`).join(' ')}"/>` : p.length ? `<circle class="${c}" cx="${x(0)}" cy="${y(p[0])}" r="3"/>` : '');
+    const bad = s.first_bad == null ? '' : `<rect class="dt-bad" x="${(s.first_bad / s.total * W).toFixed(1)}" y="0" width="${(W - s.first_bad / s.total * W).toFixed(1)}" height="${H}"/>`;
+    return `<div class="us-p dt-c"><svg viewBox="-44 -10 ${W + 52} ${H + 34}" role="img" aria-label="${L('Velocità lungo il disco, in MB al secondo', 'Speed along the disk, in MB per second')}">${bad}${[0, 0.5, 1].map((f) => `<line x1="0" x2="${W}" y1="${H - f * H}" y2="${H - f * H}" class="${f ? 'gl' : 'bl'}"/><text x="-8" y="${H - f * H + 4}" text-anchor="end">${num(top * f, top < 4 ? 1 : 0)}</text>`).join('')}${line(s.write, 'dt-w')}${line(s.read, 'dt-r')}<text x="0" y="${H + 20}">${L('inizio', 'start')}</text><text x="${W}" y="${H + 20}" text-anchor="end">${mb(s.total)}</text></svg></div>`;
+  };
+  const verdict = (s) => {
+    if (s.error) return `<div class="notice bad" role="alert">${L('Prova interrotta: ', 'Test interrupted: ')}${esc(s.error)}. ${L('Se il disco è ancora collegato, è probabile che sia rovinato.', 'If the disk is still plugged in, it is probably damaged.')}</div>`;
+    if (s.stopped) return `<p class="meta">${L('Prova fermata: i suoi file sono stati tolti.', 'Test stopped: its files were removed.')}</p>`;
+    if (s.bad) return `<div class="notice bad" role="alert"><b>${L('Non fidarti di questo disco.', 'Do not trust this disk.')}</b> ${L(`${mb(s.bad)} su ${mb(s.total)} riletti diversi da come erano stati scritti, a partire da ${mb(s.first_bad)}.`, `${mb(s.bad)} out of ${mb(s.total)} were read back different from what was written, starting at ${mb(s.first_bad)}.`)} ${s.full && s.bad > (s.total - s.first_bad) * 0.8 ? L(`È il comportamento delle chiavette false: dichiara ${mb(s.size)}, ne tiene circa ${mb(s.used + s.first_bad)}.`, `This is how fake drives behave: it claims ${mb(s.size)} and keeps about ${mb(s.used + s.first_bad)}.`) : L('La memoria è rovinata: copia via subito quello che ti serve.', 'The memory is damaged: copy away what you need right now.')}</div>`;
+    const low = Math.min(...s.write), use = low >= 60 ? L('va bene anche per video 4K a qualità alta e 6K', 'also fine for high quality 4K and 6K video') : low >= 30 ? L('va bene per video 4K', 'fine for 4K video') : low >= 10 ? L('va bene per foto e video Full HD, lento per il 4K', 'fine for photos and Full HD video, slow for 4K') : L('solo per documenti e foto: per i video è troppo lento', 'only for documents and photos: too slow for video');
+    return `<div class="notice good"><b>✓ ${s.full ? L('Lo spazio libero è tutto vero e buono.', 'All the free space is real and good.') : L('Tutto quello che è stato scritto è stato riletto uguale.', 'Everything written was read back identical.')}</b> ${L(`Non scende mai sotto ${spd(low)} MB/s in scrittura: ${use}.`, `Writing never drops below ${spd(low)} MB/s: ${use}.`)}${s.full ? '' : ` ${L('Per scoprire una chiavetta falsa serve la prova di tutto lo spazio.', 'Finding a fake drive needs the test of all the space.')}`}</div>`;
+  };
+  const paint = (s) => {
+    const box = $('#dt-st'), go = $('#dt-go'); if (!box) return;
+    go.textContent = s.running ? L('Ferma', 'Stop') : L('Prova adesso', 'Test now'); go.classList.toggle('p', !s.running); go.dataset.on = s.running ? 1 : ''; document.querySelectorAll('#dlg [name=amount]').forEach((r) => (r.disabled = s.running));
+    if (!s.total) { box.innerHTML = ''; return; }
+    const w = avg(s, 'write'), r = avg(s, 'read'), now = s.phase === 'read' ? r || w : w, left = (s.running && now ? (s.total - s.done) / now + (s.phase === 'write' ? s.total / Math.max(now, 1) : 0) : 0);
+    box.innerHTML = `${s.running ? `<div class="row"><b>${s.phase === 'read' ? L('2 di 2 · Rilettura e confronto', '2 of 2 · Reading back and comparing') : L('1 di 2 · Scrittura', '1 of 2 · Writing')}</b><span class="meta" style="flex:1"></span><span class="meta">${mb(s.done)} / ${mb(s.total)}${left > 2 ? ` · ${L('ancora circa', 'about')} ${clock(left)}${L('', ' left')}` : ''}</span></div><div class="bar big"><i style="width:${(s.done / s.total * 100).toFixed(1)}%"></i></div>` : verdict(s)}
+      <div class="dt-n"><div><span class="dt-k dt-kw"></span>${L('Scrittura', 'Writing')}<b>${w ? spd(w) : '–'} <small>MB/s</small></b><small>${s.write.length ? L(`minimo ${spd(Math.min(...s.write))}`, `lowest ${spd(Math.min(...s.write))}`) : ''}</small></div><div><span class="dt-k dt-kr"></span>${L('Lettura', 'Reading')}<b>${r ? spd(r) : '–'} <small>MB/s</small></b><small>${s.read.length ? L(`minimo ${spd(Math.min(...s.read))}`, `lowest ${spd(Math.min(...s.read))}`) : ''}</small></div></div>${chart(s)}`;
+  };
+  const tick = async () => { clearTimeout(timer); const s = await srv(url, { fresh: true }).catch(() => null); if (!open) return; if (s) { mine = mine || s.running; if (mine) paint(s); } timer = setTimeout(tick, s && s.running ? 500 : 3000); };
+  const free = v ? v.free / 1048576 : 0, opt = (n, on, t, h) => `<label class="choice"><input type="radio" name="amount" value="${n}" ${on ? 'checked' : ''}><span><b>${t}</b><span class="meta">${h}</span></span></label>`;
+  await dialog(`<h3>${L('Prova il disco', 'Test the disk')} · ${esc((v && v.label) || d.name)}</h3>
+    <p class="meta">${L('Scrive nello spazio libero, rilegge dal disco e confronta. I file che ci sono non vengono toccati; alla fine quelli della prova si cancellano.', 'Writes in the free space, reads back from the disk and compares. The files already there are not touched; at the end the test files are deleted.')}</p>
+    <div class="choices">${opt(1024, true, L('Veloce, 1 GB', 'Quick, 1 GB'), L('la velocità, in un minuto o due', 'the speed, in a minute or two'))}${opt('', false, L(`Tutto lo spazio libero, ${mb(free)}`, `All the free space, ${mb(free)}`), L('scopre le chiavette false e le zone rovinate; può durare ore. Meglio con la chiavetta vuota.', 'finds fake drives and damaged areas; it may take hours. Best with an empty drive.'))}</div>
+    <div class="imp" id="dt-st" role="status"></div>
+    <div class="dlg-actions"><span class="grow"></span><button class="btn" value="">${L('Chiudi', 'Close')}</button><button class="btn p" type="button" id="dt-go">${L('Prova adesso', 'Test now')}</button></div>`, { onOpen: () => {
+    $('#dt-go').onclick = async () => {
+      if ($('#dt-go').dataset.on) { await act(() => srv(url, { method: 'DELETE' })); return tick(); }
+      const n = document.querySelector('#dlg [name=amount]:checked').value; await act(async () => { mine = true; paint(await srv(url, { method: 'POST', json: { mb: n ? +n : null } })); }); tick();
+    };
+    tick();
+  } });
+  open = false; clearTimeout(timer);
+}
+
 // ------------------------------------------------------------ copia di sicurezza
 
 /** Cartelle di questo PC tenute copiate su un disco del server. */

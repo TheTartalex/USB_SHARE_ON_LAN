@@ -210,6 +210,7 @@ pub struct Server {
     /// Porte seriali aperte in AutoShare.
     serial: crate::serialmon::Ports,
     tether: crate::tether::Tether,
+    disktest: crate::disktest::Tests,
     /// Stampanti senza coda: ultimo tentativo di trovarla da soli.
     queue_probe: Mutex<HashMap<DeviceKey, std::time::Instant>>,
     /// Code di stampa del sistema: lavori fermi, ripartenze, «Stampa immagini».
@@ -303,6 +304,7 @@ impl Server {
         Ok(Arc::new(Self {
             jobs,
             tether: crate::tether::Tether::new(&cfg.data_dir),
+            disktest: Default::default(),
             video: Arc::new(crate::video::VideoHubs::default()),
             audio: Arc::new(crate::audio::AudioHubs::default()),
             images: Arc::new(crate::device_image::DeviceImages::new(&cfg.data_dir)),
@@ -418,6 +420,7 @@ impl Server {
             .route("/api/v1/devices/{key}/serial", get(serial_read).post(serial_open).delete(serial_close))
             .route("/api/v1/devices/{key}/serial/send", post(serial_send))
             .route("/api/v1/devices/{key}/storage", get(storage_info))
+            .route("/api/v1/devices/{key}/storage/test", get(disktest_get).post(disktest_start).delete(disktest_stop))
             .route("/api/v1/devices/{key}/files", get(storage_list))
             .route("/api/v1/devices/{key}/file", get(storage_get).put(storage_put).delete(storage_delete).layer(axum::extract::DefaultBodyLimit::disable()))
             .route("/api/v1/devices/{key}/thumb", get(storage_thumb))
@@ -801,6 +804,7 @@ impl Server {
             if let Effect::Share(busid) = &eff {
                 self.serial.free(busid);
                 self.tether.free(busid);
+                self.disktest.free(busid);
                 self.release_disk(busid);
             }
             let res = match &eff {
@@ -1169,7 +1173,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "motion", "guests", "serial", "reprint", "tether"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "motion", "guests", "serial", "reprint", "tether", "disktest"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -2940,6 +2944,8 @@ async fn restart_device(State(s): State<Arc<Server>>, who: Option<axum::Extensio
         }
         (e.info.clone(), e.kind, e.settings.display_name.clone().unwrap_or_else(|| e.info.description.clone()))
     };
+    let (me, busid) = (s.clone(), info.busid.clone());
+    let _ = tokio::task::spawn_blocking(move || me.disktest.free(&busid)).await;
     if !s.cfg.gather_facts {
         return Ok(Json(serde_json::json!({ "done": "mock" })));
     }
@@ -3084,6 +3090,44 @@ async fn storage_info(State(s): State<Arc<Server>>, who: Option<axum::Extension<
     let me = s.clone();
     let volumes = tokio::task::spawn_blocking(move || me.disk_volumes(&key, &info)).await.map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(crate::storage::StorageInfo { volumes, read_only }))
+}
+
+#[derive(serde::Deserialize)]
+struct DiskTest {
+    /// MB da provare; niente = tutto lo spazio libero.
+    #[serde(default)]
+    mb: Option<u64>,
+}
+
+async fn disktest_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> ApiResult<crate::disktest::Status> {
+    s.disk(&key, requester(&who, q.client.as_deref()).as_deref(), false)?;
+    Ok(Json(s.disktest.status(&key)))
+}
+
+async fn disktest_start(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>, Json(b): Json<DiskTest>) -> ApiResult<crate::disktest::Status> {
+    let (info, _) = s.disk(&key, requester(&who, q.client.as_deref()).as_deref(), true)?;
+    let (mount, _) = s.disk_path(&key, &who, &q, true, Some(""), true).await?;
+    // Il server avviato da una chiavetta: riempirla lo fermerebbe.
+    let system = std::fs::canonicalize(&s.cfg.data_dir).is_ok_and(|d| std::fs::canonicalize(&mount).is_ok_and(|m| d.starts_with(m)));
+    if system {
+        return err(StatusCode::CONFLICT, lanusb_core::tr!("su questo disco c'è il server stesso: non si può provare da qui", "the server itself runs from this disk: it cannot be tested from here"));
+    }
+    let mut plan = crate::disktest::Plan { mount, mb: b.mb, full: b.mb.is_none(), fake: None };
+    if !s.cfg.gather_facts {
+        plan.mb = Some(b.mb.unwrap_or(192).min(192));
+        plan.fake = std::env::var("LANUSB_MOCK_DISK").ok().and_then(|v| v.parse().ok());
+    }
+    let me = s.clone();
+    let key2 = key.clone();
+    let r = tokio::task::spawn_blocking(move || me.disktest.start(&key2, &info.busid, plan)).await.map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    tracing::info!("prova del disco {key}: {}", r.as_ref().map_or_else(Clone::clone, |x| format!("{} MB", x.total)));
+    r.map(Json).map_err(|e| api_err(StatusCode::CONFLICT, e))
+}
+
+async fn disktest_stop(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> ApiResult<bool> {
+    s.disk(&key, requester(&who, q.client.as_deref()).as_deref(), true)?;
+    s.disktest.stop(&key);
+    Ok(Json(true))
 }
 
 async fn storage_list(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> ApiResult<crate::storage::Listing> {
@@ -3340,6 +3384,8 @@ async fn storage_eject(State(s): State<Arc<Server>>, who: Option<axum::Extension
     let client = requester(&who, q.client.as_deref());
     let (info, _) = s.disk(&key, client.as_deref(), false)?;
     s.volumes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&key);
+    let (me, busid) = (s.clone(), info.busid.clone());
+    let _ = tokio::task::spawn_blocking(move || me.disktest.free(&busid)).await;
     if !s.cfg.gather_facts {
         return Ok(Json(serde_json::json!({ "done": "mock" })));
     }

@@ -183,6 +183,13 @@ In **Guarda live**:
   server. Un file modificato o cancellato resta nelle versioni precedenti per
   il tempo scelto.
 
+**Prova il disco** (nella pagina del disco) misura la velocità vera di
+chiavette e schede, in scrittura e in lettura, e dice se bastano per il video
+4K. Provando tutto lo spazio libero scopre le **chiavette false**, che dichiarano
+più di quello che tengono, e quelle che si stanno rovinando. Scrive solo nello
+spazio libero e alla fine cancella i suoi file; se la chiavetta serve ad altro
+(USB fisico, rimozione sicura) la prova si ferma da sola.
+
 ## Tra i PC
 
 Pagina **Condivisi**.

@@ -8,6 +8,7 @@ pub mod config;
 pub mod desk;
 pub mod device_image;
 pub mod discovery;
+pub mod disktest;
 pub mod doctor;
 pub mod drive;
 pub mod events;
