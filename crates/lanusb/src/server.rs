@@ -437,7 +437,7 @@ impl Server {
             .route("/api/v1/jobs/{id}/result", get(job_result))
             .route("/api/v1/jobs/{id}/result/{n}", get(job_result_one))
             .route("/api/v1/devices/{key}/scan-caps", get(scan_caps))
-        .route("/api/v1/devices/{key}/print-caps", get(print_caps))
+            .route("/api/v1/devices/{key}/print-caps", get(print_caps))
             .route("/api/v1/hello", get(hello))
             .route("/api/v1/pair", post(pair))
             .route("/api/v1/auth", post(auth))
@@ -531,7 +531,6 @@ impl Server {
         self.clock.now()
     }
 
-    /// Rilegge i dispositivi dal backend e allinea lo stato.
     pub fn events(&self) -> &crate::events::EventLog {
         &self.events
     }
@@ -540,6 +539,7 @@ impl Server {
         &self.cfg.data_dir
     }
 
+    /// Rilegge i dispositivi dal backend e allinea lo stato.
     pub fn refresh_devices(&self) {
         let locals = self.locals();
         {
@@ -2191,7 +2191,8 @@ async fn list_events(State(s): State<Arc<Server>>, who: Option<axum::Extension<A
     }
     let mut page = s.events.since(q.since, Duration::from_secs(q.wait.min(30)), me.as_deref()).await;
     if q.ext < 1 {
-        page.events.retain(|e| !matches!(e.kind, crate::events::EventKind::PrinterAlert { .. } | crate::events::EventKind::Plugged | crate::events::EventKind::Unplugged));
+        use crate::events::EventKind as K;
+        page.events.retain(|e| !matches!(e.kind, K::PrinterAlert { .. } | K::Plugged | K::Unplugged | K::Motion { .. } | K::Guest { .. }));
     }
     if q.ext < 2 {
         page.events.retain(|e| !matches!(e.kind, crate::events::EventKind::LogRequest { .. }));
@@ -2559,6 +2560,9 @@ async fn print_wizard(State(s): State<Arc<Server>>, who: Option<axum::Extension<
             return err(StatusCode::NOT_FOUND, lanusb_core::tr!("file non trovato nella cartella di scambio", "file not found in the exchange folder"));
         }
         files.push(f.to_string_lossy().into_owned());
+    }
+    if q.batch.is_some() && files.iter().map(|f| f.len() + 3).sum::<usize>() > 20_000 {
+        files = vec![dir.to_string_lossy().into_owned()];
     }
     let me = std::env::current_exe().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: e.to_string() })))?;
     // Senza console: lanusbw.exe accanto a lanusb.exe.
@@ -4191,12 +4195,12 @@ fn sender(who: &Option<axum::Extension<AuthClient>>, declared: Option<&str>) -> 
     requester(who, declared).ok_or_else(|| api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!("nome client mancante", "client name missing")))
 }
 
-/// Posta di chi chiede, e a chi può scrivere.
 /// Appunti condivisi: dove collegarsi e chi li ha accesi.
 async fn clip_info(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
     Json(serde_json::json!({ "port": s.tunnel_port(), "online": s.clip.online() }))
 }
 
+/// Posta di chi chiede, e a chi può scrivere.
 async fn post_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Query(q): Query<PostQuery>) -> ApiResult<serde_json::Value> {
     let me = sender(&who, q.client.as_deref())?;
     if let Some(m) = &q.macs {

@@ -69,6 +69,8 @@ QR con la fotocamera: nessuna app, nessun abbinamento, pagina nella sua lingua
   formato: **Stampa…** apre la stampa con le copie già impostate. Se tra i tuoi
   formati salvati ce n'è uno con lo stesso nome, imposta anche carta e
   impaginazione.
+- **Numero e «Pronto»**: ogni ordine ha un numero, uguale sul telefono e sul PC.
+  Quando premi **Pronto**, la pagina del cliente dice che può ritirare.
 - **Consegna foto**: scegli le foto dal PC, o dalla galleria di una scheda con «A
   un cliente…». Il cliente le guarda, segna con il cuore quelle che vuole e, se
   lo permetti, scarica gli originali; altrimenti vede solo anteprime piccole.

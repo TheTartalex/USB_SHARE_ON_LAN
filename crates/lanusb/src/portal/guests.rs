@@ -89,6 +89,12 @@ fn order(lines: Vec<Line>, have: &[Item], formats: &[Format]) -> Vec<Line> {
     out
 }
 
+/// Le righe nuove valgono per le loro foto, le altre restano.
+fn add_order(have: &mut Vec<Line>, new: Vec<Line>) {
+    have.retain(|h| !new.iter().any(|n| n.file == h.file));
+    have.extend(new);
+}
+
 /// Un cliente: quello che ha scritto e quello che ha scelto.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Visitor {
@@ -105,6 +111,12 @@ pub struct Visitor {
     pub picks: Vec<String>,
     #[serde(default)]
     pub order: Vec<Line>,
+    /// Numero d'ordine, dato al primo «Ho finito».
+    #[serde(default)]
+    pub number: u32,
+    /// Il negozio ha finito: sul telefono compare «pronte».
+    #[serde(default)]
+    pub ready: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -224,6 +236,23 @@ impl Guests {
         Some(v)
     }
 
+    /// Numero del prossimo ordine: sempre avanti, anche se si cancella.
+    fn next_number(&self, id: &str) -> u32 {
+        let _g = lock(&self.turn);
+        let Some(p) = self.dir(id).filter(|d| d.is_dir()).map(|d| d.join("numero")) else { return 0 };
+        let n = std::fs::read_to_string(&p).ok().and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0) % 9999 + 1;
+        let _ = lanusb_core::fsutil::write_atomic(&p, n.to_string().as_bytes());
+        n
+    }
+
+    /// «Pronto» del negozio (non allunga la vita delle foto).
+    fn set_ready(&self, id: &str, who: &str, on: bool) -> bool {
+        let _g = lock(&self.turn);
+        let (Some(d), Some(mut v)) = (self.dir(id), self.visitor(id, who)) else { return false };
+        v.ready = on;
+        serde_json::to_vec(&v).is_ok_and(|b| lanusb_core::fsutil::write_atomic(&d.join("in").join(format!("{who}.json")), &b).is_ok())
+    }
+
     pub fn remove_visitor(&self, id: &str, who: &str) -> bool {
         let _g = lock(&self.turn);
         let (Some(d), true) = (self.dir(id), is_hex(who, 16)) else { return false };
@@ -286,11 +315,11 @@ pub fn routes() -> axum::Router<Arc<Server>> {
         .route("/api/v1/c/{id}/file/{name}", get(c_file))
         .route("/api/v1/c/{id}/zip", get(c_zip))
         .route("/api/v1/c/{id}/up/{who}/{name}", put(c_up).get(c_part).delete(c_del).layer(big()))
-        .route("/api/v1/c/{id}/done/{who}", post(c_done))
+        .route("/api/v1/c/{id}/done/{who}", post(c_done).get(c_state))
         // Dai PC abbinati.
         .route("/api/v1/guests", get(list).post(create))
         .route("/api/v1/guests/{id}", delete(remove))
-        .route("/api/v1/guests/{id}/v/{who}", delete(remove_visitor))
+        .route("/api/v1/guests/{id}/v/{who}", delete(remove_visitor).post(ready))
         .route("/api/v1/guests/{id}/put/{name}", put(give_put).get(give_part).layer(big()))
         .route("/api/v1/guests/{id}/file/{name}", get(file))
         .route("/api/v1/guests/{id}/zip", get(zip))
@@ -436,7 +465,14 @@ struct Done {
     order: Vec<Line>,
 }
 
-async fn c_done(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>, ConnectInfo(a): ConnectInfo<SocketAddr>, h: HeaderMap, Json(b): Json<Done>) -> Result<StatusCode, ApiErr> {
+/// A che punto è l'ordine di questo cliente.
+async fn c_state(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>, ConnectInfo(a): ConnectInfo<SocketAddr>) -> Result<Json<serde_json::Value>, ApiErr> {
+    enter(&s, &id, a, None)?;
+    let v = s.guests().visitor(&id, &who).unwrap_or_default();
+    Ok(Json(serde_json::json!({ "done": v.done, "number": v.number, "ready": v.ready, "name": v.name })))
+}
+
+async fn c_done(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>, ConnectInfo(a): ConnectInfo<SocketAddr>, h: HeaderMap, Json(b): Json<Done>) -> Result<Json<serde_json::Value>, ApiErr> {
     own_page(&h)?;
     let l = enter(&s, &id, a, None)?;
     let have = items(&s.guests().folder(&id, if l.kind == Kind::Give { "" } else { &who }).ok_or_else(gone)?);
@@ -450,19 +486,36 @@ async fn c_done(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, Str
         order.retain(|o| picks.contains(&o.file));
     }
     let name = short(&b.name, 60);
+    let first = s.guests().visitor(&id, &who).is_none_or(|v| v.number == 0);
+    let number = if first { s.guests().next_number(&id) } else { 0 };
     let v = s
         .guests()
         .note(&id, &who, |v| {
             v.name = name.clone();
-            v.note = short(&b.note, 1000);
+            let note = short(&b.note, 1000);
+            if l.kind == Kind::Take {
+                // Foto aggiunte dopo: l'ordine di prima resta.
+                add_order(&mut v.order, order);
+                if v.note.is_empty() || note.is_empty() {
+                    v.note.push_str(&note);
+                } else if !v.note.contains(&note) {
+                    v.note = short(&format!("{}\n{note}", v.note), 1000);
+                }
+            } else {
+                v.order = order;
+                v.note = note;
+            }
             v.done = true;
+            v.ready = false;
+            if v.number == 0 {
+                v.number = number;
+            }
             v.picks = picks;
-            v.order = order;
         })
         .ok_or_else(|| fail(StatusCode::BAD_REQUEST, "who"))?;
     tracing::info!("clienti: «{}», {n} foto", l.title);
     s.events().push("", &l.title, crate::events::EventKind::Guest { client: l.by, name: v.name, count: n as u32, chosen: l.kind == Kind::Give });
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(serde_json::json!({ "number": v.number })))
 }
 
 // ------------------------------------------------------------ dai PC
@@ -502,7 +555,7 @@ async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
                     .into_iter()
                     .map(|v| {
                         let f = if l.kind == Kind::Take { items(&g.folder(&l.id, &v.id).unwrap_or_default()) } else { vec![] };
-                        serde_json::json!({ "id": v.id, "name": v.name, "note": v.note, "at": v.at, "done": v.done, "picks": v.picks, "order": v.order, "files": f })
+                        serde_json::json!({ "id": v.id, "name": v.name, "note": v.note, "at": v.at, "done": v.done, "number": v.number, "ready": v.ready, "picks": v.picks, "order": v.order, "files": f })
                     })
                     .collect();
                 serde_json::json!({ "link": l, "files": files, "visitors": who })
@@ -551,6 +604,19 @@ async fn remove(State(s): State<Arc<Server>>, Path(id): Path<String>) -> StatusC
 
 async fn remove_visitor(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>) -> StatusCode {
     tokio::task::spawn_blocking(move || s.guests().remove_visitor(&id, &who)).await.map_or(StatusCode::INTERNAL_SERVER_ERROR, |ok| if ok { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND })
+}
+
+#[derive(Deserialize)]
+struct Ready {
+    ready: bool,
+}
+
+async fn ready(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>, Json(r): Json<Ready>) -> StatusCode {
+    if s.guests().set_ready(&id, &who, r.ready) {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    }
 }
 
 fn give(s: &Server, id: &str, name: &str) -> Result<(PathBuf, String), ApiErr> {
@@ -637,6 +703,9 @@ mod tests {
         let l = |file: &str, format: &str, copies| Line { file: file.into(), format: format.into(), copies };
         let o = order(vec![l("a.jpg", "10×15", 2), l("a.jpg", "10×15", 5), l("x.jpg", "10×15", 1), l("b.jpg", "50×70", 1), l("b.jpg", "10×15", 5000)], &have, &f);
         assert_eq!(o, [l("a.jpg", "10×15", 2), l("b.jpg", "10×15", 99)]);
+        let mut o = o;
+        add_order(&mut o, vec![l("b.jpg", "10×15", 1), l("c.jpg", "10×15", 1)]);
+        assert_eq!(o, [l("a.jpg", "10×15", 2), l("b.jpg", "10×15", 1), l("c.jpg", "10×15", 1)]);
     }
 
     #[test]
@@ -645,6 +714,9 @@ mod tests {
         let g = Guests::new(d.path());
         let l = g.create(link(Kind::Take, None)).unwrap();
         g.note(&l.id, "0123456789abcdef", |_| ()).unwrap();
+        assert_eq!((g.next_number(&l.id), g.next_number(&l.id)), (1, 2));
+        assert!(g.set_ready(&l.id, "0123456789abcdef", true) && g.visitors(&l.id)[0].ready);
+        assert!(!g.set_ready(&l.id, "fedcba9876543210", true));
         g.sweep_at(now() + 30 * 86400);
         assert!(g.open(&l.id).is_some() && g.visitors(&l.id).is_empty());
     }

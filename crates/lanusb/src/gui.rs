@@ -1417,6 +1417,11 @@ async fn proxy(State(g): State<Arc<Gui>>, Path((target, rest)): Path<(String, St
                     b = b.header(&h, v.as_bytes());
                 }
             }
+            // Vale anche con i server che non lo dicono da soli.
+            b = b.header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+            if r.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_none_or(crate::transfer::may_run) {
+                b = b.header(header::CONTENT_SECURITY_POLICY, crate::transfer::LOCKED);
+            }
             // Byte del caricamento davvero spediti (dopo la compressione).
             b = b.header("x-lanusb-wire", sent.to_string());
             b.header(header::CACHE_CONTROL, "no-store").body(Body::from_stream(r.bytes_stream())).unwrap_or_else(|e| fail(StatusCode::BAD_GATEWAY, e))

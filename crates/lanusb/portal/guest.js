@@ -29,7 +29,9 @@ async function api(path, o = {}) {
     $('#gt').textContent = 'LanUSB'; main.innerHTML = `<div class="fine"><div class="ok">⌛</div><h2>${T('Collegamento non disponibile', 'Link not available', 'Link nicht verfügbar', 'Lien indisponible', 'Enlace no disponible')}</h2><p class="muted">${esc(e.status ? e.message : T('Il telefono è collegato al Wi‑Fi giusto?', 'Is the phone on the right Wi‑Fi?', 'Ist das Telefon im richtigen WLAN?', 'Le téléphone est-il sur le bon Wi‑Fi ?', '¿El teléfono está en el Wi‑Fi correcto?'))}</p></div>`; return;
   }
   document.title = I.title; $('#gt').textContent = I.title; $('#gs').textContent = I.server;
-  if (I.kind === 'take') take(); else give();
+  // Chi riapre la pagina ritrova il suo ordine.
+  const o = await api('/done/' + who).catch(() => ({}));
+  if (o.done) end(o.name, o.number); else if (I.kind === 'take') take(); else give();
 })();
 
 const who2 = () => `<label class="f">${T('Il tuo nome', 'Your name', 'Ihr Name', 'Votre nom', 'Tu nombre')}<input type="text" id="nm" maxlength="60" autocomplete="name" value="${esc(store.get('nm'))}"></label>`;
@@ -131,16 +133,20 @@ function take() {
   $('#go').onclick = async () => {
     const n = $('#nm').value.trim(); if (!n) { $('#nm').focus(); return toast(T('Scrivi il tuo nome: serve al banco per trovarti', 'Write your name so the shop can find you', 'Bitte Namen angeben, damit wir Sie finden', 'Écrivez votre nom pour vous retrouver', 'Escribe tu nombre para encontrarte')); }
     store.set('nm', n); $('#go').disabled = true;
-    try { await api('/done/' + who, { method: 'POST', json: { name: n, note: $('#nt').value, order: ord.on ? good().map((x) => ({ file: x.name, format: ord.of(x).f, copies: ord.of(x).n })) : [] } }); } catch (e) { toast(e.message); return paint(); }
-    end(n, T('Foto arrivate', 'Photos received', 'Fotos angekommen', 'Photos reçues', 'Fotos recibidas'));
+    let o; try { o = await api('/done/' + who, { method: 'POST', json: { name: n, note: $('#nt').value, order: ord.on ? good().map((x) => ({ file: x.name, format: ord.of(x).f, copies: ord.of(x).n })) : [] } }); } catch (e) { toast(e.message); return paint(); }
+    end(n, o.number);
   };
   ord.wire(); paint();
 }
 
-function end(n, title) {
+function end(n, number) {
+  const title = I.kind === 'take' ? T('Foto arrivate', 'Photos received', 'Fotos angekommen', 'Photos reçues', 'Fotos recibidas') : T('Scelta mandata', 'Choice sent', 'Auswahl gesendet', 'Choix envoyé', 'Selección enviada');
   scrollTo(0, 0);
-  main.innerHTML = `<div class="fine"><div class="ok">✓</div><h2>${title}</h2><p>${T('Grazie', 'Thank you', 'Danke', 'Merci', 'Gracias')}, <b>${esc(n)}</b>. ${T('Al banco basta dire il tuo nome.', 'Just say your name at the counter.', 'Nennen Sie am Tresen einfach Ihren Namen.', 'Donnez simplement votre nom au comptoir.', 'En el mostrador basta con decir tu nombre.')}</p></div>
+  main.innerHTML = `<div class="fine"><div class="ok">✓</div><h2>${title}</h2>${number ? `<div class="num"><span>${T('Ordine', 'Order', 'Auftrag', 'Commande', 'Pedido')}</span><b>${number}</b></div>` : ''}<p>${T('Grazie', 'Thank you', 'Danke', 'Merci', 'Gracias')}, <b>${esc(n)}</b>. ${T('Tieni aperta questa pagina: ti dice quando è pronto.', 'Keep this page open: it tells you when it is ready.', 'Lassen Sie diese Seite offen: Sie sagt Ihnen, wann alles fertig ist.', 'Gardez cette page ouverte : elle vous dira quand ce sera prêt.', 'Deja esta página abierta: te avisará cuando esté listo.')}</p></div>
     <div class="stack"><button class="btn block primary" id="more">${I.kind === 'take' ? T('Aggiungi altre foto', 'Add more photos', 'Weitere Fotos hinzufügen', "Ajouter d'autres photos", 'Añadir más fotos') : T('Torna alle foto', 'Back to the photos', 'Zurück zu den Fotos', 'Retour aux photos', 'Volver a las fotos')}</button><button class="btn block" id="nuovo">${T('Un altro cliente', 'Another customer', 'Anderer Kunde', 'Un autre client', 'Otro cliente')}</button></div>`;
+  // Il negozio preme «Pronto».
+  const box = $('.fine'), watch = async () => { if (!box.isConnected) return; const o = await api('/done/' + who).catch(() => null); if (o && o.ready && box.isConnected) { box.classList.add('rdy'); box.querySelector('.ok').textContent = '🎉'; box.querySelector('h2').textContent = T('È tutto pronto!', 'All ready!', 'Alles fertig!', 'Tout est prêt !', '¡Todo listo!'); box.querySelector('p').textContent = T('Passa al banco a ritirare.', 'Come to the counter to collect.', 'Bitte am Tresen abholen.', 'Venez retirer au comptoir.', 'Pasa por el mostrador a recogerlo.'); document.title = '🎉 ' + I.title; if (navigator.vibrate) navigator.vibrate([200, 100, 200]); return; } setTimeout(watch, 6000); };
+  watch(); document.onvisibilitychange = () => { if (!document.hidden && !box.classList.contains('rdy') && box.isConnected) watch(); };
   $('#more').onclick = () => (I.kind === 'take' ? take() : give());
   $('#nuovo').onclick = () => { who = newId(); store.set('id', who); store.set('nm', ''); store.set('sel', ''); if (I.kind === 'take') take(); else give(); };
 }
@@ -176,8 +182,8 @@ function give() {
   if ($('#go')) $('#go').onclick = async () => {
     const n = $('#nm').value.trim(); if (!n) { $('#nm').focus(); return toast(T('Scrivi il tuo nome', 'Write your name', 'Bitte Namen angeben', 'Écrivez votre nom', 'Escribe tu nombre')); }
     store.set('nm', n); $('#go').disabled = true;
-    try { await api('/done/' + who, { method: 'POST', json: { name: n, note: $('#nt').value, picks: f.filter((x) => sel.has(x.name)).map((x) => x.name), order: ord.on ? f.filter((x) => sel.has(x.name)).map((x) => ({ file: x.name, format: ord.of(x.name).f, copies: ord.of(x.name).n })) : [] } }); } catch (e) { toast(e.message); return paint(); }
-    end(n, T('Scelta mandata', 'Choice sent', 'Auswahl gesendet', 'Choix envoyé', 'Selección enviada'));
+    let o; try { o = await api('/done/' + who, { method: 'POST', json: { name: n, note: $('#nt').value, picks: f.filter((x) => sel.has(x.name)).map((x) => x.name), order: ord.on ? f.filter((x) => sel.has(x.name)).map((x) => ({ file: x.name, format: ord.of(x.name).f, copies: ord.of(x.name).n })) : [] } }); } catch (e) { toast(e.message); return paint(); }
+    end(n, o.number);
   };
   if (I.choose) { if (ord.on && f.length) ord.wire(); paint(); }
 }

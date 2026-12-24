@@ -178,6 +178,15 @@ pub fn disposition(name: &str, inline: bool) -> String {
     format!("{}; filename=\"{ascii}\"; filename*=UTF-8''{pct}", if inline { "inline" } else { "attachment" })
 }
 
+/// Un SVG o una pagina mandati da altri si guardano, ma non possono eseguire
+/// niente con i permessi di chi li apre.
+pub const LOCKED: &str = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'";
+
+/// Tipo che un browser potrebbe eseguire (tutto tranne foto, video, audio, PDF).
+pub fn may_run(mime: &str) -> bool {
+    !["image/", "video/", "audio/", "application/pdf"].iter().any(|t| mime.starts_with(t)) || mime.contains("svg")
+}
+
 /// Manda un file con supporto a `Range` e `If-Range` (ripresa dei download,
 /// video da scorrere). `inline`: da aprire nel browser invece di scaricare.
 pub async fn serve_file(path: &Path, name: &str, mime: Option<&str>, req: &HeaderMap, inline: bool) -> axum::response::Response {
@@ -207,6 +216,10 @@ pub async fn serve_file(path: &Path, name: &str, mime: Option<&str>, req: &Heade
     put(header::ACCEPT_RANGES, "bytes".into());
     put(header::ETAG, etag.clone());
     put(header::CONTENT_DISPOSITION, disposition(name, inline));
+    put(header::X_CONTENT_TYPE_OPTIONS, "nosniff".into());
+    if may_run(mime) {
+        put(header::CONTENT_SECURITY_POLICY, LOCKED.into());
+    }
     match range {
         Some(Err(())) => {
             put(header::CONTENT_RANGE, format!("bytes */{len}"));
@@ -541,6 +554,18 @@ mod tests {
             })
             .collect();
         assert!(squeeze(&noise).is_none());
+    }
+
+    #[tokio::test]
+    async fn files_from_others_cannot_run_scripts() {
+        let d = tempfile::tempdir().unwrap();
+        for (n, locked) in [("a.svg", true), ("a.html", true), ("a.txt", true), ("a.xyz", true), ("a.jpg", false), ("a.pdf", false), ("a.mp4", false)] {
+            let p = d.path().join(n);
+            std::fs::write(&p, b"<svg/>").unwrap();
+            let r = serve_file(&p, n, None, &HeaderMap::new(), true).await;
+            assert_eq!(r.headers().get(header::CONTENT_SECURITY_POLICY).is_some_and(|v| v.to_str().unwrap().starts_with("sandbox")), locked, "{n}");
+            assert_eq!(r.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        }
     }
 
     #[test]

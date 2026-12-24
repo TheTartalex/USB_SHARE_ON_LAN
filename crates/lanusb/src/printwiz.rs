@@ -9,7 +9,10 @@ use std::path::PathBuf;
 
 /// Apre la finestra e aspetta che venga chiusa. Con `clean` toglie poi le
 /// foto e la loro cartella: erano copie mandate dal client solo per questo.
+/// Una cartella vale per tutte le foto che contiene (centinaia di nomi non
+/// stanno in una riga di comando di Windows).
 pub fn run(files: &[PathBuf], clean: bool) -> anyhow::Result<()> {
+    let files = &expand(files);
     if let Some(f) = files.iter().find(|f| !f.is_file()) {
         anyhow::bail!("{}: {}", f.display(), lanusb_core::tr!("file non trovato", "file not found"));
     }
@@ -21,6 +24,20 @@ pub fn run(files: &[PathBuf], clean: bool) -> anyhow::Result<()> {
         let _ = files[0].parent().map(std::fs::remove_dir);
     }
     r
+}
+
+fn expand(files: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for f in files {
+        if f.is_dir() {
+            let mut v: Vec<PathBuf> = std::fs::read_dir(f).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))).collect();
+            v.sort();
+            out.append(&mut v);
+        } else {
+            out.push(f.clone());
+        }
+    }
+    out
 }
 
 #[cfg(not(windows))]
@@ -187,5 +204,17 @@ mod imp {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_folder_stands_for_its_photos() {
+        let d = tempfile::tempdir().unwrap();
+        for n in ["b.jpg", "a.jpg", ".c.jpg.part"] {
+            std::fs::write(d.path().join(n), b"x").unwrap();
+        }
+        assert_eq!(super::expand(&[d.path().into()]), [d.path().join("a.jpg"), d.path().join("b.jpg")]);
     }
 }
