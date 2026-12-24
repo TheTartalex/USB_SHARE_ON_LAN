@@ -499,6 +499,17 @@ enum Cmd {
         #[arg(long)]
         server: Option<String>,
     },
+    /// Ristampa una delle ultime stampe; senza nome le elenca.
+    Reprint {
+        /// Nome della stampa, anche parziale, o il suo numero nell'elenco.
+        what: Option<String>,
+        /// Copie (predefinito: quelle di prima).
+        #[arg(long)]
+        copies: Option<u32>,
+        /// Server (predefinito: quello usato per ultimo).
+        #[arg(long)]
+        server: Option<String>,
+    },
     /// Console seriale di un dispositivo del server (Arduino, bilance,
     /// stampanti 3D): mostra i dati e manda le righe scritte. Ctrl+C per uscire.
     Serial {
@@ -963,6 +974,9 @@ mod cli_en {
         ("Manda file o un testo a un altro PC abbinato (arrivano nella sua cartella Download, con una notifica)", "Sends files or a text to another paired PC (they arrive in its Downloads folder, with a notification)"),
         ("Nome del PC (più di uno separati da virgole)", "PC name (several separated by commas)"),
         ("Testo da mandare al posto dei file", "Text to send instead of files"),
+        ("Ristampa una delle ultime stampe; senza nome le elenca", "Print again one of the last prints; without a name it lists them"),
+        ("Nome della stampa, anche parziale, o il suo numero nell'elenco", "Name of the print, even partial, or its number in the list"),
+        ("Copie (predefinito: quelle di prima)", "Copies (default: the same as before)"),
         ("Console seriale di un dispositivo del server (Arduino, bilance, stampanti 3D): mostra i dati e manda le righe scritte. Ctrl+C per uscire", "Serial console of a device of the server (Arduino, scales, 3D printers): shows the data and sends the lines you type. Ctrl+C to leave"),
         ("Velocità in baud", "Speed in baud"),
         ("Porta, se il dispositivo ne ha più d'una", "Port, if the device has more than one"),
@@ -1799,6 +1813,22 @@ async fn run() -> anyhow::Result<()> {
             let devices = api.devices().await?;
             let d = client::find_device(&devices, &device)?;
             println!("{}: {}", d.name, api.restart(&d.key.0, &client::default_client_name()).await?);
+        }
+
+        Cmd::Reprint { what, copies, server } => {
+            let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
+            let list = api.prints().await?;
+            let Some(what) = what else {
+                for (i, p) in list.iter().take(40).enumerate() {
+                    println!("{:>3}  {}  ({}, {}, ×{})", i + 1, p.name, p.device_name, p.client, p.settings.copies);
+                }
+                return Ok(());
+            };
+            let low = what.to_lowercase();
+            let p = what.parse::<usize>().ok().and_then(|n| list.get(n.checked_sub(1)?)).or_else(|| list.iter().find(|p| p.name.to_lowercase().contains(&low)));
+            let p = p.with_context(|| lanusb_core::tr!(format!("nessuna stampa «{what}» tra quelle tenute"), format!("no print “{what}” among the kept ones")))?;
+            let j = api.reprint(p.id, &client::default_client_name(), copies).await?;
+            println!("{}: {}", j.device_name, j.title);
         }
 
         Cmd::Serial { device, baud, port, server } => {

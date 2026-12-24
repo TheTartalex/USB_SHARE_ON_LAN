@@ -441,6 +441,10 @@ impl Server {
                 "/api/v1/exchange/{name}",
                 get(exchange_get).put(exchange_put).delete(exchange_delete).layer(axum::extract::DefaultBodyLimit::max(crate::exchange::MAX_UPLOAD)),
             )
+            .route("/api/v1/prints", get(prints_list).put(prints_conf))
+            .route("/api/v1/prints/{id}", post(prints_again).delete(prints_remove))
+            .route("/api/v1/prints/{id}/file", get(prints_file))
+            .route("/api/v1/prints/{id}/thumb", get(prints_thumb))
             .route("/api/v1/jobs/{id}", get(get_job).delete(cancel_job))
             .route("/api/v1/jobs/{id}/confirm", post(confirm_job))
             .route("/api/v1/jobs/{id}/result", get(job_result))
@@ -1160,7 +1164,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "motion", "guests", "serial"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "motion", "guests", "serial", "reprint"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -2283,6 +2287,61 @@ async fn submit_print(
         Ok(Err(e)) => jobs_err(e),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+/// Le ultime stampe (dalla 0.4.4): le proprie, o di tutti se scelto.
+async fn prints_list(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>) -> Json<serde_json::Value> {
+    let r = &s.jobs.reprints;
+    Json(serde_json::json!({ "conf": r.conf(), "can_change": may_manage(&s, &addr, &who).is_ok(), "prints": r.list(who.as_ref().map(|w| w.0.name.as_str())) }))
+}
+
+async fn prints_conf(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Json(c): Json<crate::reprint::Conf>) -> ApiResult<crate::reprint::Conf> {
+    let by = may_manage(&s, &addr, &who)?;
+    s.jobs.reprints.set_conf(c);
+    let c = s.jobs.reprints.conf();
+    tracing::info!("ristampa: {} giorni, {} (da {})", c.days, if c.everyone { "di tutti" } else { "ognuno le sue" }, by.as_deref().unwrap_or("server"));
+    Ok(Json(c))
+}
+
+#[derive(serde::Deserialize)]
+struct PrintAgain {
+    #[serde(default)]
+    client: String,
+    copies: Option<u32>,
+}
+
+fn print_kept(s: &Server, id: uuid::Uuid, who: &Option<axum::Extension<AuthClient>>) -> Result<(crate::reprint::Print, PathBuf), ApiErr> {
+    s.jobs.reprints.get(id, who.as_ref().map(|w| w.0.name.as_str())).ok_or_else(|| api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("questa stampa non c'è più", "this print is no longer there")))
+}
+
+/// Ristampa: stessa stampante e stesse impostazioni, con le copie chieste.
+async fn prints_again(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<uuid::Uuid>, Json(r): Json<PrintAgain>) -> ApiResult<JobView> {
+    let (p, path) = print_kept(&s, id, &who)?;
+    let client = requester(&who, Some(&r.client)).unwrap_or_default();
+    let (dev, prio) = s.job_target(&p.device, &client, JobKind::Print)?;
+    let settings = lanusb_core::autoshare::print::PrintSettings { copies: r.copies.unwrap_or(p.settings.copies), ..p.settings };
+    let now = s.now();
+    let done = tokio::task::spawn_blocking(move || s.jobs.print(&dev, &client, prio, &p.name, settings, &std::fs::read(path)?, now)).await;
+    match done {
+        Ok(Ok(v)) => Ok(Json(v)),
+        Ok(Err(e)) => jobs_err(e),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn prints_remove(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<uuid::Uuid>) -> ApiResult<bool> {
+    print_kept(&s, id, &who)?;
+    Ok(Json(s.jobs.reprints.remove(id, who.as_ref().map(|w| w.0.name.as_str()))))
+}
+
+async fn prints_file(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<uuid::Uuid>, headers: axum::http::HeaderMap) -> Result<axum::response::Response, ApiErr> {
+    let (p, path) = print_kept(&s, id, &who)?;
+    Ok(crate::transfer::serve_file(&path, &p.name, None, &headers, true).await)
+}
+
+async fn prints_thumb(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(id): Path<uuid::Uuid>) -> Result<axum::response::Response, ApiErr> {
+    let (_, path) = print_kept(&s, id, &who)?;
+    Ok(crate::thumb::serve(path, 1).await)
 }
 
 async fn list_jobs(State(s): State<Arc<Server>>, Path(key): Path<String>) -> Json<Vec<JobView>> {
@@ -4698,7 +4757,11 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
         // Le foto dei clienti scadute si cancellano anche se nessuno guarda.
         while !end.load(std::sync::atomic::Ordering::Relaxed) {
             let g = g.clone();
-            let _ = tokio::task::spawn_blocking(move || g.guests().sweep()).await;
+            let _ = tokio::task::spawn_blocking(move || {
+                g.guests().sweep();
+                g.jobs.reprints.sweep();
+            })
+            .await;
             tokio::time::sleep(Duration::from_secs(900)).await;
         }
     });

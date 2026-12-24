@@ -37,6 +37,18 @@ impaginazione. Le foto vengono raddrizzate secondo l'orientamento scritto
 dalla fotocamera e i profili colore (Adobe RGB, Display P3…) convertiti. I
 file grandi passano a pezzi: se la rete cade si riprende da dove si era.
 
+## Ristampa
+
+In **Attività e code** → **Ristampa** si attiva una volta e si sceglie per quanto
+tenere le stampe (da un giorno a tre mesi). Da lì in poi ogni stampa mandata con
+LanUSB si ritrova con la sua anteprima: si cerca per nome, si scelgono le copie e
+si ristampa con le stesse impostazioni, oppure si reimpagina.
+
+Ognuno vede le proprie; un'opzione le mostra a tutti i PC abbinati. Le copie
+stanno sul server, al massimo 4 GB, e si cancellano da sole; spegnendo la
+funzione si cancellano subito. Non comprende le stampe fatte dai programmi con la
+stampante in USB fisico o dalla finestra «Stampa immagini» di Windows.
+
 ## Cabina foto
 
 Pagina **Cabina foto** (pulsante in «Dispositivi» se ci sono una webcam e una
@@ -214,6 +226,8 @@ lanusb clipboard on --with BANCO-1      appunti condivisi
 lanusb nettest                          prova della rete
 lanusb wake BANCO-1                     accende un PC
 lanusb import scheda --eject            importa le foto e toglie la scheda
+lanusb reprint                          elenca le ultime stampe
+lanusb reprint sposi --copies 2         ne ristampa una
 lanusb restart webcam                   riavvia un dispositivo
 lanusb serial CH340 --baud 9600         console seriale
 ```

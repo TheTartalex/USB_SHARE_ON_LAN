@@ -1276,6 +1276,17 @@ impl ApiClient {
         Ok(r["done"].as_str().unwrap_or_default().to_string())
     }
 
+    /// Stampe tenute sul server, dalla più recente.
+    pub async fn prints(&self) -> anyhow::Result<Vec<crate::reprint::Print>> {
+        let r: serde_json::Value = Self::decode(self.send(self.http.get(self.url("/prints"))).await?).await?;
+        anyhow::ensure!(r["conf"]["days"] != 0, "{}", lanusb_core::tr!("il server non tiene le stampe: si attiva da «Attività e code» → Ristampa", "the server does not keep the prints: turn it on in “Activity and queues” → Reprint"));
+        Ok(serde_json::from_value(r["prints"].clone())?)
+    }
+
+    pub async fn reprint(&self, id: uuid::Uuid, client: &str, copies: Option<u32>) -> anyhow::Result<crate::jobs::JobView> {
+        Self::decode(self.send(self.http.post(self.url(&format!("/prints/{id}"))).json(&serde_json::json!({ "client": client, "copies": copies }))).await?).await
+    }
+
     /// Console seriale nel terminale, finché la porta resta aperta.
     pub async fn serial(&self, key: &str, client: &str, baud: u32, port: &str) -> anyhow::Result<()> {
         use base64::Engine;

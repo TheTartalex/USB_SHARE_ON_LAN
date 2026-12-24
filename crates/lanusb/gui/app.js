@@ -20,6 +20,8 @@ const S = { me: { name: '', id: '' }, local: false, current: null, known: [], de
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const enc = encodeURIComponent;
+/** Chi tiene il dispositivo in USB fisico. */
+const holderOf = (d) => (d.state && d.state.holder && d.state.holder.client) || '';
 // Nome di file accettato da Windows (come exchange::fix_file_name sul server):
 // i file che arrivano da Linux o macOS possono avere : ? " < > | * o chiamarsi
 // CON, NUL, COM1… Le lettere accentate e gli altri caratteri restano.
@@ -356,7 +358,6 @@ async function pageDevices(main, _arg, alive) {
     refreshSupplies(devs);
     { const can = (x) => devs.some((d) => d.online && isShared(d) && servicesOf(d).includes(x)); $('#dev-booth').hidden = !(can('video') && can('print')); $('#dev-labels').hidden = !can('print'); }
     $('#dev-regia').hidden = devs.filter((d) => d.online && isShared(d) && servicesOf(d).includes('video')).length < 2;
-    const holderOf = (d) => (d.state && d.state.holder && d.state.holder.client) || '';
     // Appena rilasciato da qui: il server se ne accorge un attimo dopo.
     for (const d of devs) if (holderOf(d) === S.me.name && Date.now() - ((S.released || {})[d.key] || 0) < 20000 && !S.uses.some((u) => u.key === d.key && u.running)) d.state.holder = null;
     const all = devs.filter((d) => own || blocked || d.mode !== 'disabled');
@@ -1590,6 +1591,8 @@ async function cameraDialog(d) {
 // fps) e codec verso le postazioni.
 // Riga delle impostazioni: etichetta (con spiegazione) a sinistra, campo a destra.
 function setRow(label, ctl, hint = '', i = '') {
+  // Il campo prende il nome della riga (lettori di schermo).
+  if (!/aria-label|<label/.test(ctl)) ctl = ctl.replace(/<(select|input|textarea)(?=[\s>])/, (t) => `${t} aria-label="${String(label).replace(/<[^>]*>/g, '').replace(/"/g, '&quot;').trim()}"`);
   return `<div class="set-row"><div class="set-lbl"><span>${label}${i ? tip(i) : ''}</span>${hint ? `<small>${hint}</small>` : ''}</div><div class="set-ctl">${ctl}</div></div>`;
 }
 
@@ -3050,9 +3053,11 @@ async function pageShared(main, _arg, alive) {
   every(5000, () => { if (!document.hidden) { draw().catch(() => {}); drawSend().catch(() => {}); } });
 }
 
-async function pageActivity(main, _arg, alive) {
+async function pageActivity(main, arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
-  main.innerHTML = `<div class="head"><div><h1>${L('Attività e code', 'Activity and queues')}</h1><p class="sub">${L('Scansioni e stampe sui dispositivi di', 'Scans and prints on the devices of')} ${esc(S.current.name)}</p></div></div><div id="jobs"></div><div id="pq"></div>`;
+  main.innerHTML = `<div class="head"><div><h1>${L('Attività e code', 'Activity and queues')}</h1><p class="sub">${L('Scansioni e stampe sui dispositivi di', 'Scans and prints on the devices of')} ${esc(S.current.name)}</p></div></div><div id="jobs"></div><div id="rp"></div><div id="pq"></div>`;
+  let again = null;
+  features().then((l) => (l.includes('reprint') && alive() ? reprintBox($('#rp'), alive) : null)).then((f) => { again = f; if (arg === 'ristampa' && alive()) $('#rp').scrollIntoView({ block: 'start' }); });
   async function draw() {
     const all = await srv('/devices');
     const devs = all.filter((d) => d.mode === 'auto_share' && (d.kind === 'scanner' || d.kind === 'printer' || (d.functions || []).includes('scan')));
@@ -3066,6 +3071,7 @@ async function pageActivity(main, _arg, alive) {
     ]);
     if (!alive()) return;
     drawJobs(lists.flat());
+    if (again) again();
     drawQueues(queues);
   }
   function drawJobs(jobs) {

@@ -112,6 +112,8 @@ pub struct JobsService {
     /// Stampe in corso ferme nella coda di sistema: lavoro → motivo.
     notes: Mutex<HashMap<JobId, String>>,
     pub changed: tokio::sync::Notify,
+    /// Stampe tenute per rifarle.
+    pub reprints: crate::reprint::Reprints,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -132,7 +134,7 @@ impl JobsService {
         // File di lavori di una sessione precedente: non più raggiungibili.
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
-        Ok(Self { dir, scanner, sink, books: Mutex::new(HashMap::new()), results: Mutex::new(HashMap::new()), notes: Mutex::new(HashMap::new()), caps: Mutex::new(HashMap::new()), papers: Mutex::new(HashMap::new()), asking: Mutex::new(()), changed: tokio::sync::Notify::new() })
+        Ok(Self { dir, scanner, sink, books: Mutex::new(HashMap::new()), results: Mutex::new(HashMap::new()), notes: Mutex::new(HashMap::new()), caps: Mutex::new(HashMap::new()), papers: Mutex::new(HashMap::new()), asking: Mutex::new(()), changed: tokio::sync::Notify::new(), reprints: crate::reprint::Reprints::open(data_dir) })
     }
 
     fn view(&self, key: &DeviceKey, e: &Entry, id: JobId) -> Option<JobView> {
@@ -429,8 +431,14 @@ impl JobsService {
                 let r = self.sink.submit(&queue, ready.as_deref().unwrap_or(file), &title, settings).map_err(|e| e.to_string());
                 let r = r.and_then(|job_ref| self.watch_print(id, &queue, &job_ref));
                 self.notes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&id);
-                let _ = std::fs::remove_file(file);
                 let _ = ready.map(std::fs::remove_file);
+                let client = self.get(id).filter(|j| j.state != JobState::Cancelled).map(|j| j.client);
+                let kept = client.is_some_and(|client| {
+                    self.reprints.keep(file, crate::reprint::Print { id: id.0, at: crate::reprint::now_ms(), device: dev.key.0.clone(), device_name: dev.name.clone(), client, name: name.clone(), settings: settings.clone(), size: 0, ok: r.is_ok(), times: 1 })
+                });
+                if !kept {
+                    let _ = std::fs::remove_file(file);
+                }
                 r.map(|_| vec![])
             }
         }
@@ -525,7 +533,6 @@ impl JobsService {
     }
 }
 
-/// Archivio con tutte le foto di una scansione.
 /// Una pagina bianca: quasi nessun punto più scuro della carta. Si guarda un
 /// punto ogni otto e si salta il bordo (ombre e fori). `None` se non si legge.
 pub fn blank_page(jpg: &[u8]) -> Option<bool> {
@@ -559,6 +566,7 @@ pub fn blank_page(jpg: &[u8]) -> Option<bool> {
     Some(paper > 120 && dark * 2000 < total)
 }
 
+/// Archivio con tutte le foto di una scansione.
 pub fn zip_name(id: JobId) -> String {
     format!("{}-{}.zip", lanusb_core::tr!("foto", "photos"), &id.0.simple().to_string()[..8])
 }

@@ -410,6 +410,7 @@ function paletteItems() {
   page('🧩', L('Programmi remoti', 'Remote programs'), 'app', '#/programmi');
   page('➤', L('Invia a un PC', 'Send to a PC'), L('file testo link condivisi', 'files text link shared'), '#/condivisi');
   page('📈', L('Statistiche', 'Statistics'), L('uso ore conteggi', 'usage hours counts'), '#/statistiche');
+  if (S.current) page('🔁', L('Ristampa', 'Reprint'), L('rifare stampa ancora copie ultime stampe', 'print again copies last prints'), '#/attivita/ristampa');
   page('📋', L('Attività e code', 'Activity and queues'), L('stampe registro', 'prints log'), '#/attivita');
   page('🌐', 'Internet', L('rete wifi', 'network wifi'), '#/rete');
   page('🗄️', 'Server', L('abbina cerca', 'pair find'), '#/principali');
