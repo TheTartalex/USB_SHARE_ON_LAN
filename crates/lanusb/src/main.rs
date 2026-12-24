@@ -2507,6 +2507,8 @@ async fn run_agent() -> anyhow::Result<()> {
         tokio::spawn(lanusb::hotfolder::run(name.clone()));
         // Foto di una scheda appena inserita: importate da sole (se acceso).
         tokio::spawn(lanusb::ingest::run(name.clone()));
+        // Copie di sicurezza delle cartelle di questo PC sui dischi del server.
+        tokio::spawn(lanusb::backup::run(name.clone()));
         // API locale per Home Assistant, script e il server MCP.
         match lanusb::automation::serve(launcher, name.clone()).await {
             Ok(port) => tracing::info!("API di automazione sulla porta {port}"),

@@ -707,6 +707,9 @@ struct FileQuery {
     partial: Option<u8>,
     #[serde(default)]
     inline: Option<u8>,
+    /// Miniatura al posto del file.
+    #[serde(default)]
+    thumb: Option<u8>,
 }
 
 fn part_path(dir: &FsPath, name: &str) -> PathBuf {
@@ -719,6 +722,9 @@ async fn file_get(State(s): State<Arc<Server>>, Path(name): Path<String>, Query(
     if q.partial == Some(1) {
         let size = tokio::fs::metadata(part_path(dir, &name)).await.map(|m| m.len()).unwrap_or(0);
         return Json(serde_json::json!({ "size": size })).into_response();
+    }
+    if q.thumb.is_some() {
+        return crate::thumb::serve(dir.join(&name), 0).await;
     }
     crate::transfer::serve_file(&dir.join(&name), &name, None, &headers, q.inline == Some(1)).await
 }

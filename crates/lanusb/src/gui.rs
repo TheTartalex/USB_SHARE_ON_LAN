@@ -329,6 +329,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/received", get(received).post(received_act))
         .route("/api/clip", get(clip_get).put(clip_put))
         .route("/api/look", get(look_get).put(look_put))
+        .route("/api/backup", get(backup_get).post(backup_post))
         .route("/api/import", get(import_get).post(import_post))
         .route("/api/nettest", post(nettest))
         .route("/api/wake", get(wake_known).post(wake_server))
@@ -626,6 +627,46 @@ async fn look_put(Query(q): Query<LookKey>, Json(l): Json<crate::look::Look>) ->
     match crate::look::save(&q.key, l) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// Copie di sicurezza di questo PC, con lo stato di ognuna.
+async fn backup_get() -> Json<serde_json::Value> {
+    let v: Vec<_> = crate::backup::load().into_iter().map(|b| serde_json::json!({ "status": crate::backup::status(&b.id), "backup": b })).collect();
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default();
+    // Cartelle che di solito si vogliono al sicuro, quelle che ci sono.
+    let ideas: Vec<PathBuf> = ["Documents", "Documenti", "Desktop", "Scrivania", "Pictures", "Immagini"].iter().map(|n| home.join(n)).filter(|p| p.is_dir()).collect();
+    Json(serde_json::json!({ "list": v, "ideas": ideas, "agent": crate::single::running("agente") }))
+}
+
+#[derive(Deserialize)]
+struct BackupReq {
+    /// `save`, `run`, `remove`.
+    #[serde(rename = "do")]
+    what: String,
+    #[serde(flatten)]
+    b: crate::backup::Backup,
+}
+
+async fn backup_post(State(g): State<Arc<Gui>>, Json(r): Json<BackupReq>) -> Response {
+    let me = crate::client::default_client_name();
+    let done = match r.what.as_str() {
+        "remove" => crate::backup::remove(&r.b.id).map(|()| None),
+        "run" => crate::backup::load().into_iter().find(|b| b.id == r.b.id).map(Some).ok_or_else(|| lanusb_core::tr!("copia non trovata", "backup not found").into()),
+        _ => {
+            let server = g.current.lock().await.as_ref().map(|(_, c)| c.addr.clone()).unwrap_or_default();
+            let fresh = r.b.id.is_empty();
+            crate::backup::save(crate::backup::Backup { server, ..r.b }, &me).map(|b| fresh.then_some(b))
+        }
+    };
+    match done {
+        Ok(run) => {
+            if let Some(b) = run {
+                tokio::spawn(async move { crate::backup::run_now(&b, &me).await });
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => fail(StatusCode::BAD_REQUEST, e),
     }
 }
 

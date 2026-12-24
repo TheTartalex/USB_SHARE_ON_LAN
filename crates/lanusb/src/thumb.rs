@@ -99,6 +99,26 @@ pub fn make(path: &Path, want: Want) -> Option<Vec<u8>> {
     }
 }
 
+/// La miniatura come risposta: `level` 0 = subito, 1 = nitida, 2 = intera.
+/// 404 se il file non ne ha e non si sa leggere: chi guarda mostra l'icona.
+pub async fn serve(path: std::path::PathBuf, level: u8) -> axum::response::Response {
+    use axum::http::{header, StatusCode};
+    use axum::response::IntoResponse;
+    // Poche per volta: il server può avere altro da fare.
+    static HEAVY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let want = match level {
+        0 => Want::Quick,
+        1 => Want::Sharp,
+        _ => Want::Full,
+    };
+    let _turn = HEAVY.acquire().await;
+    match tokio::task::spawn_blocking(move || make(&path, want)).await {
+        // L'indirizzo porta la data del file: si può tenere a lungo.
+        Ok(Some(j)) => ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "private, max-age=604800, immutable")], j).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 fn read_some(f: &mut File, b: &mut [u8]) -> usize {
     let mut n = 0;
     while n < b.len() {

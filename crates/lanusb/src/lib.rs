@@ -28,6 +28,7 @@ pub mod usage;
 pub mod lan;
 pub mod format;
 pub mod gui;
+pub mod backup;
 pub mod bluetooth;
 pub mod guard;
 pub mod ingest;

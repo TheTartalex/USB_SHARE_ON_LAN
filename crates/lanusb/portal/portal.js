@@ -231,15 +231,15 @@ async function loadFiles() {
   ul.innerHTML = r.files
     .map(
       (f) => `<li>
-        <span class="ic">${iconFor(f.name)}</span>
-        <div class="grow"><div class="name">${esc(f.name)}</div><div class="meta">${size(f.size)} · ${when(f.modified)}</div></div>
+        ${viewable(f.name) ? `<a class="open" href="${fileUrl(f.name)}?inline=1" target="_blank" rel="noopener">` : '<div class="open">'}<span class="ic">${iconFor(f.name)}${/\.(jpe?g|png|cr2|nef|arw|dng|raf|orf|rw2|pef|srw)$/i.test(f.name) ? `<img class="th" loading="lazy" alt="" src="${fileUrl(f.name)}?thumb=1&t=${f.modified}">` : ''}</span>
+        <div class="grow"><div class="name">${esc(f.name)}</div><div class="meta">${size(f.size)} · ${when(f.modified)}</div></div>${viewable(f.name) ? '</a>' : '</div>'}
         <div class="acts">
-          ${viewable(f.name) ? `<a class="btn small" href="${fileUrl(f.name)}?inline=1" target="_blank" rel="noopener" title="${T('Apri', 'Open')}">👁️</a>` : ''}
           <a class="btn small" href="${fileUrl(f.name)}" download="${esc(f.name)}" title="${T('Scarica', 'Download')}">⬇️</a>
           <button class="btn small danger" data-del="${esc(f.name)}" title="${T('Elimina', 'Delete')}">🗑️</button>
         </div></li>`,
     )
     .join('');
+  ul.querySelectorAll('img.th').forEach((i) => (i.onerror = () => i.remove()));
   ul.querySelectorAll('[data-del]').forEach((b) => {
     b.onclick = async () => {
       if (!confirm(T('Eliminare «', 'Delete “') + b.dataset.del + T('» per tutti?', '” for everyone?'))) return;

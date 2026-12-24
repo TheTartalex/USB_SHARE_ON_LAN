@@ -224,3 +224,53 @@ async function importDialog(d) {
   } });
   clearTimeout(timer);
 }
+
+// ------------------------------------------------------------ copia di sicurezza
+
+/** Cartelle di questo PC tenute copiate su un disco del server. */
+async function backupDialog(d, vol, v) {
+  const every = [[1, L('sempre (ogni minuto)', 'always (every minute)')], [5, L('ogni 5 minuti', 'every 5 minutes')], [30, L('ogni mezz\'ora', 'every half hour')], [120, L('ogni 2 ore', 'every 2 hours')], [1440, L('una volta al giorno', 'once a day')]];
+  const keep = [[0, L('non tenerle', 'do not keep them')], [7, L('7 giorni', '7 days')], [30, L('30 giorni', '30 days')], [90, L('3 mesi', '3 months')], [365, L('un anno', 'one year')]];
+  const opts = (list, on) => list.map(([k, t]) => `<option value="${k}" ${k === on ? 'selected' : ''}>${t}</option>`).join('');
+  const read = () => call('/api/backup', { fresh: true });
+  let r = await read(), timer = 0, sig = '';
+  const mine = () => r.list.filter((x) => x.backup.key === d.key);
+  const line = (s) => (s.running ? `<div class="bar big"><i style="width:${(s.total ? (s.bytes / s.total) * 100 : 0).toFixed(1)}%"></i></div><span class="meta">${s.total ? `${size(s.bytes)} ${L('di', 'of')} ${size(s.total)} · ${esc(s.current)}` : L('Controllo dei file…', 'Checking the files…')}</span>`
+    : s.error ? `<span class="bad">${esc(s.error)}</span> <span class="meta">${s.ok_at ? L('ultima copia: ', 'last backup: ') + ago(s.ok_at) : ''}</span>`
+    : s.ok_at ? `<span class="okk">✓</span> <span class="meta">${num(s.files)} ${L('file al sicuro', 'files safe')} · ${ago(s.ok_at)}${s.busy ? ` · ${num(s.busy)} ${L('in uso, al prossimo giro', 'in use, next time')}` : ''}</span>`
+    : `<span class="meta">${L('in attesa di partire', 'waiting to start')}</span>`);
+  await dialog(`<h3>${L('Copia di sicurezza', 'Backup')} · ${esc((v && v.label) || d.name)}</h3>
+    <p class="meta">${L('Tiene copiate su questo disco le cartelle del PC. Quando un file cambia, quello di prima resta tra le versioni; quello che cancelli dal PC resta nella copia.', 'Keeps the folders of this PC copied on this disk. When a file changes the previous one stays among the versions; what you delete from the PC stays in the backup.')}</p>
+    <div id="bk-list" class="bk"></div>
+    ${r.agent === false ? `<div class="notice">${L('Le copie le fa l\'icona di LanUSB vicino all\'orologio, che ora non è attiva: avviala o accendi l\'avvio automatico nelle Impostazioni.', 'Backups are made by the LanUSB icon near the clock, not running now: start it or turn on automatic start in Settings.')}</div>` : ''}
+    <div class="card bk-new"><b>${L('Aggiungi una cartella', 'Add a folder')}</b>
+      <label class="field"><input type="text" name="folder" list="bk-ideas" spellcheck="false" placeholder="${S.os === 'windows' ? 'C:\\Users\\…\\Documents' : '/home/…/Documenti'}"><datalist id="bk-ideas">${r.ideas.map((x) => `<option value="${esc(x)}">`).join('')}</datalist></label>
+      <div class="row wrap">${r.ideas.map((x) => `<button type="button" class="btn small" data-idea="${esc(x)}">${esc(x.split(/[\\/]/).pop())}</button>`).join('')}</div>
+      <div class="row wrap"><label class="field">${L('Controlla', 'Check')} <select name="every">${opts(every, 5)}</select></label><label class="field">${L('Versioni di prima', 'Previous versions')} <select name="keep">${opts(keep, 30)}</select></label><span class="grow"></span><button class="btn p" type="button" id="bk-add">${L('Aggiungi e copia', 'Add and back up')}</button></div></div>
+    <div class="dlg-actions"><span class="grow"></span><button class="btn" value="">${L('Chiudi', 'Close')}</button></div>`, { cls: 'dlg-bk', onOpen: () => {
+    const el = $('#dlg-form').elements;
+    const post = (json, msg) => act(async () => { await call('/api/backup', { method: 'POST', json }); return true; }, msg);
+    const paint = () => {
+      const box = $('#bk-list'); if (!box) return false;
+      const list = mine(), k = list.map((x) => x.backup.id + x.backup.every + x.backup.keep).join();
+      if (k !== sig) {
+        sig = k;
+        box.innerHTML = list.map(({ backup: b }) => `<div class="bk-i" data-id="${b.id}"><div class="grow"><b title="${esc(b.folder)}">${esc(b.folder)}</b><small title="${esc(b.dest)}">→ ${esc(b.dest)}</small><div class="bk-s"></div></div>
+          <div class="bk-b"><select data-k="every" aria-label="${L('Controlla', 'Check')}">${opts(every, b.every)}</select><button type="button" class="btn small" data-run>${L('Copia adesso', 'Back up now')}</button><button type="button" class="btn small danger" data-rm>${L('Togli', 'Remove')}</button></div></div>`).join('');
+        box.querySelectorAll('.bk-i').forEach((n) => {
+          const b = list.find((x) => x.backup.id === n.dataset.id).backup;
+          n.querySelector('[data-run]').onclick = async () => { await post({ do: 'run', id: b.id }); setTimeout(tick, 200); };
+          n.querySelector('[data-rm]').onclick = async () => { if (confirm(L('Smettere di copiare questa cartella? Quello che è già sul disco resta lì.', 'Stop backing up this folder? What is already on the disk stays there.'))) { await post({ do: 'remove', id: b.id }); tick(); } };
+          n.querySelector('[data-k]').onchange = (e) => post({ do: 'save', id: b.id, every: +e.target.value, keep: b.keep }, L('Salvato', 'Saved'));
+        });
+      }
+      list.forEach((x) => { const n = box.querySelector(`[data-id="${x.backup.id}"] .bk-s`), h = line(x.status); if (n && n.innerHTML !== h) n.innerHTML = h; });
+      return list.some((x) => x.status.running);
+    };
+    const tick = async () => { clearTimeout(timer); r = await read().catch(() => r); if ($('#bk-list')) timer = setTimeout(tick, paint() ? 600 : 3000); };
+    $('#dlg-form').querySelectorAll('[data-idea]').forEach((b) => (b.onclick = () => { el.folder.value = b.dataset.idea; }));
+    $('#bk-add').onclick = async () => { if (await post({ do: 'save', key: d.key, name: d.name, vol, disk: v ? `${v.label}|${v.fs}|${v.total}` : '', folder: el.folder.value.trim(), every: +el.every.value, keep: +el.keep.value })) { el.folder.value = ''; setTimeout(tick, 200); } };
+    paint(); tick();
+  } });
+  clearTimeout(timer);
+}

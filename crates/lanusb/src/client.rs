@@ -500,11 +500,13 @@ impl ApiClient {
     pub async fn file_put_with(&self, key: &str, client: &str, vol: usize, path: &str, src: &std::path::Path, progress: Progress<'_>) -> anyhow::Result<crate::storage::Entry> {
         use tokio::io::{AsyncReadExt, AsyncSeekExt};
         let url = self.url(&format!("/devices/{}/file", enc(key)));
+        // La data del file resta quella anche sul disco (dalla 0.4.4).
+        let mtime = std::fs::metadata(src).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| ("mtime", d.as_secs().to_string()));
         if !self.has("chunks").await {
             let f = tokio::fs::File::open(src).await?;
             let len = f.metadata().await?.len();
             let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(f));
-            let r = self.send(self.http.put(&url).query(&Self::disk_query(client, vol, path)).header(reqwest::header::CONTENT_LENGTH, len).body(body).timeout(Duration::from_secs(24 * 3600))).await?;
+            let r = self.send(self.http.put(&url).query(&Self::disk_query(client, vol, path)).query(&mtime.as_slice()).header(reqwest::header::CONTENT_LENGTH, len).body(body).timeout(Duration::from_secs(24 * 3600))).await?;
             let e: crate::storage::Entry = Self::decode(r).await?;
             progress(len, len, len);
             return Ok(e);
@@ -551,6 +553,7 @@ impl ApiClient {
             q.push(("size", len.to_string()));
             if done {
                 q.push(("done", "true".into()));
+                q.extend(mtime.clone());
             }
             let mut rb = self.http.put(&url).query(&q).body(body).timeout(Duration::from_secs(600));
             if zstd {

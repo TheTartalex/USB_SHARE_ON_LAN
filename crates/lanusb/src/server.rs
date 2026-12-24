@@ -2699,6 +2699,9 @@ struct FilesQuery {
     /// Dimensione finale del file (per controllare subito lo spazio).
     #[serde(default)]
     size: Option<u64>,
+    /// Data del file sul PC da cui arriva (secondi dal 1970).
+    #[serde(default)]
+    mtime: Option<u64>,
     /// Da aprire nel browser invece di scaricare (anteprima).
     #[serde(default)]
     inline: bool,
@@ -2835,25 +2838,11 @@ async fn storage_get(State(s): State<Arc<Server>>, who: Option<axum::Extension<A
     crate::transfer::serve_file(&p, &name, None, &headers, q.inline).await
 }
 
-/// Miniatura di una foto del disco (vedi [`crate::thumb`]). 404 se il file
-/// non ne ha e non si sa leggere: la galleria mostra l'icona.
+/// Miniatura di una foto del disco (vedi [`crate::thumb`]).
 async fn storage_thumb(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<FilesQuery>) -> axum::response::Response {
-    // Poche per volta: il server può avere altro da fare.
-    static HEAVY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-    let p = match s.disk_path(&key, &who, &q, false, None, true).await {
-        Ok((_, p)) => p,
-        Err(e) => return e.into_response(),
-    };
-    let want = match q.level {
-        0 => crate::thumb::Want::Quick,
-        1 => crate::thumb::Want::Sharp,
-        _ => crate::thumb::Want::Full,
-    };
-    let _turn = HEAVY.acquire().await;
-    match tokio::task::spawn_blocking(move || crate::thumb::make(&p, want)).await {
-        // L'indirizzo porta la data del file: si può tenere a lungo.
-        Ok(Some(j)) => ([(axum::http::header::CONTENT_TYPE, "image/jpeg"), (axum::http::header::CACHE_CONTROL, "private, max-age=604800, immutable")], j).into_response(),
-        _ => api_err(StatusCode::NOT_FOUND, lanusb_core::tr!("nessuna miniatura", "no thumbnail")).into_response(),
+    match s.disk_path(&key, &who, &q, false, None, true).await {
+        Ok((_, p)) => crate::thumb::serve(p, q.level).await,
+        Err(e) => e.into_response(),
     }
 }
 
@@ -2960,10 +2949,16 @@ async fn storage_put(
         return Ok(Json(crate::storage::Entry { name, dir: false, size, modified: 0 }));
     }
     f.sync_all().await.map_err(io)?;
-    drop(f);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let modified = q.mtime.filter(|t| *t <= now + 86_400).unwrap_or(now);
+    if q.mtime.is_some() {
+        // Se il disco non lo permette pazienza: il file c'è.
+        let _ = f.into_std().await.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(modified));
+    } else {
+        drop(f);
+    }
     let _ = tokio::fs::remove_file(&path).await;
     tokio::fs::rename(&part, &path).await.map_err(io)?;
-    let modified = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     Ok(Json(crate::storage::Entry { name, dir: false, size, modified }))
 }
 

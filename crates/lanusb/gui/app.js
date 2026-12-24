@@ -2289,7 +2289,7 @@ async function pageDisk(main, key, alive) {
   const base = `/devices/${enc(key)}`;
   const cq = () => `client=${enc(S.me.name)}&vol=${vol}`;
   main.innerHTML = `<div class="head"><div><h1>${esc(d.name)}</h1><p class="sub" id="dk-sub">${L('File condivisi dal server', 'Files shared by the server')}</p></div>
-      <div class="actions"><a class="btn" href="#/dispositivi">${L('Dispositivi', 'Devices')}</a><button class="btn p" type="button" id="dk-import">${L('Importa foto…', 'Import photos…')}</button><button class="btn danger" type="button" id="dk-eject" title="${L('Dopo si può staccare il disco dal server', 'Afterwards the disk can be unplugged from the server')}">${L('Rimozione sicura', 'Safe removal')}</button></div></div>
+      <div class="actions"><a class="btn" href="#/dispositivi">${L('Dispositivi', 'Devices')}</a><button class="btn p" type="button" id="dk-import">${L('Importa foto…', 'Import photos…')}</button><button class="btn rw" type="button" id="dk-backup">${L('Copia di sicurezza…', 'Backup…')}</button><button class="btn danger" type="button" id="dk-eject" title="${L('Dopo si può staccare il disco dal server', 'Afterwards the disk can be unplugged from the server')}">${L('Rimozione sicura', 'Safe removal')}</button></div></div>
     <div id="dk-vols"></div>
     <div class="card disk">
       <div class="row wrap"><nav class="crumbs" id="dk-crumbs"></nav><span style="flex:1"></span>
@@ -2401,6 +2401,7 @@ async function pageDisk(main, key, alive) {
     z.href = zipUrl([...sel].map(join));
     z.download = `${(path.split('/').pop() || d.name).replace(/[\\/:*?"<>|]/g, '_')}.zip`;
   }
+  $('#dk-backup').onclick = () => backupDialog(d, vol, info.volumes[vol]).then(() => { if (alive()) draw(); });
   $('#dk-import').onclick = () => importDialog(d);
   $('#dk-selprint').onclick = () => printFromDisk(entries.filter((f) => sel.has(f.name) && isPhoto(f.name)), { ...from, bar: (t) => { const b = $('#dk-selprint'); if (b) { b.disabled = !!t; b.textContent = t || L('Stampa…', 'Print…'); } } }).catch((e) => toast(e.message, true));
   $('#dk-selall').onclick = () => { entries.forEach((f) => sel.add(f.name)); draw(); };
