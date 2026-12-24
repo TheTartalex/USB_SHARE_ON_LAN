@@ -80,9 +80,9 @@ pub fn real_files(files: &[PathBuf]) -> anyhow::Result<Vec<PathBuf>> {
         }
     }
     if out.is_empty() {
-        return Err(last.unwrap_or_else(|| anyhow::anyhow!(lanusb_core::tr!("nessuna foto", "no photos"))));
+        return Err(last.unwrap_or_else(|| anyhow::anyhow!(lanusb_core::tr!("nessun file da usare (le cartelle vanno compresse prima)", "no usable files (compress folders first)"))));
     }
-    anyhow::ensure!(out.len() <= MAX_FILES, "{}", lanusb_core::tr!(format!("troppe foto insieme (massimo {MAX_FILES})"), format!("too many photos at once ({MAX_FILES} at most)")));
+    anyhow::ensure!(out.len() <= MAX_FILES, "{}", lanusb_core::tr!(format!("troppi file insieme (massimo {MAX_FILES})"), format!("too many files at once ({MAX_FILES} at most)")));
     Ok(out)
 }
 

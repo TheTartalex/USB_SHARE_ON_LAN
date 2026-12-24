@@ -411,6 +411,8 @@ function paletteItems() {
   page('🩺', L('Diagnostica', 'Diagnostics'), L('problemi ripara log', 'problems repair log'), '#/diagnostica');
   page('⚙️', L('Impostazioni', 'Settings'), L('tema lingua avvio scorciatoie', 'theme language startup shortcuts'), '#/impostazioni');
   if (S.current) out.push({ icon: '⚡', name: L('Prova la rete', 'Test the network'), more: L('velocità ritardo ping', 'speed latency ping'), hint: L('Azione', 'Action'), run: netTestDialog });
+  out.push({ icon: '🎮', name: L('Prova un controller', 'Test a controller'), more: L('gamepad joystick levette vibrazione deriva', 'gamepad joystick sticks rumble drift'), hint: L('Strumento', 'Tool'), run: padDialog });
+  out.push({ icon: '⌨️', name: L('Console seriale', 'Serial console'), more: L('com arduino esp32 stampante 3d gcode terminale', 'com arduino esp32 3d printer gcode terminal'), hint: L('Strumento', 'Tool'), run: () => serialDialog(null) });
   out.push({ icon: '⏏️', name: L('Scollega tutto da questo PC', 'Disconnect everything from this PC'), more: L('rilascia', 'release'), hint: L('Azione', 'Action'), run: () => act(() => call('/api/disconnect-all', { method: 'POST' }), L('Scollegato tutto', 'Everything disconnected')).then(() => route()) });
   return out;
 }
@@ -519,4 +521,36 @@ function hooksBox(box, list, loc) {
     if (ok && out) save(i < 0 ? [...list, out] : list.map((x, k) => (k === i ? out : x)), L('Avviso salvato', 'Alert saved'));
   }
   draw();
+}
+
+// ---------------------------------------------------------------- «Invia a» dal menu dei file
+async function pageSendFiles(main, id, alive) {
+  if (!(await ensureConnected())) return needServer(main);
+  const head = `<div class="head"><div><h1>${L('Invia a un altro PC', 'Send to another PC')}</h1></div></div>`;
+  const info = await call(`/api/stage/${enc(id)}`, { fresh: true }).catch(() => null);
+  if (!info) { main.innerHTML = `${head}<p>${L('File non più disponibili: sceglili di nuovo.', 'Files no longer available: choose them again.')}</p>`; return; }
+  if (!(await features()).includes('post')) { main.innerHTML = `${head}<div class="notice">${L('Il server è di una versione che non sa ancora consegnare file tra PC: aggiornalo alla 0.4.4.', 'The server version cannot deliver files between PCs yet: update it to 0.4.4.')}</div>`; return; }
+  const files = info.files, total = files.reduce((n, f) => n + f.size, 0), picked = new Set(); let people = [], busy = false;
+  main.innerHTML = `${head}<section class="card send"><ul class="sf-files">${files.slice(0, 6).map((f) => `<li><span class="mi">${fileIcon(f.name)}</span><b>${esc(f.name)}</b><span class="meta">${size(f.size)}</span></li>`).join('')}</ul>
+    ${files.length > 6 ? `<p class="meta">${L(`e altri ${files.length - 6} file`, `and ${files.length - 6} more files`)} · ${size(total)}</p>` : ''}
+    <h2>${L('A chi?', 'To whom?')}</h2><div class="people" id="sf-people"></div>
+    <div class="bar" id="sf-bar" hidden><i style="width:0%"></i></div><p class="meta" id="sf-msg" role="status"></p>
+    <div class="actions"><button class="btn p" type="button" id="sf-go" disabled>${files.length > 1 ? L(`Invia ${files.length} file`, `Send ${files.length} files`) : L('Invia', 'Send')}</button></div></section>`;
+  const go = $('#sf-go'), msg = $('#sf-msg');
+  const paint = () => {
+    $('#sf-people').innerHTML = people.map((p) => `<span class="person${picked.has(p.name) ? ' on' : ''}"><button type="button" data-to="${esc(p.name)}" aria-pressed="${picked.has(p.name)}"><i class="dot ${p.online ? 'on' : ''}"></i>${esc(p.name)}<small>${p.online ? L('acceso', 'on') : L('lo riceve quando si accende', 'gets it when it turns on')}</small></button></span>`).join('') || `<span class="meta">${L('Nessun altro PC abbinato a questo server.', 'No other PC paired with this server.')}</span>`;
+    $('#sf-people').querySelectorAll('[data-to]').forEach((b) => { b.onclick = () => { const n = b.dataset.to; if (busy) return; picked.has(n) ? picked.delete(n) : picked.add(n); paint(); }; });
+    go.disabled = busy || !picked.size;
+  };
+  const load = async () => { const r = await srv(`/post?client=${enc(S.me.name)}`, { fresh: true }).catch(() => null); if (!r || !alive() || busy) return; people = r.people; if (people.length === 1) picked.add(people[0].name); paint(); };
+  await load(); every(5000, load);
+  go.onclick = async () => {
+    busy = true; paint(); const bar = $('#sf-bar'); bar.hidden = false; const t0 = performance.now();
+    const t = setInterval(async () => { const r = await call(`/api/stage/${enc(id)}`, { fresh: true }).catch(() => null); if (!r || !busy || !alive()) return; bar.firstElementChild.style.width = `${(r.sent / Math.max(1, total) * 100).toFixed(1)}%`; msg.textContent = `${size(r.sent)} / ${size(total)} · ${size(r.sent / Math.max(0.3, (performance.now() - t0) / 1000))}/s`; }, 400);
+    try {
+      await call(`/api/stage/${enc(id)}/post`, { method: 'POST', json: { to: [...picked] } });
+      busy = false; bar.firstElementChild.style.width = '100%'; fly(go); go.hidden = true;
+      msg.innerHTML = `<b class="okk">✓ ${L(`Mandato a ${esc([...picked].join(', '))}`, `Sent to ${esc([...picked].join(', '))}`)}</b> ${L('Questa finestra si può chiudere.', 'You can close this window.')}`;
+    } catch (e) { busy = false; paint(); bar.hidden = true; msg.innerHTML = `<span class="bad">${esc(e.message)}</span>`; } finally { clearInterval(t); }
+  };
 }

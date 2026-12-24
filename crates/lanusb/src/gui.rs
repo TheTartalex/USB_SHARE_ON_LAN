@@ -38,6 +38,7 @@ const STYLE: &str = include_str!("../gui/style.css");
 const MODELS_JS: &str = include_str!("../gui/models.js");
 const LIVE_JS: &str = include_str!("../gui/live.js");
 const EXTRA_JS: &str = include_str!("../gui/extra.js");
+const TOOLS_JS: &str = include_str!("../gui/tools.js");
 const SCAN_JS: &str = include_str!("../gui/scan.js");
 const STUDIO_JS: &str = include_str!("../gui/studio.js");
 /// Modellini 3D: (nome, da fermo, giro completo). Vedi packaging/grafica.
@@ -162,15 +163,25 @@ fn enc(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
+/// File con cui si apre la finestra (menu del tasto destro).
+pub enum Opened {
+    Print(Vec<PathBuf>),
+    Send(Vec<PathBuf>),
+}
+
 /// Apre l'interfaccia (sulla pagina `page`, es. "app/ID"), riusando
 /// l'istanza già avviata se c'è.
-pub async fn run(page: Option<String>, server: Option<String>, open_window: bool, print: Vec<PathBuf>) -> anyhow::Result<()> {
+pub async fn run(page: Option<String>, server: Option<String>, open_window: bool, with: Opened) -> anyhow::Result<()> {
     crate::mem::start_trimmer();
     // «Stampa con LanUSB» dal menu dei file: la pagina di stampa con le foto.
+    let (print, what) = match with {
+        Opened::Print(f) => (f, "stampa"),
+        Opened::Send(f) => (f, "invia"),
+    };
     let print = if print.is_empty() { None } else { Some(crate::printmenu::real_files(&print)?) };
     let print_id = print.as_ref().map(|_| lanusb_core::identity::random_nonce());
     let page = match &print_id {
-        Some(id) => Some(format!("stampa/{id}")),
+        Some(id) => Some(format!("{what}/{id}")),
         None => page,
     };
     // Un programma remoto si apre in una finestra sua, fuori da LanUSB.
@@ -320,6 +331,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/stage/{id}", get(staged_info))
         .route("/api/stage/{id}/data", get(staged_data))
         .route("/api/stage/{id}/send", post(staged_send))
+        .route("/api/stage/{id}/post", post(staged_post))
         .route("/api/p/{target}/{*rest}", any(proxy).layer(axum::extract::DefaultBodyLimit::max(crate::exchange::MAX_UPLOAD)))
         .route("/ws/{target}/{*rest}", get(ws_proxy))
         .layer(axum::middleware::from_fn(log_operations))
@@ -332,6 +344,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/models.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], MODELS_JS) }))
         .route("/live.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], LIVE_JS) }))
         .route("/extra.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], EXTRA_JS) }))
+        .route("/tools.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], TOOLS_JS) }))
         .route("/scan.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], SCAN_JS) }))
         .route("/studio.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STUDIO_JS) }))
         .route("/m3/{file}", get(|Path(file): Path<String>| async move {
@@ -768,7 +781,7 @@ fn operation(method: &axum::http::Method, path: &str) -> Option<String> {
         _ if p.ends_with("/settings") && has("/devices/") => "cambia le impostazioni del dispositivo sul server",
         "doctor/fix" => "riparazione",
         "internet" => "Internet dal server",
-        "stage" => "file preparato per la stampa",
+        "stage" => "file preparato (stampa o invio)",
         _ if has("/recordings") && download => "scarica una registrazione",
         _ if has("/recordings") && del => "elimina una registrazione",
         _ if has("/recordings") && p.ends_with("/stop") => "ferma la registrazione",
@@ -1768,6 +1781,30 @@ async fn staged_send(State(g): State<Arc<Gui>>, Path(id): Path<String>, Query(q)
         before += tokio::fs::metadata(f).await.map(|m| m.len()).unwrap_or(0);
     }
     Json(serde_json::json!({ "names": names, "batch": chunks.then_some(batch) })).into_response()
+}
+
+#[derive(Deserialize)]
+struct PostTo {
+    to: Vec<String>,
+}
+
+/// «Invia con LanUSB»: i file scelti vanno agli altri PC, letti dal disco.
+async fn staged_post(State(g): State<Arc<Gui>>, Path(id): Path<String>, Json(r): Json<PostTo>) -> Response {
+    let Some(st) = staged(&g, &id) else { return StatusCode::NOT_FOUND.into_response() };
+    let api = match g.api("s").await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let mut before = 0u64;
+    st.sent.store(0, std::sync::atomic::Ordering::Relaxed);
+    for f in &st.files {
+        let r = api.post_send(&g.connector.client_name, &r.to, Ok(f), |n, _| st.sent.store(before + n, std::sync::atomic::Ordering::Relaxed)).await;
+        if let Err(e) = r {
+            return fail(StatusCode::BAD_GATEWAY, format!("{}: {e:#}", f.file_name().unwrap_or_default().to_string_lossy()));
+        }
+        before += tokio::fs::metadata(f).await.map(|m| m.len()).unwrap_or(0);
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// Apre `url` in una finestra a sé.

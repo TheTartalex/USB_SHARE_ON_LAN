@@ -623,6 +623,9 @@ enum Cmd {
         /// Apri la pagina di stampa con questi file (menu «Stampa con LanUSB»).
         #[arg(long, value_name = "FILE", num_args = 1..)]
         print: Vec<PathBuf>,
+        /// Apri «Invia a un PC» con questi file (menu «Invia a» di Windows).
+        #[arg(long, value_name = "FILE", num_args = 1.., conflicts_with = "print")]
+        send: Vec<PathBuf>,
         /// Come --print, con i percorsi scritti in un file (uno per riga).
         #[arg(long, value_name = "FILE", hide = true)]
         print_list: Option<PathBuf>,
@@ -1036,7 +1039,29 @@ mod cli_en {
         ("Pagina da aprire: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, diagnostica, app/ID", "Page to open: dispositivi, programmi, attivita, principali, postazioni, aggiornamenti, impostazioni, diagnostica, app/ID"),
         ("Server da usare", "Server to use"),
         ("Non aprire la finestra: stampa l'indirizzo", "Do not open the window: print the address"),
-        ("Apri la pagina di stampa con questo file (menu «Stampa con LanUSB»)", "Open the print page with this file (\"Print with LanUSB\" menu)"),
+        ("Apri la pagina di stampa con questi file (menu «Stampa con LanUSB»)", "Open the print page with these files (\"Print with LanUSB\" menu)"),
+        ("Apri «Invia a un PC» con questi file (menu «Invia a» di Windows)", "Open \"Send to a PC\" with these files (Windows \"Send to\" menu)"),
+        ("AutoShare: scansione dallo scanner del server (in coda con gli altri client). Il file arriva su questo PC", "AutoShare: scan with the server's scanner (queued with the other clients). The file reaches this PC"),
+        ("Più foto sul vetro: ognuna trovata, raddrizzata e salvata a parte (con --out: la cartella dove metterle)", "Several photos on the glass: each one found, straightened and saved separately (with --out: the folder to put them in)"),
+        ("Per OBS e programmi di registrazione: pagina e indirizzo locali (http://127.0.0.1:PORTA/ e /video.mjpeg). Porta facoltativa", "For OBS and recording programs: local page and address (http://127.0.0.1:PORT/ and /video.mjpeg). Port optional"),
+        ("Audio in rete: il microfono, la scheda audio o la scheda di acquisizione del server su questo PC", "Network audio: the server's microphone, sound card or capture card on this PC"),
+        ("Dove: «speakers» (altoparlanti, predefinito), «mic» (microfono virtuale «LanUSB Microfono» per Zoom, Teams, OBS…), un file .wav o il nome di un'uscita audio di questo PC", "Where: \"speakers\" (default), \"mic\" (virtual microphone \"LanUSB Microfono\" for Zoom, Teams, OBS…), a .wav file or the name of an audio output of this PC"),
+        ("Per OBS e VLC: indirizzo locale http://127.0.0.1:PORTA/audio.wav", "For OBS and VLC: local address http://127.0.0.1:PORT/audio.wav"),
+        ("Campioni al secondo (predefinito 48000)", "Samples per second (default 48000)"),
+        ("Canali (predefinito 2)", "Channels (default 2)"),
+        ("Abbina questo client a un server: il server deve approvarlo (stesso codice a 6 cifre sui due PC)", "Pair this client with a server: the server must approve it (same 6-digit code on both PCs)"),
+        ("Pacchetto dei log di tutti i PC, e dove inviarlo", "Log package of all PCs, and where to send it"),
+        ("Raccoglie i log del server e dei client accesi in un file ZIP", "Collect the logs of the server and of the running clients in a ZIP file"),
+        ("File (o cartella) dove salvarlo", "File (or folder) to save it to"),
+        ("Non inviarlo, anche se è impostata una destinazione", "Do not send it, even if a destination is set"),
+        ("Sul server: repository GitHub privato a cui inviarli (il token si scrive quando viene chiesto, mai nel comando)", "On the server: private GitHub repository to send them to (type the token when asked, never in the command)"),
+        ("proprietario/nome del repository", "owner/name of the repository"),
+        ("Invio automatico", "Automatic sending"),
+        ("Smette di inviare e dimentica il token", "Stop sending and forget the token"),
+        ("Debian: PC usato solo come server. «on» spegne i servizi che non servono (aggiornamenti dei programmi in background, firmware, modem, ricerca di stampanti in rete, indicizzazione dei file...), «off» li riaccende come prima. Senza valore mostra cosa è spento", "Debian: PC used only as a server. \"on\" turns off the services that are not needed (background program updates, firmware, modems, network printer search, file indexing...), \"off\" turns them back on as before. With no value it shows what is off"),
+        ("Con «on»: dal prossimo avvio niente desktop (terminale e SSH)", "With \"on\": no desktop from the next start (terminal and SSH)"),
+        ("Pagina da aprire: dispositivi, programmi, attivita, server, client, aggiornamenti, impostazioni, diagnostica, app/ID", "Page to open: dispositivi (devices), programmi (programs), attivita (activity), server, client, aggiornamenti (updates), impostazioni (settings), diagnostica (diagnostics), app/ID"),
+        ("Alla fine toglie le foto (copie mandate dal client)", "Remove the photos at the end (copies sent by the client)"),
     ];
 }
 
@@ -2158,7 +2183,7 @@ async fn run() -> anyhow::Result<()> {
                 std::process::exit(1);
             }
         }
-        Cmd::Gui { page, server, no_window, mut print, print_list } => {
+        Cmd::Gui { page, server, no_window, mut print, send, print_list } => {
             if let Some(l) = print_list {
                 print = lanusb::printmenu::read_list(&l)?;
             } else if !print.is_empty() && !no_window {
@@ -2168,7 +2193,8 @@ async fn run() -> anyhow::Result<()> {
                     None => return Ok(()),
                 }
             }
-            lanusb::gui::run(page, server, !no_window, print).await?
+            let with = if send.is_empty() { lanusb::gui::Opened::Print(print) } else { lanusb::gui::Opened::Send(send) };
+            lanusb::gui::run(page, server, !no_window, with).await?
         }
 
         Cmd::PrintWizard { files, clean } => lanusb::printwiz::run(&files, clean)?,
@@ -2790,7 +2816,7 @@ async fn open_app(app: &str, server: Option<&str>, client_name: &str, on_server:
     let offer = lanusb_core::shortcuts::find_offer(&offers, app).with_context(|| lanusb_core::tr!(format!("«{app}» non è più offerto a {client_name} dal PC {label}"), format!("«{app}» is no longer offered to {client_name} by the PC {label}")))?;
     if !on_server {
         // La finestra del programma arriva qui, nell'interfaccia di LanUSB.
-        return lanusb::gui::run(Some(format!("app/{}", offer.id)), Some(api.host_port()), true, vec![]).await;
+        return lanusb::gui::run(Some(format!("app/{}", offer.id)), Some(api.host_port()), true, lanusb::gui::Opened::Print(vec![])).await;
     }
     let outcome = api.open_app(&offer.id, client_name).await?;
     let how = match outcome {
@@ -2921,5 +2947,25 @@ fn print_event(e: UseEvent) {
             println!("Porta seriale su questo PC: {} (sceglila nel programma: LightBurn, PrusaSlicer, Cura, OctoPrint...).", ports.join(", ")),
             println!("Serial port on this PC: {} (choose it in your program: LightBurn, PrusaSlicer, Cura, OctoPrint...).", ports.join(", "))
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ogni aiuto dei comandi ha la versione inglese.
+    #[test]
+    fn every_help_text_has_english() {
+        fn check(c: &clap::Command, path: &str, missing: &mut Vec<String>) {
+            let texts = c.get_about().into_iter().map(ToString::to_string).chain(c.get_arguments().filter(|a| !a.is_hide_set()).filter_map(|a| a.get_help()).map(ToString::to_string));
+            missing.extend(texts.filter(|t| cli_en::help(t).is_none()).map(|t| format!("{path}: {t}")));
+            for s in c.get_subcommands().filter(|s| !s.is_hide_set()) {
+                check(s, &format!("{path} {}", s.get_name()), missing);
+            }
+        }
+        let mut missing = Vec::new();
+        check(&<Cli as clap::CommandFactory>::command(), "lanusb", &mut missing);
+        assert!(missing.is_empty(), "{}", missing.join("\n"));
     }
 }

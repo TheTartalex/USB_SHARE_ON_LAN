@@ -663,3 +663,14 @@ kbd { font: 600 10.5px/1 inherit; font-family: inherit; border: 1px solid var(--
 .hk-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
 @media (max-width: 560px) { .hk-kinds { grid-template-columns: 1fr; } }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sf-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; } .sf-files li { display: flex; align-items: center; gap: 10px; min-width: 0; } .sf-files b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* strumenti: audio, controller, seriale */
+.vu { display: grid; gap: 6px; } .vu-row { display: grid; grid-template-columns: 22px 1fr 68px; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); } .vu-row output { text-align: right; font-variant-numeric: tabular-nums; }
+.vu-bar { position: relative; height: 14px; border-radius: 7px; background: var(--line); overflow: hidden; } .vu-bar i { position: absolute; inset: 0; clip-path: inset(0 100% 0 0); background: linear-gradient(90deg, #2e9e44 0 70%, #d9a300 85%, #c42b1c 97%); }
+.vu-bar b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -2px; background: var(--text); } .vu-row.clip .vu-bar { outline: 2px solid #c42b1c; }
+.spec { width: 100%; height: 120px; display: block; } .aud-vol { display: flex; align-items: center; gap: 8px; margin-left: auto; font-size: 13px; } .btn.rec { color: #c42b1c; border-color: #c42b1c; } .btn.on { background: var(--accent); color: #fff; }
+.pad { display: grid; gap: 10px; } .sticks { display: flex; gap: 16px; flex-wrap: wrap; } .stick { text-align: center; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; } .stick output { display: block; } .stick svg { width: 120px; height: 120px; display: block; }
+.stick .ring { fill: none; stroke: var(--line); stroke-width: 2; } .stick .ax { stroke: var(--line); } .stick .trace { fill: none; stroke: var(--accent); opacity: .4; } .stick .knob { fill: var(--accent); }
+.padb { display: flex; flex-wrap: wrap; gap: 6px; } .padb span { position: relative; width: 38px; height: 38px; border: 1px solid var(--line); border-radius: 10px; display: grid; place-items: center; overflow: hidden; font-size: 13px; isolation: isolate; } .padb i { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: var(--accent); opacity: .35; z-index: -1; } .padb .on { border-color: var(--accent); font-weight: 700; }
+.serial { height: min(46vh, 420px); overflow: auto; margin: 0; padding: 10px 12px; border-radius: 8px; background: #101418; color: #d7e0e8; font: 13px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }

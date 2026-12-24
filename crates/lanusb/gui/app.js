@@ -262,7 +262,7 @@ function needServer(main) {
 
 // ------------------------------------------------------------ navigazione
 
-const PAGES = { condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
+const PAGES = { condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, invia: pageSendFiles, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -991,6 +991,8 @@ function deviceCard(d, own, manage = own) {
         if (holder && !mine) btn.push(`<button class="btn" type="button" data-act="urgent" data-key="${k}">${L('Urgente', 'Urgent')}</button>`);
       }
       btn.push(`<button class="btn" type="button" data-act="when" data-key="${k}" title="${L('Questo PC lo collega da solo: sempre, quando apri un programma, in certi orari o durante lo streaming', 'This PC connects it by itself: always, when you open a program, at certain times or while streaming')}">${fav ? `★ ${esc(favWhen(favOf(d)))}` : L('☆ Automatico…', '☆ Automatic…')}</button>`);
+      if (mine && using && ['controller', 'sim_rig'].includes(d.special)) btn.push(`<button class="btn" type="button" data-act="pad" data-key="${k}" title="${L('Pulsanti, levette, grilletti, vibrazione e frequenza di risposta', 'Buttons, sticks, triggers, vibration and response rate')}">${L('Prova', 'Test')}</button>`);
+      if (mine && using && (d.usage === 'long_jobs' || (use.log || []).some((l) => /serial/i.test(l)))) btn.push(`<button class="btn" type="button" data-act="serial" data-key="${k}" title="${L('Messaggi della scheda o della stampante 3D, e invio di comandi', 'Messages of the board or 3D printer, and sending commands')}">${L('Console seriale', 'Serial console')}</button>`);
       if (d.usage === 'long_jobs' && mine) text += `<br><span class="meta">${L('Lavoro lungo: finché passano dati non viene tolto a questo PC. Nel programma (LightBurn, PrusaSlicer, OctoPrint) scegli la porta seriale indicata sotto.', 'Long job: while data flows it is not taken from this PC. In your program (LightBurn, PrusaSlicer, OctoPrint) choose the serial port shown below.')}</span>`;
     }
     // AutoShare: il server tiene il dispositivo e lo usano tutti insieme.
@@ -1104,6 +1106,8 @@ async function deviceAction(a, key) {
   else if (a === 'when') await whenDialog(d);
   else if (a === 'watch') return webcamDialog(d);
   else if (a === 'listen') return audioDialog(d);
+  else if (a === 'pad') return padDialog();
+  else if (a === 'serial') return serialDialog(d);
   else if (a === 'mic') await act(() => call(`/api/use/${enc('mic:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: microfono virtuale in avvio…`, `${d.name}: virtual microphone starting…`));
   else if (a === 'mic-stop') await act(() => call(`/api/use/${enc('mic:' + key)}`, { method: 'DELETE' }), L('Microfono virtuale fermato', 'Virtual microphone stopped'));
   else if (a === 'aobs') await act(() => call(`/api/use/${enc('aobs:' + key)}`, { method: 'POST', json: { name: d.name } }), L(`${d.name}: webserver attivo (indirizzo nella scheda del dispositivo)`, `${d.name}: web server on (address on the device card)`));
@@ -1995,6 +1999,7 @@ function audioPlayer(url, cb) {
         carry = buf.slice(n);
         if (!n) continue;
         const frames = n / fb;
+        if (cb.onData) cb.onData(buf.subarray(0, n), rate, ch);
         const dv = new DataView(buf.buffer, buf.byteOffset, n);
         const ab = ctx.createBuffer(ch, frames, rate);
         for (let c = 0; c < ch; c++) {
@@ -2019,35 +2024,13 @@ function audioPlayer(url, cb) {
     }
   })();
   return {
-    gain,
+    gain, an, ctx,
     stop: () => {
       ac.abort();
       cancelAnimationFrame(raf);
       ctx.close();
     },
   };
-}
-
-async function audioDialog(d) {
-  let p = null;
-  await dialog(`<h3>${esc(d.name)}</h3>
-    <div class="meter" aria-label="${L('Livello', 'Level')}"><div id="aud-lvl"></div></div>
-    <p class="meta" id="aud-msg">${L('Collegamento all’audio…', 'Connecting to the audio…')}</p>
-    <p class="meta" id="aud-stats"></p>
-    <label class="field">${L('Volume', 'Volume')} <input type="range" id="aud-vol" min="0" max="2" step="0.05" value="1"></label>
-    <div class="dlg-actions"><button class="btn p" value="">${L('Chiudi', 'Close')}</button></div>`, {
-    onOpen: () => {
-      p = audioPlayer(`/api/p/s/devices/${enc(d.key)}/audio?client=${enc(S.me.name)}&format=pcm`, {
-        onLive: () => { $('#aud-msg').textContent = L('Dal vivo dal server', 'Live from the server'); },
-        onLevel: (x) => { const l = $('#aud-lvl'); if (l) l.style.width = `${Math.round(x * 100)}%`; },
-        onInfo: (t) => { const e = $('#aud-stats'); if (e) e.textContent = t; },
-        onError: (m) => { const e = $('#aud-msg'); if (e) e.textContent = m; },
-      });
-      $('#aud-vol').addEventListener('input', (e) => { p.gain.gain.value = +e.target.value; });
-    },
-  });
-  // Chiudendo si smette di ascoltare (il server ferma la cattura).
-  if (p) p.stop();
 }
 
 // ------------------------------------------------------------ Bluetooth
@@ -3568,6 +3551,7 @@ async function shortcutsCard(box, alive) {
       ${av.app_icon ? check('sc-app-menu', p.app_menu, L(`LanUSB nel ${menu}`, `LanUSB in the ${menu}`), '') : ''}
       ${av.app_icon ? check('sc-app-desktop', p.app_desktop, L('LanUSB sul desktop', 'LanUSB on the desktop'), '') : ''}
       ${av.print_menu ? check('sc-print', p.print_menu, L('«Stampa con LanUSB» nel tasto destro delle immagini', '"Print with LanUSB" in the right-click menu of pictures'), '') : ''}
+      ${av.send_menu ? check('sc-send', p.send_menu, S.os === 'windows' ? L('«Un altro PC (LanUSB)» nel menu «Invia a» dei file', '"Another PC (LanUSB)" in the "Send to" menu of files') : L('«Invia con LanUSB» nel menu «Apri con» dei file', '"Send with LanUSB" in the "Open with" menu of files'), '') : ''}
       ${check('sc-apps-menu', p.remote_apps_menu, L(`Programmi remoti nel ${menu}`, `Remote programs in the ${menu}`), '')}
       ${check('sc-apps-desktop', p.remote_apps_desktop, L('Programmi remoti sul desktop', 'Remote programs on the desktop'), '')}
     </div>
@@ -3594,7 +3578,7 @@ async function shortcutsCard(box, alive) {
   const val = (id) => { const c = box.querySelector('#' + id); return c ? c.checked : false; };
   save.onclick = async () => {
     save.disabled = true;
-    const body = { disconnect_all: key, app_menu: val('sc-app-menu'), app_desktop: val('sc-app-desktop'), print_menu: val('sc-print'), remote_apps_menu: val('sc-apps-menu'), remote_apps_desktop: val('sc-apps-desktop') };
+    const body = { disconnect_all: key, app_menu: val('sc-app-menu'), app_desktop: val('sc-app-desktop'), print_menu: val('sc-print'), send_menu: val('sc-send'), remote_apps_menu: val('sc-apps-menu'), remote_apps_desktop: val('sc-apps-desktop') };
     const r = await act(() => call('/api/shortcuts', { method: 'POST', json: body }));
     if (!r) { save.disabled = false; return; }
     p = r.prefs;

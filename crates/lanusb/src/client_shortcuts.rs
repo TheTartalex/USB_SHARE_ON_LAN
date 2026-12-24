@@ -25,6 +25,8 @@ pub struct ShortcutPrefs {
     pub app_desktop: bool,
     /// «Stampa con LanUSB» nel menu del tasto destro delle immagini.
     pub print_menu: bool,
+    /// «Invia a → Un altro PC (LanUSB)» nel menu dei file (dalla 0.4.4).
+    pub send_menu: bool,
     /// Programmi remoti nel menu Start / applicazioni.
     pub remote_apps_menu: bool,
     /// Programmi remoti anche sul desktop (quelli che il server propone sul desktop).
@@ -271,35 +273,86 @@ pub fn apply_print_menu(on: bool, launcher: &Path) -> Vec<String> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let Some(dir) = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share"))) else {
-            return errors;
-        };
-        let apps = dir.join("applications");
-        let path = apps.join("lanusb-print.desktop");
-        if on {
-            let text = print_desktop_entry(launcher);
-            if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
-                if let Err(e) = std::fs::create_dir_all(&apps).and_then(|_| std::fs::write(&path, text)) {
-                    errors.push(format!("{}: {e}", path.display()));
-                }
-                let _ = std::process::Command::new("update-desktop-database").arg(&apps).output();
-            }
-        } else if path.exists() {
-            if let Err(e) = std::fs::remove_file(&path) {
-                errors.push(format!("{}: {e}", path.display()));
-            }
-            let _ = std::process::Command::new("update-desktop-database").arg(&apps).output();
-        }
+        errors.extend(write_desktop_entry("lanusb-print.desktop", on.then(|| print_desktop_entry(launcher))));
     }
     #[cfg(target_os = "macos")]
     let _ = (on, launcher);
     errors
 }
 
+/// «Un altro PC (LanUSB)» nel menu «Invia a» di Windows, o «Invia con
+/// LanUSB» nei file manager di Linux («Apri con»): un avvio solo per tutti i
+/// file scelti.
+pub fn apply_send_menu(on: bool, launcher: &Path) -> Vec<String> {
+    #[cfg(windows)]
+    {
+        use lanusb_core::shortcuts::{Planned, ShortcutFile, Step};
+        let Some(dir) = std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join(r"Microsoft\Windows\SendTo")) else { return Vec::new() };
+        // Il nome cambia con la lingua: si tolgono tutti e due.
+        let names = ["Un altro PC (LanUSB).lnk", "Another PC (LanUSB).lnk"];
+        let mine = dir.join(lanusb_core::tr!(names[0], names[1]));
+        if on && mine.exists() {
+            return Vec::new();
+        }
+        let mut steps: Vec<Step> = names.iter().map(|n| dir.join(n)).filter(|p| p.exists()).map(Step::Remove).collect();
+        if on {
+            let icon = Some(launcher.with_file_name("lanusb.ico")).filter(|p| p.is_file());
+            let file = ShortcutFile::WindowsLnk { target: launcher.to_path_buf(), args: "gui --send".into(), icon, description: "LanUSB".into(), minimized: false };
+            steps.push(Step::Write(Planned { path: mine, file }));
+        }
+        if steps.is_empty() {
+            return Vec::new();
+        }
+        shortcuts::apply(&steps)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        write_desktop_entry("lanusb-send.desktop", on.then(|| send_desktop_entry(launcher)))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (on, launcher);
+        Vec::new()
+    }
+}
+
+/// Scrive (o toglie) un lanciatore nella cartella dell'utente.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn write_desktop_entry(name: &str, text: Option<String>) -> Vec<String> {
+    let Some(dir) = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share"))) else {
+        return Vec::new();
+    };
+    let apps = dir.join("applications");
+    let path = apps.join(name);
+    let r = match text {
+        Some(t) if std::fs::read_to_string(&path).ok().as_deref() != Some(t.as_str()) => std::fs::create_dir_all(&apps).and_then(|_| std::fs::write(&path, t)),
+        None if path.exists() => std::fs::remove_file(&path),
+        _ => return Vec::new(),
+    };
+    let _ = std::process::Command::new("update-desktop-database").arg(&apps).output();
+    r.err().map(|e| format!("{}: {e}", path.display())).into_iter().collect()
+}
+
+/// Programma per la riga `Exec=`.
+fn desktop_exe(launcher: &Path) -> String {
+    let exe = launcher.to_string_lossy();
+    if exe.contains([' ', '"', '\\', '$', '`']) {
+        format!("\"{}\"", exe.replace('\\', "\\\\\\\\").replace('"', "\\\\\""))
+    } else {
+        exe.into_owned()
+    }
+}
+
+pub fn send_desktop_entry(launcher: &Path) -> String {
+    format!(
+        "[Desktop Entry]\nType=Application\nName=Send with LanUSB\nName[it]=Invia con LanUSB\nComment=Send files to another PC through the LanUSB server\nComment[it]=Manda i file a un altro PC passando dal server LanUSB\nExec={} gui --send %F\nIcon=lanusb\nTerminal=false\nNoDisplay=true\nMimeType=application/octet-stream;application/pdf;application/zip;image/jpeg;image/png;image/tiff;text/plain;video/mp4;audio/mpeg;\nStartupNotify=false\n",
+        desktop_exe(launcher)
+    )
+}
+
 /// Lanciatore «Stampa con LanUSB» per i file manager di Linux («Apri con»).
 pub fn print_desktop_entry(launcher: &Path) -> String {
-    let exe = launcher.to_string_lossy();
-    let exe = if exe.contains([' ', '"', '\\', '$', '`']) { format!("\"{}\"", exe.replace('\\', "\\\\\\\\").replace('"', "\\\\\"")) } else { exe.into_owned() };
+    let exe = desktop_exe(launcher);
     format!(
         "[Desktop Entry]\nType=Application\nName=Print with LanUSB\nName[it]=Stampa con LanUSB\nComment=Print on an AutoShare printer of the LanUSB server\nComment[it]=Stampa su una stampante AutoShare del server LanUSB\nExec={exe} gui --print %F\nIcon=lanusb\nTerminal=false\nNoDisplay=true\nMimeType=image/jpeg;image/png;image/tiff;image/bmp;image/gif;\nStartupNotify=false\n"
     )
@@ -314,6 +367,7 @@ pub fn apply_local(p: &ShortcutPrefs, launcher: &Path, explicit: bool) -> Vec<St
         errors.extend(apply_app_icon(p, &places, platform, launcher, explicit));
     }
     errors.extend(apply_print_menu(p.print_menu, launcher));
+    errors.extend(apply_send_menu(p.send_menu, launcher));
     errors
 }
 
@@ -357,6 +411,7 @@ pub fn available() -> serde_json::Value {
         "hotkey": cfg!(windows),
         "app_icon": platform != Platform::MacOs,
         "print_menu": platform != Platform::MacOs,
+        "send_menu": platform != Platform::MacOs,
         "remote_apps": true,
     })
 }
