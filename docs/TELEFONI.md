@@ -42,7 +42,7 @@ l'accesso subito.
 
 ![Pagina «Condivisi» sul PC](img/pc-condivisi.png)
 
-### Dalla 0.4.4
+### Dalla 0.4.5
 
 - **Invia**: file, foto e testi a un PC preciso, e quelli che un PC manda al
   telefono; stampa delle foto; appunti condivisi con i PC che hanno scelto
@@ -51,6 +51,8 @@ l'accesso subito.
   server, ogni foto compare a tutto schermo sul tablet del cliente, che mette il
   cuore a quelle che vuole (vedi
   [Scatto in studio](FUNZIONI.md#scatto-in-studio)).
+- **Guarda → Dispositivi adesso**: quali dispositivi sono liberi, chi li sta usando,
+  quanti aspettano e quali sono fuori orario.
 - **Comanda**: il telefono fa da mouse e tastiera per un PC. Un dito muove il
   puntatore, un tocco è un clic, due dita sono la rotella o il tasto destro. Ci
   sono i tasti per presentazioni e musica e una casella per scrivere, anche

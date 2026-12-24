@@ -987,7 +987,23 @@ impl Server {
             special: e.special,
             usage: e.usage(),
             image: self.device_image_token(key, e),
+            group: e.settings.group.clone(),
+            note: e.settings.note.clone(),
+            hours: e.settings.hours,
+            closed: e.settings.hours.is_some_and(|h| { let (d, m) = crate::favorites::local_clock(); !h.contains(d, m) }),
         }
+    }
+
+    /// Ammesso, e nell'orario di condivisione. Il PC che ospita il
+    /// dispositivo lo usa sempre.
+    fn may_use(&self, st: &DeviceSettings, client: &str) -> bool {
+        st.is_allowed(client) && (st.hours.is_none() || client == self.cfg.name || st.open_at(crate::favorites::local_clock()))
+    }
+
+    /// Fuori orario: quando torna disponibile.
+    fn closed_text(&self, st: &DeviceSettings) -> Option<String> {
+        let h = st.hours.filter(|_| !st.open_at(crate::favorites::local_clock()))?;
+        Some(lanusb_core::tr!(format!("fuori orario: questo dispositivo è condiviso {}", h.text()), format!("outside sharing hours: this device is shared {}", h.text())))
     }
 }
 
@@ -1173,7 +1189,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "motion", "guests", "serial", "reprint", "tether", "disktest"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "motion", "guests", "serial", "reprint", "tether", "disktest", "groups"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -1373,8 +1389,8 @@ async fn use_device(
     if !e.online {
         return err(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è collegato al server", "the device is not plugged into the server"));
     }
-    if !e.settings.is_allowed(&client) {
-        return err(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {client} non è ammesso per questo dispositivo"), format!("client {client} is not allowed for this device")));
+    if !s.may_use(&e.settings, &client) {
+        return err(StatusCode::FORBIDDEN, s.closed_text(&e.settings).unwrap_or_else(|| lanusb_core::tr!(format!("il client {client} non è ammesso per questo dispositivo"), format!("client {client} is not allowed for this device")).to_string()));
     }
     let priority = e.settings.priority_of(&client);
     match e.arbiter.request(&client, priority, req.urgent, now) {
@@ -1540,8 +1556,8 @@ async fn open_app(State(s): State<Arc<Server>>, who: Option<axum::Extension<Auth
     let Some((_, app, settings)) = s.app_config(&id) else {
         return err(StatusCode::NOT_FOUND, lanusb_core::tr!("programma non più offerto da questo PC", "program no longer offered by this PC"));
     };
-    if settings.mode == lanusb_core::model::Mode::Disabled || !settings.is_allowed(&req.client) || !app.allowed(&req.client) {
-        return err(StatusCode::FORBIDDEN, lanusb_core::tr!("questo client non è ammesso a questo programma", "this client is not allowed to use this program"));
+    if settings.mode == lanusb_core::model::Mode::Disabled || !s.may_use(&settings, &req.client) || !app.allowed(&req.client) {
+        return err(StatusCode::FORBIDDEN, s.closed_text(&settings).unwrap_or_else(|| lanusb_core::tr!("questo client non è ammesso a questo programma", "this client is not allowed to use this program").to_string()));
     }
     if !s.cfg.gather_facts {
         // Prove e dispositivi finti: non si apre nulla davvero.
@@ -1649,7 +1665,7 @@ async fn view_app(
     let Some((_, app, settings)) = s.app_config(&id) else {
         return (StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!("programma non più offerto da questo PC", "program no longer offered by this PC").into() })).into_response();
     };
-    if settings.mode == lanusb_core::model::Mode::Disabled || !settings.is_allowed(&client) || !app.allowed(&client) {
+    if settings.mode == lanusb_core::model::Mode::Disabled || !s.may_use(&settings, &client) || !app.allowed(&client) {
         return (StatusCode::FORBIDDEN, Json(ApiError { error: lanusb_core::tr!("questo client non è ammesso a questo programma", "this client is not allowed to use this program").into() })).into_response();
     }
     let hub = s.remote.get_or_create(&id, app);
@@ -1941,8 +1957,8 @@ impl Server {
         if client.trim().is_empty() {
             return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("nome client mancante", "client name missing").into()));
         }
-        if !e.settings.is_allowed(client) {
-            return Err(fail(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {client} non è ammesso per questo dispositivo"), format!("client {client} is not allowed for this device"))));
+        if !self.may_use(&e.settings, client) {
+            return Err(fail(StatusCode::FORBIDDEN, self.closed_text(&e.settings).unwrap_or_else(|| lanusb_core::tr!(format!("il client {client} non è ammesso per questo dispositivo"), format!("client {client} is not allowed for this device"))).to_string()));
         }
         Ok((Self::job_device(&key, e), e.settings.priority_of(client)))
     }
@@ -1952,7 +1968,7 @@ impl Server {
         let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.devices
             .iter()
-            .filter(|(_, e)| e.online && e.kind == DeviceKind::Printer && e.settings.mode == Mode::AutoShare && e.settings.printer_queue.is_some() && e.settings.is_allowed(client))
+            .filter(|(_, e)| e.online && e.kind == DeviceKind::Printer && e.settings.mode == Mode::AutoShare && e.settings.printer_queue.is_some() && self.may_use(&e.settings, client))
             .map(|(k, e)| serde_json::json!({ "key": k.0, "name": e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone()) }))
             .collect()
     }
@@ -2870,8 +2886,8 @@ impl Server {
             return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il disco non è collegato al server", "the disk is not plugged into the server")));
         }
         if let Some(c) = client {
-            if !e.settings.is_allowed(c) {
-                return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {c} non è ammesso per questo disco"), format!("client {c} is not allowed for this disk"))));
+            if !self.may_use(&e.settings, c) {
+                return Err(api_err(StatusCode::FORBIDDEN, self.closed_text(&e.settings).unwrap_or_else(|| lanusb_core::tr!(format!("il client {c} non è ammesso per questo disco"), format!("client {c} is not allowed for this disk"))).to_string()));
             }
         }
         if write && e.settings.read_only {
@@ -2935,8 +2951,8 @@ async fn restart_device(State(s): State<Arc<Server>>, who: Option<axum::Extensio
             return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è collegato al server", "the device is not plugged into the server")));
         }
         if let Some(c) = by.as_deref() {
-            if e.settings.mode == Mode::Disabled || !e.settings.is_allowed(c) {
-                return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("questo client non può usare il dispositivo", "this client cannot use the device")));
+            if e.settings.mode == Mode::Disabled || !s.may_use(&e.settings, c) {
+                return Err(api_err(StatusCode::FORBIDDEN, s.closed_text(&e.settings).unwrap_or_else(|| lanusb_core::tr!("questo client non può usare il dispositivo", "this client cannot use the device").to_string())));
             }
         }
         if let Some(h) = e.arbiter.snapshot(now).holder {
@@ -3017,8 +3033,8 @@ impl Server {
         if !e.has_serial() || e.settings.mode != Mode::AutoShare {
             return Err(api_err(StatusCode::BAD_REQUEST, lanusb_core::tr!("non è una porta seriale condivisa", "not a shared serial port")));
         }
-        if requester(who, client).is_some_and(|c| !e.settings.is_allowed(&c)) {
-            return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("questo client non può usare il dispositivo", "this client cannot use the device")));
+        if requester(who, client).is_some_and(|c| !self.may_use(&e.settings, &c)) {
+            return Err(api_err(StatusCode::FORBIDDEN, self.closed_text(&e.settings).unwrap_or_else(|| lanusb_core::tr!("questo client non può usare il dispositivo", "this client cannot use the device").to_string())));
         }
         if !e.online {
             return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è collegato al server", "the device is not plugged into the server")));
@@ -3456,8 +3472,8 @@ impl Server {
                 return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("la webcam non è collegata al server", "the webcam is not plugged into the server").into()));
             }
             if let Some(c) = client {
-                if !e.settings.is_allowed(c) {
-                    return Err(fail(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {c} non è ammesso per questa webcam"), format!("client {c} is not allowed for this webcam"))));
+                if !self.may_use(&e.settings, c) {
+                    return Err(fail(StatusCode::FORBIDDEN, self.closed_text(&e.settings).unwrap_or_else(|| lanusb_core::tr!(format!("il client {c} non è ammesso per questa webcam"), format!("client {c} is not allowed for this webcam"))).to_string()));
                 }
             }
             (e.info.description.clone(), e.info.busid.clone(), e.settings.camera_id.clone(), e.settings.video_mode.clone())
@@ -3503,8 +3519,8 @@ impl Server {
                 return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("il dispositivo non è collegato al server", "the device is not plugged into the server").into()));
             }
             if let Some(c) = client {
-                if !e.settings.is_allowed(c) {
-                    return Err(fail(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {c} non è ammesso per questo dispositivo"), format!("client {c} is not allowed for this device"))));
+                if !self.may_use(&e.settings, c) {
+                    return Err(fail(StatusCode::FORBIDDEN, self.closed_text(&e.settings).unwrap_or_else(|| lanusb_core::tr!(format!("il client {c} non è ammesso per questo dispositivo"), format!("client {c} is not allowed for this device"))).to_string()));
                 }
             }
             (e.info.description.clone(), e.info.busid.clone(), e.settings.audio_id.clone())
@@ -3546,8 +3562,8 @@ impl Server {
             return Err(fail(StatusCode::CONFLICT, lanusb_core::tr!("la fotocamera non è collegata al server", "the camera is not plugged into the server").into()));
         }
         if let Some(c) = client {
-            if !e.settings.is_allowed(c) {
-                return Err(fail(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {c} non è ammesso per questa fotocamera"), format!("client {c} is not allowed for this camera"))));
+            if !self.may_use(&e.settings, c) {
+                return Err(fail(StatusCode::FORBIDDEN, self.closed_text(&e.settings).unwrap_or_else(|| lanusb_core::tr!(format!("il client {c} non è ammesso per questa fotocamera"), format!("client {c} is not allowed for this camera"))).to_string()));
             }
         }
         // In USB fisico la fotocamera è sulla postazione, non sul server.
@@ -3919,8 +3935,8 @@ impl Server {
             return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("la webcam non è condivisa dal server o non è collegata", "the webcam is not shared by the server or not plugged in")));
         }
         if let Some(c) = client {
-            if !e.settings.is_allowed(c) {
-                return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {c} non è ammesso per questa webcam"), format!("client {c} is not allowed for this webcam"))));
+            if !self.may_use(&e.settings, c) {
+                return Err(api_err(StatusCode::FORBIDDEN, self.closed_text(&e.settings).unwrap_or_else(|| lanusb_core::tr!(format!("il client {c} non è ammesso per questa webcam"), format!("client {c} is not allowed for this webcam"))).to_string()));
             }
         }
         let name = e.settings.display_name.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| e.info.description.clone());
@@ -4233,6 +4249,20 @@ impl Server {
         self.settings.ports.portal
     }
 
+    /// Tutti i dispositivi condivisi, con chi li sta usando: solo da vedere.
+    pub fn portal_status(&self, client: Option<&str>) -> Vec<serde_json::Value> {
+        let now = self.now();
+        let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut v: Vec<DeviceView> = g.devices.iter().filter(|(_, e)| e.settings.mode != Mode::Disabled && client.is_none_or(|c| e.settings.is_allowed(c))).map(|(k, e)| self.device_view(k, e, now)).collect();
+        v.sort_by_key(|d| (d.group.is_none(), d.group.clone(), d.name.to_lowercase()));
+        v.into_iter()
+            .map(|d| {
+                serde_json::json!({ "name": d.name, "kind": d.kind, "online": d.online, "group": d.group, "note": d.note, "queue": d.state.queue.len(),
+                    "holder": d.state.holder.map(|h| h.client), "closed": d.closed.then(|| d.hours.map(|h| h.text())).flatten() })
+            })
+            .collect()
+    }
+
     /// Webcam e microfoni che un telefono può guardare e ascoltare: quelli
     /// condivisi dal server (ammessi per `client`) e quelli degli altri telefoni.
     pub fn portal_sources(&self, client: Option<&str>) -> serde_json::Value {
@@ -4241,7 +4271,7 @@ impl Server {
         {
             let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             for (k, e) in g.devices.iter() {
-                if !e.online || e.settings.mode != Mode::AutoShare || client.is_some_and(|c| !e.settings.is_allowed(c)) {
+                if !e.online || e.settings.mode != Mode::AutoShare || client.is_some_and(|c| !self.may_use(&e.settings, c)) {
                     continue;
                 }
                 let name = e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone());
@@ -5039,8 +5069,8 @@ impl Server {
             return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!(format!("l'adattatore è in USB fisico su {h}: torna disponibile quando lo rilascia"), format!("the adapter is in physical USB use on {h}: available again once released"))));
         }
         if let Some(c) = client {
-            if !e.settings.is_allowed(c) {
-                return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!(format!("il client {c} non è ammesso per questo adattatore"), format!("client {c} is not allowed for this adapter"))));
+            if !self.may_use(&e.settings, c) {
+                return Err(api_err(StatusCode::FORBIDDEN, self.closed_text(&e.settings).unwrap_or_else(|| lanusb_core::tr!(format!("il client {c} non è ammesso per questo adattatore"), format!("client {c} is not allowed for this adapter"))).to_string()));
             }
         }
         Ok(e.settings.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| e.info.description.clone()))
@@ -5163,7 +5193,7 @@ impl Server {
     fn net_adapters(&self, client: Option<&str>) -> (bool, bool) {
         let g = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let shared: Vec<&DeviceEntry> = g.devices.values().filter(|e| e.kind == DeviceKind::Network && e.online && e.settings.mode != Mode::Disabled && e.arbiter.holder_client().is_none()).collect();
-        let allowed = client.is_none_or(|c| shared.iter().any(|e| e.settings.is_allowed(c)));
+        let allowed = client.is_none_or(|c| shared.iter().any(|e| self.may_use(&e.settings, c)));
         (!shared.is_empty(), allowed)
     }
 

@@ -93,17 +93,21 @@ di Windows 11, con l'icona di LanUSB; le finestre dei programmi remoti e di
 «Stampa immagini» non restano più ferme su «Collegamento al server…»: se il
 server non si raggiunge mostrano il motivo e riprovano da sole.
 
-**Prossima versione** (0.4.4, già nel codice), funzioni nuove, spiegate in
+**Prossima versione** (0.4.5, già nel codice), funzioni nuove, spiegate in
 [FUNZIONI.md](docs/FUNZIONI.md):
 
-- **Stampa**: fototessere, più foto per foglio, strisce, provini, poster,
+- **Stampa**: fototessere, più foto per foglio, strisce, **calendari, collage e
+  istantanee**, provini, poster,
   correzione automatica, logo; più foto insieme dal tasto destro; foglio di
   prova con righelli e correzione della misura.
 - **Ristampa** delle ultime stampe con un clic, con le anteprime.
 - **Scatto in studio**: la fotocamera collegata al server e ogni foto subito
   grande sullo schermo, e sul tablet del cliente che sceglie con un cuore.
-- **Cabina foto**: webcam, conto alla rovescia, striscia e stampa, con un QR per
-  portarsi via le foto sul telefono.
+- **Cabina foto**: webcam, conto alla rovescia, striscia e stampa, sfondo al posto
+  del telo verde, cornice, GIF animata, e un QR per portarsi via le foto sul telefono.
+- **Schermo dei numeri** per il monitor del banco: ordini in preparazione e pronti.
+- **Gruppi, note e orari** dei dispositivi: ordinati per stanza, con un avviso per
+  tutti e condivisi solo quando vuoi; e **Avvisami** quando uno occupato si libera.
 - **Clienti con il telefono**: un QR sul banco e mandano le foto da stampare, o
   guardano e scelgono le loro, con il nome del negozio sulle anteprime. Niente app.
 - **Console seriale** per Arduino, bilance e stampanti 3D, da più PC insieme,
@@ -122,7 +126,7 @@ server non si raggiunge mostrano il motivo e riprovano da sole.
   della capacità vera (scopre le chiavette false).
 - **Rete e dispositivi**: prova della rete, di tastiere, mouse, lettori di
   codici e controller, accensione a distanza, riavvio di un
-  dispositivo, statistiche, avvisi ad altri programmi, ricerca con Ctrl+K.
+  dispositivo, statistiche con il costo delle stampe, avvisi ad altri programmi, ricerca con Ctrl+K.
 
 Nella stessa versione: **pacchetto dei log** di
 tutti i PC in un solo ZIP, creato dal server o da un client e, se si vuole,

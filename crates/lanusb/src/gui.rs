@@ -41,6 +41,7 @@ const EXTRA_JS: &str = include_str!("../gui/extra.js");
 const TOOLS_JS: &str = include_str!("../gui/tools.js");
 const CLIP_JS: &str = include_str!("../gui/clip.js");
 const BOOTH_JS: &str = include_str!("../gui/booth.js");
+const GIF_JS: &str = include_str!("../gui/gif.js");
 const LABELS_JS: &str = include_str!("../gui/labels.js");
 const KIT_JS: &str = include_str!("../gui/kit.js");
 const TETHER_JS: &str = include_str!("../gui/tether.js");
@@ -332,6 +333,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/uses/stop-all", post(stop_all_uses))
         .route("/api/disconnect-all", post(disconnect_all))
         .route("/api/favorites", get(get_favorites).post(set_favorite))
+        .route("/api/tell-free", post(tell_free))
         .route("/api/running-programs", get(running_programs))
         .route("/api/hot-folders", get(get_hot_folders).post(set_hot_folder))
         .route("/api/shortcuts", get(get_shortcuts).post(set_shortcuts))
@@ -373,6 +375,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/guests.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], GUESTS_JS) }))
         .route("/labels.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], LABELS_JS) }))
         .route("/booth.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], BOOTH_JS) }))
+        .route("/gif.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], GIF_JS) }))
         .route("/gallery.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], GALLERY_JS) }))
         .route("/scan.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], SCAN_JS) }))
         .route("/studio.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], STUDIO_JS) }))
@@ -1718,7 +1721,21 @@ async fn set_shortcuts(Json(p): Json<crate::client_shortcuts::ShortcutPrefs>) ->
 
 async fn get_favorites() -> Json<serde_json::Value> {
     let stream = tokio::task::spawn_blocking(crate::stream::status).await.ok();
-    Json(serde_json::json!({ "favorites": crate::favorites::load(), "paused": crate::favorites::paused(), "stream": stream }))
+    Json(serde_json::json!({ "favorites": crate::favorites::load(), "paused": crate::favorites::paused(), "stream": stream, "tell": crate::tellfree::list() }))
+}
+
+#[derive(Deserialize)]
+struct TellReq {
+    key: String,
+    on: bool,
+}
+
+/// «Avvisami quando si libera».
+async fn tell_free(Json(r): Json<TellReq>) -> Response {
+    match crate::tellfree::set(&r.key, r.on) {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
 }
 
 #[derive(Deserialize)]

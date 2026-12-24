@@ -631,7 +631,8 @@ function stopViewing() {
 }
 
 async function tabWatch() {
-  main.innerHTML = `<h2>${T('Webcam e microfoni', 'Webcams and microphones')}</h2><div id="srcs"><p class="muted">…</p></div><div id="player"></div>`;
+  main.innerHTML = `<h2>${T('Webcam e microfoni', 'Webcams and microphones')}</h2><div id="srcs"><p class="muted">…</p></div><div id="player"></div><div id="now"></div>`;
+  devicesNow(); every(5000, () => { if (!document.hidden && !state.viewing) devicesNow(); });
   let s;
   try {
     s = await api('/api/v1/m/sources');
@@ -648,6 +649,15 @@ async function tabWatch() {
   if (st) $('#gostudio').onclick = watchStudio;
   main.querySelectorAll('[data-video]').forEach((b) => (b.onclick = () => watchVideo(b.dataset.video, b.dataset.name)));
   main.querySelectorAll('[data-audio]').forEach((b) => (b.onclick = () => listenAudio(b.dataset.audio, b.dataset.name)));
+}
+
+/** Chi sta usando i dispositivi del server, solo da vedere. */
+async function devicesNow() {
+  const l = await api('/api/v1/m/state').catch(() => null), box = $('#now'); if (!l || !box || state.tab !== 'watch') return;
+  const ic = { printer: '🖨️', scanner: '🖼️', webcam: '🎥', still_camera: '📷', storage: '💾', audio: '🎙️', input: '⌨️', bluetooth: '🔵', network: '🌐' };
+  const st = (d) => (!d.online ? ['bad', T('Scollegato', 'Unplugged')] : d.holder ? ['warn', `${T('In uso', 'In use')}: ${d.holder}${d.queue ? T(` · ${d.queue} in coda`, ` · ${d.queue} waiting`) : ''}`] : d.closed ? ['warn', `${T('Fuori orario', 'Closed')} · ${d.closed}`] : ['good', T('Libero', 'Free')]);
+  let g = null; const html = !l.length ? '' : `<div class="card"><h3>${T('Dispositivi adesso', 'Devices now')}</h3><ul class="list">${l.map((d) => { const [c, t] = st(d), h = d.group !== g && (d.group || g) ? `<li class="grp">${esc(d.group || T('Senza gruppo', 'No group'))}</li>` : ''; g = d.group; return `${h}<li><span class="ic">${ic[d.kind] || '🔌'}</span><div class="grow"><div class="name">${esc(d.name)}</div><div class="st ${c}">${esc(t)}</div>${d.note ? `<div class="muted">${esc(d.note)}</div>` : ''}</div></li>`; }).join('')}</ul></div>`;
+  if (box.innerHTML !== html && box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
 }
 
 /** Le foto dello scatto in studio, a tutto schermo, con il cuore a quelle scelte. */

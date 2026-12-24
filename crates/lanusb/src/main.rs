@@ -2862,6 +2862,7 @@ async fn watch_events() {
                                                     }
                                                 });
                                             }
+                                            lanusb::tellfree::seen(e, &api, &host);
                                             if let Some(n) = lanusb::events::notification(e, &host) {
                                                 lanusb::notify::show(n);
                                             }

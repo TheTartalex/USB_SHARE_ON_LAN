@@ -35,27 +35,7 @@ pub struct Favorite {
     pub hours: Option<Hours>,
 }
 
-/// Dalle… alle… (minuti dalla mezzanotte), nei giorni scelti.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Hours {
-    pub from: u16,
-    pub to: u16,
-    /// Un bit per giorno, lunedì = 1.
-    pub days: u8,
-}
-
-impl Hours {
-    /// `day`: 0 = lunedì. Un orario che passa la mezzanotte (22–6) vale per
-    /// la sera del giorno scelto e la mattina dopo.
-    pub fn contains(&self, day: u8, minute: u16) -> bool {
-        let on = |d: u8| self.days & (1 << (d % 7)) != 0;
-        if self.from <= self.to {
-            on(day) && (self.from..self.to).contains(&minute)
-        } else {
-            (on(day) && minute >= self.from) || (on(day + 6) && minute < self.to)
-        }
-    }
-}
+pub use lanusb_core::settings::Hours;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -128,6 +108,11 @@ pub fn running_programs(all: bool) -> std::collections::BTreeSet<String> {
             (!n.is_empty() && (all || !n.starts_with("lanusb"))).then_some(n)
         })
         .collect()
+}
+
+/// Giorno (0 = lunedì) e minuto dell'orologio di questo PC.
+pub fn local_clock() -> (u8, u16) {
+    clock_of(&crate::logfile::local_now()).unwrap_or_default()
 }
 
 /// Giorno (0 = lunedì) e minuto dal testo «2026-12-23 22:40:…».

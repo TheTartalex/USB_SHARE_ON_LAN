@@ -5,3 +5,4 @@ packaging/windows/deps/
 installer-*/
 node_modules/
 packaging/windows/shell/dist/
+__pycache__/

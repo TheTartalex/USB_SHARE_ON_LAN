@@ -1889,7 +1889,7 @@ impl Drop for AbortOnDrop {
 /// Scheda con porta seriale (stampante 3D, laser, CNC).
 fn is_serial(d: &DeviceView) -> bool {
     use lanusb_core::special::Special;
-    matches!(d.special, Some(Special::Serial | Special::Printer3d | Special::Laser | Special::Cnc))
+    matches!(d.special, Some(Special::Serial | Special::Printer3d | Special::Laser | Special::Cnc | Special::Radio))
 }
 
 /// Il dispositivo si usa senza collegamento USB (AutoShare)?

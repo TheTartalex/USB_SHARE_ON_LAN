@@ -16,7 +16,28 @@ const ID_SIZES = [
 const LAYOUTS = () => [
   ['one', L('Una per foglio', 'One per sheet')], ['2', L('2 per foglio', '2 per sheet')], ['4', L('4 per foglio', '4 per sheet')], ['6', L('6 per foglio', '6 per sheet')], ['9', L('9 per foglio', '9 per sheet')],
   ['id', L('Fototessere', 'ID photos')], ['card', L('Tessere 85,6 × 54 mm', 'Cards 85.6 × 54 mm')], ['strip', L('Strisce 5 × 15 (cabina foto)', '2 × 6 in strips (photo booth)')], ['proof', L('Provini con i nomi dei file', 'Contact sheet with file names')], ['free', L('Misura a scelta (mm)', 'Custom size (mm)')], ['poster', L('Poster su più fogli', 'Poster over several sheets')],
+  ['cal', L('Calendario, una foto al mese', 'Calendar, one photo a month')], ['collage', L('Collage di tutte le foto', 'Collage of all the photos')], ['pola', L('Istantanee con il bordo bianco', 'Instant photos with a white frame')],
 ];
+// Istantanee (mm): cartoncino, foto, margine in alto.
+const POLA = { big: [88, 107, 79, 79, 5], mini: [54, 86, 46, 62, 7] };
+// Feste italiane: quelle fisse, Pasqua e lunedì dell'Angelo.
+function holidays(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), n = h + l - 7 * m + 114;
+  const easter = new Date(y, Math.floor(n / 31) - 1, (n % 31) + 1), monday = new Date(y, easter.getMonth(), easter.getDate() + 1), id = (x) => `${x.getMonth() + 1}-${x.getDate()}`;
+  return new Set(['1-1', '1-6', '4-25', '5-1', '6-2', '8-15', '11-1', '12-8', '12-25', '12-26', ...(y >= 2026 ? ['10-4'] : []), id(easter), id(monday)]);
+}
+/** Righe di un collage: ognuna alta quanto serve per stare in larghezza, poi tutte strette o allungate un poco per riempire il foglio. */
+function collageRows(list, W, H, g) {
+  let best = null; const rs = list.map(ratio), sum = rs.reduce((a, b) => a + b, 0);
+  for (let n = 1; n <= list.length; n++) {
+    const rows = Array.from({ length: n }, () => []); let at = 0;
+    rs.forEach((v, i) => { rows[Math.min(n - 1, Math.floor((at + v / 2) / (sum / n)))].push(i); at += v; });
+    if (rows.some((x) => !x.length)) continue;
+    const hs = rows.map((x) => (W - g * (x.length - 1)) / x.reduce((a, i) => a + rs[i], 0)), f = (H - g * (n - 1)) / hs.reduce((a, b) => a + b, 0), bad = Math.abs(Math.log(f));
+    if (!best || bad < best.bad) best = { bad, rows, hs: hs.map((h) => h * f) };
+  }
+  return best;
+}
 
 // Righe e colonne per `n` riquadri con le proporzioni più vicine a 3:2.
 function gridFor(n, W, H) {
@@ -61,6 +82,15 @@ function layoutSheet(o) {
       for (let j = 0; j < r; j++) for (let i = 0; i < c; i++) slots.push({ x: m + i * (w + m), y: m + j * (h + m), w, h: h - cap, cap, fit: true });
       return { w: W, h: H, slots };
     }
+    case 'pola': {
+      const [cw, ch, pw, ph, m] = POLA[o.pola] || POLA.big, S = fixed(cw, ch, 3);
+      return { ...S, slots: S.slots.map((s) => ({ x: s.x + (cw - pw) / 2, y: s.y + m, w: pw, h: ph, card: s })) };
+    }
+    case 'cal': {
+      // In piedi il mese sta sotto la foto, di traverso di fianco.
+      const m = Math.max(b, 6), tall = H >= W, k = 0.56, pic = tall ? { x: b, y: b, w: W - 2 * b, h: H * k - b } : { x: b, y: b, w: W * k - b, h: H - 2 * b };
+      return { w: W, h: H, slots: [pic], month: tall ? { x: m, y: H * k + 3, w: W - 2 * m, h: H * (1 - k) - m - 3 } : { x: W * k + 5, y: m, w: W * (1 - k) - m - 5, h: H - 2 * m } };
+    }
     case 'poster': return { w: W, h: H, slots: [{ x: 0, y: 0, w: W, h: H }], poster: o.tiles || 2, turnPage: true };
     default: {
       const n = Number(o.layout); const [c, r] = gridFor(n, W, H); const g = o.gap; const w = (W - 2 * b - (c - 1) * g) / c, f = o.footer || 0, h = (H - 2 * b - f - (r - 1) * g) / r; const slots = [];
@@ -91,6 +121,27 @@ function paginate(o, photos) {
     }
     return sheets;
   }
+  if (o.layout === 'cal') {
+    const S1 = layoutSheet(o), [y, m] = (/^\d{4}-\d{2}$/.test(o.calFrom) ? o.calFrom : nextMonth()).split('-').map(Number);
+    for (let i = 0; i < Math.max(1, Math.min(24, o.months || 12)); i++) sheets.push({ ...S1, at: new Date(y, m - 1 + i, 1), items: [{ slot: S1.slots[0], photo: list[i % list.length] }] });
+    return sheets;
+  }
+  if (o.layout === 'collage') {
+    const { w: W, h: H } = o.paper, b = o.border || 0, per = Math.max(2, o.per || 9);
+    for (let i = 0; i < list.length; i += per) {
+      const part = list.slice(i, i + per); let rest = null;
+      // Il verso del foglio che ritaglia di meno.
+      for (const [pw, ph] of [[W, H], [H, W]]) { const x = collageRows(part, pw - 2 * b, ph - 2 * b, o.gap); if (!rest || x.bad < rest.bad - 0.02) rest = { ...x, pw, ph }; }
+      const items = []; let y = b;
+      rest.rows.forEach((row, j) => {
+        const h = rest.hs[j], all = rest.pw - 2 * b - o.gap * (row.length - 1), sum = row.reduce((a, q) => a + ratio(part[q]), 0); let x = b;
+        for (const q of row) { const w = all * ratio(part[q]) / sum; items.push({ slot: { x, y, w, h }, photo: part[q] }); x += w + o.gap; }
+        y += h + o.gap;
+      });
+      sheets.push({ w: rest.pw, h: rest.ph, slots: items.map((t) => t.slot), items });
+    }
+    return sheets;
+  }
   const S0 = layoutSheet(o); const n = S0.slots.length;
   if (!n) return [{ ...S0, items: [] }];
   // Fototessere, tessere e misura fissa: una foto sola riempie il foglio.
@@ -98,6 +149,17 @@ function paginate(o, photos) {
   const src = full ? photos.flatMap((p) => Array(Math.max(0, p.count) * n).fill(p)) : list;
   for (let i = 0; i < src.length; i += n) sheets.push({ ...S0, items: src.slice(i, i + n).map((photo, k) => ({ slot: S0.slots[k], photo })) });
   return sheets;
+}
+
+const nextMonth = () => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth() + 1, 15).toISOString().slice(0, 7); };
+/** La griglia di un mese nel riquadro `a` (mm). */
+function drawMonth(g, a, at, k, ink = '#222') {
+  const y = at.getFullYear(), m = at.getMonth(), loc = IT ? 'it-IT' : 'en-GB', days = new Date(y, m + 1, 0).getDate(), first = (at.getDay() + 6) % 7, rows = Math.ceil((first + days) / 7), red = '#c62828', fest = IT ? holidays(y) : new Set();
+  const title = Math.min(a.h * 0.17, a.w * 0.105), cw = a.w / 7, top = a.y + title * 1.45, head = Math.min(a.h * 0.08, cw * 0.42), rh = (a.y + a.h - top - head) / rows, fs = Math.min(rh * 0.62, cw * 0.5), name = at.toLocaleDateString(loc, { month: 'long' });
+  const put = (t, x, yy, px, col, w = 500, al = 'center') => { g.fillStyle = col; g.textAlign = al; g.textBaseline = 'middle'; g.font = `${w} ${px * k}px "Segoe UI", system-ui, sans-serif`; g.fillText(t, x * k, yy * k); };
+  put(name[0].toUpperCase() + name.slice(1), a.x, a.y + title * 0.6, title, ink, 700, 'left'); put(String(y), a.x + a.w, a.y + title * 0.66, title * 0.7, ink, 400, 'right');
+  for (let i = 0; i < 7; i++) put(new Date(2024, 0, 1 + i).toLocaleDateString(loc, { weekday: 'short' }).slice(0, 3), a.x + (i + 0.5) * cw, top + head / 2, Math.min(head * 0.62, cw * 0.3), i === 6 ? red : '#777', 600);
+  for (let d = 1; d <= days; d++) { const c = (first + d - 1) % 7, r = Math.floor((first + d - 1) / 7); put(String(d), a.x + (c + 0.5) * cw, top + head + (r + 0.5) * rh, fs, c === 6 || fest.has(`${m + 1}-${d}`) ? red : ink, c === 6 || fest.has(`${m + 1}-${d}`) ? 700 : 500); }
 }
 
 const ratio = (p) => (p.rot % 180 ? p.h / p.w : p.w / p.h);
@@ -108,11 +170,12 @@ function drawSheet(g, sheet, o, k, img, { guides = false, sel = null } = {}) {
   g.imageSmoothingQuality = 'high';
   for (const { slot: s, photo: p, part } of sheet.items) {
     const im = img(p); if (!im) continue;
+    if (s.card) { const c = s.card; g.fillStyle = '#fff'; g.fillRect(c.x * k, c.y * k, c.w * k, c.h * k); if (o.cut) { g.strokeStyle = '#c4c4c4'; g.lineWidth = Math.max(1, .15 * k); g.strokeRect(c.x * k, c.y * k, c.w * k, c.h * k); } }
     // Nei riquadri piccoli la foto si gira da sola per riempire meglio.
-    const turn = o.turn && !['one', 'id', 'poster', 'strip', 'proof'].includes(o.layout) && (ratio(p) > 1) !== (s.w > s.h) && Math.abs(ratio(p) - 1) > 0.05 ? 90 : 0;
+    const turn = o.turn && !['one', 'id', 'poster', 'strip', 'proof', 'cal', 'collage', 'pola'].includes(o.layout) && (ratio(p) > 1) !== (s.w > s.h) && Math.abs(ratio(p) - 1) > 0.05 ? 90 : 0;
     const rot = (p.rot + turn) % 360; const side = rot % 180 !== 0;
     const pw = side ? im.height : im.width, ph = side ? im.width : im.height;
-    const fit = s.fit || o.fit === 'fit';
+    const fit = s.fit || (o.fit === 'fit' && !['collage', 'pola'].includes(o.layout));
     const n = part ? part[2] : 1; const W = s.w * n, H = s.h * n;
     let z = (fit ? Math.min(W / pw, H / ph) : Math.max(W / pw, H / ph)) * (fit ? 1 : p.zoom);
     const ox = Math.max(0, (pw * z - W) / 2), oy = Math.max(0, (ph * z - H) / 2);
@@ -130,6 +193,10 @@ function drawSheet(g, sheet, o, k, img, { guides = false, sel = null } = {}) {
       g.globalAlpha = at === 'c' ? 0.28 : 0.92; g.drawImage(L0, x * k, y * k, w * k, h * k); g.globalAlpha = 1;
     }
     if (s.cap) { g.fillStyle = '#222'; g.font = `${2.7 * k}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'top'; g.fillText(p.name.slice(0, 34), (s.x + s.w / 2) * k, (s.y + s.h + 1) * k, s.w * k); }
+    if (s.card) {
+      const t = o.names ? p.name.replace(/\.[^.]+$/, '') : o.caption, c = s.card, free = c.y + c.h - s.y - s.h;
+      if (t) { const font = (z) => `${z * k}px "Segoe Print", "Bradley Hand", "Noteworthy", "Comic Sans MS", cursive, sans-serif`; g.fillStyle = '#2b2b2b'; g.textAlign = 'center'; g.textBaseline = 'middle'; const z = Math.min(8, free * 0.42); g.font = font(z); g.font = font(z * Math.min(1, s.w * k / Math.max(1, g.measureText(t).width))); g.fillText(t, (s.x + s.w / 2) * k, (s.y + s.h + free / 2) * k); }
+    }
     if (guides && o.layout === 'id') {
       // Guida del viso: ovale con l'altezza giusta. Non si stampa.
       const [a, b] = o.id[4], f = (a + b) / 2; g.strokeStyle = 'rgba(0,95,184,.85)'; g.lineWidth = Math.max(1, .3 * k); g.setLineDash([1.4 * k, 1 * k]);
@@ -137,6 +204,7 @@ function drawSheet(g, sheet, o, k, img, { guides = false, sel = null } = {}) {
     }
     if (guides && sel === p) { g.strokeStyle = '#ff9500'; g.lineWidth = Math.max(2, .5 * k); g.strokeRect(s.x * k + 1, s.y * k + 1, s.w * k - 2, s.h * k - 2); }
   }
+  if (sheet.month && sheet.at) drawMonth(g, sheet.month, sheet.at, k, o.ink);
   if (sheet.strips) {
     g.fillStyle = o.ink || '#333'; g.textAlign = 'center'; g.textBaseline = 'middle';
     // Una o due righe, rimpicciolite se non ci stanno.
@@ -156,7 +224,7 @@ function drawSheet(g, sheet, o, k, img, { guides = false, sel = null } = {}) {
   if (o.cut && (sheet.marks || sheet.strips || sheet.poster)) {
     g.strokeStyle = '#777'; g.lineWidth = Math.max(1, .12 * k); const line = (a, b, c, d) => { g.beginPath(); g.moveTo(a * k, b * k); g.lineTo(c * k, d * k); g.stroke(); };
     if (sheet.strips) for (let i = 1; i < sheet.strips; i++) line(i * sheet.sw, 0, i * sheet.sw, sheet.h);
-    else if (sheet.marks) for (const { slot: s } of sheet.items) for (const [x, y, a, b] of [[s.x, s.y, -1, -1], [s.x + s.w, s.y, 1, -1], [s.x, s.y + s.h, -1, 1], [s.x + s.w, s.y + s.h, 1, 1]]) { line(x + a * .4, y, x + a * 2, y); line(x, y + b * .4, x, y + b * 2); }
+    else if (sheet.marks && o.layout !== 'pola') for (const { slot: s } of sheet.items) for (const [x, y, a, b] of [[s.x, s.y, -1, -1], [s.x + s.w, s.y, 1, -1], [s.x, s.y + s.h, -1, 1], [s.x + s.w, s.y + s.h, 1, 1]]) { line(x + a * .4, y, x + a * 2, y); line(x, y + b * .4, x, y + b * 2); }
   }
   g.restore();
 }
@@ -164,7 +232,7 @@ function drawSheet(g, sheet, o, k, img, { guides = false, sel = null } = {}) {
 // Correzione delle misure: le stampanti senza bordi ingrandiscono un poco.
 function scaled(sheet, pct) {
   const f = 100 / pct; if (Math.abs(f - 1) < 1e-4) return sheet;
-  const t = (s) => ({ ...s, x: sheet.w / 2 + (s.x - sheet.w / 2) * f, y: sheet.h / 2 + (s.y - sheet.h / 2) * f, w: s.w * f, h: s.h * f });
+  const t = (s) => ({ ...s, x: sheet.w / 2 + (s.x - sheet.w / 2) * f, y: sheet.h / 2 + (s.y - sheet.h / 2) * f, w: s.w * f, h: s.h * f, ...(s.card ? { card: t(s.card) } : {}) });
   return { ...sheet, items: sheet.items.map((i) => ({ ...i, slot: t(i.slot) })) };
 }
 
@@ -238,7 +306,7 @@ async function printStudio(d, files = [], { preset = '' } = {}) {
   const capsWait = feats.includes('print-caps') ? srv(`/devices/${enc(d.key)}/print-caps?client=${enc(S.me.name)}`).catch(() => null) : Promise.resolve(null);
   const memKey = `lanusb-print:${d.key}`;
   let mem = {}; try { mem = JSON.parse(localStorage.getItem(memKey) || '{}'); } catch (e) { mem = {}; }
-  const o = { layout: 'one', fit: 'fill', gap: 2, border: 0, fw: 90, fh: 130, frames: 3, tiles: 2, bri: 100, con: 100, sat: 100, bw: false, cut: true, turn: true, repeat: true, caption: '', scale: 100, dpi: 300, auto: false, logoAt: 'br', logoSize: 22, ...mem };
+  const o = { layout: 'one', fit: 'fill', gap: 2, border: 0, fw: 90, fh: 130, frames: 3, tiles: 2, bri: 100, con: 100, sat: 100, bw: false, cut: true, turn: true, repeat: true, caption: '', scale: 100, dpi: 300, auto: false, logoAt: 'br', logoSize: 22, months: 12, per: 9, pola: 'big', names: false, ...mem, calFrom: nextMonth() };
   o.logo = null;
   o.id = ID_SIZES.find((x) => x[0] === mem.idName) || ID_SIZES[0]; Object.assign(o, { bri: 100, con: 100, sat: 100, bw: false, caption: '' });
   let papers = PAPERS_STD().map(([name, label, w, h]) => ({ name, label, w, h }));
@@ -272,7 +340,7 @@ async function printStudio(d, files = [], { preset = '' } = {}) {
     <div class="dlg-actions"><label class="meta">${L('Copie di ogni foglio', 'Copies of each sheet')} <input type="number" name="copies" min="1" max="99" value="1" style="width:64px"></label><span class="grow"></span><button class="btn" value="" formnovalidate>${L('Annulla', 'Cancel')}</button><button class="btn" type="button" id="st-save">${L('Salva i fogli', 'Save the sheets')}</button><button class="btn p" type="button" id="st-go" disabled>${L('Stampa', 'Print')}</button></div>`, { wide: true, cls: 'dlg-studio' });
   const form = $('#dlg-form'); const view = $('#st-view'); const el = form.elements;
   const msg = (t) => { if ($('#st-msg')) $('#st-msg').textContent = t; };
-  const remember = () => localStorage.setItem(memKey, JSON.stringify({ dpi: o.dpi, auto: o.auto, logoAt: o.logoAt, logoSize: o.logoSize, layout: o.layout, fit: o.fit, gap: o.gap, border: o.border, fw: o.fw, fh: o.fh, frames: o.frames, tiles: o.tiles, cut: o.cut, turn: o.turn, repeat: o.repeat, scale: o.scale, idName: o.id[0], paperName: o.paper.name || o.paper.label }));
+  const remember = () => localStorage.setItem(memKey, JSON.stringify({ dpi: o.dpi, auto: o.auto, logoAt: o.logoAt, logoSize: o.logoSize, layout: o.layout, fit: o.fit, gap: o.gap, border: o.border, fw: o.fw, fh: o.fh, frames: o.frames, tiles: o.tiles, cut: o.cut, turn: o.turn, repeat: o.repeat, scale: o.scale, months: o.months, per: o.per, pola: o.pola, names: o.names, idName: o.id[0], paperName: o.paper.name || o.paper.label }));
   const fillPapers = (def) => {
     el.paper.innerHTML = papers.map((p, i) => `<option value="${i}">${esc(p.label)}</option>`).join('');
     const want = mem.paperName || def;
@@ -298,14 +366,18 @@ async function printStudio(d, files = [], { preset = '' } = {}) {
     if (l === 'free') h += num('fw', L('Larghezza mm', 'Width mm'), 10, 600, 0.5) + num('fh', L('Altezza mm', 'Height mm'), 10, 900, 0.5);
     if (l === 'strip') h += num('frames', L('Foto per striscia', 'Photos per strip'), 2, 6);
     if (l === 'poster') h += num('tiles', L('Fogli per lato', 'Sheets per side'), 2, 6);
-    if (!['id', 'proof', 'poster'].includes(l)) h += fit;
-    if (['one', '2', '4', '6', '9'].includes(l)) h += num('border', L('Bordo bianco mm', 'White border mm'), 0, 40);
-    if (['2', '4', '6', '9', 'free', 'card'].includes(l)) h += num('gap', L('Spazio tra le foto mm', 'Space between photos mm'), 0, 20);
-    if (['one', 'strip'].includes(l)) h += `<label class="field">${L('Scritta', 'Caption')} <input type="text" data-o="caption" maxlength="60" value="${esc(o.caption)}" placeholder="${L('es. data o nome', 'e.g. date or name')}"></label>`;
+    if (l === 'cal') h += `<label class="field">${L('Dal mese', 'From month')} <input type="month" data-o="calFrom" min="2000-01" max="2100-12" value="${o.calFrom}"></label>` + num('months', L('Quanti mesi', 'How many months'), 1, 24);
+    if (l === 'collage') h += num('per', L('Foto per foglio, al massimo', 'Photos per sheet, at most'), 2, 40);
+    if (l === 'pola') h += `<label class="field">${L('Formato', 'Size')} <select data-o="pola"><option value="big" ${o.pola === 'big' ? 'selected' : ''}>${L('Grande 88 × 107 mm', 'Large 88 × 107 mm')}</option><option value="mini" ${o.pola === 'mini' ? 'selected' : ''}>${L('Piccolo 54 × 86 mm', 'Small 54 × 86 mm')}</option></select></label>`;
+    if (!['id', 'proof', 'poster', 'collage', 'pola'].includes(l)) h += fit;
+    if (['one', '2', '4', '6', '9', 'cal', 'collage'].includes(l)) h += num('border', L('Bordo bianco mm', 'White border mm'), 0, 40);
+    if (['2', '4', '6', '9', 'free', 'card', 'collage'].includes(l)) h += num('gap', L('Spazio tra le foto mm', 'Space between photos mm'), 0, 20);
+    if (['one', 'strip', 'pola'].includes(l)) h += `<label class="field">${L('Scritta', 'Caption')} <input type="text" data-o="caption" maxlength="60" value="${esc(o.caption)}" placeholder="${L('es. data o nome', 'e.g. date or name')}"></label>`;
     if (['id', 'card', 'free'].includes(l)) h += chk('repeat', L('Riempi il foglio con la stessa foto', 'Fill the sheet with the same photo'));
     if (['2', '4', '6', '9', 'free', 'card'].includes(l)) h += chk('turn', L('Gira le foto per riempire meglio', 'Turn the photos to fill better'));
+    if (l === 'pola') h += chk('names', L('Scrivi il nome del file invece della scritta', 'Write the file name instead of the caption')) + chk('cut', L('Contorno da ritagliare', 'Outline to cut along'));
     if (['id', 'card', 'free', 'strip'].includes(l)) h += chk('cut', L('Segni di taglio', 'Cut marks'));
-    if (['id', 'card', 'free'].includes(l)) h += `<label class="field" title="${L('Stampa, misura una foto con il righello: se esce più grande o più piccola scrivi qui la percentuale (es. 102)', 'Print, measure a photo with a ruler: if it comes out larger or smaller write the percentage here (e.g. 102)')}">${L('La stampante ingrandisce del %', 'The printer enlarges to %')} <input type="number" data-o="scale" min="90" max="110" step="0.1" value="${o.scale}"></label>`;
+    if (['id', 'card', 'free', 'pola'].includes(l)) h += `<label class="field" title="${L('Stampa, misura una foto con il righello: se esce più grande o più piccola scrivi qui la percentuale (es. 102)', 'Print, measure a photo with a ruler: if it comes out larger or smaller write the percentage here (e.g. 102)')}">${L('La stampante ingrandisce del %', 'The printer enlarges to %')} <input type="number" data-o="scale" min="90" max="110" step="0.1" value="${o.scale}"></label>`;
     $('#st-opts').innerHTML = h;
     $('#st-opts').querySelectorAll('[data-o]').forEach((i) => {
       i.oninput = () => {
@@ -321,7 +393,7 @@ async function printStudio(d, files = [], { preset = '' } = {}) {
   let kpx = 1;
   function draw() {
     if (!document.contains(view)) return;
-    sheets = paginate(o, photos).map((s) => scaled(s, ['id', 'card', 'free'].includes(o.layout) ? o.scale : 100));
+    sheets = paginate(o, photos).map((s) => scaled(s, ['id', 'card', 'free', 'pola'].includes(o.layout) ? o.scale : 100));
     page = Math.max(0, Math.min(page, sheets.length - 1));
     const s = sheets[page];
     $('#st-empty').hidden = !!s; view.hidden = !s;
@@ -383,7 +455,7 @@ async function printStudio(d, files = [], { preset = '' } = {}) {
     thumbs(); draw();
   }
   // Formati preferiti: impaginazione, carta e opzioni con un nome.
-  const KEEP = ['layout', 'fit', 'gap', 'border', 'fw', 'fh', 'frames', 'tiles', 'cut', 'turn', 'repeat', 'scale', 'dpi', 'auto', 'caption', 'bri', 'con', 'sat', 'bw'];
+  const KEEP = ['layout', 'fit', 'gap', 'border', 'fw', 'fh', 'frames', 'tiles', 'cut', 'turn', 'repeat', 'scale', 'months', 'per', 'pola', 'names', 'dpi', 'auto', 'caption', 'bri', 'con', 'sat', 'bw'];
   const presets = () => jsonOf('lanusb-print-presets', []);
   function drawPresets(on = '') {
     const l = presets();
@@ -449,7 +521,7 @@ async function printStudio(d, files = [], { preset = '' } = {}) {
   let drag = null;
   view.onpointerdown = (e) => { const h = hit(e); if (!h) return; if (sel !== h.photo) { sel = h.photo; thumbs(); } drag = { h, x: e.clientX, y: e.clientY, dx: sel.dx, dy: sel.dy }; view.setPointerCapture(e.pointerId); draw(); };
   view.onpointermove = (e) => {
-    if (!drag || o.fit === 'fit') return; const { h } = drag; const n = h.part ? h.part[2] : 1; const p = h.photo;
+    if (!drag || (o.fit === 'fit' && !['collage', 'pola'].includes(o.layout))) return; const { h } = drag; const n = h.part ? h.part[2] : 1; const p = h.photo;
     const pr = ratio(p); const W = h.slot.w * n, H = h.slot.h * n; const z = pr > W / H ? H : W / pr; // altezza della foto che riempie
     const ox = Math.max(0.01, (z * pr * p.zoom - W) / 2), oy = Math.max(0.01, (z * p.zoom - H) / 2); const lim = (v) => Math.max(-1, Math.min(1, v));
     p.dx = lim(drag.dx + (e.clientX - drag.x) / kpx / ox); p.dy = lim(drag.dy + (e.clientY - drag.y) / kpx / oy); paint();
@@ -467,14 +539,14 @@ async function printStudio(d, files = [], { preset = '' } = {}) {
     for (const [p, b] of cache) if (!need.has(p)) { b.close(); cache.delete(p); }
     for (const p of need) if (!cache.has(p)) {
       // Molte foto sul foglio: bastano i pixel che si stampano.
-      const slot = s.items.find((x) => x.photo === p); const px = Math.max(slot.slot.w, slot.slot.h) * k * p.zoom * (slot.part ? slot.part[2] : 1) * 1.6;
+      const slot = s.items.find((x) => x.photo === p); const px = Math.max(...s.items.filter((x) => x.photo === p).flatMap((x) => [x.slot.w, x.slot.h])) * k * p.zoom * (slot.part ? slot.part[2] : 1) * 1.6;
       const f = Math.min(1, px / Math.min(p.w, p.h)); const b = await createImageBitmap(p.file);
       if (f < 0.7) { cache.set(p, await createImageBitmap(b, { resizeWidth: Math.round(b.width * f), resizeHeight: Math.round(b.height * f), resizeQuality: 'high' })); b.close(); } else cache.set(p, b);
     }
     drawSheet(c.getContext('2d'), s, o, k, (p) => cache.get(p));
     return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error(L('foglio non creato', 'sheet not created')))), 'image/jpeg', +o.dpi > 300 ? 1 : 0.97));
   }
-  const title = (i) => { const s = sheets[i]; const base = fixName((s.items[0] ? s.items[0].photo.name : 'foto').replace(/\.[^.]+$/, '')); return `${base}${sheets.length > 1 ? `-${i + 1}` : ''}.jpg`; };
+  const title = (i) => { const s = sheets[i]; const base = fixName((s.items[0] ? s.items[0].photo.name : 'foto').replace(/\.[^.]+$/, '')); return s.at ? `${L('calendario', 'calendar')}-${s.at.getFullYear()}-${String(s.at.getMonth() + 1).padStart(2, '0')}.jpg` : `${base}${sheets.length > 1 ? `-${i + 1}` : ''}.jpg`; };
   $('#st-save').onclick = async () => {
     const cache = new Map();
     try { for (let i = 0; i < sheets.length; i++) { msg(L(`Foglio ${i + 1} di ${sheets.length}…`, `Sheet ${i + 1} of ${sheets.length}…`)); const u = URL.createObjectURL(await render(i, cache)); downloadUrl(u, title(i)); setTimeout(() => URL.revokeObjectURL(u), 60000); } msg(L('Fogli salvati nella cartella Download', 'Sheets saved in the Downloads folder')); } catch (e) { msg(e.message); }

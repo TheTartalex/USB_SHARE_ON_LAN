@@ -13,6 +13,7 @@ const M3 = (() => {
     const n = (d.name || '').toLowerCase();
     if (String(d.key || '').startsWith('tel-')) return 'phone';
     if (NAMES.includes(d.special)) return d.special;
+    const near = { midi: 'audio', radio: 'network', tablet: 'other', deck: 'keyboard', barcode: 'other', ups: 'other' }[d.special]; if (near) return near;
     if (d.kind === 'printer') return /\bds-?[68]20/.test(n) ? 'dnp' : /sure\s?lab|\b(sl-?)?d[78]00\b/.test(n) ? 'surelab' : /\b(dnp|ds-?\d{2,3}|qw-?410|rx-?1|cp-?d\d|citizen c[xyw]|hiti|selphy|sinfonia|mitsubishi)/.test(n) ? 'photo_printer' : /sl-?d\d|frontier|minilab/.test(n) ? 'lab_printer' : 'printer';
     if (d.kind === 'webcam') return /futudent|procam|intraoral|dental|endoscop|microscop/.test(n) ? 'medical_camera' : 'webcam';
     if (d.kind === 'storage') return /ultra|cruzer|stick|flash|datatraveler|pen|usb 3/.test(n) && !/ssd|hdd|portable/.test(n) ? 'storage' : 'disk';

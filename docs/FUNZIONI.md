@@ -1,4 +1,4 @@
-# Le funzioni, una per una (dalla 0.4.4)
+# Le funzioni, una per una (dalla 0.4.5)
 
 Tutto quello che si può fare oltre a collegare un dispositivo. Nella finestra di
 LanUSB sta quasi tutto nella pagina **Strumenti**; con **Ctrl+K** si cercano
@@ -29,6 +29,11 @@ client, a 300 o 600 dpi, e al server manda fogli già pronti:
 - **fototessere** con le misure dei documenti (35 × 45, 51 × 51, 50 × 70…) e la
   guida per l'altezza del viso, che non si stampa;
 - **strisce 5 × 15**, come nelle cabine;
+- **calendario**: una foto al mese, da quando vuoi e per quanti mesi vuoi, con le
+  feste italiane in rosso;
+- **collage**: tutte le foto sullo stesso foglio, ognuna con le sue proporzioni;
+- **istantanee** con il bordo bianco e la scritta sotto (o il nome del file), 88 × 107
+  o 54 × 86 mm, con il contorno da ritagliare;
 - «Migliora» (toglie velature e dominanti), luminosità, contrasto,
   saturazione, bianco e nero, logo, scritta, segni di taglio, correzione della
   misura per le stampanti che ingrandiscono;
@@ -73,6 +78,12 @@ Si scelgono webcam, stampante, carta, sfondo, scritta, data, logo e colori
 cartella Download e nei file in comune, da dove li prendono i telefoni
 autorizzati. La parte chiara dell'inquadratura è quella che finisce in stampa.
 Si esce con Esc.
+
+**Fondale e cornice**: con un telo verde o blu dietro alle persone si mette al suo
+posto un'immagine tua, che si vede già mentre ci si mette in posa. La cornice è un
+PNG trasparente sopra al foglio, o sopra ogni striscia: se ha altre proporzioni gli
+angoli non si deformano. **GIF animata**: qualche fotogramma prima di ogni scatto,
+salvata e scaricata insieme alle foto.
 
 Con «Alla fine mostra un QR» chi è in posa inquadra il codice e si scarica
 foglio e singole foto sul telefono, collegato alla stessa rete. Ogni giro di
@@ -156,6 +167,10 @@ Se il cliente può soltanto guardare, si può mettere una **scritta sopra le
 anteprime** (per esempio il nome del negozio): la aggiunge il server, quindi non si
 toglie dal telefono, e in cambio le foto si vedono anche a tutto schermo. Gli
 originali restano puliti e non escono finché non lo si permette.
+
+**Schermo dei numeri**: su un monitor al banco, a tutto schermo, i numeri degli ordini
+in preparazione e quelli pronti da ritirare, senza nomi, con un suono quando ne arriva
+uno. Sotto c'è il QR per mandare le foto. Si chiude con Esc.
 
 ## Etichette
 
@@ -282,7 +297,18 @@ stampa 3D. Per i programmi (Arduino IDE, PrusaSlicer, LightBurn) serve invece
 - **Accensione a distanza** (Wake on LAN) dei PC abbinati e del server.
 - **Riavvia dispositivo**: come staccare e riattaccare il cavo, senza alzarsi.
   Non si può mentre qualcuno lo usa.
-- **Statistiche**: quanto e da chi è usato ogni dispositivo.
+- **Statistiche**: quanto e da chi è usato ogni dispositivo. Con «Costo delle
+  stampe…» si scrive quanto costa una stampa su ogni stampante e si vede la spesa
+  per giorno, per dispositivo e per PC.
+- **Avvisami**: se un dispositivo è occupato o scollegato, una notifica quando si può
+  usare, senza mettersi in coda. Vale una volta sola, per un giorno.
+- **Gruppi, note e orari**: nelle impostazioni di un dispositivo si scrive il gruppo
+  («Sala pose», «Banco»), una nota che vedono tutti («Carta lucida nel cassetto») e,
+  se serve, i giorni e le ore in cui è condiviso. Fuori orario i client lo vedono ma
+  non lo possono prendere (chi lo sta già usando finisce con calma); il server sì, sempre.
+- **Riconosciuti da soli** anche tastiere MIDI, tavolette grafiche, Stream Deck,
+  lettori di codici, gruppi di continuità e chiavette Zigbee, Z-Wave e SDR, con il
+  consiglio su come usarli. Non vengono tolti per inattività.
 - Prove per microfoni e controller dalla loro scheda.
 - **Prova tastiera, mouse e lettore** (Strumenti): quanti tasti insieme
   riconosce la tastiera, quante volte al secondo arriva davvero il mouse,

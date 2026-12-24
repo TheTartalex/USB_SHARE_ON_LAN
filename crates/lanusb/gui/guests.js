@@ -101,10 +101,33 @@ async function guestSign(link, url) {
   downloadUrl(u, `${link.title.replace(/[\\/:*?"<>|]/g, '_')}.pdf`); setTimeout(() => URL.revokeObjectURL(u), 60000);
 }
 
+/** Lo schermo del banco: i numeri degli ordini, a tutto schermo. Niente nomi. */
+async function numberBoard(base) {
+  const root = document.createElement('div'); root.className = 'nb'; root.tabIndex = -1;
+  root.innerHTML = `<section class="nb-r"><h2>${L('Pronti da ritirare', 'Ready to collect')}</h2><div class="nb-n" aria-live="polite"></div></section><section class="nb-w"><h2>${L('In preparazione', 'Being prepared')}</h2><div class="nb-n"></div></section><footer class="nb-q" hidden><div class="nb-c"></div><p><b></b><span>${L('Inquadra il codice e manda le tue foto da stampare', 'Scan the code and send your photos to print')}</span></p></footer><button type="button" class="nb-x" aria-label="${L('Chiudi', 'Close')}" title="${L('Chiudi (Esc)', 'Close (Esc)')}">✕</button>`;
+  document.body.append(root); root.focus(); if (root.requestFullscreen) root.requestFullscreen().catch(() => {});
+  let ready = null, on = true, qrOf = '', lock = null; const wake = async () => { try { lock = navigator.wakeLock && await navigator.wakeLock.request('screen'); } catch (_) { /* non serve */ } }; wake();
+  const close = () => { on = false; clearInterval(t); root.remove(); document.removeEventListener('keydown', key, true); document.removeEventListener('visibilitychange', back); if (lock) lock.release().catch(() => {}); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
+  const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } }, back = () => { if (!document.hidden) wake(); };
+  document.addEventListener('keydown', key, true); document.addEventListener('visibilitychange', back); root.querySelector('.nb-x').onclick = close;
+  // A schermo intero Esc lo prende il browser: uscendo da lì si chiude anche questo.
+  root.onfullscreenchange = () => { if (!document.fullscreenElement && on) close(); };
+  const chime = () => { try { const a = new AudioContext(); [[880, 0], [1175, 0.18]].forEach(([f, at]) => { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0.0001, a.currentTime + at); g.gain.exponentialRampToValueAtTime(0.22, a.currentTime + at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + at + 0.7); o.connect(g).connect(a.destination); o.start(a.currentTime + at); o.stop(a.currentTime + at + 0.75); }); setTimeout(() => a.close(), 1500); } catch (_) { /* senza audio */ } };
+  // Resta nel DOM chi c'era già: si anima solo il numero nuovo.
+  const fill = (box, l) => { const have = new Map([...box.children].map((e) => [e.dataset.n, e])); l.forEach((v) => { let e = have.get(v.k); if (!e) { e = document.createElement('b'); e.dataset.n = v.k; e.textContent = v.n; } have.delete(v.k); box.append(e); }); have.forEach((e) => e.remove()); box.classList.toggle('few', l.length < 4); box.classList.toggle('none', !l.length); };
+  const draw = async () => {
+    const r = await srv('/guests', { fresh: true }); if (!on) return; const all = r.links.filter((x) => !x.link.booth).flatMap((x) => x.visitors.filter((v) => v.done && v.number).map((v) => ({ k: `${x.link.id} ${v.id}`, n: v.number, ready: v.ready, at: v.at }))).sort((a, b) => b.at - a.at || b.n - a.n);
+    const up = all.filter((v) => v.ready).slice(0, 12), wait = all.filter((v) => !v.ready).slice(0, 18).reverse(); fill(root.querySelector('.nb-r .nb-n'), up); fill(root.querySelector('.nb-w .nb-n'), wait);
+    if (ready && up.some((v) => !ready.has(v.k))) chime(); ready = new Set(up.map((v) => v.k));
+    const l = (r.links.find((x) => x.link.kind === 'take' && !x.link.booth && (!x.link.expires || x.link.expires * 1000 > Date.now())) || {}).link, u = l ? `${base()}/c/${l.id}` : ''; if (u === qrOf) return; qrOf = u; const q = root.querySelector('.nb-q'); q.hidden = !l; if (l) { q.querySelector('.nb-c').innerHTML = qrSvg((await call('/api/qr', { method: 'POST', json: [u] }))[0]); q.querySelector('b').textContent = l.title; }
+  };
+  const t = setInterval(() => draw().catch(() => {}), 3000); await draw();
+}
+
 async function pageGuests(main, _arg, alive) {
   if (!(await ensureConnected())) return needServer(main);
   main.innerHTML = `<div class="head"><div><h1>${L('Clienti con il telefono', 'Customers with a phone')}</h1><p class="sub">${L('Un QR e il cliente ti manda le foto da stampare, o guarda e sceglie le sue. Niente app, niente chiavette, niente e‑mail.', 'One QR code and the customer sends you photos to print, or looks at theirs and chooses. No app, no memory sticks, no e‑mail.')}</p></div>
-    <div class="actions"><button class="btn" type="button" id="gb-give">${L('Consegna foto…', 'Hand over photos…')}</button><button class="btn p" type="button" id="gb-take">${L('Ricevi foto…', 'Receive photos…')}</button></div></div><div id="gb"><div class="empty">…</div></div><input type="file" id="gb-f" multiple hidden accept="image/*,application/pdf,video/mp4,video/quicktime">`;
+    <div class="actions"><button class="btn" type="button" id="gb-board" hidden title="${L('Da mettere su un monitor al banco: i numeri in preparazione e quelli da ritirare, senza nomi', 'For a monitor at the counter: the numbers being prepared and those to collect, without names')}">${L('Schermo dei numeri', 'Number board')}</button><button class="btn" type="button" id="gb-give">${L('Consegna foto…', 'Hand over photos…')}</button><button class="btn p" type="button" id="gb-take">${L('Ricevi foto…', 'Receive photos…')}</button></div></div><div id="gb"><div class="empty">…</div></div><input type="file" id="gb-f" multiple hidden accept="image/*,application/pdf,video/mp4,video/quicktime">`;
   if (!(await features()).includes('guests')) { if (alive()) { $('#gb').innerHTML = `<div class="empty">${L('Il server va aggiornato a LanUSB 0.4.4.', 'The server needs LanUSB 0.4.4.')}</div>`; $('#gb-give').disabled = $('#gb-take').disabled = true; } return; }
   let data = null, shown = '', base = localStorage.getItem('lanusb-gbase') || ''; const qr = new Map(), open = new Set(); let target = null;
   const left = (l) => { if (!l.expires) return L('sempre attivo', 'always on'); const h = (l.expires - Date.now() / 1000) / 3600; return h <= 0 ? L('scaduto', 'expired') : h < 1 ? L('meno di un’ora', 'less than an hour') : h < 48 ? L(`ancora ${Math.round(h)} ore`, `${Math.round(h)} more hours`) : L(`ancora ${Math.round(h / 24)} giorni`, `${Math.round(h / 24)} more days`); };
@@ -126,6 +149,7 @@ async function pageGuests(main, _arg, alive) {
     if (!r.bases.includes(base)) base = r.bases[0] || '';
     const url = (l) => `${base}/c/${l.id}`, miss = r.links.map((x) => url(x.link)).filter((u) => !qr.has(u));
     if (miss.length) { const q = await call('/api/qr', { method: 'POST', json: miss.slice(0, 400) }); miss.forEach((u, i) => qr.set(u, q[i])); if (!alive()) return; }
+    $('#gb-board').hidden = !r.links.length;
     const k = JSON.stringify([r, booth.map((x) => x.link.id), base, [...open], Math.floor(Date.now() / 60000)]); if (k === shown) return; shown = k;
     $('#gb').innerHTML = r.links.length ? r.links.map((x) => {
       const l = x.link;
@@ -150,6 +174,7 @@ async function pageGuests(main, _arg, alive) {
     each('print', (s, b) => { const [x, v] = find(s); if (!v) return; const who = x.link.kind === 'take' ? v.id : '', t = b.textContent; const m = x.link.formats[s.split(' ')[2]], ls = m && v.order.filter((o) => o.format === m.name), fs = by(x, v).filter((f) => isPhoto(f.name)); printFromDisk(ls ? ls.map((o) => ({ ...(fs.find((f) => f.name === o.file) || {}), copies: o.copies })).filter((f) => f.name) : fs, { preset: m && m.name, url: (n) => gbUrl(x.link.id, n, who), thumb: (f, lv) => gbUrl(x.link.id, f.name, who, `&thumb=${lv}`), bar: (m) => { b.disabled = !!m; b.textContent = m || t; } }).catch((e) => toast(e.message, true)); });
   }
   const fresh = () => { shown = ''; return draw(); };
+  $('#gb-board').onclick = () => numberBoard(() => base).catch((e) => toast(e.message, true));
   const add = async (id, files) => { if (files.length) await giveFiles(id, files, (t) => { const b = $(`[data-bar="${id}"]`); if (b && t) b.textContent = t; }).catch((e) => toast(e.message, true)); if (alive()) fresh(); };
   $('#gb-f').onchange = async (e) => { const f = [...e.target.files]; e.target.value = ''; if (target) await add(target, f); };
   $('#gb-take').onclick = async () => { if (await newGuestLink('take')) fresh(); };
