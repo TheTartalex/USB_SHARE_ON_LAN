@@ -59,6 +59,7 @@ pub mod tellfree;
 pub mod tether;
 pub mod server;
 pub mod server_admin;
+pub mod signin;
 pub mod single;
 pub mod client_shortcuts;
 pub mod shortcuts_sync;

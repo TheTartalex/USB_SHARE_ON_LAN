@@ -328,6 +328,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/server/restart", post(restart_local_server))
         .route("/api/open-dir", post(open_dir))
         .route("/api/settings/autostart", post(set_autostart))
+        .route("/api/settings/window", post(set_window))
         .route("/api/settings/theme", post(set_theme))
         .route("/api/use/{key}", post(start_use).delete(stop_use))
         .route("/api/uses/stop-all", post(stop_all_uses))
@@ -1169,6 +1170,7 @@ async fn settings() -> Json<serde_json::Value> {
         "role": cfg.role,
         "theme": theme(),
         "autostart": { "client": cfg.starts_client(), "server": cfg.starts_server() },
+        "window": crate::signin::chosen(),
     }))
 }
 
@@ -1220,6 +1222,19 @@ async fn set_theme(Json(r): Json<ThemeReq>) -> Response {
 }
 
 #[derive(Deserialize)]
+struct WindowReq {
+    on: bool,
+}
+
+/// «Apri la finestra di LanUSB all'accesso», per questo utente.
+async fn set_window(Json(r): Json<WindowReq>) -> Response {
+    match crate::signin::choose(r.on) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+#[derive(Deserialize)]
 struct AutostartReq {
     client: bool,
     server: bool,
@@ -1229,8 +1244,14 @@ async fn set_autostart(State(g): State<Arc<Gui>>, Json(r): Json<AutostartReq>) -
     let mode = crate::config::AutoStart::from_flags(r.client, r.server);
     let arg = serde_json::to_value(mode).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
     let exe = g.exe.clone();
+    let since = std::time::SystemTime::now() - Duration::from_secs(1);
     match tokio::task::spawn_blocking(move || run_as_admin(&exe, &["system", "autostart", &arg])).await {
-        Ok(Ok(())) => settings().await.into_response(),
+        Ok(Ok(())) => {
+            // Salvato, ma qualche pezzo del ruolo nuovo può non essere andato.
+            let mut s = settings().await.0;
+            s["problems"] = serde_json::json!(crate::doctor::fix_errors_since(since));
+            Json(s).into_response()
+        }
         Ok(Err(e)) => fail(StatusCode::FORBIDDEN, e),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
     }

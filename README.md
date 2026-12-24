@@ -249,7 +249,9 @@ lingue (programma, interfaccia, aiuto della riga di comando, installer).
 
 Avvio automatico: nelle **Impostazioni** dell'interfaccia (o con
 `lanusb system autostart none|client|server|both`) si sceglie se all'avvio
-partono il client, il server, entrambi o nessuno.
+partono il client, il server, entrambi o nessuno. Vale anche su un PC
+installato con un solo ruolo: scegliendo l'altro, LanUSB aggiunge quello che
+manca senza reinstallare. A parte si può far aprire la finestra a ogni accesso.
 
 ## Struttura
 

@@ -3605,20 +3605,21 @@ async function pageSettings(main, _arg, alive) {
   const hasServer = role === 'server' || role === 'both';
   const hasClient = role === 'client' || role === 'both';
   const admin = { windows: L('Windows chiederà il permesso di amministratore.', 'Windows will ask for administrator permission.'), linux: L('Verrà chiesta la password di amministratore.', 'The administrator password will be asked.'), macos: L('macOS chiederà la password di amministratore.', 'macOS will ask for the administrator password.') }[S.os] || '';
-  const opt = (v, t, d, dis) => `<label class="choice ${dis ? 'off' : ''}"><input type="radio" name="as" value="${v}" ${dis ? 'disabled' : ''}><span><b>${t}</b><span class="meta">${d}</span></span></label>`;
   const cur = (st.autostart.client ? 'c' : '') + (st.autostart.server ? 's' : '');
+  const opt = (v, t, d) => `<label class="choice"><input type="radio" name="as" value="${v}"><span><b>${t}${v === cur ? ` <span class="pill ok">${L('attivo', 'active')}</span>` : ''}</b><span class="meta">${d}</span></span></label>`;
   main.innerHTML = `<div class="head"><div><h1>${L('Impostazioni', 'Settings')}</h1><p class="sub">${L('Solo per questo PC', 'Only for this PC')} · LanUSB ${esc(S.version || '')}</p></div></div>
     <div class="card"><div class="name">${L('Aspetto', 'Appearance')}${tip('theme')}</div>
       <div class="themes" id="th" role="radiogroup" aria-label="${L('Tema', 'Theme')}">${[['auto', S.os === 'windows' ? L('Come Windows', 'Like Windows') : L('Come il sistema', 'Like the system')], ['light', L('Chiaro', 'Light')], ['dark', L('Scuro', 'Dark')]].map(([v, t]) => `<label class="theme ${v}"><input type="radio" name="th" value="${v}" ${(st.theme || 'auto') === v ? 'checked' : ''}><span class="th-win" aria-hidden="true"><i></i><i></i><i></i></span><b>${t}</b></label>`).join('')}</div></div>
     <div class="card"><div class="name">${L('Avvio automatico', 'Start automatically')}${tip('auto')}</div>
       ${st.installed ? `<p class="meta">${admin}</p>
       <div class="choices" id="as">
-        ${opt('cs', L('Client e server', 'Client and server'), L('Usa e condivide i dispositivi.', 'Uses and shares the devices.'), !(hasClient && hasServer))}
-        ${opt('c', L('Solo client', 'Client only'), L('Usa i dispositivi del server.', 'Uses the server devices.'), !hasClient)}
-        ${opt('s', L('Solo server', 'Server only'), L('Condivide i dispositivi con gli altri PC.', 'Shares the devices with the other PCs.'), !hasServer)}
-        ${opt('', L('Nessuno', 'None'), L('LanUSB parte solo quando lo apri.', 'LanUSB only starts when you open it.'), false)}
+        ${opt('cs', L('Client e server', 'Client and server'), L('Usa e condivide i dispositivi.', 'Uses and shares the devices.'))}
+        ${opt('c', L('Solo client', 'Client only'), L('Usa i dispositivi del server.', 'Uses the server devices.'))}
+        ${opt('s', L('Solo server', 'Server only'), L('Condivide i dispositivi con gli altri PC.', 'Shares the devices with the other PCs.'))}
+        ${opt('', L('Nessuno', 'None'), L('LanUSB parte solo quando lo apri.', 'LanUSB only starts when you open it.'))}
       </div>
-      <div class="actions"><button class="btn p" type="button" id="as-save" disabled>${L('Salva', 'Save')}</button></div>`
+      <div class="actions"><button class="btn p" type="button" id="as-save" disabled>${L('Salva', 'Save')}</button></div>
+      ${st.window === null || st.window === undefined ? '' : `<label class="choice"><input type="checkbox" id="as-win" ${st.window ? 'checked' : ''} ${cur ? '' : 'disabled'}><span><b>${L('Apri anche la finestra di LanUSB', 'Also open the LanUSB window')}</b><span class="meta">${L('A ogni accesso. Senza, parte solo l’icona vicino all’orologio.', 'At every sign-in. Without it only the icon near the clock starts.')}</span></span></label>`}`
       : `<p class="meta">${L("LanUSB non è installato su questo PC (avviato dalla riga di comando): l'avvio automatico si sceglie dopo l'installazione.", 'LanUSB is not installed on this PC (started from the command line): automatic start can be chosen after installation.')}</p>`}
     </div>
     <div class="card" id="sc-card"><div class="name">${L('Scorciatoie', 'Shortcuts')}</div><p class="meta">${L('Lettura…', 'Reading…')}</p></div>
@@ -3634,14 +3635,27 @@ async function pageSettings(main, _arg, alive) {
   const radios = [...main.querySelectorAll('input[name=as]')];
   const sel = radios.find((r) => r.value === cur);
   if (sel) sel.checked = true;
+  const win = $('#as-win');
+  if (win) win.onchange = async () => {
+    if (!(await act(() => call('/api/settings/window', { method: 'POST', json: { on: win.checked } }), L('Salvato', 'Saved')))) win.checked = !win.checked;
+  };
   const save = $('#as-save');
   radios.forEach((r) => (r.onchange = () => (save.disabled = r.value === cur)));
   save.onclick = async () => {
     const v = (radios.find((r) => r.checked) || {}).value || '';
+    const wider = (v.includes('c') && !hasClient) || (v.includes('s') && !hasServer);
+    const ask = [];
+    if (v.includes('c') && !hasClient) ask.push(L('Questo PC diventa anche client: LanUSB aggiunge quello che serve per usare i dispositivi degli altri PC.', 'This PC also becomes a client: LanUSB adds what is needed to use the devices of other PCs.'));
+    if (v.includes('s') && !hasServer) ask.push(L('Questo PC diventa anche server: i dispositivi USB collegati qui si potranno usare dagli altri PC. Da quel momento LanUSB non segue più la versione dell’altro server: si aggiorna per conto suo.', 'This PC also becomes a server: the USB devices plugged in here can be used from other PCs. From then on LanUSB no longer follows the version of the other server: it updates on its own.'));
+    if (cur.includes('s') && !v.includes('s')) ask.push(L('Dal prossimo avvio gli altri PC non vedranno più i dispositivi collegati a questo.', 'From the next start the other PCs will no longer see the devices plugged into this one.'));
+    if (wider) ask.push(L('Può volerci un minuto. I collegamenti in corso si interrompono per qualche secondo.', 'It can take a minute. Current connections stop for a few seconds.'));
+    if (ask.length && !confirm(ask.join('\n\n'))) return;
     save.disabled = true;
-    save.textContent = L('Salvataggio…', 'Saving…');
+    save.textContent = wider ? L('Preparazione…', 'Preparing…') : L('Salvataggio…', 'Saving…');
     const r = await act(() => call('/api/settings/autostart', { method: 'POST', json: { client: v.includes('c'), server: v.includes('s') } }), L('Avvio automatico salvato', 'Automatic start saved'));
-    if (r) route();
+    if (r && r.problems) toast(L('Salvato, ma non tutto è andato a posto: ', 'Saved, but not everything went well: ') + r.problems, true);
+    // La preparazione dura anche un minuto: via le copie lette nel frattempo.
+    if (r) { CACHE.clear(); route(); }
     else { save.disabled = false; save.textContent = L('Salva', 'Save'); }
   };
 }
