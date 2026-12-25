@@ -553,21 +553,28 @@ fn collect(s: &Server, id: &str, who: &str) -> Option<Data> {
     let link = g.get(id)?;
     let v = g.visitor(id, who)?;
     let link = link.terms(Some(&v));
-    let dir = g.folder(id, if link.kind == Kind::Give { "" } else { who })?;
+    let dir = g.folder(id, who)?;
     let base = g.dir(id)?;
     let mut shop = g.shop.get();
     if shop.heading.trim().is_empty() {
         // La scritta del tablet è di solito il nome del negozio.
         shop.heading = g.tablets.sign();
     }
-    let files = if link.kind == Kind::Give { g.photos(id)?.0 } else { items(&dir) };
+    let give = link.kind == Kind::Give;
+    let files = if give {
+        // Si aspetta che le cartelle siano lette: qui servono i numeri giusti.
+        g.view(&link, &v.folders, true);
+        g.have(&link, &v, v.picks.iter())
+    } else {
+        items(&dir)
+    };
     let rows = files
         .into_iter()
         .enumerate()
         .filter(|(_, f)| link.kind == Kind::Take || v.picks.contains(&f.name))
         .map(|(i, f)| {
             let e = v.edits.get(&f.name).cloned().unwrap_or_default();
-            let small = crate::thumb::cached(&dir.join(&f.name), 1, None, &base.join(super::tablets::CACHE));
+            let small = if give { g.preview(&link, &f.name, 1, false) } else { crate::thumb::cached(&dir.join(&f.name), 1, None, &base.join(super::tablets::CACHE)) };
             Row {
                 at: i + 1,
                 thumb: small.and_then(|j| super::ritocco::render(&j, &e, Some(230))),

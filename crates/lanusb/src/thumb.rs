@@ -39,6 +39,17 @@ fn is_raw(e: &str) -> bool {
     matches!(e, "cr2" | "nef" | "nrw" | "arw" | "sr2" | "dng" | "pef" | "srw" | "orf" | "rw2" | "raf" | "gpr" | "3fr" | "iiq" | "rwl")
 }
 
+/// Si sa farne un'anteprima?
+pub fn can(p: &Path) -> bool {
+    let e = ext(p);
+    is_raw(&e) || matches!(e.as_str(), "jpg" | "jpeg" | "jpe" | "png")
+}
+
+/// Un negativo digitale?
+pub fn raw(p: &Path) -> bool {
+    is_raw(&ext(p))
+}
+
 /// JPEG da mostrare per `path`, già con l'orientamento giusto.
 pub fn make(path: &Path, want: Want) -> Option<Vec<u8>> {
     let e = ext(path);
@@ -137,11 +148,26 @@ pub async fn serve_with(path: std::path::PathBuf, level: u8, mark: Option<std::p
     }
 }
 
+/// Il nome del file con davanti la sua cartella: due cartelle hanno spesso
+/// gli stessi numeri.
+pub fn tag(path: &Path) -> Option<String> {
+    Some(format!("{:08x}-{}", crc32fast::hash(path.parent()?.to_string_lossy().as_bytes()), path.file_name()?.to_string_lossy()))
+}
+
+fn kept_at(path: &Path, level: u8, mark: bool, dir: &Path) -> Option<std::path::PathBuf> {
+    Some(dir.join(format!("{}.{level}{}.jpg", tag(path)?, if mark { "m" } else { "" })))
+}
+
+/// L'anteprima già fatta, senza guardare la foto.
+pub fn kept(path: &Path, level: u8, mark: bool, dir: &Path) -> Option<Vec<u8>> {
+    std::fs::read(kept_at(path, level, mark, dir)?).ok()
+}
+
 /// Come [`make`], tenendo il risultato in `dir`. Si rifà se la foto o la
 /// scritta `mark` sono più nuove.
 pub fn cached(path: &Path, level: u8, mark: Option<&Path>, dir: &Path) -> Option<Vec<u8>> {
     let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let at = dir.join(format!("{}.{level}{}.jpg", path.file_name()?.to_string_lossy(), if mark.is_some() { "m" } else { "" }));
+    let at = kept_at(path, level, mark.is_some(), dir)?;
     let source = time(path)?.max(mark.and_then(time).unwrap_or(std::time::UNIX_EPOCH));
     if time(&at).is_some_and(|t| t >= source) {
         if let Ok(b) = std::fs::read(&at) {
@@ -156,18 +182,6 @@ pub fn cached(path: &Path, level: u8, mark: Option<&Path>, dir: &Path) -> Option
     // Senza spazio si va avanti lo stesso, solo più piano.
     let _ = std::fs::create_dir_all(dir).and_then(|()| lanusb_core::fsutil::write_atomic(&at, &j));
     Some(j)
-}
-
-/// [`cached`] come risposta.
-pub async fn serve_cached(path: std::path::PathBuf, level: u8, mark: Option<std::path::PathBuf>, dir: std::path::PathBuf) -> axum::response::Response {
-    use axum::http::{header, StatusCode};
-    use axum::response::IntoResponse;
-    static TURN: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
-    let _turn = TURN.acquire().await;
-    match tokio::task::spawn_blocking(move || cached(&path, level, mark.as_deref(), &dir)).await {
-        Ok(Some(j)) => ([(header::CONTENT_TYPE, "image/jpeg")], j).into_response(),
-        _ => StatusCode::NOT_FOUND.into_response(),
-    }
 }
 
 /// Da dove viene il pixel (`x`, `y`) della foto dritta, per ognuno degli otto

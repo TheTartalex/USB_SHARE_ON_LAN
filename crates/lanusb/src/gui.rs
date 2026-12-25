@@ -48,6 +48,7 @@ const TETHER_JS: &str = include_str!("../gui/tether.js");
 const REPRINT_JS: &str = include_str!("../gui/reprint.js");
 const SERIAL_JS: &str = include_str!("../gui/serial.js");
 const GUESTS_JS: &str = include_str!("../gui/guests.js");
+const LANCHOICE_JS: &str = include_str!("../gui/lanchoice.js");
 const ARRANGE_JS: &str = include_str!("../gui/arrange.js");
 const DESK_JS: &str = include_str!("../gui/desk.js");
 const CAST_JS: &str = include_str!("../gui/cast.js");
@@ -437,6 +438,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/tether.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], TETHER_JS) }))
         .route("/reprint.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], REPRINT_JS) }))
         .route("/serial.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], SERIAL_JS) }))
+        .route("/lanchoice.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], LANCHOICE_JS) }))
         .route("/guests.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], GUESTS_JS) }))
         .route("/arrange.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], ARRANGE_JS) }))
         .route("/labels.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], LABELS_JS) }))
@@ -1595,7 +1597,10 @@ async fn proxy(State(g): State<Arc<Gui>>, Path((target, rest)): Path<(String, St
         Ok(a) => a,
         Err(r) => return r,
     };
-    let pq = format!("/{rest}{}", uri.query().map(|q| format!("?{q}")).unwrap_or_default());
+    // Il percorso com'è arrivato: decodificato, una foto «Chiesa/1.jpg» o
+    // «prova #2.jpg» diventerebbe un altro indirizzo.
+    let raw = uri.path().splitn(5, '/').nth(4).unwrap_or(&rest);
+    let pq = format!("/{raw}{}", uri.query().map(|q| format!("?{q}")).unwrap_or_default());
     let len = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
     // A pezzi (senza lunghezza) o grande: in streaming. Senza corpo
     // (GET, DELETE...) né lunghezza: richiesta normale.

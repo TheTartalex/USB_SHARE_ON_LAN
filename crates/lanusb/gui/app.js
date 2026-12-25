@@ -296,7 +296,7 @@ function needServer(main) {
 
 // ------------------------------------------------------------ navigazione
 
-const PAGES = { strumenti: pageKit, scatto: pageTether, clienti: pageGuests, etichette: pageLabels, mouse: pageDesk, trasmetti: pageCast, cabina: pageBooth, condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, invia: pageSendFiles, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
+const PAGES = { strumenti: pageKit, scatto: pageTether, clienti: pageGuests, lanchoice: pageLanChoice, etichette: pageLabels, mouse: pageDesk, trasmetti: pageCast, cabina: pageBooth, condivisi: pageShared, dispositivi: pageDevices, programmi: pageApps, app: pageViewer, float: pageFloat, stampa: pagePrint, invia: pageSendFiles, attivita: pageActivity, principali: pageServers, postazioni: pageClients, aggiornamenti: pageUpdates, impostazioni: pageSettings, diagnostica: pageDoctor, disco: pageDisk, bluetooth: pageBluetooth, rete: pageNetwork, regia: pageRegia, statistiche: pageUsage };
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -318,7 +318,7 @@ async function route(how = {}) {
     history.replaceState(null, '', '#/' + page + (arg ? '/' + enc(arg) : ''));
   }
   if (page === 'strumenti') newsSeen();
-  document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('sel', a.dataset.r === (page === 'app' ? 'programmi' : ['cabina', 'scatto', 'clienti', 'etichette', 'regia', 'rete', 'mouse'].includes(page) ? 'strumenti' : page)));
+  document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('sel', a.dataset.r === (page === 'app' ? 'programmi' : ['cabina', 'scatto', 'clienti', 'lanchoice', 'etichette', 'regia', 'rete', 'mouse'].includes(page) ? 'strumenti' : page)));
   const main = $('#view');
   const seq = ++S.renderSeq;
   // «Caricamento…» solo se la pagina non si disegna subito (con i dati in

@@ -30,6 +30,8 @@ async function api(path, o = {}) {
   if (!r.ok) { const e = new Error((await r.json().catch(() => ({}))).error || r.statusText); e.status = r.status; throw e; }
   return r.status === 204 ? null : r.json();
 }
+/** Le foto lette da una cartella hanno davanti il percorso: qui basta il nome. */
+const leaf = (n) => n.split('/').pop();
 const src = (f, big) => `${API}/file/${encodeURIComponent(f.name)}?thumb=${big ? 3 : 1}&v=${J.turn}.${f.size}`;
 
 // ------------------------------------------------------------ conti e scelta
@@ -134,7 +136,7 @@ function meet(had) {
   const f = new Set(J.formats.map((x) => x.name)); copies.forEach((m, n) => { [...m.keys()].forEach((x) => { if (!f.has(x)) m.delete(x); }); if (!m.size && needs()) copies.delete(n); });
   if (J.mine.done && !save.reopen) { if (where !== 'end') { end(J.mine.number); toast(T('L’ordine è stato confermato', 'The order has been confirmed')); } return; }
   if (where === 'end') { if (J.mine.done) return; clearTimeout(endTimer); toast(T('Un altro tablet ha riaperto l’ordine', 'Another tablet reopened the order')); home(); return; }
-  if (had.files.length !== J.files.length) toast(T('Il negozio ha aggiornato le foto', 'The shop has updated the photos')); else if (had.rev !== J.rev) toast(T('Il negozio ha aggiornato formati o prezzi', 'The shop has updated formats or prices')); else if (J.with.length > had.with.length) toast(T('Adesso scegliete insieme, su più tablet', 'You are now choosing together, on more tablets'));
+  if (had.loading) { /* erano ancora in arrivo */ } else if (had.files.length !== J.files.length) toast(T('Il negozio ha aggiornato le foto', 'The shop has updated the photos')); else if (had.rev !== J.rev) toast(T('Il negozio ha aggiornato formati o prezzi', 'The shop has updated formats or prices')); else if (J.with.length > had.with.length) toast(T('Adesso scegliete insieme, su più tablet', 'You are now choosing together, on more tablets'));
   if (view) view.fresh(); else if (where === 'home' && had.files.length === J.files.length) again(); else if (where === 'review' && $('.sum').contains(document.activeElement)) return; else ({ hello, home, review }[where] || (() => {}))();
 }
 let asked = false, again = () => {};
@@ -155,7 +157,7 @@ const count = (n) => (n === 1 ? T('1 foto', '1 photo') : T(`${n} foto`, `${n} ph
 function hello() {
   where = 'hello'; const first = who.split(' ')[0], some = [...J.files].filter((_, i, a) => a.length < 4 || i === 0 || i === a.length >> 1 || i === (a.length * 3) >> 2).slice(0, 3), begun = vote.size > 0;
   app.innerHTML = `<div class="stage"><div class="hello">${some.length === 3 ? `<div class="fan">${some.map((f) => pic(f)).join('')}</div>` : ''}<h1>${first ? T(`Ciao ${esc(first)}!`, `Hello ${esc(first)}!`) : T('Ciao!', 'Hello!')}</h1>
-    <p class="sub">${esc(J.title)} · ${count(J.files.length)}${J.quota ? `<br>${T(`Nel tuo servizio ne sono comprese <b>${J.quota}</b>`, `Your package includes <b>${J.quota}</b>`)}${J.extra && J.show === 'always' ? T(`, ogni foto in più ${money(J.extra)}`, `, each extra photo ${money(J.extra)}`) : J.extra || J.show === 'never' ? T(', le altre sono in più', ', any others are extra') : ''}` : ''}</p>${J.with.length ? `<p class="with">${T(`Scegliete insieme a ${esc(J.with.join(', '))}: vedete tutti le stesse scelte.`, `You are choosing together with ${esc(J.with.join(', '))}: everyone sees the same choices.`)}</p>` : ''}
+    <p class="sub">${esc(J.title)} · ${J.loading && !J.files.length ? T('le foto stanno arrivando…', 'the photos are on their way…') : count(J.files.length)}${J.quota ? `<br>${T(`Nel tuo servizio ne sono comprese <b>${J.quota}</b>`, `Your package includes <b>${J.quota}</b>`)}${J.extra && J.show === 'always' ? T(`, ogni foto in più ${money(J.extra)}`, `, each extra photo ${money(J.extra)}`) : J.extra || J.show === 'never' ? T(', le altre sono in più', ', any others are extra') : ''}` : ''}</p>${J.with.length ? `<p class="with">${T(`Scegliete insieme a ${esc(J.with.join(', '))}: vedete tutti le stesse scelte.`, `You are choosing together with ${esc(J.with.join(', '))}: everyone sees the same choices.`)}</p>` : ''}
     <div class="how"><div><span class="bd y">${ICON.y}</span><span>${T('<b>Sì</b>, la voglio', '<b>Yes</b>, I want it')}</span></div><div><span class="bd m">${ICON.m}</span><span>${T('<b>Forse</b>, la riguardo dopo', '<b>Maybe</b>, I’ll look again later')}</span></div><div><span class="bd n">${ICON.n}</span><span>${T('<b>No</b>, questa no', '<b>No</b>, not this one')}</span></div></div>
     <button class="btn primary go" id="go" ${J.files.length ? '' : 'disabled'}>${begun ? T('Riprendi da dove eri', 'Continue where you left off') : T('Comincia', 'Start')}</button>
     <div class="langs">${LINGUE.map(([c, t]) => `<button type="button" lang="${c}" data-l="${c}" aria-pressed="${c === LINGUA}">${t}</button>`).join('')}</div></div></div>`;
@@ -166,7 +168,7 @@ function hello() {
 
 const FILTERS = () => [['all', T('Tutte', 'All'), J.files], ['new', T('Da vedere', 'To see'), J.files.filter((f) => !vote.has(f.name))], ['y', T('Sì', 'Yes'), of('y')], ['m', T('Forse', 'Maybe'), of('m')], ['n', T('No', 'No'), of('n')]];
 const SIZES = [5, 7, 3];
-const cell = (f, i) => `<div class="cell ${vote.get(f.name) || ''}" data-i="${i}"><button type="button" class="ph" data-open="${i}" aria-label="${esc(f.name)}">${esc(f.name)}${pic(f, 'loading="lazy" decoding="async"')}</button><span class="tg">${esc(tag(f.name))}</span><button type="button" class="bd ${vote.get(f.name) || ''}" data-y="${i}" aria-pressed="${vote.get(f.name) === 'y'}" aria-label="${T('Sì', 'Yes')}: ${esc(f.name)}">${ICON[vote.get(f.name) || 'y']}</button></div>`;
+const cell = (f, i) => `<div class="cell ${vote.get(f.name) || ''}" data-i="${i}"><button type="button" class="ph" data-open="${i}" aria-label="${esc(leaf(f.name))}">${esc(leaf(f.name))}${pic(f, 'loading="lazy" decoding="async"')}</button><span class="tg">${esc(tag(f.name))}</span><button type="button" class="bd ${vote.get(f.name) || ''}" data-y="${i}" aria-pressed="${vote.get(f.name) === 'y'}" aria-label="${T('Sì', 'Yes')}: ${esc(leaf(f.name))}">${ICON[vote.get(f.name) || 'y']}</button></div>`;
 /** I gruppi del negozio («Chiesa», «Festa»): di chi è ogni foto. */
 let GJ = null, GM = new Map(); const groupOf = (n) => { if (GJ !== J) { GJ = J; GM = new Map(); let at = 0; (J.groups || []).forEach((g, i) => { J.files.slice(at, at + g.n).forEach((f) => GM.set(f.name, i)); at += g.n; }); } return J.groups[GM.get(n)]; };
 const groupName = (g) => g.name || T('Altre foto', 'Other photos');
@@ -195,7 +197,7 @@ function home() {
 /** «23 di 40», quante in più, quanto costa. */
 function foot() {
   const c = $('.foot .cnt'); if (!c) return; const s = sums(), seen = J.files.filter((f) => vote.has(f.name)).length;
-  c.innerHTML = `<b>${J.quota && !s.over ? T(`${s.n} di ${J.quota} scelte`, `${s.n} of ${J.quota} chosen`) : s.n === 1 ? T('1 scelta', '1 chosen') : T(`${s.n} scelte`, `${s.n} chosen`)}</b>${s.over ? `, ${T(`${s.over} in più`, `${s.over} extra`)}` : ''}${s.sum && J.show === 'always' ? ` · <b>${money(s.sum)}</b>` : ''}${J.quota ? `<div class="meter ${s.over ? 'over' : ''}"><i></i></div>` : `<span>${T(`${seen} viste su ${J.files.length}`, `${seen} of ${J.files.length} seen`)}</span>`}`;
+  c.innerHTML = `<b>${J.quota && !s.over ? T(`${s.n} di ${J.quota} scelte`, `${s.n} of ${J.quota} chosen`) : s.n === 1 ? T('1 scelta', '1 chosen') : T(`${s.n} scelte`, `${s.n} chosen`)}</b>${s.over ? `, ${T(`${s.over} in più`, `${s.over} extra`)}` : ''}${s.sum && J.show === 'always' ? ` · <b>${money(s.sum)}</b>` : ''}${J.quota ? `<div class="meter ${s.over ? 'over' : ''}"><i></i></div>` : `<span>${seen === 1 ? T(`1 vista su ${J.files.length}`, `1 of ${J.files.length} seen`) : T(`${seen} viste su ${J.files.length}`, `${seen} of ${J.files.length} seen`)}</span>`}`;
   const i = c.querySelector('i'); if (i) i.style.width = `${Math.min(100, s.n / J.quota * 100)}%`; const b = $('#rv'); if (b) b.disabled = !s.n;
 }
 
@@ -325,10 +327,10 @@ function open(list, i) {
   };
   const state = () => {
     if (cmp) i = cmp.at[cmp.on]; const f = list[i], n = f.name;
-    $('.t b', v).textContent = `${i + 1} / ${list.length}`; $('.t small', v).textContent = ((J.groups || []).length ? groupName(groupOf(n)) + ' · ' : '') + n + (by.get(n) && by.get(n) !== name && vote.has(n) ? ` · ${by.get(n)}` : ''); if ($('#vo', v)) { const t = tag(n).replace(' ✎', ''); $('#vo span', v).textContent = t || T('Copie', 'Copies'); $('#vo', v).setAttribute('aria-pressed', !!t); } $('#vb', v).setAttribute('aria-pressed', bwOf(n)); $('#vr', v).setAttribute('aria-pressed', !!cropOf(n)); $('#vn', v).setAttribute('aria-pressed', notes.has(n)); $('#vc', v).setAttribute('aria-pressed', !!cmp);
+    $('.t b', v).textContent = `${i + 1} / ${list.length}`; $('.t small', v).textContent = ((J.groups || []).length ? groupName(groupOf(n)) + ' · ' : '') + leaf(n) + (by.get(n) && by.get(n) !== name && vote.has(n) ? ` · ${by.get(n)}` : ''); if ($('#vo', v)) { const t = tag(n).replace(' ✎', ''); $('#vo span', v).textContent = t || T('Copie', 'Copies'); $('#vo', v).setAttribute('aria-pressed', !!t); } $('#vb', v).setAttribute('aria-pressed', bwOf(n)); $('#vr', v).setAttribute('aria-pressed', !!cropOf(n)); $('#vn', v).setAttribute('aria-pressed', notes.has(n)); $('#vc', v).setAttribute('aria-pressed', !!cmp);
     v.querySelectorAll('[data-v]').forEach((b) => { const on = vote.get(n) === b.dataset.v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
     v.querySelectorAll('.strip button').forEach((b, k) => { b.className = `${vote.get(list[k].name) || ''}${k === i || (cmp && cmp.at.includes(k)) ? ' cur' : ''}`; });
-    if (cmp) box.querySelectorAll('.pane').forEach((p, k) => { const x = list[cmp.at[k]].name, b = p.querySelector('.bd'); p.classList.toggle('act', k === cmp.on); p.querySelector('.nn').textContent = `${cmp.at[k] + 1}`; b.className = 'bd ' + (vote.get(x) || ''); b.innerHTML = ICON[vote.get(x) || 'y']; b.setAttribute('aria-label', `${T('Sì', 'Yes')}: ${x}`); });
+    if (cmp) box.querySelectorAll('.pane').forEach((p, k) => { const x = list[cmp.at[k]].name, b = p.querySelector('.bd'); p.classList.toggle('act', k === cmp.on); p.querySelector('.nn').textContent = `${cmp.at[k] + 1}`; b.className = 'bd ' + (vote.get(x) || ''); b.innerHTML = ICON[vote.get(x) || 'y']; b.setAttribute('aria-label', `${T('Sì', 'Yes')}: ${leaf(x)}`); });
     const s = $(`[data-s="${i}"]`, v), st = $('.strip', v); if (s && shown !== i) { st.scrollTo({ left: s.offsetLeft - st.clientWidth / 2 + 31, behavior: shown === null || Math.abs(shown - i) > 8 ? 'auto' : 'smooth' }); shown = i; }
   };
   v.querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => {

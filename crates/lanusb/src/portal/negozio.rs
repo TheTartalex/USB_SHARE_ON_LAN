@@ -263,6 +263,8 @@ pub(super) struct Customer {
     pub address: Option<String>,
     /// Listino solo per lui: vuoto = quello del lavoro.
     pub list: Option<String>,
+    /// Le sue cartelle, se il lavoro ne ha una per cliente.
+    pub folders: Option<Vec<String>>,
 }
 
 impl Customer {
@@ -285,6 +287,9 @@ impl Customer {
         set(&mut v.phone, self.phone, 40);
         set(&mut v.email, self.email, 120);
         set(&mut v.address, self.address, 200);
+        if let Some(f) = self.folders {
+            v.folders = f.into_iter().filter(|f| super::safe_name(f).is_some_and(|n| n == *f)).take(20).collect();
+        }
         if let Some(p) = prices.filter(|p| *p != v.prices) {
             v.prices = p;
             v.prices_rev += 1;

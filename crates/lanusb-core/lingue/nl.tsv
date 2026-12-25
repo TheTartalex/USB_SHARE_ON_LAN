@@ -623,6 +623,7 @@ LanUSB log package\n\nServer: {} · LanUSB {} · {}\nCreated: {} by {}\n\nLogs c
   {} · last seen {}\n	  {} · laatst gezien {}\n
 \nIt contains PC names, local network addresses and print job names:\ndo not publish it. User names in paths, e-mails and tokens have been removed.\n	\nHet bevat pc-namen, adressen op het lokale netwerk en namen van afdruktaken:\npubliceer het niet. Gebruikersnamen in paden, e-mailadressen en tokens zijn verwijderd.\n
 scan	scannen
+never	nooit
 Saved. It applies within a few seconds, if LanUSB is running.	Opgeslagen. Het geldt binnen enkele seconden, als LanUSB actief is.
 Automation API turned off. To turn it on again: lanusb automation	Automatiserings-API uitgeschakeld. Weer inschakelen: lanusb automation
 Accept	Accepteren
@@ -653,6 +654,10 @@ For OBS: "Browser source" http://127.0.0.1:{}/ · "Media source" http://127.0.0.
 Audio for OBS and VLC: "Media source" http://127.0.0.1:{}/audio.wav	Audio voor OBS en VLC: ‘Mediabron’ http://127.0.0.1:{}/audio.wav
 this device has no audio	dit apparaat heeft geen audio
 photo too large for JPEG: use TIFF or PNG	foto te groot voor JPEG: gebruik TIFF of PNG
+Photos	Foto’s
+this folder has been removed from LanChoice	deze map is uit LanChoice verwijderd
+at least one folder is needed	er is minstens één map nodig
+the folder is not answering	de map antwoordt niet
 this Excel file cannot be read: save it again as .xlsx	dit Excel-bestand kan niet worden gelezen: sla het opnieuw op als .xlsx
 this is an old Excel file (.xls) or is password protected: open it and save it as .xlsx	dit is een oud Excel-bestand (.xls) of het is met een wachtwoord beveiligd: open het en sla het op als .xlsx
 Price list	Prijslijst
@@ -675,7 +680,6 @@ too many files: ask at the counter	te veel bestanden: vraag het aan de balie
 the shop has just changed formats or prices: check the order and send it again	de winkel heeft zojuist formaten of prijzen gewijzigd: controleer de bestelling en stuur hem opnieuw
 there are no photos yet	er zijn nog geen foto’s
 invalid watermark	ongeldig watermerk
-Photos	Foto’s
 invalid name	ongeldige naam
 as the customer wants them	zoals de klant ze wil
 port 80 on this PC is in use ({})	poort 80 op deze pc is in gebruik ({})
@@ -704,6 +708,14 @@ Digital file	Digitaal bestand
 Confirmation	Vormsel
 price-lists.xlsx	prijslijsten.xlsx
 this price list no longer exists	deze prijslijst bestaat niet meer
+the folder is not there, or the computer holding it is off	de map is er niet, of de computer waarop hij staat is uit
+the LanUSB server is not allowed to read it: check user name and password	de LanUSB-server mag hem niet lezen: controleer gebruikersnaam en wachtwoord
+write the full path, such as \\\\NAS\\Photos or D:\\Photos	schrijf het volledige pad, bijvoorbeeld \\\\NAS\\Foto of D:\\Foto
+wrong user name or password for the network folder	verkeerde gebruikersnaam of verkeerd wachtwoord voor de netwerkmap
+the computer or NAS “{}” is not answering: is it on and connected?	de computer of NAS ‘{}’ antwoordt niet: staat hij aan en is hij verbonden?
+there is no shared folder with this name on “{}”	op ‘{}’ is er geen gedeelde map met deze naam
+support for Windows folders is missing: sudo apt install cifs-utils	ondersteuning voor Windows-mappen ontbreekt: sudo apt install cifs-utils
+on a Mac connect the folder in Finder first, then write /Volumes/ and its name	verbind op een Mac de map eerst in de Finder en schrijf dan /Volumes/ en de naam
 order number	bestelnummer
 Order summary	Overzicht van de bestelling
 Customer	Klant
@@ -2491,8 +2503,9 @@ unplug replug cable stuck	loskoppelen aansluiten kabel vastgelopen
 Settings of	Instellingen van
 Control room: all webcams	Regiekamer: alle webcams
 photobooth strips party event wedding countdown webcam print	fotohokje stroken feest evenement bruiloft aftellen webcam afdrukken
+events photos tablet studio choose hand over confirmation wedding price list network folder nas customer	evenementen foto's tablet studio kiezen overhandigen vormsel bruiloft prijslijst netwerk map nas klant
 Customers with a phone	Klanten met een telefoon
-qr photos shop receive send hand over choose counter sign	qr foto’s winkel ontvangen verzenden overhandigen kiezen balie bordje
+qr photos shop receive send counter sign	qr foto's winkel ontvangen sturen toonbank bord
 Labels	Etiketten
 barcode qr ean prices shelves shipping zebra dymo brother csv excel	barcode qr ean prijzen schappen verzending zebra dymo brother csv excel
 files text link shared	bestanden tekst link gedeeld
@@ -2600,24 +2613,30 @@ Preparing {} of {}…	{} van {} voorbereiden…
 not readable	onleesbaar
 Copying {} of {}…	{} van {} kopiëren…
 Change	Wijzigen
-Hand photos to a customer	Foto’s aan een klant geven
+New event	Nieuw evenement
 Receive photos from customers	Foto’s van klanten ontvangen
+Choices already made stay, with their price.	Keuzes die al gemaakt zijn blijven, met hun prijs.
 The QR code and the sign stay the same. Anyone with the page open sees the changes within seconds; orders already sent keep their price.	De QR-code en het bordje blijven hetzelfde. Wie de pagina open heeft, ziet de wijzigingen binnen seconden; al verzonden bestellingen houden hun prijs.
 The customer looks at them on the shop’s tablet and marks the ones they want. They cannot download anything.	De klant bekijkt ze op de tablet van de winkel en markeert de gewenste. Downloaden kan niet.
 The customer scans a QR code and sends photos from their phone, with nothing to install. You find them here, one group per customer.	De klant scant een QR-code en stuurt foto’s vanaf de telefoon, zonder iets te installeren. Je vindt ze hier, per klant gegroepeerd.
-Title (the customer sees it)	Titel (zichtbaar voor de klant)
+Name of the event (the customer sees it)	Naam van het evenement (de klant ziet die)
 Name of the shop or event	Naam van de winkel of het evenement
 E.g. Anna’s christening	Bijv. Doop van Anna
 E.g. Print your photos	Bijv. Druk je foto’s af
+Day of the event (optional)	Dag van het evenement (optioneel)
+Expiry	Vervaldatum
 Works for	Werkt gedurende
 as it is now	zoals nu
+never	nooit
 always (fixed sign)	altijd (vast bordje)
 2 hours	2 uur
 one day	één dag
 one week	één week
 one month	één maand
+one year	één jaar
 Keep photos for	Foto’s bewaren gedurende
 3 days	3 dagen
+When it expires the event disappears with all its choices. If you only want to put it aside, use “Turn off”.	Als het verloopt, verdwijnt het evenement met alle keuzes. Wil je het alleen opzij zetten, gebruik dan ‘Uitzetten’.
 Can mark the photos they want	Kan de gewenste foto’s markeren
 Can also view them on their own phone, with a QR code	Kan ze ook op de eigen telefoon bekijken, met een QR-code
 On a customer’s phone a screenshot cannot be prevented. Without the text the previews stay small, but they can still be saved.	Op de telefoon van een klant is een schermafbeelding niet te voorkomen. Zonder de tekst blijven de voorbeelden klein, maar ze kunnen toch worden bewaard.
@@ -2633,6 +2652,7 @@ Photos included (empty = no limit)	Inbegrepen foto’s (leeg = vrij)
 Price of each extra photo	Prijs per extra foto
 Formats to choose from, one per line, with the price if you like (optional)	Formaten om uit te kiezen, één per regel, desgewenst met prijs (optioneel)
 Only people who scan the QR code can open it. Everyone sees only their own things.	Alleen wie de QR-code scant kan het openen. Iedereen ziet alleen zijn eigen dingen.
+Create the event	Evenement maken
 Choose the photos…	Foto’s kiezen…
 Create the QR code	QR-code maken
 Sign to print	Bordje om af te drukken
@@ -2691,11 +2711,15 @@ The code opens only this tablet: do not print it or leave it in view.	De code op
 ✓ Connected	✓ Gekoppeld
 off or away	uit of buiten bereik
 Send to the tablet	Naar de tablet sturen
+{} customer folders	{} klantmappen
 Choice	Keuze
 new, for another customer	nieuw, voor een andere klant
 resume	hervatten
 No name	Geen naam
 More than one person? Tick a tablet for each: they work together on the same order.	Meer dan één persoon? Vink voor ieder een tablet aan: ze werken samen aan dezelfde bestelling.
+Their photos (besides the ones shared by everyone)	Hun foto’s (naast die voor iedereen)
+Search the customer…	Klant zoeken…
+has already chosen	heeft al gekozen
 With the text over the photos	Met de tekst over de foto’s
 A tablet you chose already has another job open: the choice made so far stays saved and can be resumed.	Op een gekozen tablet staat al een andere opdracht open: de keuze tot nu toe blijft bewaard en kan worden hervat.
 Opened on {} tablets	Geopend op {} tablets
@@ -2757,19 +2781,6 @@ Print both copies automatically when the customer confirms	Beide exemplaren auto
 Ready to collect	Klaar om op te halen
 Being prepared	In voorbereiding
 Scan the code and send your photos to print	Scan de code en stuur je foto’s om af te drukken
-Customers send you photos to print by scanning a QR code, and choose yours on the shop’s tablet. No app, no USB sticks.	Klanten sturen je foto’s om af te drukken via een QR-code en kiezen die van jou op de tablet van de winkel. Geen app, geen usb-sticks.
-For a monitor at the counter: the numbers being prepared and those to collect, without names	Voor een monitor op de balie: de nummers in voorbereiding en die om op te halen, zonder namen
-Number board	Nummerbord
-Price lists…	Prijslijsten…
-Printed summary…	Afgedrukt overzicht…
-Hand over photos…	Foto’s overhandigen…
-Receive photos…	Foto’s ontvangen…
-The server needs LanUSB 0.4.4.	De server heeft LanUSB 0.4.4 nodig.
-always on	altijd aan
-expired	verlopen
-less than an hour	minder dan een uur
-{} more hours	nog {} uur
-{} more days	nog {} dagen
 In the package	In het pakket
 {} chosen of {} included	{} gekozen, {} inbegrepen
 {} photos, {} {}	{} foto’s, {} {}
@@ -2779,6 +2790,7 @@ Order number	Bestelnummer
 choosing on {}	kiest op {}
 choice not finished	keuze niet afgerond
 {} files · {}	{} bestanden · {}
+1 chosen	1 gekozen
 {} chosen	{} gekozen
 , {} maybe	, {} misschien
 Resume on the tablet	Hervatten op de tablet
@@ -2797,31 +2809,40 @@ original	origineel
 1 photo chosen and then removed	1 foto gekozen en weer weggehaald
 {} photos chosen and then removed	{} foto’s gekozen en weer weggehaald
 now a maybe	nu bij ‘misschien’
+both	beide
+for the shop	voor de winkel
+for the customer	voor de klant
+Heading and printer…	Kop en printer…
+Open the PDF	Pdf openen
+Sent to “{}”	Verzonden naar ‘{}’
+Delete what {} sent?	Verwijderen wat {} heeft gestuurd?
+this customer	deze klant
+photos	foto’s
 The printed sign ({}) works only from your Wi‑Fi: print it again and it will work anywhere.	Het afgedrukte bordje ({}) werkt alleen via jouw wifi: druk het opnieuw af en het werkt overal.
 The printed sign no longer works: it leads to {}, but the server’s address has changed. Give the server that address again in the router, or print the sign again.	Het afgedrukte bordje werkt niet meer: het leidt naar {}, maar het adres van de server is veranderd. Geef de server dat adres terug in de router, of druk het bordje opnieuw af.
+Sign	Bordje
+Copy link	Link kopiëren
+Server address in the QR code	Serveradres in de QR-code
+always on	altijd aan
+expired	verlopen
+less than an hour	minder dan een uur
+{} more hours	nog {} uur
+{} more days	nog {} dagen
+Customers send you photos to print by scanning a QR code. No app, no USB sticks.	Klanten sturen je foto’s om af te drukken door een QR-code te scannen. Geen app, geen usb-sticks.
+For a monitor at the counter: the numbers being prepared and those to collect, without names	Voor een monitor op de balie: de nummers in voorbereiding en die om op te halen, zonder namen
+Number board	Nummerbord
+Price lists…	Prijslijsten…
+Printed summary…	Afgedrukt overzicht…
+The events with your photos and the studio’s tablets	De evenementen met je foto’s en de tablets van de studio
+Receive photos…	Foto’s ontvangen…
+The server needs LanUSB 0.4.4.	De server heeft LanUSB 0.4.4 nodig.
 The phone page is off on this server.	De telefoonpagina staat uit op deze server.
 Open the server settings	Serverinstellingen openen
 It is turned on at the server PC, in Server settings.	Je zet hem aan op de server-pc, bij Serverinstellingen.
-Only on the shop’s tablet	Alleen op de tablet van de winkel
-On the customer’s phone nothing opens and nothing can be downloaded.	Op de telefoon van de klant opent niets en valt er niets te downloaden.
-Sign	Bordje
-Copy link	Link kopiëren
 receives photos	ontvangt foto’s
-also on phones	ook op telefoons
-in the shop only	alleen in de winkel
-Send to the tablet…	Naar de tablet sturen…
-Add photos…	Foto’s toevoegen…
-{} photos ready	{} foto’s klaar
-Still empty: add the photos.	Nog leeg: voeg de foto’s toe.
-Sort and group…	Sorteren en groeperen…
-Each subfolder becomes a group	Elke submap wordt een groep
-Add a folder…	Map toevoegen…
 Nobody yet. Print the sign and put it on the counter, or have this QR code scanned.	Nog niemand. Druk het bordje af en zet het op de balie, of laat deze QR-code scannen.
-No choices yet: send the job to the shop’s tablet.	Nog geen keuze: stuur de opdracht naar de tablet van de winkel.
-No choices yet: have the QR code scanned, or send the job to the shop’s tablet.	Nog geen keuzes: laat de QR-code scannen, of stuur de opdracht naar de tablet van de winkel.
-Server address in the QR code	Serveradres in de QR-code
 Create a QR code	Een QR-code maken
-“Receive photos” for a fixed sign on the counter, “Hand over photos” to let customers choose yours on the shop’s tablet.	‘Foto’s ontvangen’ voor een vast bordje op de balie, ‘Foto’s overhandigen’ om klanten die van jou te laten kiezen op de tablet van de winkel.
+With “Receive photos”: a fixed sign to keep on the counter.	Met ‘Foto’s ontvangen’: een vast bord voor op de toonbank.
 The customer scans it	De klant scant hem
 With the camera, nothing to install. The page speaks their language.	Met de camera, niets te installeren. De pagina spreekt zijn taal.
 You print	Jij drukt af
@@ -2840,12 +2861,6 @@ You can also turn on “Mobile hotspot” yourself in the Windows settings, with
 The page does not open by itself	De pagina opent niet vanzelf
 The second QR code on the sign still works.	De tweede QR-code op het bordje werkt nog wel.
 Turn on…	Aanzetten…
-finished	klaar
-{} of {}	{} van {}
-Shop tablet	Tablet van de winkel
-Prepare the photos with “Hand over photos…”, then press “Send to the tablet…”.	Zet de foto’s klaar met ‘Foto’s overhandigen…’ en klik dan op ‘Naar de tablet sturen…’.
-Hand the customer one of the shop’s iPads or tablets: they choose their photos at ease and the choice arrives here.	Geef de klant een iPad of tablet van de winkel: hij kiest rustig zijn foto’s en de keuze komt hier binnen.
-Add a tablet…	Tablet toevoegen…
 One set of photos to collect with the QR code	Eén fotoserie op te halen met de QR-code
 {} sets of photos to collect with the QR code	{} fotoseries op te halen met de QR-code
 deleted by themselves after one day	worden na één dag vanzelf gewist
@@ -2853,18 +2868,6 @@ Delete now	Nu verwijderen
 Delete the booth photos from the server? People who have not downloaded them yet will no longer be able to.	De foto’s van het fotohokje van de server verwijderen? Wie ze nog niet heeft gedownload, kan dat dan niet meer.
 Delete “{}” with all its photos? The QR code stops working{}.	‘{}’ met alle foto’s verwijderen? De QR-code werkt dan niet meer{}.
  and the printed sign must be thrown away: a new one will have a different code	 en het geprinte bordje kan weg: een nieuw bordje krijgt een andere code
-Close the job open on {}? The choice made so far stays saved.	De opdracht op {} sluiten? De keuze tot nu toe blijft bewaard.
-Remove {}? To use it again it must be connected again.	{} verwijderen? Om hem weer te gebruiken moet je hem opnieuw koppelen.
-Remove “{}” from the customer’s photos?	‘{}’ uit de foto’s van de klant verwijderen?
-both	beide
-for the shop	voor de winkel
-for the customer	voor de klant
-Heading and printer…	Kop en printer…
-Open the PDF	Pdf openen
-Sent to “{}”	Verzonden naar ‘{}’
-Delete what {} sent?	Verwijderen wat {} heeft gestuurd?
-this customer	deze klant
-photos	foto’s
 Sections	Onderdelen
 Quick search (Ctrl+K)	Snel zoeken (Ctrl+K)
 Change server	Van server wisselen
@@ -2882,7 +2885,9 @@ The server needs version 0.4.4	De server heeft versie 0.4.4 nodig
 Photos and printing	Foto’s en afdrukken
 Countdown, shots, strip and print with a webcam	Aftellen, foto’s, strook en afdruk met een webcam
 Every camera photo large on the screen at once, to choose and print	Elke camerafoto meteen groot op het scherm, om te kiezen en af te drukken
-A QR on the counter: they send photos to print or pick their own	Een QR op de balie: ze sturen foto’s om af te drukken of kiezen hun eigen foto’s
+Your events: customers choose photos on the studio’s tablets	Je evenementen: klanten kiezen foto’s op de tablets van de studio
+The server needs version 0.4.15	De server heeft versie 0.4.15 nodig
+A QR on the counter: they send you photos to print	Een QR op de toonbank: ze sturen je foto’s om af te drukken
 With QR and bar codes, also in series from a table	Met QR- en streepjescodes, ook in serie uit een tabel
 The last prints with a preview, to print again with one click	De laatste afdrukken met voorbeeld, met één klik opnieuw af te drukken
 Between PCs	Tussen pc’s
@@ -2948,6 +2953,113 @@ labels	etiketten
 Labels queued for printing	Etiketten in de afdrukwachtrij
 labels.pdf	etiketten.pdf
 The one set on the printer	Wat op de printer is ingesteld
+1 folder	1 map
+{} folders	{} mappen
+Change the folder	Map wijzigen
+Add a folder	Map toevoegen
+LanChoice reads the photos from here, without copying or changing them.	LanChoice leest de foto’s hiervandaan, zonder ze te kopiëren of te wijzigen.
+Path, on the network or on this server	Pad, op het netwerk of op deze server
+What you call it (optional)	Hoe je hem noemt (optioneel)
+User name on the NAS or PC	Gebruikersnaam op de NAS of pc
+the same as before	hetzelfde als eerst
+They are usually needed: the LanUSB server also works with nobody signed in to Windows, so it does not use your sign-in. A read-only user is enough. They stay on this PC, in a file only administrators can read.	Meestal zijn ze nodig: de LanUSB-server werkt ook als niemand bij Windows is aangemeld en gebruikt dus niet jouw aanmelding. Een gebruiker met alleen leesrechten is genoeg. Ze blijven op deze pc, in een bestand dat alleen beheerders kunnen lezen.
+Testing the folder…	Map testen…
+It works	Het werkt
+LanChoice folders	Mappen van LanChoice
+Events read their photos from here: a NAS, another PC or a disk of this server. Nothing is copied to the server.	Evenementen lezen hun foto’s hiervandaan: een NAS, een andere pc of een schijf van deze server. Er wordt niets naar de server gekopieerd.
+1 event	1 evenement
+{} events	{} evenementen
+No folders yet.	Nog geen mappen.
+Maximum space for previews on the server	Maximale ruimte voor voorbeelden op de server
+For safety, folders are added only from the server PC.	Voor de veiligheid voeg je mappen alleen toe op de server-pc.
+Previews now take {}. They keep customers from waiting: they are remade by themselves and the oldest are deleted.	Voorbeelden nemen nu {} in. Zo hoeven klanten niet te wachten: ze worden vanzelf opnieuw gemaakt en de oudste worden verwijderd.
+Add a folder…	Map toevoegen…
+Remove “{}”? The events that use it stay with their choices, but no longer show the photos. The files are not touched.	‘{}’ verwijderen? De evenementen die hem gebruiken blijven met hun keuzes, maar tonen de foto’s niet meer. De bestanden worden niet aangeraakt.
+Remove “{}”? The files are not touched.	‘{}’ verwijderen? De bestanden worden niet aangeraakt.
+Where are the photos?	Waar staan de foto’s?
+Open the event’s folder and press “Use this one”. The photos are read from there, without copying them.	Open de map van het evenement en druk op ‘Deze gebruiken’. De foto’s worden daar gelezen, zonder ze te kopiëren.
+Search in here…	Hier zoeken…
+Copy from this PC…	Van deze pc kopiëren…
+There are {} in here	Hierin staan {}
+No folder with this name	Geen map met deze naam
+Empty folder	Lege map
+Reading the folder…	Map lezen…
+Try again	Opnieuw proberen
+the same for everyone	voor iedereen hetzelfde
+one customer’s own	van één klant
+holds one folder per customer	bevat een map per klant
+do not use it	niet gebruiken
+Whose photos are these?	Van wie zijn deze foto’s?
+Each customer will see their own folder and the ones shared by everyone, never other people’s.	Elke klant ziet de eigen map en die voor iedereen, nooit die van anderen.
+Set all as…	Alles instellen als…
+Loose photos	Losse foto’s
+do not use them	niet gebruiken
+empty	leeg
+Photos and customer folders you add later appear by themselves.	Foto’s en klantmappen die je later toevoegt, verschijnen vanzelf.
+Folders of the event	Mappen van het evenement
+The name is what the customer reads. Removing a folder does not delete photos, and choices already made stay.	De naam is wat de klant leest. Een map verwijderen wist geen foto’s en gemaakte keuzes blijven.
+One folder per customer	Eén map per klant
+In a folder	In een map
+A NAS, another PC or a disk of the server. They are read from there and take no space.	Een NAS, een andere pc of een schijf van de server. Ze worden daar gelezen en nemen geen ruimte in.
+The first folder is added from the server PC, in LanChoice, “Folders…”.	De eerste map voeg je toe op de server-pc, in LanChoice, ‘Mappen…’.
+They are copied to the server.	Ze worden naar de server gekopieerd.
+Your photos, event by event: customers choose them on the studio’s tablets.	Je foto’s, per evenement: klanten kiezen ze op de tablets van de studio.
+Folders…	Mappen…
+New event…	Nieuw evenement…
+Search an event or a customer…	Zoek een evenement of een klant…
+Which events	Welke evenementen
+Order	Bestelling
+in my order	in mijn volgorde
+by date	op datum
+by name	op naam
+latest created	laatst gemaakt
+The server needs version 0.4.15.	De server heeft versie 0.4.15 nodig.
+1 customer	1 klant
+{} customers	{} klanten
+, finished	, klaar
+, {} finished	, {} klaar
+no choices yet	nog geen keuzes
+Drag to move it, or use the up and down arrows	Sleep om te verplaatsen, of gebruik de pijlen omhoog en omlaag
+Move	Verplaatsen
+also on phones	ook op telefoons
+Send to the tablet…	Naar de tablet sturen…
+It becomes available to the tablets again	Het is weer beschikbaar voor de tablets
+Puts it aside: it does not open on the tablets, but nothing is lost	Zet het opzij: het opent niet op de tablets, maar er gaat niets verloren
+Reading the photos…	Foto’s lezen…
+Choices already made are safe on the server.	Gemaakte keuzes staan veilig op de server.
+{} shared by everyone	{} voor iedereen
+{} ready	{} klaar
+Still empty: add the photos.	Nog leeg: voeg de foto’s toe.
+Sort and group…	Sorteren en groeperen…
+Folders of the event…	Mappen van het evenement…
+Add photos…	Foto’s toevoegen…
+Each subfolder becomes a group	Elke submap wordt een groep
+Have not chosen yet	Hebben nog niet gekozen
+No choices yet: send the event to a studio tablet.	Nog geen keuzes: stuur het evenement naar een tablet van de studio.
+finished	klaar
+{} of {}	{} van {}
+Studio tablets	Tablets van de studio
+Press “Send to the tablet…” on an event: it opens by itself.	Druk bij een evenement op ‘Naar de tablet sturen…’: het opent vanzelf.
+Hand the customer one of the shop’s iPads or tablets: they choose their photos at ease and the choice arrives here.	Geef de klant een iPad of tablet van de winkel: hij kiest rustig zijn foto’s en de keuze komt hier binnen.
+Add a tablet…	Tablet toevoegen…
+Close the job open on {}? The choice made so far stays saved.	De opdracht op {} sluiten? De keuze tot nu toe blijft bewaard.
+Remove {}? To use it again it must be connected again.	{} verwijderen? Om hem weer te gebruiken moet je hem opnieuw koppelen.
+There are no photos in this event yet.	Er staan nog geen foto’s in dit evenement.
+No event with this name.	Geen evenement met deze naam.
+Choose the folder	Kies de map
+On the NAS or on a disk: the photos are read from there, without copies. The church ones for everyone, the individual ones only for their customer.	Op de NAS of op een schijf: de foto’s worden daar gelezen, zonder kopieën. Die van de kerk voor iedereen, de individuele alleen voor hun klant.
+Hand the customer the tablet	Geef de klant de tablet
+They look at the photos at ease and mark the ones they want, with formats and copies. They cannot download anything.	Die bekijkt de foto’s rustig en markeert de gewenste, met formaten en aantallen. Downloaden kan niet.
+The choice arrives here and stays as long as you like, even for years.	De keuze komt hier binnen en blijft zolang je wilt, ook jarenlang.
+“{}” is open on {}: turning it off closes it. The choice made so far stays saved.	‘{}’ is open op {}: uitzetten sluit het. De keuze tot nu toe blijft bewaard.
+Turned on	Ingeschakeld
+Turned off: nothing was lost	Uitgezet: er is niets verloren
+Delete “{}” with all the customers’ choices? The photos in your folders are not touched. If you only want to put it aside, use “Turn off”.	‘{}’ verwijderen met alle keuzes van de klanten? De foto’s in je mappen worden niet aangeraakt. Wil je het alleen opzij zetten, gebruik dan ‘Uitzetten’.
+Delete “{}” with the photos copied to the server and all the customers’ choices? If you only want to put it aside, use “Turn off”.	‘{}’ verwijderen met de naar de server gekopieerde foto’s en alle keuzes van de klanten? Wil je het alleen opzij zetten, gebruik dan ‘Uitzetten’.
+Remove “{}” from the customer’s photos?	‘{}’ uit de foto’s van de klant verwijderen?
+Which photos?	Welke foto’s?
+the ones shared by everyone	die voor iedereen
+The page for phones and tablets is off on this server.	De pagina voor telefoons en tablets staat uit op deze server.
 Zoom out	Uitzoomen
 Zoom in (also with the wheel)	Inzoomen (ook met het muiswiel)
 Whole picture	Hele beeld
@@ -3363,7 +3475,6 @@ every 5 minutes	elke 5 minuten
 every half hour	elk half uur
 every 2 hours	elke 2 uur
 once a day	één keer per dag
-one year	één jaar
 Checking the files…	Bestanden controleren…
 last backup: 	laatste back-up: 
 files safe	bestanden veilig
@@ -3371,7 +3482,6 @@ in use, next time	in gebruik, volgende keer
 waiting to start	wacht op de start
 Keeps the folders of this PC copied on this disk. When a file changes the previous one stays among the versions; what you delete from the PC stays in the backup.	Houdt een kopie van de mappen van deze pc op deze schijf. Verandert een bestand, dan blijft het vorige bij de versies; wat je van de pc verwijdert, blijft in de back-up.
 Backups are made by the LanUSB icon near the clock, not running now: start it or turn on automatic start in Settings.	Back-ups worden gemaakt door het LanUSB-pictogram bij de klok, nu niet actief: start het of zet automatisch starten aan in Instellingen.
-Add a folder	Map toevoegen
 Check	Controleren
 Previous versions	Vorige versies
 Add and back up	Toevoegen en back-up maken
@@ -3607,6 +3717,7 @@ Customers cannot leave this page: use “App pinning” in the tablet’s securi
 1 photo	1 foto
 Hello {}!	Hallo {}!
 Hello!	Hallo!
+the photos are on their way…	de foto’s komen eraan…
 Your package includes <b>{}</b>	In je pakket zitten er <b>{}</b>
 , each extra photo {}	, elke extra foto {}
 , any others are extra	, de andere zijn extra
@@ -3628,6 +3739,7 @@ Nothing here yet	Hier staat nog niets
 {} of {} chosen	{} van {} gekozen
 1 chosen	1 gekozen
 {} chosen	{} gekozen
+1 of {} seen	1 van {} bekeken
 {} of {} seen	{} van {} bekeken
 Close this job?	Deze opdracht sluiten?
 The choice made so far stays saved: it can be resumed from the PC.	De keuze tot nu toe blijft bewaard: je kunt hem vanaf de pc hervatten.

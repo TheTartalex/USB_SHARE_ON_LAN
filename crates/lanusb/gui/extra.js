@@ -426,7 +426,8 @@ function paletteItems() {
   page('🖥️', L('Dispositivi', 'Devices'), 'usb', '#/dispositivi');
   page('🎬', L('Regia: tutte le webcam', 'Control room: all webcams'), 'live video', '#/regia');
   page('📸', L('Cabina foto', 'Photo booth'), L('photobooth strisce festa eventi matrimonio conto alla rovescia webcam stampa', 'photobooth strips party event wedding countdown webcam print'), '#/cabina');
-  page('📷', L('Clienti con il telefono', 'Customers with a phone'), L('qr foto negozio ricevere mandare consegna scegliere banco cartello', 'qr photos shop receive send hand over choose counter sign'), '#/clienti');
+  page('🖼️', 'LanChoice', L('eventi foto tablet studio scegliere consegna cresima matrimonio listino cartella rete nas cliente', 'events photos tablet studio choose hand over confirmation wedding price list network folder nas customer'), '#/lanchoice');
+  page('📷', L('Clienti con il telefono', 'Customers with a phone'), L('qr foto negozio ricevere mandare banco cartello', 'qr photos shop receive send counter sign'), '#/clienti');
   page('🏷️', L('Etichette', 'Labels'), L('codici a barre qr ean prezzi scaffali spedizioni zebra dymo brother csv excel', 'barcode qr ean prices shelves shipping zebra dymo brother csv excel'), '#/etichette');
   page('🧩', L('Programmi remoti', 'Remote programs'), 'app', '#/programmi');
   page('➤', L('Invia a un PC', 'Send to a PC'), L('file testo link condivisi', 'files text link shared'), '#/condivisi');

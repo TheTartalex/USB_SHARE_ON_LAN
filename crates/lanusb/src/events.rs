@@ -234,7 +234,7 @@ pub fn notification(e: &Event, server: &str) -> Option<crate::notify::Note> {
         EventKind::Guest { name, count, chosen, .. } => Note {
             title: guest_text(name, *count, *chosen),
             body: tr!(format!("«{d}»"), format!("“{d}”")),
-            actions: vec![NoteAction { label: tr!("Apri", "Open").into(), url: crate::notify::url("open", &[("page", "clienti"), ("server", server)]) }],
+            actions: vec![NoteAction { label: tr!("Apri", "Open").into(), url: crate::notify::url("open", &[("page", if *chosen { "lanchoice" } else { "clienti" }), ("server", server)]) }],
         },
         EventKind::Motion { .. } => Note {
             title: tr!(format!("Movimento davanti a {d}"), format!("Movement in front of {d}")),

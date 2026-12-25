@@ -634,6 +634,7 @@ LanUSB log package\n\nServer: {} · LanUSB {} · {}\nCreated: {} by {}\n\nLogs c
   {} · last seen {}\n	  {} · ostatnio widziany {}\n
 \nIt contains PC names, local network addresses and print job names:\ndo not publish it. User names in paths, e-mails and tokens have been removed.\n	\nZawiera nazwy komputerów, adresy sieci lokalnej i nazwy wydruków:\nnie publikuj go. Nazwy użytkowników w ścieżkach, e-maile i tokeny zostały usunięte.\n
 scan	skanowanie
+never	nigdy
 Saved. It applies within a few seconds, if LanUSB is running.	Zapisano. Zacznie działać w ciągu kilku sekund, jeśli LanUSB jest uruchomiony.
 Automation API turned off. To turn it on again: lanusb automation	API automatyzacji wyłączone. Aby włączyć ponownie: lanusb automation
 Accept	Akceptuj
@@ -664,6 +665,10 @@ For OBS: "Browser source" http://127.0.0.1:{}/ · "Media source" http://127.0.0.
 Audio for OBS and VLC: "Media source" http://127.0.0.1:{}/audio.wav	Dźwięk dla OBS i VLC: „Źródło multimediów” http://127.0.0.1:{}/audio.wav
 this device has no audio	to urządzenie nie ma dźwięku
 photo too large for JPEG: use TIFF or PNG	zdjęcie za duże dla JPEG: użyj TIFF lub PNG
+Photos	Zdjęcia
+this folder has been removed from LanChoice	ten folder został usunięty z LanChoice
+at least one folder is needed	potrzebny jest co najmniej jeden folder
+the folder is not answering	folder nie odpowiada
 this Excel file cannot be read: save it again as .xlsx	nie można odczytać tego pliku Excel: zapisz go ponownie jako .xlsx
 this is an old Excel file (.xls) or is password protected: open it and save it as .xlsx	to stary plik Excel (.xls) lub jest chroniony hasłem: otwórz go i zapisz jako .xlsx
 Price list	Cennik
@@ -685,7 +690,6 @@ too many files: ask at the counter	za dużo plików: zapytaj przy ladzie
 the shop has just changed formats or prices: check the order and send it again	sklep właśnie zmienił formaty lub ceny: sprawdź zamówienie i wyślij ponownie
 there are no photos yet	nie ma jeszcze zdjęć
 invalid watermark	nieprawidłowy znak wodny
-Photos	Zdjęcia
 invalid name	nieprawidłowa nazwa
 as the customer wants them	tak jak chce klient
 port 80 on this PC is in use ({})	port 80 na tym komputerze jest zajęty ({})
@@ -714,6 +718,14 @@ Digital file	Plik cyfrowy
 Confirmation	Bierzmowanie
 price-lists.xlsx	cenniki.xlsx
 this price list no longer exists	ten cennik już nie istnieje
+the folder is not there, or the computer holding it is off	folderu nie ma albo komputer, na którym się znajduje, jest wyłączony
+the LanUSB server is not allowed to read it: check user name and password	serwer LanUSB nie ma prawa go odczytać: sprawdź nazwę użytkownika i hasło
+write the full path, such as \\\\NAS\\Photos or D:\\Photos	wpisz pełną ścieżkę, na przykład \\\\NAS\\Zdjecia albo D:\\Zdjecia
+wrong user name or password for the network folder	błędna nazwa użytkownika lub hasło do folderu sieciowego
+the computer or NAS “{}” is not answering: is it on and connected?	komputer lub NAS „{}” nie odpowiada: czy jest włączony i podłączony?
+there is no shared folder with this name on “{}”	na „{}” nie ma udostępnionego folderu o tej nazwie
+support for Windows folders is missing: sudo apt install cifs-utils	brak obsługi folderów Windows: sudo apt install cifs-utils
+on a Mac connect the folder in Finder first, then write /Volumes/ and its name	na Macu najpierw połącz folder w Finderze, potem wpisz /Volumes/ i jego nazwę
 order number	numer zamówienia
 Order summary	Podsumowanie zamówienia
 Customer	Klient
@@ -2532,8 +2544,9 @@ unplug replug cable stuck	odłącz podłącz kabel zawieszony
 Settings of	Ustawienia
 Control room: all webcams	Reżyserka: wszystkie kamery
 photobooth strips party event wedding countdown webcam print	fotobudka paski impreza wesele odliczanie kamera drukuj
+events photos tablet studio choose hand over confirmation wedding price list network folder nas customer	wydarzenia zdjęcia tablet studio wybierać przekazać bierzmowanie ślub cennik sieć folder nas klient
 Customers with a phone	Klienci z telefonem
-qr photos shop receive send hand over choose counter sign	qr zdjęcia sklep odbierz wyślij przekaż wybór lada tabliczka
+qr photos shop receive send counter sign	qr zdjęcia sklep odbierać wysyłać lada tabliczka
 Labels	Etykiety
 barcode qr ean prices shelves shipping zebra dymo brother csv excel	kod kreskowy qr ean ceny półki wysyłka zebra dymo brother csv excel
 files text link shared	pliki tekst link udostępnione
@@ -2641,24 +2654,30 @@ Preparing {} of {}…	Przygotowywanie {} z {}…
 not readable	nieczytelne
 Copying {} of {}…	Kopiowanie {} z {}…
 Change	Zmień
-Hand photos to a customer	Przekaż zdjęcia klientowi
+New event	Nowe wydarzenie
 Receive photos from customers	Odbierz zdjęcia od klientów
+Choices already made stay, with their price.	Dokonane już wybory zostają, ze swoją ceną.
 The QR code and the sign stay the same. Anyone with the page open sees the changes within seconds; orders already sent keep their price.	Kod QR i tabliczka pozostają te same. Kto ma otwartą stronę, zobaczy zmiany w kilka sekund; wysłane już zamówienia zachowują cenę.
 The customer looks at them on the shop’s tablet and marks the ones they want. They cannot download anything.	Klient ogląda je na tablecie sklepu i zaznacza wybrane. Nie może niczego pobrać.
 The customer scans a QR code and sends photos from their phone, with nothing to install. You find them here, one group per customer.	Klient skanuje kod QR i wysyła zdjęcia z telefonu, bez instalowania czegokolwiek. Znajdziesz je tutaj, pogrupowane według klientów.
-Title (the customer sees it)	Tytuł (widzi go klient)
+Name of the event (the customer sees it)	Nazwa wydarzenia (widzi ją klient)
 Name of the shop or event	Nazwa sklepu lub wydarzenia
 E.g. Anna’s christening	Np. Chrzest Anny
 E.g. Print your photos	Np. Wydrukuj swoje zdjęcia
+Day of the event (optional)	Dzień wydarzenia (opcjonalnie)
+Expiry	Wygaśnięcie
 Works for	Działa przez
 as it is now	jak teraz
+never	nigdy
 always (fixed sign)	zawsze (stała tabliczka)
 2 hours	2 godziny
 one day	jeden dzień
 one week	tydzień
 one month	miesiąc
+one year	rok
 Keep photos for	Przechowuj zdjęcia przez
 3 days	3 dni
+When it expires the event disappears with all its choices. If you only want to put it aside, use “Turn off”.	Po wygaśnięciu wydarzenie znika ze wszystkimi wyborami. Jeśli chcesz je tylko odłożyć, użyj „Wyłącz”.
 Can mark the photos they want	Może zaznaczać wybrane zdjęcia
 Can also view them on their own phone, with a QR code	Może je też oglądać na swoim telefonie, przez kod QR
 On a customer’s phone a screenshot cannot be prevented. Without the text the previews stay small, but they can still be saved.	Na telefonie klienta nie da się zablokować zrzutu ekranu. Bez napisu podglądy są małe, ale i tak można je zapisać.
@@ -2674,6 +2693,7 @@ Photos included (empty = no limit)	Zdjęcia w cenie (puste = dowolnie)
 Price of each extra photo	Cena każdego dodatkowego zdjęcia
 Formats to choose from, one per line, with the price if you like (optional)	Formaty do wyboru, po jednym w wierszu, z ceną, jeśli chcesz (opcjonalnie)
 Only people who scan the QR code can open it. Everyone sees only their own things.	Otworzy ją tylko ten, kto zeskanuje kod QR. Każdy widzi tylko swoje rzeczy.
+Create the event	Utwórz wydarzenie
 Choose the photos…	Wybierz zdjęcia…
 Create the QR code	Utwórz kod QR
 Sign to print	Tabliczka do druku
@@ -2732,11 +2752,15 @@ The code opens only this tablet: do not print it or leave it in view.	Kod otwier
 ✓ Connected	✓ Połączony
 off or away	wyłączony lub poza zasięgiem
 Send to the tablet	Wyślij na tablet
+{} customer folders	foldery klientów: {}
 Choice	Wybór
 new, for another customer	nowy, dla innego klienta
 resume	wznów
 No name	Bez imienia
 More than one person? Tick a tablet for each: they work together on the same order.	Kilka osób? Zaznacz tablet dla każdej: pracują razem nad tym samym zamówieniem.
+Their photos (besides the ones shared by everyone)	Zdjęcia klienta (oprócz wspólnych dla wszystkich)
+Search the customer…	Szukaj klienta…
+has already chosen	już wybrał(a)
 With the text over the photos	Z napisem na zdjęciach
 A tablet you chose already has another job open: the choice made so far stays saved and can be resumed.	Na wybranym tablecie jest już otwarte inne zlecenie: dotychczasowy wybór pozostaje zapisany i można do niego wrócić.
 Opened on {} tablets	Otwarto na tabletach: {}
@@ -2797,19 +2821,6 @@ Print both copies automatically when the customer confirms	Drukuj automatycznie 
 Ready to collect	Gotowe do odbioru
 Being prepared	W przygotowaniu
 Scan the code and send your photos to print	Zeskanuj kod i wyślij zdjęcia do druku
-Customers send you photos to print by scanning a QR code, and choose yours on the shop’s tablet. No app, no USB sticks.	Klienci wysyłają Ci zdjęcia do druku przez kod QR, a Twoje wybierają na tablecie sklepu. Bez aplikacji, bez pendrive’ów.
-For a monitor at the counter: the numbers being prepared and those to collect, without names	Na monitor przy ladzie: numery w przygotowaniu i do odbioru, bez imion
-Number board	Tablica numerów
-Price lists…	Cenniki…
-Printed summary…	Wydruk podsumowania…
-Hand over photos…	Przekaż zdjęcia…
-Receive photos…	Odbierz zdjęcia…
-The server needs LanUSB 0.4.4.	Serwer potrzebuje LanUSB 0.4.4.
-always on	zawsze włączone
-expired	wygasło
-less than an hour	mniej niż godzina
-{} more hours	jeszcze {} godz.
-{} more days	jeszcze {} dni
 In the package	W pakiecie
 {} chosen of {} included	wybrano {}, w cenie {}
 {} extra	dodatkowo {}
@@ -2820,6 +2831,7 @@ Order number	Numer zamówienia
 choosing on {}	wybiera na: {}
 choice not finished	wybór niedokończony
 {} files · {}	pliki: {} · {}
+1 chosen	wybrano 1
 {} chosen	wybrane: {}
 , {} maybe	, może: {}
 Tablets…	Tablety…
@@ -2839,31 +2851,40 @@ original	oryginał
 1 photo chosen and then removed	1 zdjęcie wybrane, a potem usunięte
 {} photos chosen and then removed	Zdjęcia wybrane, a potem usunięte: {}
 now a maybe	teraz „może”
+both	oba
+for the shop	dla sklepu
+for the customer	dla klienta
+Heading and printer…	Nagłówek i drukarka…
+Open the PDF	Otwórz PDF
+Sent to “{}”	Wysłano do „{}”
+Delete what {} sent?	Usunąć to, co wysłał(a) {}?
+this customer	ten klient
+photos	zdjęcia
 The printed sign ({}) works only from your Wi‑Fi: print it again and it will work anywhere.	Wydrukowana tabliczka ({}) działa tylko z Twojego Wi‑Fi: wydrukuj ją ponownie, a będzie działać wszędzie.
 The printed sign no longer works: it leads to {}, but the server’s address has changed. Give the server that address again in the router, or print the sign again.	Wydrukowana tabliczka już nie działa: prowadzi do {}, ale adres serwera się zmienił. Przywróć serwerowi ten adres w routerze albo wydrukuj tabliczkę ponownie.
+Sign	Tabliczka
+Copy link	Kopiuj link
+Server address in the QR code	Adres serwera w kodzie QR
+always on	zawsze włączone
+expired	wygasło
+less than an hour	mniej niż godzina
+{} more hours	jeszcze {} godz.
+{} more days	jeszcze {} dni
+Customers send you photos to print by scanning a QR code. No app, no USB sticks.	Klienci wysyłają Ci zdjęcia do druku, skanując kod QR. Bez aplikacji, bez pendrive’ów.
+For a monitor at the counter: the numbers being prepared and those to collect, without names	Na monitor przy ladzie: numery w przygotowaniu i do odbioru, bez imion
+Number board	Tablica numerów
+Price lists…	Cenniki…
+Printed summary…	Wydruk podsumowania…
+The events with your photos and the studio’s tablets	Wydarzenia z Twoimi zdjęciami i tablety studia
+Receive photos…	Odbierz zdjęcia…
+The server needs LanUSB 0.4.4.	Serwer potrzebuje LanUSB 0.4.4.
 The phone page is off on this server.	Strona dla telefonów jest wyłączona na tym serwerze.
 Open the server settings	Otwórz ustawienia serwera
 It is turned on at the server PC, in Server settings.	Włącza się ją na komputerze serwera, w Ustawieniach serwera.
-Only on the shop’s tablet	Tylko na tablecie sklepu
-On the customer’s phone nothing opens and nothing can be downloaded.	Na telefonie klienta nic się nie otwiera i niczego nie da się pobrać.
-Sign	Tabliczka
-Copy link	Kopiuj link
 receives photos	odbiera zdjęcia
-also on phones	także na telefonie
-in the shop only	tylko w sklepie
-Send to the tablet…	Wyślij na tablet…
-Add photos…	Dodaj zdjęcia…
-{} photos ready	gotowe zdjęcia: {}
-Still empty: add the photos.	Jeszcze puste: dodaj zdjęcia.
-Sort and group…	Sortuj i grupuj…
-Each subfolder becomes a group	Każdy podfolder staje się grupą
-Add a folder…	Dodaj folder…
 Nobody yet. Print the sign and put it on the counter, or have this QR code scanned.	Jeszcze nikt. Wydrukuj tabliczkę i postaw na ladzie albo daj ten kod QR do zeskanowania.
-No choices yet: send the job to the shop’s tablet.	Brak wyborów: wyślij zlecenie na tablet sklepu.
-No choices yet: have the QR code scanned, or send the job to the shop’s tablet.	Jeszcze nic nie wybrano: daj do zeskanowania kod QR lub wyślij zlecenie na tablet sklepu.
-Server address in the QR code	Adres serwera w kodzie QR
 Create a QR code	Utwórz kod QR
-“Receive photos” for a fixed sign on the counter, “Hand over photos” to let customers choose yours on the shop’s tablet.	„Odbierz zdjęcia” na stały plakat na ladzie, „Przekaż zdjęcia”, aby klienci wybierali Twoje na tablecie sklepu.
+With “Receive photos”: a fixed sign to keep on the counter.	Przez „Odbierz zdjęcia”: stała tabliczka na ladę.
 The customer scans it	Klient go skanuje
 With the camera, nothing to install. The page speaks their language.	Aparatem, bez instalowania. Strona wyświetla się w jego języku.
 You print	Ty drukujesz
@@ -2882,12 +2903,6 @@ You can also turn on “Mobile hotspot” yourself in the Windows settings, with
 The page does not open by itself	Strona nie otwiera się sama
 The second QR code on the sign still works.	Drugi kod QR na tabliczce i tak działa.
 Turn on…	Włącz…
-finished	zakończono
-{} of {}	{} z {}
-Shop tablet	Tablet sklepu
-Prepare the photos with “Hand over photos…”, then press “Send to the tablet…”.	Przygotuj zdjęcia przez „Przekaż zdjęcia…”, a potem naciśnij „Wyślij na tablet…”.
-Hand the customer one of the shop’s iPads or tablets: they choose their photos at ease and the choice arrives here.	Daj klientowi iPada lub tablet sklepu: spokojnie wybierze zdjęcia, a wybór trafi tutaj.
-Add a tablet…	Dodaj tablet…
 One set of photos to collect with the QR code	Jedna seria zdjęć do odebrania kodem QR
 {} sets of photos to collect with the QR code	serie zdjęć do odebrania kodem QR: {}
 deleted by themselves after one day	usuną się same po jednym dniu
@@ -2895,18 +2910,6 @@ Delete now	Usuń teraz
 Delete the booth photos from the server? People who have not downloaded them yet will no longer be able to.	Usunąć zdjęcia z fotobudki z serwera? Kto ich jeszcze nie pobrał, nie będzie już mógł.
 Delete “{}” with all its photos? The QR code stops working{}.	Usunąć „{}” ze wszystkimi zdjęciami? Kod QR przestanie działać{}.
  and the printed sign must be thrown away: a new one will have a different code	 i wydrukowaną tabliczkę trzeba wyrzucić: nowa będzie miała inny kod
-Close the job open on {}? The choice made so far stays saved.	Zamknąć zlecenie otwarte na: {}? Dotychczasowy wybór pozostaje zapisany.
-Remove {}? To use it again it must be connected again.	Usunąć: {}? Aby użyć go ponownie, trzeba będzie znów go połączyć.
-Remove “{}” from the customer’s photos?	Usunąć „{}” ze zdjęć klienta?
-both	oba
-for the shop	dla sklepu
-for the customer	dla klienta
-Heading and printer…	Nagłówek i drukarka…
-Open the PDF	Otwórz PDF
-Sent to “{}”	Wysłano do „{}”
-Delete what {} sent?	Usunąć to, co wysłał(a) {}?
-this customer	ten klient
-photos	zdjęcia
 Sections	Sekcje
 Quick search (Ctrl+K)	Szybkie wyszukiwanie (Ctrl+K)
 Change server	Zmień serwer
@@ -2924,7 +2927,9 @@ The server needs version 0.4.4	Serwer potrzebuje wersji 0.4.4
 Photos and printing	Zdjęcia i drukowanie
 Countdown, shots, strip and print with a webcam	Odliczanie, zdjęcia, pasek i wydruk za pomocą kamery
 Every camera photo large on the screen at once, to choose and print	Każde zdjęcie z aparatu od razu duże na ekranie, do wyboru i druku
-A QR on the counter: they send photos to print or pick their own	Kod QR na ladzie: wysyłają zdjęcia do druku lub wybierają swoje
+Your events: customers choose photos on the studio’s tablets	Twoje wydarzenia: klienci wybierają zdjęcia na tabletach studia
+The server needs version 0.4.15	Serwer wymaga wersji 0.4.15
+A QR on the counter: they send you photos to print	Kod QR na ladzie: wysyłają Ci zdjęcia do druku
 With QR and bar codes, also in series from a table	Z kodami QR i kreskowymi, także seryjnie z tabeli
 The last prints with a preview, to print again with one click	Ostatnie wydruki z podglądem, do powtórzenia jednym kliknięciem
 Between PCs	Między komputerami
@@ -2991,6 +2996,112 @@ labels	etykiety
 Labels queued for printing	Etykiety w kolejce wydruku
 labels.pdf	etykiety.pdf
 The one set on the printer	Ustawiony na drukarce
+{} folders	foldery: {}
+Change the folder	Zmień folder
+Add a folder	Dodaj folder
+LanChoice reads the photos from here, without copying or changing them.	LanChoice czyta zdjęcia stąd, nie kopiując ich i nie zmieniając.
+Path, on the network or on this server	Ścieżka, w sieci lub na tym serwerze
+What you call it (optional)	Własna nazwa (opcjonalnie)
+User name on the NAS or PC	Nazwa użytkownika na NAS-ie lub PC
+the same as before	to samo co wcześniej
+They are usually needed: the LanUSB server also works with nobody signed in to Windows, so it does not use your sign-in. A read-only user is enough. They stay on this PC, in a file only administrators can read.	Zwykle są potrzebne: serwer LanUSB działa też, gdy nikt nie jest zalogowany do Windows, więc nie używa Twojego logowania. Wystarczy użytkownik tylko do odczytu. Dane zostają na tym PC, w pliku, który mogą czytać tylko administratorzy.
+Testing the folder…	Sprawdzam folder…
+It works	Działa
+LanChoice folders	Foldery LanChoice
+Events read their photos from here: a NAS, another PC or a disk of this server. Nothing is copied to the server.	Wydarzenia czytają zdjęcia stąd: z NAS-a, innego PC lub dysku tego serwera. Na serwer nic się nie kopiuje.
+1 event	1 wydarzenie
+{} events	wydarzenia: {}
+No folders yet.	Nie ma jeszcze folderów.
+Maximum space for previews on the server	Maksymalne miejsce na podglądy na serwerze
+For safety, folders are added only from the server PC.	Ze względów bezpieczeństwa foldery dodaje się tylko na PC serwera.
+Previews now take {}. They keep customers from waiting: they are remade by themselves and the oldest are deleted.	Podglądy zajmują teraz {}. Dzięki nim klient nie czeka: odtwarzają się same, a najstarsze są usuwane.
+Add a folder…	Dodaj folder…
+Remove “{}”? The events that use it stay with their choices, but no longer show the photos. The files are not touched.	Usunąć „{}”? Wydarzenia, które z niego korzystają, zostają ze swoimi wyborami, ale nie pokażą już zdjęć. Pliki pozostają nietknięte.
+Remove “{}”? The files are not touched.	Usunąć „{}”? Pliki pozostają nietknięte.
+Where are the photos?	Gdzie są zdjęcia?
+Open the event’s folder and press “Use this one”. The photos are read from there, without copying them.	Otwórz folder wydarzenia i naciśnij „Użyj tego”. Zdjęcia są czytane stamtąd, bez kopiowania.
+Search in here…	Szukaj tutaj…
+Copy from this PC…	Kopiuj z tego PC…
+There are {} in here	W środku: {}
+No folder with this name	Brak folderu o tej nazwie
+Empty folder	Pusty folder
+Reading the folder…	Czytam folder…
+Try again	Spróbuj ponownie
+the same for everyone	wspólny dla wszystkich
+one customer’s own	jednego klienta
+holds one folder per customer	zawiera folder dla każdego klienta
+do not use it	nie używaj
+Whose photos are these?	Czyje są te zdjęcia?
+Each customer will see their own folder and the ones shared by everyone, never other people’s.	Każdy klient zobaczy swój folder i te wspólne, nigdy cudze.
+Set all as…	Ustaw wszystkie jako…
+Loose photos	Zdjęcia luzem
+do not use them	nie używaj
+empty	pusty
+Photos and customer folders you add later appear by themselves.	Zdjęcia i foldery klientów dodane później pojawią się same.
+Folders of the event	Foldery wydarzenia
+The name is what the customer reads. Removing a folder does not delete photos, and choices already made stay.	Nazwę widzi klient. Usunięcie folderu nie kasuje zdjęć, a dokonane wybory zostają.
+One folder per customer	Folder dla każdego klienta
+In a folder	W folderze
+A NAS, another PC or a disk of the server. They are read from there and take no space.	NAS, inny PC lub dysk serwera. Są czytane stamtąd i nie zajmują miejsca.
+The first folder is added from the server PC, in LanChoice, “Folders…”.	Pierwszy folder dodaje się na PC serwera, w LanChoice, „Foldery…”.
+They are copied to the server.	Zostaną skopiowane na serwer.
+Your photos, event by event: customers choose them on the studio’s tablets.	Twoje zdjęcia, wydarzenie po wydarzeniu: klienci wybierają je na tabletach studia.
+Folders…	Foldery…
+New event…	Nowe wydarzenie…
+Search an event or a customer…	Szukaj wydarzenia lub klienta…
+Which events	Które wydarzenia
+Order	Zamówienie
+in my order	w mojej kolejności
+by date	według daty
+by name	według nazwy
+latest created	ostatnio utworzone
+The server needs version 0.4.15.	Serwer wymaga wersji 0.4.15.
+1 customer	1 klient
+{} customers	klienci: {}
+, finished	, zakończono
+, {} finished	, zakończyło: {}
+no choices yet	jeszcze bez wyborów
+Drag to move it, or use the up and down arrows	Przeciągnij, aby przenieść, lub użyj strzałek w górę i w dół
+Move	Przenieś
+also on phones	także na telefonie
+Send to the tablet…	Wyślij na tablet…
+It becomes available to the tablets again	Będzie znów dostępne dla tabletów
+Puts it aside: it does not open on the tablets, but nothing is lost	Odkłada je: nie otwiera się na tabletach, ale nic nie ginie
+Reading the photos…	Czytam zdjęcia…
+Choices already made are safe on the server.	Dokonane wybory są bezpieczne na serwerze.
+{} shared by everyone	{} wspólne dla wszystkich
+{} ready	{} gotowe
+Still empty: add the photos.	Jeszcze puste: dodaj zdjęcia.
+Sort and group…	Sortuj i grupuj…
+Folders of the event…	Foldery wydarzenia…
+Add photos…	Dodaj zdjęcia…
+Each subfolder becomes a group	Każdy podfolder staje się grupą
+Have not chosen yet	Jeszcze nie wybrali
+No choices yet: send the event to a studio tablet.	Jeszcze bez wyborów: wyślij wydarzenie na tablet studia.
+finished	zakończono
+{} of {}	{} z {}
+Studio tablets	Tablety studia
+Press “Send to the tablet…” on an event: it opens by itself.	Naciśnij „Wyślij na tablet…” przy wydarzeniu: otworzy się samo.
+Hand the customer one of the shop’s iPads or tablets: they choose their photos at ease and the choice arrives here.	Daj klientowi iPada lub tablet sklepu: spokojnie wybierze zdjęcia, a wybór trafi tutaj.
+Add a tablet…	Dodaj tablet…
+Close the job open on {}? The choice made so far stays saved.	Zamknąć zlecenie otwarte na: {}? Dotychczasowy wybór pozostaje zapisany.
+Remove {}? To use it again it must be connected again.	Usunąć: {}? Aby użyć go ponownie, trzeba będzie znów go połączyć.
+There are no photos in this event yet.	W tym wydarzeniu nie ma jeszcze zdjęć.
+No event with this name.	Brak wydarzenia o tej nazwie.
+Choose the folder	Wybierz folder
+On the NAS or on a disk: the photos are read from there, without copies. The church ones for everyone, the individual ones only for their customer.	Na NAS-ie lub na dysku: zdjęcia są czytane stamtąd, bez kopii. Te z kościoła dla wszystkich, indywidualne tylko dla swojego klienta.
+Hand the customer the tablet	Daj klientowi tablet
+They look at the photos at ease and mark the ones they want, with formats and copies. They cannot download anything.	Spokojnie ogląda zdjęcia i zaznacza te, które chce, z formatami i liczbą odbitek. Niczego nie może pobrać.
+The choice arrives here and stays as long as you like, even for years.	Wybór trafia tutaj i zostaje, jak długo chcesz, nawet latami.
+“{}” is open on {}: turning it off closes it. The choice made so far stays saved.	„{}” jest otwarte na {}: wyłączenie je zamknie. Dotychczasowy wybór pozostanie zapisany.
+Turned on	Włączono
+Turned off: nothing was lost	Wyłączono: nic nie zginęło
+Delete “{}” with all the customers’ choices? The photos in your folders are not touched. If you only want to put it aside, use “Turn off”.	Usunąć „{}” ze wszystkimi wyborami klientów? Zdjęcia w Twoich folderach pozostaną nietknięte. Jeśli chcesz tylko odłożyć, użyj „Wyłącz”.
+Delete “{}” with the photos copied to the server and all the customers’ choices? If you only want to put it aside, use “Turn off”.	Usunąć „{}” ze zdjęciami skopiowanymi na serwer i wszystkimi wyborami klientów? Jeśli chcesz tylko odłożyć, użyj „Wyłącz”.
+Remove “{}” from the customer’s photos?	Usunąć „{}” ze zdjęć klienta?
+Which photos?	Które zdjęcia?
+the ones shared by everyone	wspólne dla wszystkich
+The page for phones and tablets is off on this server.	Strona dla telefonów i tabletów jest wyłączona na tym serwerze.
 Zoom out	Pomniejsz
 Zoom in (also with the wheel)	Powiększ (także kółkiem)
 Whole picture	Cały obraz
@@ -3409,7 +3520,6 @@ every 5 minutes	co 5 minut
 every half hour	co pół godziny
 every 2 hours	co 2 godziny
 once a day	raz dziennie
-one year	rok
 Checking the files…	Sprawdzanie plików…
 last backup: 	ostatnia kopia: 
 files safe	zabezpieczone pliki
@@ -3417,7 +3527,6 @@ in use, next time	w użyciu, następnym razem
 waiting to start	oczekuje na start
 Keeps the folders of this PC copied on this disk. When a file changes the previous one stays among the versions; what you delete from the PC stays in the backup.	Utrzymuje na tym dysku kopię folderów tego komputera. Gdy plik się zmieni, poprzedni zostaje wśród wersji; to, co usuniesz z komputera, pozostaje w kopii.
 Backups are made by the LanUSB icon near the clock, not running now: start it or turn on automatic start in Settings.	Kopie wykonuje ikona LanUSB obok zegara, która teraz nie działa: uruchom ją lub włącz uruchamianie automatyczne w Ustawieniach.
-Add a folder	Dodaj folder
 Check	Sprawdź
 Previous versions	Poprzednie wersje
 Add and back up	Dodaj i utwórz kopię
@@ -3660,6 +3769,7 @@ Customers cannot leave this page: use “App pinning” in the tablet’s securi
 1 photo	1 zdjęcie
 Hello {}!	Cześć, {}!
 Hello!	Cześć!
+the photos are on their way…	zdjęcia już nadchodzą…
 Your package includes <b>{}</b>	Twój pakiet obejmuje <b>{}</b>
 , each extra photo {}	, każde dodatkowe zdjęcie {}
 , any others are extra	, pozostałe są dodatkowo płatne
@@ -3682,6 +3792,7 @@ Nothing here yet	Tu jeszcze nic nie ma
 1 chosen	wybrano 1
 {} chosen	wybrane: {}
 {} extra	dodatkowo {}
+1 of {} seen	obejrzano 1 z {}
 {} of {} seen	obejrzano {} z {}
 Close this job?	Zamknąć to zlecenie?
 The choice made so far stays saved: it can be resumed from the PC.	Dotychczasowy wybór pozostaje zapisany: można go wznowić z komputera.

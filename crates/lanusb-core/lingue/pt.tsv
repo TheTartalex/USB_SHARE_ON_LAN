@@ -636,6 +636,7 @@ LanUSB log package\n\nServer: {} · LanUSB {} · {}\nCreated: {} by {}\n\nLogs c
   {} · last seen {}\n	  {} · visto pela última vez {}\n
 \nIt contains PC names, local network addresses and print job names:\ndo not publish it. User names in paths, e-mails and tokens have been removed.\n	\nContém nomes de PC, endereços da rede local e nomes de trabalhos de impressão:\nnão o publique. Nomes de utilizador nos caminhos, e-mails e tokens foram removidos.\n
 scan	digitalização
+never	nunca
 Saved. It applies within a few seconds, if LanUSB is running.	Guardado. Aplica-se em poucos segundos, se o LanUSB estiver em execução.
 Automation API turned off. To turn it on again: lanusb automation	API de automatização desligada. Para voltar a ligar: lanusb automation
 Accept	Aceitar
@@ -666,6 +667,10 @@ For OBS: "Browser source" http://127.0.0.1:{}/ · "Media source" http://127.0.0.
 Audio for OBS and VLC: "Media source" http://127.0.0.1:{}/audio.wav	Áudio para OBS e VLC: «Fonte multimédia» http://127.0.0.1:{}/audio.wav
 this device has no audio	este dispositivo não tem áudio
 photo too large for JPEG: use TIFF or PNG	foto demasiado grande para JPEG: use TIFF ou PNG
+Photos	Fotos
+this folder has been removed from LanChoice	esta pasta foi removida do LanChoice
+at least one folder is needed	é preciso pelo menos uma pasta
+the folder is not answering	a pasta não responde
 this Excel file cannot be read: save it again as .xlsx	não é possível ler este ficheiro Excel: guarde-o de novo como .xlsx
 this is an old Excel file (.xls) or is password protected: open it and save it as .xlsx	é um ficheiro Excel antigo (.xls) ou está protegido por palavra-passe: abra-o e guarde-o como .xlsx
 Price list	Tabela de preços
@@ -688,7 +693,6 @@ too many files: ask at the counter	demasiados ficheiros: pergunte no balcão
 the shop has just changed formats or prices: check the order and send it again	a loja acabou de alterar formatos ou preços: verifique o pedido e envie-o de novo
 there are no photos yet	ainda não há fotos
 invalid watermark	marca de água inválida
-Photos	Fotos
 invalid name	nome inválido
 as the customer wants them	como o cliente as quer
 port 80 on this PC is in use ({})	a porta 80 deste PC está ocupada ({})
@@ -717,6 +721,14 @@ Digital file	Ficheiro digital
 Confirmation	Crisma
 price-lists.xlsx	tabelas-de-precos.xlsx
 this price list no longer exists	esta tabela de preços já não existe
+the folder is not there, or the computer holding it is off	a pasta não existe, ou o computador onde está encontra-se desligado
+the LanUSB server is not allowed to read it: check user name and password	o servidor LanUSB não tem permissão para a ler: verifique o utilizador e a palavra-passe
+write the full path, such as \\\\NAS\\Photos or D:\\Photos	escreva o caminho completo, por exemplo \\\\NAS\\Fotos ou D:\\Fotos
+wrong user name or password for the network folder	utilizador ou palavra-passe da pasta de rede incorretos
+the computer or NAS “{}” is not answering: is it on and connected?	o computador ou NAS «{}» não responde: está ligado e na rede?
+there is no shared folder with this name on “{}”	em «{}» não há nenhuma pasta partilhada com este nome
+support for Windows folders is missing: sudo apt install cifs-utils	falta o suporte para pastas do Windows: sudo apt install cifs-utils
+on a Mac connect the folder in Finder first, then write /Volumes/ and its name	num Mac ligue primeiro a pasta no Finder e depois escreva /Volumes/ e o nome dela
 order number	número do pedido
 Order summary	Resumo do pedido
 Customer	Cliente
@@ -1948,7 +1960,7 @@ Search the network	Procurar na rede
 Paired	Emparelhados
 Last address	Último endereço
 in use	em uso
-Use this one	Usar este
+Use this one	Usar esta
 No server paired. Search the network and pair one: the server has to accept this client.	Nenhum servidor emparelhado. Procure na rede e emparelhe um: o servidor tem de aceitar este cliente.
 On the network	Na rede
 Press “Search the network”.	Prima «Procurar na rede».
@@ -2523,8 +2535,9 @@ unplug replug cable stuck	desligar ligar cabo bloqueado
 Settings of	Definições de
 Control room: all webcams	Régie: todas as webcams
 photobooth strips party event wedding countdown webcam print	cabine fotos tiras festa evento casamento contagem webcam imprimir
+events photos tablet studio choose hand over confirmation wedding price list network folder nas customer	eventos fotos tablet estúdio escolher entregar crisma casamento tabela preços rede pasta nas cliente
 Customers with a phone	Clientes com telemóvel
-qr photos shop receive send hand over choose counter sign	qr fotos loja receber enviar entregar escolher balcão cartaz
+qr photos shop receive send counter sign	qr fotos loja receber enviar balcão cartaz
 Labels	Etiquetas
 barcode qr ean prices shelves shipping zebra dymo brother csv excel	código de barras qr ean preços prateleiras envios zebra dymo brother csv excel
 files text link shared	ficheiros texto ligação partilhados
@@ -2631,24 +2644,30 @@ Preparing {} of {}…	A preparar {} de {}…
 not readable	ilegível
 Copying {} of {}…	A copiar {} de {}…
 Change	Alterar
-Hand photos to a customer	Entregar fotos a um cliente
+New event	Novo evento
 Receive photos from customers	Receber fotos dos clientes
+Choices already made stay, with their price.	As escolhas já feitas mantêm-se, com o seu preço.
 The QR code and the sign stay the same. Anyone with the page open sees the changes within seconds; orders already sent keep their price.	O código QR e o cartaz ficam iguais. Quem tem a página aberta vê as alterações em segundos; os pedidos já enviados mantêm o preço.
 The customer looks at them on the shop’s tablet and marks the ones they want. They cannot download anything.	O cliente vê-as no tablet da loja e marca as que quer. Não pode transferir nada.
 The customer scans a QR code and sends photos from their phone, with nothing to install. You find them here, one group per customer.	O cliente lê um código QR e envia fotos do telemóvel, sem instalar nada. Encontra-as aqui, um grupo por cliente.
-Title (the customer sees it)	Título (o cliente vê-o)
+Name of the event (the customer sees it)	Nome do evento (o cliente vê-o)
 Name of the shop or event	Nome da loja ou do evento
 E.g. Anna’s christening	P. ex. Batizado da Ana
 E.g. Print your photos	P. ex. Imprima as suas fotos
+Day of the event (optional)	Dia do evento (opcional)
+Expiry	Validade
 Works for	Funciona durante
 as it is now	como agora
+never	nunca
 always (fixed sign)	sempre (cartaz fixo)
 2 hours	2 horas
 one day	um dia
 one week	uma semana
 one month	um mês
+one year	um ano
 Keep photos for	Guardar as fotos durante
 3 days	3 dias
+When it expires the event disappears with all its choices. If you only want to put it aside, use “Turn off”.	Quando expira, o evento desaparece com todas as escolhas. Se quiser apenas pô-lo de lado, use «Desligar».
 Can mark the photos they want	Pode marcar as fotos que quer
 Can also view them on their own phone, with a QR code	Também pode vê-las no seu telemóvel, com um código QR
 On a customer’s phone a screenshot cannot be prevented. Without the text the previews stay small, but they can still be saved.	No telemóvel de um cliente não é possível impedir uma captura de ecrã. Sem o texto as pré-visualizações ficam pequenas, mas podem ser guardadas na mesma.
@@ -2664,6 +2683,7 @@ Photos included (empty = no limit)	Fotos incluídas (vazio = livre)
 Price of each extra photo	Preço de cada foto extra
 Formats to choose from, one per line, with the price if you like (optional)	Formatos à escolha, um por linha, com o preço se quiser (opcional)
 Only people who scan the QR code can open it. Everyone sees only their own things.	Só abre quem lê o código QR. Cada um vê apenas o que é seu.
+Create the event	Criar o evento
 Choose the photos…	Escolher as fotos…
 Create the QR code	Criar o código QR
 Sign to print	Cartaz para imprimir
@@ -2722,11 +2742,15 @@ The code opens only this tablet: do not print it or leave it in view.	O código 
 ✓ Connected	✓ Ligado
 off or away	desligado ou longe
 Send to the tablet	Enviar para o tablet
+{} customer folders	{} pastas de clientes
 Choice	Escolha
 new, for another customer	nova, para outro cliente
 resume	retomar
 No name	Sem nome
 More than one person? Tick a tablet for each: they work together on the same order.	São várias pessoas? Marque um tablet para cada uma: trabalham juntas no mesmo pedido.
+Their photos (besides the ones shared by everyone)	As suas fotos (além das iguais para todos)
+Search the customer…	Procurar o cliente…
+has already chosen	já escolheu
 With the text over the photos	Com o texto sobre as fotos
 A tablet you chose already has another job open: the choice made so far stays saved and can be resumed.	Um dos tablets escolhidos já tem outro trabalho aberto: a escolha feita até agora fica guardada e pode ser retomada.
 Opened on {} tablets	Aberto em {} tablets
@@ -2788,19 +2812,6 @@ Print both copies automatically when the customer confirms	Imprimir as duas cóp
 Ready to collect	Prontos a levantar
 Being prepared	Em preparação
 Scan the code and send your photos to print	Leia o código e envie as suas fotos para imprimir
-Customers send you photos to print by scanning a QR code, and choose yours on the shop’s tablet. No app, no USB sticks.	Os clientes enviam-lhe fotos para imprimir lendo um código QR e escolhem as suas no tablet da loja. Sem apps, sem pens USB.
-For a monitor at the counter: the numbers being prepared and those to collect, without names	Para um monitor no balcão: os números em preparação e os prontos a levantar, sem nomes
-Number board	Ecrã dos números
-Price lists…	Tabelas de preços…
-Printed summary…	Resumo impresso…
-Hand over photos…	Entregar fotos…
-Receive photos…	Receber fotos…
-The server needs LanUSB 0.4.4.	O servidor precisa do LanUSB 0.4.4.
-always on	sempre ativo
-expired	expirado
-less than an hour	menos de uma hora
-{} more hours	mais {} horas
-{} more days	mais {} dias
 In the package	No serviço
 {} chosen of {} included	{} escolhidas de {} incluídas
 {} photos, {} {}	{} fotos, {} {}
@@ -2809,6 +2820,7 @@ Order number	Número do pedido
 choosing on {}	a escolher em {}
 choice not finished	escolha por terminar
 {} files · {}	{} ficheiros · {}
+1 chosen	1 escolhida
 {} chosen	{} escolhidas
 , {} maybe	, {} talvez
 Resume on the tablet	Retomar no tablet
@@ -2826,31 +2838,40 @@ in black and white	a preto e branco
 1 photo chosen and then removed	1 foto escolhida e depois retirada
 {} photos chosen and then removed	{} fotos escolhidas e depois retiradas
 now a maybe	agora em «talvez»
+both	as duas
+for the shop	para a loja
+for the customer	para o cliente
+Heading and printer…	Cabeçalho e impressora…
+Open the PDF	Abrir o PDF
+Sent to “{}”	Enviado para «{}»
+Delete what {} sent?	Eliminar o que {} enviou?
+this customer	este cliente
+photos	fotos
 The printed sign ({}) works only from your Wi‑Fi: print it again and it will work anywhere.	O cartaz impresso ({}) só funciona no seu Wi‑Fi: imprima-o de novo e funcionará em todo o lado.
 The printed sign no longer works: it leads to {}, but the server’s address has changed. Give the server that address again in the router, or print the sign again.	O cartaz impresso já não funciona: leva a {}, mas o endereço do servidor mudou. Volte a dar-lhe esse endereço no router, ou imprima o cartaz de novo.
+Sign	Cartaz
+Copy link	Copiar ligação
+Server address in the QR code	Endereço do servidor no código QR
+always on	sempre ativo
+expired	expirado
+less than an hour	menos de uma hora
+{} more hours	mais {} horas
+{} more days	mais {} dias
+Customers send you photos to print by scanning a QR code. No app, no USB sticks.	Os clientes enviam-lhe fotos para imprimir lendo um código QR. Sem aplicação, sem pens USB.
+For a monitor at the counter: the numbers being prepared and those to collect, without names	Para um monitor no balcão: os números em preparação e os prontos a levantar, sem nomes
+Number board	Ecrã dos números
+Price lists…	Tabelas de preços…
+Printed summary…	Resumo impresso…
+The events with your photos and the studio’s tablets	Os eventos com as suas fotos e os tablets do estúdio
+Receive photos…	Receber fotos…
+The server needs LanUSB 0.4.4.	O servidor precisa do LanUSB 0.4.4.
 The phone page is off on this server.	A página para telemóveis está desligada neste servidor.
 Open the server settings	Abrir as definições do servidor
 It is turned on at the server PC, in Server settings.	Liga-se no PC servidor, em Definições do servidor.
-Only on the shop’s tablet	Só no tablet da loja
-On the customer’s phone nothing opens and nothing can be downloaded.	No telemóvel do cliente nada se abre nem se transfere.
-Sign	Cartaz
-Copy link	Copiar ligação
 receives photos	recebe fotos
-also on phones	também no telemóvel
-in the shop only	só na loja
-Send to the tablet…	Enviar para o tablet…
-Add photos…	Adicionar fotos…
-{} photos ready	{} fotos prontas
-Still empty: add the photos.	Ainda vazio: adicione as fotos.
-Sort and group…	Ordenar e agrupar…
-Each subfolder becomes a group	Cada subpasta torna-se um grupo
-Add a folder…	Adicionar uma pasta…
 Nobody yet. Print the sign and put it on the counter, or have this QR code scanned.	Ainda ninguém. Imprima o cartaz e ponha-o no balcão, ou peça para lerem este código QR.
-No choices yet: send the job to the shop’s tablet.	Ainda não há escolhas: envie o trabalho para o tablet da loja.
-No choices yet: have the QR code scanned, or send the job to the shop’s tablet.	Ainda sem escolhas: peça para ler o código QR, ou envie o trabalho para o tablet da loja.
-Server address in the QR code	Endereço do servidor no código QR
 Create a QR code	Criar um código QR
-“Receive photos” for a fixed sign on the counter, “Hand over photos” to let customers choose yours on the shop’s tablet.	«Receber fotos» para um cartaz fixo no balcão, «Entregar fotos» para que escolham as suas no tablet da loja.
+With “Receive photos”: a fixed sign to keep on the counter.	Com «Receber fotos»: um cartaz fixo para ter no balcão.
 The customer scans it	O cliente lê-o
 With the camera, nothing to install. The page speaks their language.	Com a câmara, sem instalar nada. A página fala a língua dele.
 You print	Você imprime
@@ -2869,12 +2890,6 @@ You can also turn on “Mobile hotspot” yourself in the Windows settings, with
 The page does not open by itself	A página não abre sozinha
 The second QR code on the sign still works.	O segundo código QR do cartaz funciona na mesma.
 Turn on…	Ligar…
-finished	terminou
-{} of {}	{} de {}
-Shop tablet	Tablet da loja
-Prepare the photos with “Hand over photos…”, then press “Send to the tablet…”.	Prepare as fotos com «Entregar fotos…» e depois prima «Enviar para o tablet…».
-Hand the customer one of the shop’s iPads or tablets: they choose their photos at ease and the choice arrives here.	Dê ao cliente um iPad ou tablet da loja: escolhe as fotos com calma e a escolha chega aqui.
-Add a tablet…	Adicionar um tablet…
 One set of photos to collect with the QR code	Uma série de fotos para obter com o código QR
 {} sets of photos to collect with the QR code	{} séries de fotos para obter com o código QR
 deleted by themselves after one day	apagam-se sozinhas ao fim de um dia
@@ -2882,18 +2897,6 @@ Delete now	Eliminar já
 Delete the booth photos from the server? People who have not downloaded them yet will no longer be able to.	Eliminar do servidor as fotos da cabine? Quem ainda não as transferiu deixa de o poder fazer.
 Delete “{}” with all its photos? The QR code stops working{}.	Eliminar «{}» com todas as fotos? O código QR deixa de funcionar{}.
  and the printed sign must be thrown away: a new one will have a different code	 e o cartaz impresso é para deitar fora: um novo terá outro código
-Close the job open on {}? The choice made so far stays saved.	Fechar o trabalho aberto em {}? A escolha feita até agora fica guardada.
-Remove {}? To use it again it must be connected again.	Remover {}? Para o usar de novo terá de ser ligado outra vez.
-Remove “{}” from the customer’s photos?	Remover «{}» das fotos do cliente?
-both	as duas
-for the shop	para a loja
-for the customer	para o cliente
-Heading and printer…	Cabeçalho e impressora…
-Open the PDF	Abrir o PDF
-Sent to “{}”	Enviado para «{}»
-Delete what {} sent?	Eliminar o que {} enviou?
-this customer	este cliente
-photos	fotos
 Sections	Secções
 Quick search (Ctrl+K)	Pesquisa rápida (Ctrl+K)
 Change server	Mudar de servidor
@@ -2911,7 +2914,9 @@ The server needs version 0.4.4	O servidor precisa da versão 0.4.4
 Photos and printing	Fotos e impressão
 Countdown, shots, strip and print with a webcam	Contagem decrescente, fotos, tira e impressão com uma webcam
 Every camera photo large on the screen at once, to choose and print	Cada foto da câmara logo em grande no ecrã, para escolher e imprimir
-A QR on the counter: they send photos to print or pick their own	Um QR no balcão: enviam fotos para imprimir ou escolhem as deles
+Your events: customers choose photos on the studio’s tablets	Os seus eventos: os clientes escolhem as fotos nos tablets do estúdio
+The server needs version 0.4.15	O servidor precisa da versão 0.4.15
+A QR on the counter: they send you photos to print	Um QR no balcão: enviam-lhe fotos para imprimir
 With QR and bar codes, also in series from a table	Com códigos QR e de barras, também em série a partir de uma tabela
 The last prints with a preview, to print again with one click	As últimas impressões com pré-visualização, para repetir com um clique
 Between PCs	Entre PC
@@ -2978,6 +2983,113 @@ labels	etiquetas
 Labels queued for printing	Etiquetas na fila de impressão
 labels.pdf	etiquetas.pdf
 The one set on the printer	O definido na impressora
+1 folder	1 pasta
+{} folders	{} pastas
+Change the folder	Alterar a pasta
+Add a folder	Adicionar uma pasta
+LanChoice reads the photos from here, without copying or changing them.	O LanChoice lê as fotos daqui, sem as copiar nem alterar.
+Path, on the network or on this server	Caminho, na rede ou neste servidor
+What you call it (optional)	Como lhe chama (opcional)
+User name on the NAS or PC	Utilizador do NAS ou do PC
+the same as before	a mesma de antes
+They are usually needed: the LanUSB server also works with nobody signed in to Windows, so it does not use your sign-in. A read-only user is enough. They stay on this PC, in a file only administrators can read.	Costumam ser necessários: o servidor LanUSB funciona mesmo sem ninguém com sessão no Windows, por isso não usa a sua. Basta um utilizador só de leitura. Ficam neste PC, num ficheiro que só os administradores leem.
+Testing the folder…	A testar a pasta…
+It works	Funciona
+LanChoice folders	Pastas do LanChoice
+Events read their photos from here: a NAS, another PC or a disk of this server. Nothing is copied to the server.	Os eventos leem as fotos daqui: um NAS, outro PC ou um disco deste servidor. Nada é copiado para o servidor.
+1 event	1 evento
+{} events	{} eventos
+No folders yet.	Ainda não há pastas.
+Maximum space for previews on the server	Espaço máximo para as pré-visualizações no servidor
+For safety, folders are added only from the server PC.	Por segurança, as pastas só se adicionam no PC servidor.
+Previews now take {}. They keep customers from waiting: they are remade by themselves and the oldest are deleted.	As pré-visualizações ocupam agora {}. Evitam que o cliente espere: refazem-se sozinhas e as mais antigas são apagadas.
+Add a folder…	Adicionar uma pasta…
+Remove “{}”? The events that use it stay with their choices, but no longer show the photos. The files are not touched.	Remover «{}»? Os eventos que a usam ficam com as suas escolhas, mas deixam de mostrar as fotos. Os ficheiros não são tocados.
+Remove “{}”? The files are not touched.	Remover «{}»? Os ficheiros não são tocados.
+Where are the photos?	Onde estão as fotos?
+Open the event’s folder and press “Use this one”. The photos are read from there, without copying them.	Abra a pasta do evento e prima «Usar esta». As fotos são lidas dali, sem as copiar.
+Search in here…	Procurar aqui…
+Copy from this PC…	Copiar deste PC…
+There are {} in here	Aqui há {}
+No folder with this name	Nenhuma pasta com este nome
+Empty folder	Pasta vazia
+Reading the folder…	A ler a pasta…
+Try again	Tentar de novo
+the same for everyone	igual para todos
+one customer’s own	de um só cliente
+holds one folder per customer	contém uma pasta por cliente
+do not use it	não a usar
+Whose photos are these?	De quem são estas fotos?
+Each customer will see their own folder and the ones shared by everyone, never other people’s.	Cada cliente verá a sua pasta e as iguais para todos, nunca as dos outros.
+Set all as…	Definir todas como…
+Loose photos	Fotos soltas
+do not use them	não as usar
+empty	vazia
+Photos and customer folders you add later appear by themselves.	As fotos e pastas de clientes que adicionar depois aparecem sozinhas.
+Folders of the event	Pastas do evento
+The name is what the customer reads. Removing a folder does not delete photos, and choices already made stay.	O nome é o que o cliente lê. Remover uma pasta não apaga as fotos, e as escolhas já feitas mantêm-se.
+One folder per customer	Uma pasta por cliente
+In a folder	Numa pasta
+A NAS, another PC or a disk of the server. They are read from there and take no space.	Um NAS, outro PC ou um disco do servidor. São lidas dali e não ocupam espaço.
+The first folder is added from the server PC, in LanChoice, “Folders…”.	A primeira pasta adiciona-se no PC servidor, no LanChoice, «Pastas…».
+They are copied to the server.	São copiadas para o servidor.
+Your photos, event by event: customers choose them on the studio’s tablets.	As suas fotos, evento a evento: os clientes escolhem-nas nos tablets do estúdio.
+Folders…	Pastas…
+New event…	Novo evento…
+Search an event or a customer…	Procurar um evento ou um cliente…
+Which events	Que eventos
+Order	Pedido
+in my order	pela minha ordem
+by date	por data
+by name	por nome
+latest created	criados por último
+The server needs version 0.4.15.	O servidor precisa da versão 0.4.15.
+1 customer	1 cliente
+{} customers	{} clientes
+, finished	, terminou
+, {} finished	, {} terminaram
+no choices yet	ainda sem escolhas
+Drag to move it, or use the up and down arrows	Arraste para o mover, ou use as setas para cima e para baixo
+Move	Mover
+also on phones	também no telemóvel
+Send to the tablet…	Enviar para o tablet…
+It becomes available to the tablets again	Volta a ficar disponível para os tablets
+Puts it aside: it does not open on the tablets, but nothing is lost	Põe-no de lado: não abre nos tablets, mas nada se perde
+Reading the photos…	A ler as fotos…
+Choices already made are safe on the server.	As escolhas já feitas estão seguras no servidor.
+{} shared by everyone	{} iguais para todos
+{} ready	{} prontas
+Still empty: add the photos.	Ainda vazio: adicione as fotos.
+Sort and group…	Ordenar e agrupar…
+Folders of the event…	Pastas do evento…
+Add photos…	Adicionar fotos…
+Each subfolder becomes a group	Cada subpasta torna-se um grupo
+Have not chosen yet	Ainda não escolheram
+No choices yet: send the event to a studio tablet.	Ainda sem escolhas: envie o evento para um tablet do estúdio.
+finished	terminou
+{} of {}	{} de {}
+Studio tablets	Tablets do estúdio
+Press “Send to the tablet…” on an event: it opens by itself.	Prima «Enviar para o tablet…» num evento: abre-se sozinho.
+Hand the customer one of the shop’s iPads or tablets: they choose their photos at ease and the choice arrives here.	Dê ao cliente um iPad ou tablet da loja: escolhe as fotos com calma e a escolha chega aqui.
+Add a tablet…	Adicionar um tablet…
+Close the job open on {}? The choice made so far stays saved.	Fechar o trabalho aberto em {}? A escolha feita até agora fica guardada.
+Remove {}? To use it again it must be connected again.	Remover {}? Para o usar de novo terá de ser ligado outra vez.
+There are no photos in this event yet.	Ainda não há fotos neste evento.
+No event with this name.	Nenhum evento com este nome.
+Choose the folder	Escolha a pasta
+On the NAS or on a disk: the photos are read from there, without copies. The church ones for everyone, the individual ones only for their customer.	No NAS ou num disco: as fotos são lidas dali, sem cópias. As da igreja para todos, as individuais só para o seu cliente.
+Hand the customer the tablet	Dê o tablet ao cliente
+They look at the photos at ease and mark the ones they want, with formats and copies. They cannot download anything.	Vê as fotos com calma e marca as que quer, com formatos e cópias. Não pode transferir nada.
+The choice arrives here and stays as long as you like, even for years.	A escolha chega aqui e fica o tempo que quiser, mesmo anos.
+“{}” is open on {}: turning it off closes it. The choice made so far stays saved.	«{}» está aberto em {}: ao desligá-lo, fecha-se. A escolha feita até agora fica guardada.
+Turned on	Ligado
+Turned off: nothing was lost	Desligado: nada se perdeu
+Delete “{}” with all the customers’ choices? The photos in your folders are not touched. If you only want to put it aside, use “Turn off”.	Eliminar «{}» com todas as escolhas dos clientes? As fotos nas suas pastas não são tocadas. Se quiser apenas pô-lo de lado, use «Desligar».
+Delete “{}” with the photos copied to the server and all the customers’ choices? If you only want to put it aside, use “Turn off”.	Eliminar «{}» com as fotos copiadas para o servidor e todas as escolhas dos clientes? Se quiser apenas pô-lo de lado, use «Desligar».
+Remove “{}” from the customer’s photos?	Remover «{}» das fotos do cliente?
+Which photos?	Que fotos?
+the ones shared by everyone	as iguais para todos
+The page for phones and tablets is off on this server.	A página para telemóveis e tablets está desligada neste servidor.
 Zoom out	Reduzir
 Zoom in (also with the wheel)	Ampliar (também com a roda)
 Whole picture	Imagem inteira
@@ -3398,7 +3510,6 @@ every 5 minutes	a cada 5 minutos
 every half hour	a cada meia hora
 every 2 hours	a cada 2 horas
 once a day	uma vez por dia
-one year	um ano
 Checking the files…	A verificar os ficheiros…
 last backup: 	última cópia: 
 files safe	ficheiros a salvo
@@ -3406,7 +3517,6 @@ in use, next time	em uso, da próxima vez
 waiting to start	à espera de começar
 Keeps the folders of this PC copied on this disk. When a file changes the previous one stays among the versions; what you delete from the PC stays in the backup.	Mantém copiadas neste disco as pastas deste PC. Quando um ficheiro muda, o anterior fica entre as versões; o que apagar do PC fica na cópia.
 Backups are made by the LanUSB icon near the clock, not running now: start it or turn on automatic start in Settings.	As cópias são feitas pelo ícone do LanUSB junto ao relógio, agora inativo: inicie-o ou ligue o arranque automático nas Definições.
-Add a folder	Adicionar uma pasta
 Check	Verificar
 Previous versions	Versões anteriores
 Add and back up	Adicionar e copiar
@@ -3650,6 +3760,7 @@ Customers cannot leave this page: use “App pinning” in the tablet’s securi
 1 photo	1 foto
 Hello {}!	Olá, {}!
 Hello!	Olá!
+the photos are on their way…	as fotos estão a chegar…
 Your package includes <b>{}</b>	O seu serviço inclui <b>{}</b>
 , each extra photo {}	, cada foto extra {}
 , any others are extra	, as restantes são à parte
@@ -3671,6 +3782,7 @@ Nothing here yet	Ainda não há nada aqui
 {} of {} chosen	{} de {} escolhidas
 1 chosen	1 escolhida
 {} chosen	{} escolhidas
+1 of {} seen	1 vista de {}
 {} of {} seen	{} vistas de {}
 Close this job?	Fechar este trabalho?
 The choice made so far stays saved: it can be resumed from the PC.	A escolha feita até agora fica guardada: pode ser retomada a partir do PC.

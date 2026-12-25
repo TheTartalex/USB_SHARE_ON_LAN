@@ -11,7 +11,7 @@ conosce ancora semplicemente non compare.
 
 - [Stampare](#stampare) · [Ristampa](#ristampa) ·
   [Cabina foto](#cabina-foto) · [Scatto in studio](#scatto-in-studio) ·
-  [Clienti con il telefono](#clienti-con-il-telefono) · [Etichette](#etichette)
+  [Clienti con il telefono](#clienti-con-il-telefono) · [LanChoice](#lanchoice) · [Etichette](#etichette)
 - [Scanner](#scanner) · [Webcam](#webcam) · [Dischi e schede](#dischi-e-schede)
 - [Tra i PC](#tra-i-pc): invio di file, appunti condivisi, un mouse per più PC
 - [Porte seriali](#porte-seriali) · [Prove e diagnosi](#prove-e-diagnosi) · [Avvisi ad altri programmi](#avvisi-ad-altri-programmi)
@@ -147,143 +147,13 @@ polacco).
 - **Numero e «Pronto»**: ogni ordine ha un numero di tre cifre a caso, uguale sul
   telefono e sul PC. Due ordini non hanno mai lo stesso numero: torna libero dopo
   48 ore. Quando premi **Pronto**, la pagina del cliente dice che può ritirare.
-- **Consegna foto**: scegli le foto dal PC, o dalla galleria di una scheda con «A
-  un cliente…». Il cliente le guarda **sul tablet del negozio** e segna quelle che
-  vuole comprare.
-- **Le tue foto non escono dal negozio** (dalla 0.4.14). Dal telefono di un cliente il
-  lavoro non si apre, e gli originali non si scaricano in nessun caso: il server li
-  rifiuta. I file comprati glieli dai tu, con **Scarica** accanto alla sua scelta. Se per
-  un lavoro vuoi comunque farle vedere sul telefono, spunta «Può guardarle anche dal suo
-  telefono»: lì uno screenshot non si può impedire. I lavori fatti prima della 0.4.14 si
-  chiudono ai telefoni allo stesso modo. Restano scaricabili solo gli scatti della
-  **Cabina foto**, con il loro QR.
-- **Foto comprese**: per un servizio con un numero di foto («40 comprese, 5 € ognuna in
-  più») il cliente vede quante ne ha scelte e il costo di quelle in più.
 - **Cartello**: un PDF A4 da mettere sul banco, con il QR della pagina e, se vuoi,
   quello per entrare nel Wi‑Fi.
-- **Modifica…**: titolo, formati, prezzi, scritta, permesso di scaricare e foto si
+- **Modifica…**: titolo, formati, prezzi, scritta e permesso di scaricare si
   cambiano anche dopo: il codice resta lo stesso e chi ha già la pagina aperta
   vede le novità da solo. Gli ordini già mandati tengono il prezzo che avevano.
 - **Foto troppo piccole**: se una foto ha pochissimi punti per il formato scelto, il
   cliente lo legge prima di mandarla e tu la vedi segnata nell'ordine.
-
-### Un tablet del negozio per scegliere le foto
-
-![La scelta delle foto su un iPad](img/tablet-scelta.png)
-
-Dalla 0.4.12. Per cresime, comunioni, matrimoni: dai al cliente un iPad (o un
-tablet Android) del negozio e lui sceglie con calma, senza inquadrare niente.
-
-1. **Una volta sola**: in fondo alla pagina premi **Aggiungi un tablet…** e
-   inquadra il QR con il tablet. Per averlo a tutto schermo, su iPad tocca
-   Condividi → «Aggiungi alla schermata Home». In attesa mostra il nome del
-   negozio; toccando il nome del tablet, in basso, si leggono i passaggi per
-   tenerlo sempre acceso e non far uscire il cliente (Accesso guidato).
-2. **Consegna foto…**: scegli le foto dell'evento. Se vuoi scrivi quante sono
-   **comprese** nel servizio, quanto costa **ognuna in più** e i formati delle
-   stampe extra.
-3. **Manda al tablet…**: il lavoro si apre da solo, con il nome del cliente.
-
-**L'ordine e i gruppi li decidi tu** (dalla 0.4.14). Sotto le foto del lavoro premi
-**Ordina e dividi…**:
-
-- **Trascina** una foto dove vuoi. Un clic la seleziona, con Maiusc ne prendi una fila, e
-  le sposti tutte insieme; si può fare anche con ← e → o con «Sposta in…».
-- **Per nome**, **per ora di scatto** (anche con due macchine, se hanno l'orologio
-  giusto) o **al contrario**. «Annulla l'ultima» torna indietro.
-- **Nuovo gruppo**: seleziona le foto, premilo e scrivi il nome («Chiesa»,
-  «Ristorante»). I gruppi si spostano su e giù; **Sciogli** toglie il gruppo, non le foto.
-- **Dividi dove c'è una pausa di…** 5, 15, 30 o 60 minuti: fa i gruppi da solo, con
-  l'orario come nome, da cambiare se vuoi.
-
-**Aggiungi una cartella…** copia una cartella intera: ogni sottocartella diventa un gruppo.
-Se due foto diverse hanno lo stesso numero, la seconda prende anche il nome del gruppo.
-
-Il cliente trova le foto in quell'ordine, con il titolo dei gruppi, sul tablet e sul
-telefono; lo segue anche il riepilogo, e lo ZIP ha una cartella per gruppo. Puoi cambiare
-idea mentre sta scegliendo: il tablet si aggiorna e le sue scelte restano. Le foto aggiunte
-dopo, una per una, finiscono in fondo.
-
-Il cliente guarda ogni foto a tutto schermo e risponde **Sì**, **Forse** o **No**:
-si passa da soli alla prossima. Ingrandisce con due dita o due tocchi, **confronta**
-due foto affiancate con lo stesso ingrandimento, aggiunge **copie** in più formati e
-una **nota** sulla singola foto. In basso vede quante ne ha scelte e quanto spende. Alla
-fine rivede tutto, lascia i contatti, conferma e riceve il numero.
-
-Dalla 0.4.13, sotto ogni foto:
-
-- **Bianco e nero**: un tocco e la vede com'è, un altro e torna a colori.
-- **Ritaglia**: sposta il riquadro e tira gli angoli per farti capire l'inquadratura che
-  vuole. Sceglie **orizzontale** o **verticale**; le proporzioni restano sempre quelle
-  della foto. L'originale non si tocca: sul PC vedi la foto come la vuole lui, la stampi
-  già così, e in **Scarica** trovi gli originali più una cartella «come le vuole il
-  cliente». Accanto c'è il link all'originale.
-
-- **Dal PC la vedi crescere**: quante ne ha scelte, quante in forse, il conto. Alla
-  conferma arriva l'avviso.
-- **Più famiglie, lo stesso evento**: ogni invio è una scelta a parte sulle stesse foto.
-- **Più persone, lo stesso ordine** (dalla 0.4.13): in «Manda al tablet…» spunta un
-  tablet per ognuno. Papà, mamma e figlia scelgono insieme: ogni tablet manda solo le
-  foto che tocca e vede in un paio di secondi quelle degli altri. Sulla stessa foto vale
-  l'ultimo tocco. La conferma di uno chiude l'ordine per tutti, e prima lo chiede.
-- **Non si perde niente**: la scelta si salva sul server a ogni tocco. Se il tablet si
-  spegne riparte da lì; con **Riprendi sul tablet** il cliente finisce un altro giorno.
-- **Torna libero da solo** un minuto dopo la conferma, senza le foto del cliente di
-  prima. Lo liberi tu con **Libera**, o tenendo premuto due secondi il logo in alto.
-- La scritta sopra le foto, se il lavoro ne ha una, si può togliere solo per il tablet.
-  Meglio lasciarla: resta anche se qualcuno fotografa lo schermo.
-- Al tablet arrivano copie ridotte, mai l'originale. Per bloccare anche gli screenshot su
-  iPad usa l'**Accesso guidato** e, nelle sue opzioni, spegni il tasto laterale e quelli del
-  volume. Sui tablet Android dipende dal modello.
-- Il tablet deve stare sul Wi‑Fi del negozio: da fuori, e dal Wi‑Fi dei clienti, questa
-  pagina non si apre. Un tablet perso si toglie con **Togli** e non vede più niente.
-
-#### Listini, dati del cliente e riepilogo stampato
-
-Dalla 0.4.13, in alto nella pagina dei clienti:
-
-- **Listini…**: scrivi i tuoi, oppure **Carica da Excel…** (.xlsx o .csv). Nel file c'è un
-  foglio per listino, con il formato in una colonna e il prezzo in un'altra; le righe
-  «Foto comprese» e «Foto in più» dicono quante ne include il servizio. Prima di salvare
-  vedi che cosa ha capito. **Scarica un esempio Excel** dà un file già pronto da riempire.
-- **Insieme costano meno**: due prodotti sulla stessa foto con un prezzo loro. La stampa
-  15×20 costa 5 €, il file digitale 5 €, tutti e due 7 €: lo dici come **prezzo insieme**
-  (7), come **sconto** (3) o come **quanto costa il secondo** quando si aggiunge (2). Il
-  primo può essere «Qualsiasi altro»: il file aggiunto a una stampa qualunque. Il conto è
-  foto per foto: la stampa di una e il file di un'altra restano a prezzo pieno. In Excel
-  è una riga «15×20 + File digitale» con 7,00; anche «-3,00» e «+2,00» vanno bene.
-- Un formato che si chiama «file» o «digitale» conta una volta sola per foto e, al posto
-  di **Stampa…**, ha **Scarica**.
-- Un listino riempie un lavoro nuovo, o vale **per un solo cliente**: lo scegli in «Manda
-  al tablet…» o in **Dati del cliente…**, e il conto cambia subito. Il cliente tiene una
-  copia dei prezzi: modificare il listino dopo non cambia gli ordini già presi.
-- **Dati del cliente…**: nome, telefono, e‑mail e indirizzo li scrivi tu, o li scrive lui
-  alla fine. Telefono ed e‑mail non sono obbligatori.
-- **Riepilogo…**: un PDF con numero d'ordine, contatti, miniatura e **numero di file di
-  ogni foto**, formati, copie, bianco e nero, ritagli, note e totale. Ce n'è una copia per
-  te, con l'elenco dei file da cercare e lo spazio per la firma, e una per il cliente
-  nella sua lingua. È un promemoria, non un documento fiscale.
-- **Riepilogo stampato…**: qui metti l'intestazione del negozio e, se vuoi, la stampante
-  del server su cui le due copie **si stampano da sole** alla conferma.
-
-**Quando si vedono i prezzi** lo scegli per ogni lavoro: *solo alla fine* (di base per le
-foto da guardare: il cliente sceglie con calma e vede il conto intero prima di
-confermare), *sempre*, o *mai* (il totale glielo dici tu; i prezzi non arrivano nemmeno
-al suo tablet, e nella sua copia del riepilogo non ci sono). Che una foto sia «in più»
-rispetto a quelle comprese si vede comunque.
-
-**Foto scelte e poi tolte.** Sotto la scelta di ogni cliente vedi quelle che aveva preso e
-poi tolto, in che formato, da quale tablet e quando: a volte basta parlarne. Il cliente non
-ha questo elenco davanti, ma nelle note sui suoi dati legge che il negozio lo vede.
-
-Anche chi sceglie dal proprio telefono può lasciare i contatti e aprire il PDF. Bianco e
-nero e ritaglio per ora sono solo sui tablet del negozio.
-
-**Dati dei clienti.** Nome, contatti, scelte e copie delle foto stanno solo sul server
-LanUSB del negozio, e non entrano nei backup. Si cancellano con **Elimina**, oppure da soli
-alla scadenza del lavoro o dopo i giorni scelti per le foto ricevute. Il cliente legge
-come li usi sotto i suoi dati; il testo lo cambi in «Riepilogo stampato…». Gli obblighi di
-legge restano del negozio: se tieni i dati per altro, scrivilo lì.
 
 **Il cartello stampato resta valido.** Il codice di un cartello senza scadenza non
 cambia mai, nemmeno dopo un aggiornamento o un ripristino dal backup. Lo rendono
@@ -343,6 +213,171 @@ questo serve a renderli inutili, non impossibili.
 **Schermo dei numeri**: su un monitor al banco, a tutto schermo, i numeri degli ordini
 in preparazione e quelli pronti da ritirare, senza nomi, con un suono quando ne arriva
 uno. Sotto c'è il QR per mandare le foto. Si chiude con Esc.
+
+## LanChoice
+
+![LanChoice: gli eventi, le cartelle e le scelte dei clienti](img/pc-lanchoice.png)
+
+Dalla 0.4.15, in **Strumenti → LanChoice**. È tutto quello che va dal server verso i
+clienti: le tue foto, evento per evento, da scegliere sui tablet dello studio. Le foto che
+i clienti mandano a te restano in [Clienti con il telefono](#clienti-con-il-telefono).
+
+1. **Una volta sola**: premi **Aggiungi un tablet…** e inquadra il QR con l'iPad (o un
+   tablet Android). Per averlo a tutto schermo, su iPad tocca Condividi → «Aggiungi alla
+   schermata Home». In attesa mostra il nome del negozio; toccando il nome del tablet, in
+   basso, si leggono i passaggi per tenerlo acceso e non far uscire il cliente (Accesso
+   guidato).
+2. **Nuovo evento…**: scegli la cartella delle foto e di chi sono, poi nome, giorno,
+   formati e prezzi.
+3. **Manda al tablet…**: scegli il cliente e il tablet. Si apre da solo.
+
+### Le foto restano dove sono
+
+LanChoice **legge le foto dalla loro cartella, senza copiarle**: un NAS, un altro PC
+(`\\NAS\Foto`), un'unità di rete o un disco del server. Non le sposta e non le modifica.
+
+- **Cartelle…** (dal PC server) dice a LanUSB dove cercare. Per una cartella di rete servono
+  quasi sempre **nome utente e password** del NAS o del PC: il server LanUSB lavora anche
+  senza nessuno collegato a Windows, quindi non usa il tuo accesso. Basta un utente di sola
+  lettura. La password resta sul server, in un file leggibile solo agli amministratori; entra
+  però nel backup della configurazione, che va tenuto da parte come una chiave.
+- **Una cartella per ogni cliente e una uguale per tutti**: scegliendo la cartella
+  dell'evento, per ogni sottocartella dici se è *uguale per tutti* («Chiesa»), *di un solo
+  cliente* o *contiene una cartella per cliente* («Individuali»). Ognuno vede la sua e
+  quelle uguali per tutti, mai quelle degli altri.
+- Foto e cartelle aggiunte dopo **compaiono da sole**. Accanto a un RAW con il suo JPEG si
+  vede una foto sola.
+- Sul server stanno solo le **anteprime**, piccole, fino allo spazio che decidi (500 MB di
+  partenza): si rifanno da sole e le più vecchie si cancellano.
+- **NAS spento?** Le scelte già fatte sono al sicuro sul server; le foto tornano da sole
+  quando la cartella risponde. Per **Scarica** e **Stampa…** l'originale deve esserci. Non
+  rinominare foto e cartelle mentre un cliente sceglie: le scelte vanno per nome.
+- Se preferisci, in «Nuovo evento…» puoi ancora **copiare le foto** da questo PC.
+- **Linux**: per le cartelle Windows serve `cifs-utils` (con il .deb arriva da solo).
+  **Mac**: collega prima la cartella nel Finder, poi scrivi `/Volumes/` e il nome.
+
+### Gli eventi durano quanto vuoi
+
+- **Senza scadenza** di partenza: restano anche per anni. Se la vuoi, si mette in
+  **Modifica…**.
+- **Cerca** per nome dell'evento o del cliente; ordina per data, per nome, per ultimi creati
+  o **nel tuo ordine**, trascinandoli (o con le frecce ↑ e ↓).
+- **Disattiva** mette da parte un evento senza perdere niente: non si apre sui tablet e lo
+  ritrovi in «Disattivati». **Attiva** lo rimette com'era.
+- **Elimina** toglie l'evento e le scelte, mai le foto nelle tue cartelle.
+
+### Le tue foto non escono dal negozio
+
+Dal telefono di un cliente l'evento non si apre, e gli originali non si scaricano in nessun
+caso: il server li rifiuta. I file comprati glieli dai tu, con **Scarica** accanto alla sua
+scelta. Se per un lavoro vuoi comunque farle vedere sul telefono, spunta «Può guardarle
+anche dal suo telefono»: lì uno screenshot non si può impedire.
+
+### La scelta sul tablet
+
+![La scelta delle foto su un iPad](img/tablet-scelta.png)
+
+**L'ordine e i gruppi li decidi tu** (dalla 0.4.14). Sotto le foto dell'evento premi
+**Ordina e dividi…**, per quelle uguali per tutti o per quelle di un cliente:
+
+- **Trascina** una foto dove vuoi. Un clic la seleziona, con Maiusc ne prendi una fila, e
+  le sposti tutte insieme; si può fare anche con ← e → o con «Sposta in…».
+- **Per nome**, **per ora di scatto** (anche con due macchine, se hanno l'orologio
+  giusto) o **al contrario**. «Annulla l'ultima» torna indietro.
+- **Nuovo gruppo**: seleziona le foto, premilo e scrivi il nome («Chiesa»,
+  «Ristorante»). I gruppi si spostano su e giù; **Sciogli** toglie il gruppo, non le foto.
+- **Dividi dove c'è una pausa di…** 5, 15, 30 o 60 minuti: fa i gruppi da solo, con
+  l'orario come nome, da cambiare se vuoi.
+
+Ogni sottocartella è già un gruppo. L'ordine lo ricorda LanUSB: nella tua cartella non cambia niente.
+
+Il cliente trova le foto in quell'ordine, con il titolo dei gruppi, sul tablet e sul
+telefono; lo segue anche il riepilogo, e lo ZIP ha una cartella per gruppo. Puoi cambiare
+idea mentre sta scegliendo: il tablet si aggiorna e le sue scelte restano. Le foto aggiunte
+dopo, una per una, finiscono in fondo.
+
+Il cliente guarda ogni foto a tutto schermo e risponde **Sì**, **Forse** o **No**:
+si passa da soli alla prossima. Ingrandisce con due dita o due tocchi, **confronta**
+due foto affiancate con lo stesso ingrandimento, aggiunge **copie** in più formati e
+una **nota** sulla singola foto. In basso vede quante ne ha scelte e quanto spende. Alla
+fine rivede tutto, lascia i contatti, conferma e riceve il numero.
+
+Dalla 0.4.13, sotto ogni foto:
+
+- **Bianco e nero**: un tocco e la vede com'è, un altro e torna a colori.
+- **Ritaglia**: sposta il riquadro e tira gli angoli per farti capire l'inquadratura che
+  vuole. Sceglie **orizzontale** o **verticale**; le proporzioni restano sempre quelle
+  della foto. L'originale non si tocca: sul PC vedi la foto come la vuole lui, la stampi
+  già così, e in **Scarica** trovi gli originali più una cartella «come le vuole il
+  cliente». Accanto c'è il link all'originale.
+
+- **Dal PC la vedi crescere**: quante ne ha scelte, quante in forse, il conto. Alla
+  conferma arriva l'avviso.
+- **Più famiglie, lo stesso evento**: ogni invio è una scelta a parte sulle stesse foto.
+- **Più persone, lo stesso ordine** (dalla 0.4.13): in «Manda al tablet…» spunta un
+  tablet per ognuno. Papà, mamma e figlia scelgono insieme: ogni tablet manda solo le
+  foto che tocca e vede in un paio di secondi quelle degli altri. Sulla stessa foto vale
+  l'ultimo tocco. La conferma di uno chiude l'ordine per tutti, e prima lo chiede.
+- **Non si perde niente**: la scelta si salva sul server a ogni tocco. Se il tablet si
+  spegne riparte da lì; con **Riprendi sul tablet** il cliente finisce un altro giorno.
+- **Torna libero da solo** un minuto dopo la conferma, senza le foto del cliente di
+  prima. Lo liberi tu con **Libera**, o tenendo premuto due secondi il logo in alto.
+- La scritta sopra le foto, se il lavoro ne ha una, si può togliere solo per il tablet.
+  Meglio lasciarla: resta anche se qualcuno fotografa lo schermo.
+- Al tablet arrivano copie ridotte, mai l'originale. Per bloccare anche gli screenshot su
+  iPad usa l'**Accesso guidato** e, nelle sue opzioni, spegni il tasto laterale e quelli del
+  volume. Sui tablet Android dipende dal modello.
+- Il tablet deve stare sul Wi‑Fi del negozio: da fuori, e dal Wi‑Fi dei clienti, questa
+  pagina non si apre. Un tablet perso si toglie con **Togli** e non vede più niente.
+
+### Listini, dati del cliente e riepilogo stampato
+
+Dalla 0.4.13, in alto nella pagina:
+
+- **Foto comprese**: per un servizio con un numero di foto («40 comprese, 5 € ognuna in
+  più») il cliente vede quante ne ha scelte e il costo di quelle in più.
+- **Listini…**: scrivi i tuoi, oppure **Carica da Excel…** (.xlsx o .csv). Nel file c'è un
+  foglio per listino, con il formato in una colonna e il prezzo in un'altra; le righe
+  «Foto comprese» e «Foto in più» dicono quante ne include il servizio. Prima di salvare
+  vedi che cosa ha capito. **Scarica un esempio Excel** dà un file già pronto da riempire.
+- **Insieme costano meno**: due prodotti sulla stessa foto con un prezzo loro. La stampa
+  15×20 costa 5 €, il file digitale 5 €, tutti e due 7 €: lo dici come **prezzo insieme**
+  (7), come **sconto** (3) o come **quanto costa il secondo** quando si aggiunge (2). Il
+  primo può essere «Qualsiasi altro»: il file aggiunto a una stampa qualunque. Il conto è
+  foto per foto: la stampa di una e il file di un'altra restano a prezzo pieno. In Excel
+  è una riga «15×20 + File digitale» con 7,00; anche «-3,00» e «+2,00» vanno bene.
+- Un formato che si chiama «file» o «digitale» conta una volta sola per foto e, al posto
+  di **Stampa…**, ha **Scarica**.
+- Un listino riempie un lavoro nuovo, o vale **per un solo cliente**: lo scegli in «Manda
+  al tablet…» o in **Dati del cliente…**, e il conto cambia subito. Il cliente tiene una
+  copia dei prezzi: modificare il listino dopo non cambia gli ordini già presi.
+- **Dati del cliente…**: nome, telefono, e‑mail e indirizzo li scrivi tu, o li scrive lui
+  alla fine. Telefono ed e‑mail non sono obbligatori.
+- **Riepilogo…**: un PDF con numero d'ordine, contatti, miniatura e **numero di file di
+  ogni foto**, formati, copie, bianco e nero, ritagli, note e totale. Ce n'è una copia per
+  te, con l'elenco dei file da cercare e lo spazio per la firma, e una per il cliente
+  nella sua lingua. È un promemoria, non un documento fiscale.
+- **Riepilogo stampato…**: qui metti l'intestazione del negozio e, se vuoi, la stampante
+  del server su cui le due copie **si stampano da sole** alla conferma.
+
+**Quando si vedono i prezzi** lo scegli per ogni lavoro: *solo alla fine* (di base per le
+foto da guardare: il cliente sceglie con calma e vede il conto intero prima di
+confermare), *sempre*, o *mai* (il totale glielo dici tu; i prezzi non arrivano nemmeno
+al suo tablet, e nella sua copia del riepilogo non ci sono). Che una foto sia «in più»
+rispetto a quelle comprese si vede comunque.
+
+**Foto scelte e poi tolte.** Sotto la scelta di ogni cliente vedi quelle che aveva preso e
+poi tolto, in che formato, da quale tablet e quando: a volte basta parlarne. Il cliente non
+ha questo elenco davanti, ma nelle note sui suoi dati legge che il negozio lo vede.
+
+Anche chi sceglie dal proprio telefono può lasciare i contatti e aprire il PDF. Bianco e
+nero e ritaglio per ora sono solo sui tablet del negozio.
+
+**Dati dei clienti.** Nome, contatti, scelte e copie delle foto stanno solo sul server
+LanUSB del negozio, e non entrano nei backup. Si cancellano con **Elimina**, oppure da soli
+alla scadenza del lavoro o dopo i giorni scelti per le foto ricevute. Il cliente legge
+come li usi sotto i suoi dati; il testo lo cambi in «Riepilogo stampato…». Gli obblighi di
+legge restano del negozio: se tieni i dati per altro, scrivilo lì.
 
 ## Etichette
 

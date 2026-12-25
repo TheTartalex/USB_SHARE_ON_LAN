@@ -2,11 +2,10 @@
 //! L'originale non si tocca mai: la versione ritoccata si fa quando serve, per
 //! stampare o per vederla, e sta accanto in `ritocchi`.
 
-use super::safe_name;
 use serde::{Deserialize, Serialize};
 use std::path::{Path as FsPath, PathBuf};
 
-const DIR: &str = "ritocchi";
+pub const DIR: &str = "ritocchi";
 /// Un ritaglio più piccolo di così è un errore del dito.
 const LEAST: f64 = 0.08;
 
@@ -96,10 +95,9 @@ pub fn render(jpg: &[u8], e: &Edit, to: Option<usize>) -> Option<Vec<u8>> {
 
 /// La foto ritoccata a piena grandezza, per il cliente `who`; `d` è la
 /// cartella del lavoro. `None`: di questo file non si sa fare.
-pub fn edited(d: &FsPath, who: &str, name: &str, e: &Edit) -> Option<PathBuf> {
-    let name = safe_name(name)?;
-    let src = d.join("files").join(&name);
-    let m = std::fs::metadata(&src).ok()?;
+pub fn edited(d: &FsPath, who: &str, src: &FsPath, e: &Edit) -> Option<PathBuf> {
+    let name = crate::thumb::tag(src)?;
+    let m = std::fs::metadata(src).ok()?;
     let mut key = crc32fast::Hasher::new();
     key.update(&serde_json::to_vec(e).ok()?);
     key.update(format!("{:?}{}", m.modified().ok(), m.len()).as_bytes());
@@ -108,7 +106,7 @@ pub fn edited(d: &FsPath, who: &str, name: &str, e: &Edit) -> Option<PathBuf> {
     if at.is_file() {
         return Some(at);
     }
-    let v = render(&crate::thumb::whole(&src)?, e, None)?;
+    let v = render(&crate::thumb::whole(src)?, e, None)?;
     std::fs::create_dir_all(&dir).ok()?;
     // Un ritaglio cambiato dieci volte tiene solo l'ultimo.
     for f in std::fs::read_dir(&dir).ok()?.flatten().filter(|f| f.file_name().to_string_lossy().starts_with(&start)) {
@@ -183,14 +181,19 @@ mod tests {
         let j = photo(300, 200, |_, _| [90, 90, 90]);
         std::fs::write(&src, &j).unwrap();
         let e = |w: f64| Edit { crop: Some([0.0, 0.0, w, w]), ..Default::default() };
-        let a = edited(d.path(), "w1", "a.jpg", &e(0.5)).unwrap();
-        assert_eq!(edited(d.path(), "w1", "a.jpg", &e(0.5)).unwrap(), a);
-        let b = edited(d.path(), "w1", "a.jpg", &e(0.6)).unwrap();
-        edited(d.path(), "w2", "a.jpg", &e(0.6)).unwrap();
+        let a = edited(d.path(), "w1", &src, &e(0.5)).unwrap();
+        assert_eq!(edited(d.path(), "w1", &src, &e(0.5)).unwrap(), a);
+        let b = edited(d.path(), "w1", &src, &e(0.6)).unwrap();
+        edited(d.path(), "w2", &src, &e(0.6)).unwrap();
         assert!(!a.exists() && b.exists());
         assert_eq!(std::fs::read_dir(d.path().join(DIR)).unwrap().count(), 2);
         assert_eq!(std::fs::read(&src).unwrap(), j);
-        assert!(edited(d.path(), "w1", "../a.jpg", &e(0.6)).is_none());
+        // Due cartelle con gli stessi numeri non si confondono.
+        let other = d.path().join("altra/a.jpg");
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::copy(&src, &other).unwrap();
+        assert_ne!(edited(d.path(), "w1", &other, &e(0.6)).unwrap(), b);
+        assert!(b.exists());
         assert_eq!(out_name("x.PNG"), "x.jpg");
     }
 }

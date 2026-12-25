@@ -1462,6 +1462,15 @@ pub fn shortcut_files_from_manifests(manifests: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Il percorso vero di un'unità di rete (`Z:`), dalle unità collegate da chi
+/// usa questo PC: un servizio non le vede.
+#[cfg(windows)]
+pub fn mapped_drive(letter: char) -> Option<String> {
+    let users = winreg::RegKey::predef(winreg::enums::HKEY_USERS);
+    let found = users.enum_keys().flatten().filter(|k| k.starts_with("S-1-5-21")).find_map(|k| users.open_subkey(format!(r"{k}\Network\{letter}")).ok()?.get_value::<String, _>("RemotePath").ok());
+    found.filter(|p| p.starts_with(r"\\"))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

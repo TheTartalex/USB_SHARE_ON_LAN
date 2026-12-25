@@ -12,6 +12,7 @@
 //! scelti e poi si cancellano anche loro. I cartelli fissi stanno anche in
 //! `cartelli.json`, che va nel backup: il QR stampato vale pure dopo un ripristino.
 
+use super::choice::Source;
 use super::combinati::{Combo, Deal};
 use super::negozio::PriceList;
 use super::ritocco::Edit;
@@ -109,13 +110,22 @@ pub struct Link {
     /// del cliente solo se il negozio lo permette ([`Link::reaches`]).
     #[serde(default)]
     pub phones: bool,
+    /// Le foto si leggono da qui, senza copiarle ([`super::choice`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Source>,
+    /// Messo da parte dal negozio: non si apre e non si cancella.
+    #[serde(default)]
+    pub paused: bool,
+    /// Il giorno dell'evento, «2026-05-10», se il negozio lo scrive.
+    #[serde(default)]
+    pub day: String,
 }
 
 impl Link {
     /// Si apre dal telefono di chi ha il codice? Su un telefono uno screenshot
     /// non si può impedire: per le foto del negozio, di base no.
     fn reaches(&self) -> bool {
-        self.kind == Kind::Take || self.booth || self.phones
+        self.kind == Kind::Take || self.booth || (self.phones && self.sources.is_empty())
     }
 
     /// Gli originali si scaricano solo dalla cabina foto: è lì per quello.
@@ -267,6 +277,9 @@ pub struct Visitor {
     /// Le foto scelte e poi tolte.
     #[serde(default)]
     pub dropped: BTreeMap<String, Dropped>,
+    /// Le sue cartelle, nei lavori che ne hanno una per cliente.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
 }
 
 impl Visitor {
@@ -332,6 +345,9 @@ pub struct Guests {
     reach: Mutex<Option<String>>,
     pub tablets: super::tablets::Tablets,
     pub shop: super::negozio::Store,
+    /// Le cartelle aperte a LanChoice.
+    pub places: super::posti::Places,
+    pub(super) crowds: super::choice::Crowds,
 }
 
 fn now() -> u64 {
@@ -364,7 +380,7 @@ pub(super) fn items(dir: &FsPath) -> Vec<Item> {
 impl Guests {
     pub fn new(data_dir: &FsPath) -> Self {
         let signs: Signs = std::fs::read(data_dir.join(SIGNS)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let g = Self { root: data_dir.join(DIR), turn: Mutex::default(), signs: Mutex::new(signs), nonce: random_hex(16), reach: Mutex::default(), tablets: super::tablets::Tablets::new(data_dir), shop: super::negozio::Store::new(data_dir) };
+        let g = Self { root: data_dir.join(DIR), turn: Mutex::default(), signs: Mutex::new(signs), nonce: random_hex(16), reach: Mutex::default(), tablets: super::tablets::Tablets::new(data_dir), shop: super::negozio::Store::new(data_dir), places: super::posti::Places::new(data_dir), crowds: Default::default() };
         // Dopo un ripristino su un altro PC i cartelli ci sono solo qui.
         let missing: Vec<Link> = lock(&g.signs).links.iter().filter(|l| is_hex(&l.id, 32) && g.get(&l.id).is_none()).cloned().collect();
         for l in &missing {
@@ -422,6 +438,20 @@ impl Guests {
         Some(l)
     }
 
+    /// Una modifica che chi sta scegliendo non deve notare.
+    pub(super) fn tune(&self, id: &str, f: impl FnOnce(&mut Link)) -> Option<Link> {
+        let _g = lock(&self.turn);
+        let mut l = self.get(id)?;
+        f(&mut l);
+        self.write(&l).ok()?;
+        self.keep_signs();
+        Some(l)
+    }
+
+    pub(super) fn root(&self) -> &FsPath {
+        &self.root
+    }
+
     /// Il cartello di `id` è stato stampato con l'indirizzo `base`.
     fn set_printed(&self, id: &str, base: &str) -> bool {
         let _g = lock(&self.turn);
@@ -462,7 +492,7 @@ impl Guests {
         *lock(&self.reach) = Some(r.err().unwrap_or_default());
     }
 
-    fn outside_view(&self) -> serde_json::Value {
+    pub(super) fn outside_view(&self) -> serde_json::Value {
         let s = lock(&self.signs).clone();
         serde_json::json!({ "on": s.on, "address": s.address, "ok": s.ok, "error": *lock(&self.reach), "port": OUTSIDE_PORT })
     }
@@ -489,7 +519,7 @@ impl Guests {
 
     /// Un collegamento che il cliente può ancora aprire.
     pub(super) fn open(&self, id: &str) -> Option<Link> {
-        self.get(id).filter(|l| l.expires.is_none_or(|e| e > now()))
+        self.get(id).filter(|l| !l.paused && l.expires.is_none_or(|e| e > now()))
     }
 
     pub fn list(&self) -> Vec<Link> {
@@ -532,7 +562,7 @@ impl Guests {
         serde_json::from_slice(&std::fs::read(self.dir(id)?.join("in").join(format!("{who}.json"))).ok()?).ok()
     }
 
-    fn visitors(&self, id: &str) -> Vec<Visitor> {
+    pub(super) fn visitors(&self, id: &str) -> Vec<Visitor> {
         let Some(d) = self.dir(id) else { return vec![] };
         let mut v: Vec<Visitor> = std::fs::read_dir(d.join("in"))
             .into_iter()
@@ -637,11 +667,12 @@ impl Guests {
     /// Cancella quello che è scaduto.
     pub fn sweep(&self) {
         self.sweep_at(now());
+        super::choice::sometimes(self);
     }
 
     fn sweep_at(&self, now: u64) {
         for l in self.list() {
-            let old = l.expires.is_some_and(|e| e <= now);
+            let old = !l.paused && l.expires.is_some_and(|e| e <= now);
             if l.kind == Kind::Give {
                 if old && self.remove(&l.id) {
                     tracing::info!("clienti: «{}» scaduto, copie cancellate", l.title);
@@ -913,7 +944,14 @@ async fn c_file(State(s): State<Arc<Server>>, Path((id, name)): Path<(String, St
     send(&s, &id, "", &name, &q, &h).await
 }
 
-async fn send(s: &Server, id: &str, who: &str, name: &str, q: &FileQuery, h: &HeaderMap) -> Result<Response, ApiErr> {
+async fn send(s: &Arc<Server>, id: &str, who: &str, name: &str, q: &FileQuery, h: &HeaderMap) -> Result<Response, ApiErr> {
+    if let Some(l) = s.guests().get(id).filter(|l| !l.sources.is_empty() && who.is_empty()) {
+        let p = s.guests().path_of(&l, None, name).ok_or_else(gone)?;
+        if q.thumb.is_some() {
+            return Ok(super::choice::preview(s, l, name.to_string(), 1, false).await);
+        }
+        return Ok(crate::transfer::serve_file(&p, name.rsplit('/').next().unwrap_or_default(), None, h, q.inline == Some(1)).await);
+    }
     let (Some(name), Some(dir)) = (safe_name(name), s.guests().folder(id, who)) else { return Err(gone()) };
     let p = dir.join(&name);
     if let Some(level) = q.thumb {
@@ -922,14 +960,28 @@ async fn send(s: &Server, id: &str, who: &str, name: &str, q: &FileQuery, h: &He
     Ok(crate::transfer::serve_file(&p, &name, None, h, q.inline == Some(1)).await)
 }
 
-async fn pack(dir: PathBuf, layout: super::ordine::Layout, only: Vec<String>, title: String, more: Vec<crate::transfer::ZipEntry>) -> Result<Response, ApiErr> {
-    let find = move || {
-        let (files, groups) = layout.arrange(items(&dir));
-        // Un gruppo, una cartella.
-        let mut at = groups.iter().flat_map(|g| std::iter::repeat_n(super::ordine::zip_folder(&g.name), g.n));
-        files.into_iter().map(|f| (at.next().unwrap_or_default(), f)).filter(|(_, f)| only.is_empty() || only.contains(&f.name)).map(|(g, f)| crate::transfer::ZipEntry { path: dir.join(&f.name), name: format!("{g}{}", f.name) }).collect::<Vec<_>>()
-    };
-    let mut list = tokio::task::spawn_blocking(find)
+/// I file di un collegamento, da mettere in uno ZIP: quelli di `who`, o le
+/// foto da consegnare divise per gruppo. Da una cartella del negozio escono
+/// solo quelle scelte.
+fn to_pack(s: &Server, l: &Link, who: &str, only: &[String]) -> Vec<crate::transfer::ZipEntry> {
+    use crate::transfer::ZipEntry;
+    let g = s.guests();
+    if !who.is_empty() {
+        let dir = g.folder(&l.id, who).unwrap_or_default();
+        return items(&dir).into_iter().filter(|f| only.is_empty() || only.contains(&f.name)).map(|f| ZipEntry { path: dir.join(&f.name), name: f.name }).collect();
+    }
+    if !l.sources.is_empty() {
+        return only.iter().filter_map(|n| g.path_of(l, None, n).map(|path| ZipEntry { path, name: n.clone() })).collect();
+    }
+    let v = g.view(l, &[], false);
+    // Un gruppo, una cartella.
+    let mut at = v.groups.iter().flat_map(|g| std::iter::repeat_n(super::ordine::zip_folder(&g.name), g.n));
+    let files = v.files.into_iter().map(|f| (at.next().unwrap_or_default(), f)).filter(|(_, f)| only.is_empty() || only.contains(&f.name));
+    files.filter_map(|(d, f)| g.path_of(l, None, &f.name).map(|path| ZipEntry { path, name: format!("{d}{}", f.name) })).collect()
+}
+
+async fn pack(s: Arc<Server>, l: Link, who: String, only: Vec<String>, title: String, more: Vec<crate::transfer::ZipEntry>) -> Result<Response, ApiErr> {
+    let mut list = tokio::task::spawn_blocking(move || to_pack(&s, &l, &who, &only))
         .await
         .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     list.extend(more);
@@ -954,7 +1006,8 @@ async fn c_zip(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo
     if !l.saves() {
         return Err(fail(StatusCode::FORBIDDEN, tr!("si possono solo guardare", "viewing only")));
     }
-    pack(s.guests().folder(&id, "").ok_or_else(gone)?, s.guests().layout(&id), q.only.lines().map(str::to_string).collect(), l.title, vec![]).await
+    let title = l.title.clone();
+    pack(s, l, String::new(), q.only.lines().map(str::to_string).collect(), title, vec![]).await
 }
 
 fn guest_file(s: &Server, id: &str, who: &str, name: &str) -> Result<(PathBuf, String), ApiErr> {
@@ -1102,7 +1155,11 @@ pub(super) fn finish(s: &Server, l: Link, who: &str, b: Done) -> Result<serde_js
     if b.rev.is_some_and(|r| r != l.rev) {
         return Err(fail(StatusCode::CONFLICT, tr!("il negozio ha appena cambiato formati o prezzi: controlla l'ordine e rimandalo", "the shop has just changed formats or prices: check the order and send it again")));
     }
-    let have = items(&s.guests().folder(&id, if l.kind == Kind::Give { "" } else { who }).ok_or_else(gone)?);
+    let have = if l.kind == Kind::Give {
+        s.guests().have(&l, &s.guests().visitor(&id, who).unwrap_or_default(), b.picks.iter())
+    } else {
+        items(&s.guests().folder(&id, who).ok_or_else(gone)?)
+    };
     let picks: Vec<String> = if l.kind == Kind::Give && l.choose { b.picks.into_iter().filter(|p| have.iter().any(|f| f.name == *p)).collect() } else { vec![] };
     let n = if l.kind == Kind::Give { picks.len() } else { have.len() };
     if n == 0 {
@@ -1206,15 +1263,36 @@ struct NewLink {
     extra: Option<u32>,
     #[serde(default)]
     phones: bool,
+    /// Solo per un lavoro nuovo: poi si cambiano da LanChoice.
+    #[serde(default)]
+    sources: Vec<Source>,
+    #[serde(default)]
+    day: Option<String>,
 }
 
-async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
+/// Una scheda come la vede il negozio.
+pub(super) fn visitor_view(v: Visitor, files: Vec<Item>) -> serde_json::Value {
+    let dropped = v.dropped.iter().map(|(f, d)| serde_json::json!({ "file": f, "at": d.at, "by": d.by, "was": d.was, "maybe": v.maybe.contains(f) })).collect::<Vec<_>>();
+    serde_json::json!({ "id": v.id, "name": v.name, "note": v.note, "at": v.at, "done": v.done, "number": v.number, "ready": v.ready, "picks": v.picks, "low": v.low, "order": v.order, "deals": v.deals, "dropped": dropped, "maybe": v.maybe.len(), "notes": v.notes, "extra": v.extra, "extra_price": v.extra_price, "edits": v.edits, "phone": v.phone, "email": v.email, "address": v.address, "prices": v.prices, "folders": v.folders, "files": files })
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    /// Senza gli eventi di LanChoice, che hanno il loro elenco: di quelli
+    /// solo i numeri d'ordine, per lo schermo del banco.
+    #[serde(default)]
+    desk: u8,
+}
+
+async fn list(State(s): State<Arc<Server>>, Query(q): Query<ListQuery>) -> Json<serde_json::Value> {
     let s2 = s.clone();
+    let desk = q.desk == 1;
     let links = tokio::task::spawn_blocking(move || {
         let g = s2.guests();
         g.sweep();
         g.list()
             .into_iter()
+            .filter(|l| l.kind == Kind::Take || l.booth || (!desk && l.sources.is_empty()))
             .map(|l| {
                 let (files, groups) = g.photos(&l.id).unwrap_or_default();
                 let who: Vec<_> = g
@@ -1231,14 +1309,18 @@ async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
     })
     .await
     .unwrap_or_default();
-    Json(serde_json::json!({ "enabled": s.portal_enabled(), "bases": super::lan_urls(&s).into_iter().filter(|u| !s.hotspot().is_mine(u)).collect::<Vec<_>>(), "links": links, "tablets": s.guests().tablets.view(), "outside": s.guests().outside_view(), "hotspot": s.hotspot().view(s.portal_http_port()) }))
+    let s2 = s.clone();
+    let orders = if desk { tokio::task::spawn_blocking(move || super::choice::orders(s2.guests())).await.unwrap_or_default() } else { vec![] };
+    Json(serde_json::json!({ "orders": orders, "enabled": s.portal_enabled(), "bases": super::lan_urls(&s).into_iter().filter(|u| !s.hotspot().is_mine(u)).collect::<Vec<_>>(), "links": links, "tablets": s.guests().tablets.view(), "outside": s.guests().outside_view(), "hotspot": s.hotspot().view(s.portal_http_port()) }))
 }
 
 async fn create(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Json(b): Json<NewLink>) -> Result<Json<Link>, ApiErr> {
     if !s.portal_enabled() {
         return Err(disabled());
     }
+    let sources = if b.kind == Kind::Give { super::choice::sources_of(&s, b.sources.clone(), &[])? } else { vec![] };
     let (l, mark) = link_of(b, who.map(|w| w.0.name))?;
+    let l = Link { sources, ..l };
     s.guests().create(l, mark.as_deref()).map(Json).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
@@ -1246,15 +1328,23 @@ async fn create(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthCl
 async fn edit(State(s): State<Arc<Server>>, Path(id): Path<String>, Json(b): Json<NewLink>) -> Result<Json<Link>, ApiErr> {
     let old = s.guests().get(&id).ok_or_else(gone)?;
     let (keep_time, wanted) = (b.keep_time, !b.mark_text.trim().is_empty());
+    let day = b.day.is_some();
     let (n, mark) = link_of(NewLink { kind: old.kind, ..b }, None)?;
     // La stessa scritta non serve rimandarla.
     let mark = if mark.is_some() || !wanted { Some(mark) } else { None };
     let l = s.guests().edit(&id, mark, |l| {
-        *l = Link { id: l.id.clone(), by: std::mem::take(&mut l.by), created: l.created, expires: if keep_time { l.expires } else { n.expires }, booth: l.booth, mark: l.mark, rev: l.rev, printed: std::mem::take(&mut l.printed), ..n };
+        *l = Link { id: l.id.clone(), by: std::mem::take(&mut l.by), created: l.created, expires: if keep_time { l.expires } else { n.expires }, booth: l.booth, mark: l.mark, rev: l.rev, printed: std::mem::take(&mut l.printed), paused: l.paused, sources: std::mem::take(&mut l.sources), day: if day { n.day } else { std::mem::take(&mut l.day) }, ..n };
     });
     let l = l.ok_or_else(gone)?;
     tracing::info!("clienti: «{}» modificato", l.title);
     Ok(Json(l))
+}
+
+/// «2026-05-10», o niente.
+fn day_of(d: &str) -> String {
+    let c: Vec<&str> = d.split('-').collect();
+    let n = |i: usize, len: usize, max: u32| c.get(i).is_some_and(|x: &&str| x.len() == len && x.bytes().all(|b| b.is_ascii_digit()) && x.parse::<u32>().is_ok_and(|v| (1..=max).contains(&v)));
+    if c.len() == 3 && n(0, 4, 9999) && n(1, 2, 12) && n(2, 2, 31) { d.into() } else { String::new() }
 }
 
 fn link_of(b: NewLink, by: Option<String>) -> Result<(Link, Option<Vec<u8>>), ApiErr> {
@@ -1263,9 +1353,10 @@ fn link_of(b: NewLink, by: Option<String>) -> Result<(Link, Option<Vec<u8>>), Ap
         None => None,
         Some(m) => Some(base64::engine::general_purpose::STANDARD.decode(m).ok().filter(|m| crate::thumb::Mark::open(m).is_some()).ok_or_else(|| fail(StatusCode::BAD_REQUEST, tr!("filigrana non valida", "invalid watermark")))?),
     };
-    let hours = b.hours.map(|h| u64::from(h.clamp(1, 24 * 90)));
-    // Le copie preparate non restano in giro per sempre.
-    let hours = hours.or((b.kind == Kind::Give).then_some(24 * 7));
+    let hours = b.hours.map(|h| u64::from(h.clamp(1, 24 * 366 * 10)));
+    // Le copie della cabina non restano in giro per sempre; un evento sì,
+    // se il negozio non gli dà una scadenza.
+    let hours = hours.or(b.booth.then_some(24 * 7));
     let (formats, combos) = super::combinati::tidy(b.formats, b.combos);
     let l = Link {
         id: String::new(),
@@ -1289,6 +1380,9 @@ fn link_of(b: NewLink, by: Option<String>) -> Result<(Link, Option<Vec<u8>>), Ap
         quota: if b.kind == Kind::Give { b.quota.min(10_000) } else { 0 },
         extra: b.extra.filter(|e| b.kind == Kind::Give && b.quota > 0 && *e > 0),
         phones: b.kind == Kind::Give && b.phones,
+        sources: vec![],
+        paused: false,
+        day: day_of(b.day.as_deref().unwrap_or_default().trim()),
     };
     Ok((l, mark))
 }
@@ -1315,7 +1409,8 @@ async fn ready(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, Stri
 }
 
 fn give(s: &Server, id: &str, name: &str) -> Result<(PathBuf, String), ApiErr> {
-    s.guests().open(id).filter(|l| l.kind == Kind::Give).ok_or_else(gone)?;
+    // Anche in pausa: il negozio può prepararlo con calma.
+    s.guests().get(id).filter(|l| l.kind == Kind::Give && l.sources.is_empty()).ok_or_else(gone)?;
     match (s.guests().folder(id, ""), safe_name(name)) {
         (Some(d), Some(n)) => Ok((d, n)),
         _ => Err(fail(StatusCode::BAD_REQUEST, tr!("nome non valido", "invalid name"))),
@@ -1343,11 +1438,12 @@ async fn file(State(s): State<Arc<Server>>, Path((id, name)): Path<(String, Stri
     if let (false, Some(d)) = (z.like.is_empty(), s.guests().dir(&id)) {
         // Come la vuole quel cliente; se non si sa fare, com'è.
         if let Some(e) = s.guests().visitor(&id, &z.like).and_then(|v| v.edits.get(&name).cloned()) {
-            let (n, who) = (name.clone(), z.like.clone());
-            if let Some(p) = heavy(move || super::ritocco::edited(&d, &who, &n, &e)).await {
+            let who = z.like.clone();
+            let src = s.guests().get(&id).and_then(|l| s.guests().path_of(&l, None, &name));
+            if let Some(p) = heavy(move || super::ritocco::edited(&d, &who, &src?, &e)).await {
                 return Ok(match q.thumb {
                     Some(level) => crate::thumb::serve(p, level.min(1)).await,
-                    None => crate::transfer::serve_file(&p, &super::ritocco::out_name(&name), None, &h, q.inline == Some(1)).await,
+                    None => crate::transfer::serve_file(&p, &super::ritocco::out_name(name.rsplit('/').next().unwrap_or_default()), None, &h, q.inline == Some(1)).await,
                 });
             }
         }
@@ -1372,12 +1468,12 @@ async fn zip(State(s): State<Arc<Server>>, Path(id): Path<String>, Query(q): Que
     let mut more = Vec::new();
     if let Some(d) = s.guests().dir(&id) {
         for (n, e) in edits.into_iter().filter(|(n, _)| only.contains(n)) {
-            let (d, who) = (d.clone(), q.like.clone());
+            let (d, who, Some(p)) = (d.clone(), q.like.clone(), s.guests().path_of(&l, None, &n)) else { continue };
             let name = format!("{}/{}", tr!("come le vuole il cliente", "as the customer wants them"), super::ritocco::out_name(&n));
-            more.extend(heavy(move || super::ritocco::edited(&d, &who, &n, &e)).await.map(|path| crate::transfer::ZipEntry { path, name }));
+            more.extend(heavy(move || super::ritocco::edited(&d, &who, &p, &e)).await.map(|path| crate::transfer::ZipEntry { path, name }));
         }
     }
-    pack(s.guests().folder(&id, &q.who).ok_or_else(gone)?, if q.who.is_empty() { s.guests().layout(&id) } else { Default::default() }, only, title, more).await
+    pack(s, l, q.who, only, title, more).await
 }
 
 #[cfg(test)]
@@ -1386,7 +1482,7 @@ mod tests {
     use super::*;
 
     fn link(kind: Kind, expires: Option<u64>) -> Link {
-        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], combos: vec![], show: None, phones: false, currency: String::new(), booth: false, mark: false, mark_text: String::new(), rev: 0, printed: String::new(), quota: 0, extra: None }
+        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], combos: vec![], show: None, phones: false, sources: vec![], paused: false, day: String::new(), currency: String::new(), booth: false, mark: false, mark_text: String::new(), rev: 0, printed: String::new(), quota: 0, extra: None }
     }
 
     #[test]

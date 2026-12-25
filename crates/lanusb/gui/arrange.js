@@ -6,7 +6,7 @@ function sectionsOf(files, groups) {
   const names = files.map((f) => f.name); if (!groups.length) return [{ name: '', files: names }];
   let at = 0; return groups.map((g) => ({ name: g.name, files: names.slice(at, (at += g.n)) }));
 }
-const saveLayout = (id, sections) => srv(`/guests/${id}/layout`, { method: 'PUT', json: { sections } });
+const saveLayout = (id, sections, who) => srv(`/guests/${id}/layout${who ? `?folder=${enc(who)}` : ''}`, { method: 'PUT', json: { sections } });
 const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 const shotAt = (t) => new Date(t).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' });
 
@@ -36,10 +36,11 @@ async function addFolder(link, picked, put) {
 }
 
 /** La finestra «Ordina e dividi»; torna true se ha salvato. */
-async function arrangePhotos(link) {
-  const got = await srv(`/guests/${link.id}/layout`, { fresh: true }), info = new Map(got.files.map((f) => [f.name, f])), time = (n) => { const t = (info.get(n) || {}).taken; return t ? Date.parse(t) : NaN; }, timed = got.files.filter((f) => f.taken).length;
+async function arrangePhotos(link, who) {
+  const got = await srv(`/guests/${link.id}/layout${who ? `?folder=${enc(who)}` : ''}`, { fresh: true }); if (got.error) throw new Error(got.error);
+  const info = new Map(got.files.map((f) => [f.name, f])), time = (n) => { const t = (info.get(n) || {}).taken; return t ? Date.parse(t) : NaN; }, timed = got.files.filter((f) => f.taken).length;
   let secs = sectionsOf(got.files, got.groups), sel = new Set(), last = '', drag = null, past = []; const all = () => secs.flatMap((s) => s.files);
-  const pic = (n) => `<button type="button" class="ar-p${sel.has(n) ? ' on' : ''}" draggable="true" data-n="${esc(n)}" aria-pressed="${sel.has(n)}" title="${esc(n)}${info.get(n).taken ? ` · ${shotAt(info.get(n).taken)}` : ''}">${thumbable(n) ? `<img loading="lazy" decoding="async" draggable="false" alt="" src="${gbUrl(link.id, n, '', `&thumb=1&v=${info.get(n).size}`)}">` : ''}<span>${esc(n)}</span></button>`;
+  const pic = (n) => `<button type="button" class="ar-p${sel.has(n) ? ' on' : ''}" draggable="true" data-n="${esc(n)}" aria-pressed="${sel.has(n)}" title="${esc(n)}${info.get(n).taken ? ` · ${shotAt(info.get(n).taken)}` : ''}">${thumbable(n) ? `<img loading="lazy" decoding="async" draggable="false" alt="" src="${gbUrl(link.id, n, '', `&thumb=1&v=${info.get(n).size}`)}">` : ''}<span>${esc(n.split('/').pop())}</span></button>`;
   const ok = await dialog(`<h3>${L('Ordina e dividi le foto', 'Sort and group the photos')}</h3><p class="meta">${L('Trascina le foto dove vuoi. Clicca per selezionarne più di una, con Maiusc per prenderle in fila. Tablet, telefono e riepilogo seguono quest’ordine.', 'Drag the photos where you want them. Click to select more than one, with Shift for a whole run. Tablet, phone and summary follow this order.')}</p>
     <div class="ar-b"><button class="btn" type="button" data-s="name">${L('Per nome', 'By name')}</button><button class="btn" type="button" data-s="time" ${timed ? '' : `disabled title="${L('Queste foto non hanno l’ora di scatto', 'These photos have no shooting time')}"`}>${L('Per ora di scatto', 'By shooting time')}</button><button class="btn" type="button" data-s="back">${L('Al contrario', 'Reverse')}</button><select data-gap ${timed ? '' : 'disabled'} aria-label="${L('Dividi dove c’è una pausa', 'Split at pauses')}"><option value="">${L('Dividi dove c’è una pausa di…', 'Split where there is a pause of…')}</option>${[5, 15, 30, 60].map((m) => `<option value="${m}">${L(`${m} minuti`, `${m} minutes`)}</option>`).join('')}</select><button class="btn" type="button" data-new>${L('Nuovo gruppo', 'New group')}</button><button class="btn" type="button" data-undo disabled>${L('Annulla l’ultima', 'Undo last')}</button></div>
     <div class="ar-s none"><b></b><select data-to aria-label="${L('Sposta nel gruppo', 'Move to group')}"></select><button class="btn" type="button" data-mv="-1" aria-label="${L('Sposta prima', 'Move earlier')}" title="${L('Sposta prima', 'Move earlier')}">←</button><button class="btn" type="button" data-mv="1" aria-label="${L('Sposta dopo', 'Move later')}" title="${L('Sposta dopo', 'Move later')}">→</button><button class="btn" type="button" data-none>${L('Togli la selezione', 'Clear selection')}</button></div>
@@ -80,5 +81,5 @@ async function arrangePhotos(link) {
     bar.querySelector('[data-none]').onclick = () => { sel.clear(); mark(); }; draw();
   } });
   if (ok !== 'ok') return false;
-  return act(async () => { await saveLayout(link.id, secs); return true; }, L('Salvato', 'Saved'));
+  return act(async () => { await saveLayout(link.id, secs, who); return true; }, L('Salvato', 'Saved'));
 }
