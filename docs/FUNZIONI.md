@@ -243,7 +243,7 @@ LanChoice **legge le foto dalla loro cartella, senza copiarle**: un NAS, un altr
   però nel backup della configurazione, che va tenuto da parte come una chiave.
 - **Una cartella per ogni cliente e una uguale per tutti**: scegliendo la cartella
   dell'evento, per ogni sottocartella dici se è *uguale per tutti* («Chiesa»), *di un solo
-  cliente* o *contiene una cartella per cliente* («Individuali»). Ognuno vede la sua e
+  cliente* o *ha dentro una cartella per cliente* («Individuali»). Ognuno vede la sua e
   quelle uguali per tutti, mai quelle degli altri.
 - Foto e cartelle aggiunte dopo **compaiono da sole**. Accanto a un RAW con il suo JPEG si
   vede una foto sola.
