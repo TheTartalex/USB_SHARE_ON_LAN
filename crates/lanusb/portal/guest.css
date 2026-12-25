@@ -31,3 +31,4 @@
 .shop { margin: 12px 16px 0; } .shop summary { cursor: pointer; font-weight: 600; } .shop p { margin: 8px 0 10px; }
 /* Lingue con parole lunghe e telefoni stretti. */
 .btn.docs { text-align: center; text-wrap: balance; } @media (max-width: 360px) { .fc { flex-wrap: wrap; } .fc label.f { flex: 1 0 100%; } }
+.pv { margin-top: 14px; font-size: 14px; color: var(--muted); } .pv summary { cursor: pointer; min-height: 32px; } .pv p { margin: 6px 0 0; white-space: pre-line; line-height: 1.5; }

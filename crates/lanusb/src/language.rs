@@ -27,6 +27,11 @@ pub fn chosen() -> Option<Lang> {
     std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).flatten()
 }
 
+/// Fa `f` in quella lingua: un documento per un cliente straniero.
+pub fn speaking<T>(l: Lang, f: impl FnOnce() -> T) -> T {
+    ASKING.sync_scope(l, f)
+}
+
 /// All'avvio di ogni processo di LanUSB.
 pub fn init() {
     i18n::follow(|| ASKING.try_with(|l| *l).ok());

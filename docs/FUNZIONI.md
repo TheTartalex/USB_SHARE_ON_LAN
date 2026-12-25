@@ -180,12 +180,25 @@ tablet Android) del negozio e lui sceglie con calma, senza inquadrare niente.
 Il cliente guarda ogni foto a tutto schermo e risponde **Sì**, **Forse** o **No**:
 si passa da soli alla prossima. Ingrandisce con due dita o due tocchi, **confronta**
 due foto affiancate con lo stesso ingrandimento, aggiunge **copie** in più formati e
-una **richiesta** sulla singola foto («in bianco e nero»). In basso vede quante ne ha
-scelte e quanto spende. Alla fine rivede tutto, conferma e riceve il numero.
+una **nota** sulla singola foto. In basso vede quante ne ha scelte e quanto spende. Alla
+fine rivede tutto, lascia i contatti, conferma e riceve il numero.
+
+Dalla 0.4.13, sotto ogni foto:
+
+- **Bianco e nero**: un tocco e la vede com'è, un altro e torna a colori.
+- **Ritaglia**: sposta il riquadro e tira gli angoli per farti capire l'inquadratura che
+  vuole. Sceglie **orizzontale** o **verticale**; le proporzioni restano sempre quelle
+  della foto. L'originale non si tocca: sul PC vedi la foto come la vuole lui, la stampi
+  già così, e in **Scarica** trovi gli originali più una cartella «come le vuole il
+  cliente». Accanto c'è il link all'originale.
 
 - **Dal PC la vedi crescere**: quante ne ha scelte, quante in forse, il conto. Alla
   conferma arriva l'avviso.
 - **Più famiglie, lo stesso evento**: ogni invio è una scelta a parte sulle stesse foto.
+- **Più persone, lo stesso ordine** (dalla 0.4.13): in «Manda al tablet…» spunta un
+  tablet per ognuno. Papà, mamma e figlia scelgono insieme: ogni tablet manda solo le
+  foto che tocca e vede in un paio di secondi quelle degli altri. Sulla stessa foto vale
+  l'ultimo tocco. La conferma di uno chiude l'ordine per tutti, e prima lo chiede.
 - **Non si perde niente**: la scelta si salva sul server a ogni tocco. Se il tablet si
   spegne riparte da lì; con **Riprendi sul tablet** il cliente finisce un altro giorno.
 - **Torna libero da solo** un minuto dopo la conferma, senza le foto del cliente di
@@ -193,6 +206,35 @@ scelte e quanto spende. Alla fine rivede tutto, conferma e riceve il numero.
 - La scritta sopra le foto, se il lavoro ne ha una, si può togliere solo per il tablet.
 - Il tablet deve stare sul Wi‑Fi del negozio: da fuori, e dal Wi‑Fi dei clienti, questa
   pagina non si apre. Un tablet perso si toglie con **Togli** e non vede più niente.
+
+#### Listini, dati del cliente e riepilogo stampato
+
+Dalla 0.4.13, in alto nella pagina dei clienti:
+
+- **Listini…**: scrivi i tuoi, oppure **Carica da Excel…** (.xlsx o .csv). Nel file c'è un
+  foglio per listino, con il formato in una colonna e il prezzo in un'altra; le righe
+  «Foto comprese» e «Foto in più» dicono quante ne include il servizio. Prima di salvare
+  vedi che cosa ha capito. **Scarica un esempio Excel** dà un file già pronto da riempire.
+- Un listino riempie un lavoro nuovo, o vale **per un solo cliente**: lo scegli in «Manda
+  al tablet…» o in **Dati del cliente…**, e il conto cambia subito. Il cliente tiene una
+  copia dei prezzi: modificare il listino dopo non cambia gli ordini già presi.
+- **Dati del cliente…**: nome, telefono, e‑mail e indirizzo li scrivi tu, o li scrive lui
+  alla fine. Telefono ed e‑mail non sono obbligatori.
+- **Riepilogo…**: un PDF con numero d'ordine, contatti, miniatura e **numero di file di
+  ogni foto**, formati, copie, bianco e nero, ritagli, note e totale. Ce n'è una copia per
+  te, con l'elenco dei file da cercare e lo spazio per la firma, e una per il cliente
+  nella sua lingua. È un promemoria, non un documento fiscale.
+- **Riepilogo stampato…**: qui metti l'intestazione del negozio e, se vuoi, la stampante
+  del server su cui le due copie **si stampano da sole** alla conferma.
+
+Anche chi sceglie dal proprio telefono può lasciare i contatti e aprire il PDF. Bianco e
+nero e ritaglio per ora sono solo sui tablet del negozio.
+
+**Dati dei clienti.** Nome, contatti, scelte e copie delle foto stanno solo sul server
+LanUSB del negozio, e non entrano nei backup. Si cancellano con **Elimina**, oppure da soli
+alla scadenza del lavoro o dopo i giorni scelti per le foto ricevute. Il cliente legge
+come li usi sotto i suoi dati; il testo lo cambi in «Riepilogo stampato…». Gli obblighi di
+legge restano del negozio: se tieni i dati per altro, scrivilo lì.
 
 **Il cartello stampato resta valido.** Il codice di un cartello senza scadenza non
 cambia mai, nemmeno dopo un aggiornamento o un ripristino dal backup. Lo rendono

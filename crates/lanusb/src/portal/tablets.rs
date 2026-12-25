@@ -4,15 +4,19 @@
 //!
 //! L'indirizzo contiene 128 bit casuali e apre solo il lavoro del momento. La
 //! scelta sta sul server mentre si fa: se il tablet si spegne non si perde
-//! niente, e si può riprendere su un altro. Solo dalla rete locale: da fuori
+//! niente, e si può riprendere su un altro. Una famiglia può averne più d'uno
+//! sullo stesso ordine: ognuno manda solo le foto che tocca ([`Touch`]) e vede
+//! quello che fanno gli altri. Solo dalla rete locale: da fuori
 //! ([`super::guests::outside`]) e dal Wi‑Fi dei clienti queste strade non ci sono.
 
-use super::guests::{finish, gone, items, own_page, short, Done, Kind, Line, Link};
+use super::guests::{finish, gone, items, own_page, short, Done, Format, Item, Kind, Line, Link, Visitor};
+use super::negozio::Customer;
+use super::ritocco::Edit;
 use super::{disabled, fail, local_ip, lock, random_hex, safe_name, ApiErr, FileQuery};
 use crate::server::Server;
 use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use lanusb_core::tr;
 use serde::{Deserialize, Serialize};
@@ -98,20 +102,11 @@ impl Tablets {
         })
     }
 
-    /// Una scelta sta su un tablet solo: se era su un altro, quello si libera.
+    /// Lo stesso ordine può stare su più tablet insieme.
     fn send(&self, id: &str, job: Job) -> bool {
         self.change(|l| {
-            if !l.iter().any(|t| t.id == id) {
-                return false;
-            }
-            for t in l.iter_mut() {
-                if t.id == id {
-                    t.job = Some(job.clone());
-                } else if t.job.as_ref().is_some_and(|j| j.who == job.who && j.link == job.link) {
-                    t.job = None;
-                }
-            }
-            true
+            let t = l.iter_mut().find(|t| t.id == id);
+            t.map(|t| t.job = Some(job)).is_some()
         })
     }
 
@@ -136,6 +131,18 @@ impl Tablets {
         }
     }
 
+    /// Chi altro sta lavorando adesso sullo stesso ordine.
+    fn others(&self, id: &str, j: &Job) -> Vec<String> {
+        let seen = lock(&self.seen);
+        let same = |t: &&Tablet| t.id != id && t.job.as_ref().is_some_and(|x| x.link == j.link && x.who == j.who) && seen.get(&t.id).is_some_and(|i| i.elapsed() < ALIVE);
+        lock(&self.list).iter().filter(same).map(|t| t.name.clone()).collect()
+    }
+
+    /// La prima scritta d'attesa: di solito è il nome del negozio.
+    pub fn sign(&self) -> String {
+        lock(&self.list).iter().map(|t| t.sign.clone()).find(|s| !s.is_empty()).unwrap_or_default()
+    }
+
     pub fn view(&self) -> serde_json::Value {
         let seen = lock(&self.seen);
         let l = lock(&self.list);
@@ -153,6 +160,7 @@ pub fn routes() -> axum::Router<Arc<Server>> {
     axum::Router::new()
         .route("/api/v1/t/{id}", get(t_state))
         .route("/api/v1/t/{id}/file/{name}", get(t_file))
+        .route("/api/v1/t/{id}/qr", get(t_qr))
         .route("/api/v1/t/{id}/draft", put(t_draft))
         .route("/api/v1/t/{id}/done", post(t_done))
         .route("/api/v1/t/{id}/free", post(t_free))
@@ -200,18 +208,30 @@ async fn t_state(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectIn
     };
     let dir = s.guests().folder(&l.id, "").ok_or_else(gone)?;
     let n = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
-    let key = format!("{}.{}.{n}", j.turn, l.rev);
+    let v = s.guests().visitor(&l.id, &j.who).unwrap_or_default();
+    let l = l.terms(Some(&v));
+    let with = s.guests().tablets.others(&t.id, &j);
+    let key = format!("{}.{}.{n}.{}.{}", j.turn, l.rev, v.step, with.len());
     if key == q.key {
         return Ok(Json(serde_json::json!({ "key": key, "same": true })));
     }
-    let v = s.guests().visitor(&l.id, &j.who).unwrap_or_default();
     Ok(Json(serde_json::json!({
         "key": key, "name": t.name, "sign": t.sign,
         "job": {
-            "turn": j.turn, "title": l.title, "rev": l.rev, "quota": l.quota, "extra": l.extra, "formats": l.formats, "currency": l.currency, "files": items(&dir),
-            "mine": { "name": v.name, "note": v.note, "picks": v.picks, "maybe": v.maybe, "no": v.no, "order": v.order, "notes": v.notes, "done": v.done, "number": v.number },
+            "turn": j.turn, "title": l.title, "rev": l.rev, "quota": l.quota, "extra": l.extra, "formats": l.formats, "currency": l.currency, "files": items(&dir), "step": v.step, "with": with,
+            // Il registro sul telefono del cliente, se la pagina è aperta anche da fuori.
+            "take": s.guests().outside_ready().is_some(), "printed": s.guests().shop.get().auto, "privacy": s.guests().shop.get().privacy, "until": l.expires,
+            "mine": { "name": v.name, "note": v.note, "phone": v.phone, "email": v.email, "address": v.address, "picks": v.picks, "maybe": v.maybe, "no": v.no, "order": v.order, "notes": v.notes, "edits": v.edits, "by": v.by, "done": v.done, "number": v.number },
         },
     })))
+}
+
+/// Il QR del riepilogo, da portare via sul telefono.
+async fn t_qr(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo(a): ConnectInfo<SocketAddr>) -> Result<Response, ApiErr> {
+    let t = enter(&s, &id, a)?;
+    let (j, l) = at_work(&s, &t).ok_or_else(gone)?;
+    let svg = s.guests().outside_ready().and_then(|b| super::qr_svg(&format!("{b}/api/v1/c/{}/register/{}", l.id, j.who)));
+    Ok(([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "no-store")], svg.ok_or_else(gone)?).into_response())
 }
 
 async fn t_file(State(s): State<Arc<Server>>, Path((id, name)): Path<(String, String)>, ConnectInfo(a): ConnectInfo<SocketAddr>, Query(q): Query<FileQuery>) -> Result<Response, ApiErr> {
@@ -228,26 +248,84 @@ async fn t_file(State(s): State<Arc<Server>>, Path((id, name)): Path<(String, St
     Ok(r)
 }
 
+/// Il cliente ha toccato una foto: com'è adesso, tutta intera.
+#[derive(Default, Deserialize)]
+struct Touch {
+    /// «y», «m», «n» o niente.
+    #[serde(default)]
+    v: String,
+    /// Copie per formato.
+    #[serde(default)]
+    order: BTreeMap<String, u32>,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    edit: Option<Edit>,
+}
+
+/// Solo quello che è cambiato su questo tablet: il resto dell'ordine può
+/// averlo cambiato qualcun altro nel frattempo.
 #[derive(Deserialize)]
 struct Draft {
     turn: String,
     #[serde(default)]
-    name: String,
+    set: BTreeMap<String, Touch>,
     #[serde(default)]
-    note: String,
+    note: Option<String>,
+    #[serde(flatten)]
+    who: Customer,
     #[serde(default)]
-    picks: Vec<String>,
+    lang: String,
+    /// «Voglio cambiare qualcosa» dopo la conferma.
     #[serde(default)]
-    maybe: Vec<String>,
-    #[serde(default)]
-    no: Vec<String>,
-    #[serde(default)]
-    order: Vec<Line>,
-    #[serde(default)]
-    notes: BTreeMap<String, String>,
+    reopen: bool,
     /// Alla conferma: la versione del lavoro che il cliente aveva davanti.
     #[serde(default)]
     rev: Option<u32>,
+}
+
+/// Scrive nella scheda le foto toccate e i dati del cliente.
+fn apply(v: &mut Visitor, mut b: Draft, have: &[Item], l: &Link, tablet: &str) {
+    // Il listino lo sceglie solo il negozio.
+    b.who.list = None;
+    let l = l.clone().terms(Some(v));
+    let price = |n: &str| l.formats.iter().find(|f: &&Format| f.name == n).map(|f| f.price);
+    for (n, t) in b.set {
+        if !have.iter().any(|h| h.name == n) {
+            continue;
+        }
+        for x in [&mut v.picks, &mut v.maybe, &mut v.no] {
+            x.retain(|p| *p != n);
+        }
+        match t.v.as_str() {
+            "y" => v.picks.push(n.clone()),
+            "m" => v.maybe.push(n.clone()),
+            "n" => v.no.push(n.clone()),
+            _ => {}
+        }
+        v.order.retain(|o| o.file != n);
+        if t.v == "y" {
+            v.order.extend(t.order.into_iter().filter(|(_, k)| *k > 0).filter_map(|(f, k)| price(&f).map(|price| Line { file: n.clone(), format: f, copies: k.min(99), price })));
+        }
+        match short(&t.note, 300) {
+            x if x.is_empty() => v.notes.remove(&n),
+            x => v.notes.insert(n.clone(), x),
+        };
+        match t.edit.and_then(Edit::clean) {
+            None => v.edits.remove(&n),
+            Some(e) => v.edits.insert(n.clone(), e),
+        };
+        v.by.insert(n, tablet.to_string());
+    }
+    if let Some(n) = b.note {
+        v.note = short(&n, 1000);
+    }
+    if let Some(l) = lanusb_core::i18n::Lang::known(&b.lang) {
+        v.lang = l.code().into();
+    }
+    b.who.put(None, &l, v);
+    v.low.clear();
+    v.price_extra(&l);
 }
 
 /// Il giro di `turn`, se è ancora quello del tablet.
@@ -257,32 +335,42 @@ fn turn(s: &Server, id: &str, a: SocketAddr, h: &HeaderMap, turn: &str) -> Resul
     at_work(s, &t).filter(|(j, _)| j.turn == turn).ok_or_else(|| fail(StatusCode::GONE, tr!("il negozio ha chiuso questo lavoro", "the shop has closed this job")))
 }
 
-/// La scelta a metà: il negozio la vede crescere.
-async fn t_draft(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo(a): ConnectInfo<SocketAddr>, h: HeaderMap, Json(b): Json<Draft>) -> Result<StatusCode, ApiErr> {
-    let (j, l) = turn(&s, &id, a, &h, &b.turn)?;
+/// Scrive quello che è cambiato; il numero di versione dice al tablet se nel
+/// frattempo ha scritto anche qualcun altro.
+fn write(s: &Server, id: &str, j: &Job, l: &Link, b: Draft) -> Result<Visitor, ApiErr> {
     let have = items(&s.guests().folder(&l.id, "").ok_or_else(gone)?);
-    let known: HashSet<&str> = have.iter().map(|f| f.name.as_str()).collect();
-    let only = |v: Vec<String>| v.into_iter().filter(|n| known.contains(n.as_str())).collect::<Vec<_>>();
-    let (picks, maybe, no) = (only(b.picks), only(b.maybe), only(b.no));
-    let mut order = super::guests::order(b.order, &have, &l.formats);
-    order.retain(|o| picks.contains(&o.file));
-    let notes = super::guests::notes(b.notes, &have);
-    s.guests()
-        .note(&l.id, &j.who, |v| {
-            (v.name, v.note) = (short(&b.name, 60), short(&b.note, 1000));
-            (v.picks, v.maybe, v.no, v.order, v.notes) = (picks, maybe, no, order, notes);
-            (v.done, v.ready) = (false, false);
-            v.low.clear();
-            v.price_extra(&l);
-        })
-        .ok_or_else(gone)?;
-    Ok(StatusCode::NO_CONTENT)
+    let t = s.guests().tablets.get(id).ok_or_else(removed)?;
+    let mut closed = false;
+    let v = s.guests().note(&l.id, &j.who, |v| {
+        // Un altro tablet ha già confermato: niente modifiche di nascosto.
+        if v.done && !b.reopen {
+            closed = true;
+            return;
+        }
+        apply(v, b, &have, l, &t.name);
+        (v.done, v.ready) = (false, false);
+    });
+    if closed {
+        return Err(fail(StatusCode::CONFLICT, tr!("l’ordine è già stato confermato", "the order has already been confirmed")));
+    }
+    v.ok_or_else(gone)
+}
+
+/// La scelta a metà: il negozio la vede crescere.
+async fn t_draft(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo(a): ConnectInfo<SocketAddr>, h: HeaderMap, Json(b): Json<Draft>) -> Result<Json<serde_json::Value>, ApiErr> {
+    let (j, l) = turn(&s, &id, a, &h, &b.turn)?;
+    let v = write(&s, &id, &j, &l, b)?;
+    Ok(Json(serde_json::json!({ "step": v.step })))
 }
 
 async fn t_done(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo(a): ConnectInfo<SocketAddr>, h: HeaderMap, Json(b): Json<Draft>) -> Result<Json<serde_json::Value>, ApiErr> {
     let (j, l) = turn(&s, &id, a, &h, &b.turn)?;
-    let d = Done { name: b.name, note: b.note, picks: b.picks, order: b.order, notes: b.notes, low: vec![], rev: b.rev };
-    finish(&s, l, &j.who, d).map(Json)
+    let (rev, link) = (b.rev, l.id.clone());
+    let v = write(&s, &id, &j, &l, b)?;
+    let d = Done { name: v.name, note: v.note, picks: v.picks, order: v.order, notes: v.notes, rev, ..Default::default() };
+    let r = finish(&s, l, &j.who, d)?;
+    super::registro::auto(&s, &link, &j.who);
+    Ok(Json(r))
 }
 
 #[derive(Deserialize)]
@@ -330,9 +418,9 @@ struct Send {
     /// Riprende la scelta di questo cliente; altrimenti ne comincia una.
     #[serde(default)]
     who: Option<String>,
-    /// Nome del cliente, se il negozio lo sa già.
-    #[serde(default)]
-    name: String,
+    /// Quello che il negozio sa già del cliente, e il suo listino.
+    #[serde(flatten)]
+    customer: Customer,
     #[serde(default)]
     mark: bool,
 }
@@ -349,13 +437,8 @@ async fn send(State(s): State<Arc<Server>>, Path(id): Path<String>, Json(b): Jso
         Some(_) => return Err(gone()),
         None => random_hex(8),
     };
-    let name = short(&b.name, 60);
-    g.note(&l.id, &who, |v| {
-        if !name.is_empty() {
-            v.name = name;
-        }
-    })
-    .ok_or_else(gone)?;
+    let p = b.customer.prices(&s)?;
+    g.note(&l.id, &who, |v| b.customer.put(p, &l, v)).ok_or_else(gone)?;
     let job = Job { link: l.id.clone(), who, mark: b.mark, turn: random_hex(8) };
     if !g.tablets.send(&id, job.clone()) {
         return Err(removed());
@@ -367,7 +450,7 @@ async fn send(State(s): State<Arc<Server>>, Path(id): Path<String>, Json(b): Jso
 // ---------------------------------------------------------- anteprime pronte
 
 /// Le anteprime già fatte, accanto a `files`.
-const CACHE: &str = "anteprime";
+pub(super) const CACHE: &str = "anteprime";
 /// Sotto questo spazio libero si preparano solo le piccole.
 const ROOM: u64 = 5 << 30;
 
@@ -407,15 +490,42 @@ mod tests {
     }
 
     #[test]
-    fn one_choice_on_one_tablet() {
+    fn a_family_on_the_same_order() {
+        let have: Vec<Item> = ["a.jpg", "b.jpg", "c.jpg"].map(|n| Item { name: n.into(), size: 1 }).into();
+        let l: Link = serde_json::from_value(serde_json::json!({ "id": "a", "kind": "give", "title": "", "by": "", "created": 0, "expires": null, "keep_days": 7, "quota": 1, "extra": 500, "formats": [{ "name": "20×30", "price": 600 }] })).unwrap();
+        let send = |v: &mut Visitor, who: &str, j: serde_json::Value| apply(v, serde_json::from_value(j).unwrap(), &have, &l, who);
+        let mut v = Visitor::default();
+        send(&mut v, "papà", serde_json::json!({ "turn": "1", "set": { "a.jpg": { "v": "y", "order": { "20×30": 2, "finto": 3 } }, "x.jpg": { "v": "y" } }, "name": "Demo" }));
+        // La mamma non sa niente di a.jpg: resta com'è.
+        send(&mut v, "mamma", serde_json::json!({ "turn": "2", "set": { "b.jpg": { "v": "y", "note": "più chiara", "edit": { "crop": [0.1, 0.1, 0.5, 0.5], "bw": true } } }, "phone": "555 0100" }));
+        assert_eq!((v.picks.as_slice(), v.extra, v.extra_price), (["a.jpg".to_string(), "b.jpg".into()].as_slice(), 1, Some(500)));
+        assert_eq!((v.order.len(), v.order[0].copies, v.order[0].price), (1, 2, Some(600)));
+        assert_eq!((v.name.as_str(), v.phone.as_str(), v.by["a.jpg"].as_str(), v.by["b.jpg"].as_str()), ("Demo", "555 0100", "papà", "mamma"));
+        assert!(v.edits["b.jpg"].bw && v.notes["b.jpg"] == "più chiara");
+        // La figlia cambia idea su a.jpg: vale l'ultima, e le copie vanno via.
+        send(&mut v, "figlia", serde_json::json!({ "turn": "3", "set": { "a.jpg": { "v": "n" }, "b.jpg": { "v": "y" } }, "list": "altro" }));
+        assert_eq!((v.picks.as_slice(), v.no.as_slice(), v.order.len(), v.extra), (["b.jpg".to_string()].as_slice(), ["a.jpg".to_string()].as_slice(), 0, 0));
+        assert!(v.edits.is_empty() && v.notes.is_empty() && v.prices.is_none());
+        // Un listino solo per loro cambia il conto già fatto.
+        send(&mut v, "papà", serde_json::json!({ "turn": "1", "set": { "b.jpg": { "v": "y", "order": { "20×30": 1 } } } }));
+        let p = super::super::negozio::PriceList { name: "Amici".into(), formats: vec![Format { name: "20×30".into(), price: Some(400) }], ..Default::default() };
+        Customer::default().put(Some(Some(p)), &l, &mut v);
+        assert_eq!((v.order[0].price, v.prices_rev, l.clone().terms(Some(&v)).quota), (Some(400), 1, 0));
+    }
+
+    #[test]
+    fn one_job_on_more_tablets() {
         let d = tempfile::tempdir().unwrap();
         let t = Tablets::new(d.path());
         let (a, b) = (t.add("A".into(), String::new()).unwrap().id, t.add("B".into(), String::new()).unwrap().id);
         assert!(t.send(&a, job("anna")) && t.send(&b, job("bruno")));
         assert!(!t.send("x", job("anna")));
-        // Riprendendola sull'altro, il primo si libera.
+        assert!(t.others(&a, &job("anna")).is_empty());
+        // Tutti e due sull'ordine di Anna: ognuno vede l'altro.
         assert!(t.send(&b, job("anna")));
-        assert!(t.get(&a).unwrap().job.is_none());
+        lock(&t.seen).insert(b.clone(), Instant::now());
+        assert_eq!(t.others(&a, &job("anna")), ["B"]);
+        assert!(t.get(&a).unwrap().job.is_some());
         assert_eq!(t.get(&b).unwrap().job.unwrap().who, "anna");
         // Un tablet rimasto indietro non chiude il giro di un altro cliente.
         t.free(&b, Some("vecchio"));

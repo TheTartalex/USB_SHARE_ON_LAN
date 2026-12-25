@@ -662,6 +662,13 @@ For OBS: "Browser source" http://127.0.0.1:{}/ · "Media source" http://127.0.0.
 Audio for OBS and VLC: "Media source" http://127.0.0.1:{}/audio.wav	Dźwięk dla OBS i VLC: „Źródło multimediów” http://127.0.0.1:{}/audio.wav
 this device has no audio	to urządzenie nie ma dźwięku
 photo too large for JPEG: use TIFF or PNG	zdjęcie za duże dla JPEG: użyj TIFF lub PNG
+this Excel file cannot be read: save it again as .xlsx	nie można odczytać tego pliku Excel: zapisz go ponownie jako .xlsx
+this is an old Excel file (.xls) or is password protected: open it and save it as .xlsx	to stary plik Excel (.xls) lub jest chroniony hasłem: otwórz go i zapisz jako .xlsx
+Price list	Cennik
+no formats with a price were found in the file: it needs two columns, format and price	w pliku nie znaleziono formatów z ceną: potrzebne są dwie kolumny, format i cena
+Price	Cena
+Photos included	Zdjęcia w cenie
+Each extra photo	Każde dodatkowe zdjęcie
 port {} on this PC is in use: {}	port {} na tym komputerze jest zajęty: {}
 the address does not answer: is the tunnel running?	adres nie odpowiada: czy tunel działa?
 the address answers ({}) but it is not this server: the tunnel must lead to http://127.0.0.1:{}	adres odpowiada ({}), ale to nie ten serwer: tunel musi prowadzić do http://127.0.0.1:{}
@@ -677,6 +684,7 @@ there are no photos yet	nie ma jeszcze zdjęć
 invalid watermark	nieprawidłowy znak wodny
 Photos	Zdjęcia
 invalid name	nieprawidłowa nazwa
+as the customer wants them	tak jak chce klient
 port 80 on this PC is in use ({})	port 80 na tym komputerze jest zajęty ({})
 port 53 on this PC is in use ({})	port 53 na tym komputerze jest zajęty ({})
 first create a sign with “Receive photos”: it is the page customers will see	najpierw utwórz tabliczkę przez „Odbierz zdjęcia”: tę stronę zobaczą klienci
@@ -697,8 +705,35 @@ delivery not found	nie znaleziono dostawy
 only from a paired phone or tablet	tylko ze sparowanego telefonu lub tabletu
 managed only from the server window	zarządza się tym tylko z okna serwera
 unknown phone	nieznany telefon
+write the name of the price list and at least one format	wpisz nazwę cennika i co najmniej jeden format
+too many price lists: delete one	za dużo cenników: usuń jeden
+Confirmation	Bierzmowanie
+price-lists.xlsx	cenniki.xlsx
+this price list no longer exists	ten cennik już nie istnieje
+order number	numer zamówienia
+Order summary	Podsumowanie zamówienia
+Customer	Klient
+Phone	Telefon
+Address	Adres
+Photos chosen	Wybrane zdjęcia
+Extra photos: {}	Dodatkowe zdjęcia: {}
+To add	Dopłata
+Total	Razem
+Notes	Uwagi
+File numbers	Numery plików
+Customer’s signature	Podpis klienta
+Shop copy	Egzemplarz dla sklepu
+Customer copy	Egzemplarz dla klienta
+order reminder, not a tax document	przypomnienie zamówienia, nie jest dokumentem podatkowym
+page {} of {}	strona {} z {}
+Order	Zamówienie
+choose the printer for the summary first	najpierw wybierz drukarkę do podsumowania
+black and white	czarno-białe
+portrait crop	kadr pionowy
+landscape crop	kadr poziomy
 this tablet is no longer connected: connect it again from the PC	ten tablet nie jest już połączony: połącz go ponownie z komputera
 the shop has closed this job	sklep zamknął to zlecenie
+the order has already been confirmed	zamówienie zostało już potwierdzone
 too many tablets: remove one	za dużo tabletów: usuń jeden
 the customer cannot choose on this job: allow it in “Change”	w tym zleceniu klient nie może wybierać: zezwól na to w „Zmień”
 the authority certificate cannot be read	nie można odczytać certyfikatu urzędu
@@ -2596,6 +2631,8 @@ Can mark the photos they want	Może zaznaczać wybrane zdjęcia
 Can download the originals (otherwise only small previews)	Może pobrać oryginały (inaczej tylko małe podglądy)
 Text over the previews, such as the shop’s name (optional)	Tekst na podglądach, np. nazwa sklepu (opcjonalnie)
 With the text the customer can view them full screen; without it they stay small. A screenshot cannot be prevented: that is why the previews also show the title, the customer’s name and the order number.	Z tekstem klient może oglądać je na pełnym ekranie; bez niego pozostają małe. Zrzutu ekranu nie da się uniemożliwić: dlatego na podglądach widać też tytuł, imię klienta i numer zamówienia.
+Fill in from a price list	Wypełnij z cennika
+choose…	wybierz…
 Photos included (empty = no limit)	Zdjęcia w cenie (puste = dowolnie)
 Price of each extra photo	Cena każdego dodatkowego zdjęcia
 Formats to choose from, one per line, with the price if you like (optional)	Formaty do wyboru, po jednym w wierszu, z ceną, jeśli chcesz (opcjonalnie)
@@ -2661,17 +2698,53 @@ Choice	Wybór
 new, for another customer	nowy, dla innego klienta
 resume	wznów
 No name	Bez imienia
-Customer’s name (if you enter it, the tablet greets them)	Imię klienta (jeśli je wpiszesz, tablet go przywita)
+More than one person? Tick a tablet for each: they work together on the same order.	Kilka osób? Zaznacz tablet dla każdej: pracują razem nad tym samym zamówieniem.
 With the text over the photos	Z napisem na zdjęciach
-That tablet already has a job open: the choice made so far stays saved and can be resumed.	Na tym tablecie jest już otwarte zlecenie: dotychczasowy wybór pozostaje zapisany i można go wznowić.
+A tablet you chose already has another job open: the choice made so far stays saved and can be resumed.	Na wybranym tablecie jest już otwarte inne zlecenie: dotychczasowy wybór pozostaje zapisany i można do niego wrócić.
+Opened on {} tablets	Otwarto na tabletach: {}
 Opened on {}	Otwarto na: {}
 It opens as soon as {} is on	Otworzy się, gdy tylko {} się włączy
+Full name	Imię i nazwisko
+Price list	Cennik
+the one of the job	ten ze zlecenia
+The customer can fill in at the end what you leave empty.	To, co zostawisz puste, klient może uzupełnić na końcu.
+Customer details	Dane klienta
+Change the price list	Zmień cennik
+New price list	Nowy cennik
+E.g. Confirmations 2027	Np. Bierzmowania 2027
+Formats, one per line, with the price	Formaty, po jednym w wierszu, z ceną
+Price lists found in the file	Cenniki znalezione w pliku
+updates the existing one	aktualizuje istniejący
+{} photos included	zdjęcia w cenie: {}
+{} each extra photo	{} za każde dodatkowe zdjęcie
+{} formats	formaty: {}
+Price lists	Cenniki
+Choose one when you prepare a job, or assign one to a single customer. Anyone who already has a price list keeps those prices even if you change it later.	Wybierz cennik podczas przygotowywania zlecenia albo przypisz go jednemu klientowi. Kto ma już cennik, zachowuje te ceny, nawet jeśli później go zmienisz.
+No price lists yet.	Nie ma jeszcze cenników.
+New…	Nowy…
+Load from Excel…	Wczytaj z Excela…
+Save to Excel	Zapisz w Excelu
+Download an Excel example	Pobierz przykład w Excelu
+In the file: one sheet per price list, the format in one column and the price in another. Both .xlsx and .csv work.	W pliku: jeden arkusz na cennik, format w jednej kolumnie, a cena w drugiej. Działają pliki .xlsx i .csv.
+price-lists.xlsx	cenniki.xlsx
+Delete the price list “{}”?	Usunąć cennik „{}”?
+Order summary	Podsumowanie zamówienia
+A sheet with the numbers of the chosen photos, formats, copies, edits, contacts and total. One copy for you and one for the customer, in their language.	Kartka z numerami wybranych zdjęć, formatami, liczbą odbitek, poprawkami, kontaktem i sumą. Jeden egzemplarz dla Ciebie i jeden dla klienta, w jego języku.
+At the top: shop name, address, phone	U góry: nazwa sklepu, adres, telefon
+At the bottom (optional): opening hours, a thank‑you	Na dole (opcjonalnie): godziny otwarcia, podziękowanie
+Privacy (optional): how you use customers’ details	Prywatność (opcjonalnie): jak używasz danych klientów
+Empty: LanUSB says that the details are used only for the order, stay on this server and are deleted with the order.	Puste: LanUSB informuje, że dane służą tylko do zamówienia, pozostają na tym serwerze i są usuwane razem z zamówieniem.
+Server printer	Drukarka serwera
+none: I print it from the PDF	żadna: wydrukuję z pliku PDF
+Print both copies automatically when the customer confirms	Drukuj automatycznie oba egzemplarze, gdy klient potwierdzi
 Ready to collect	Gotowe do odbioru
 Being prepared	W przygotowaniu
 Scan the code and send your photos to print	Zeskanuj kod i wyślij zdjęcia do druku
 One QR code and the customer sends you photos to print, or looks at theirs and chooses. No app, no memory sticks, no e‑mail.	Jeden kod QR i klient wysyła zdjęcia do druku albo ogląda swoje i wybiera. Bez aplikacji, bez pendrive’ów, bez e‑maili.
 For a monitor at the counter: the numbers being prepared and those to collect, without names	Na monitor przy ladzie: numery w przygotowaniu i do odbioru, bez imion
 Number board	Tablica numerów
+Price lists…	Cenniki…
+Printed summary…	Wydruk podsumowania…
 Hand over photos…	Przekaż zdjęcia…
 Receive photos…	Odbierz zdjęcia…
 The server needs LanUSB 0.4.4.	Serwer potrzebuje LanUSB 0.4.4.
@@ -2691,12 +2764,20 @@ choice not finished	wybór niedokończony
 {} files · {}	pliki: {} · {}
 {} chosen	wybrane: {}
 , {} maybe	, może: {}
+Tablets…	Tablety…
 Resume on the tablet	Wznów na tablecie
 The customer’s phone shows it is ready to collect	Na telefonie klienta pojawi się, że można odebrać
 ✓ Ready	✓ Gotowe
+price list	cennik
+Customer details…	Dane klienta…
+Summary…	Podsumowanie…
 One photo has a very low resolution and may print grainy	Jedno zdjęcie ma bardzo niską rozdzielczość i może wyjść ziarniste
 {} photos have a very low resolution and may print grainy	Zdjęcia o bardzo niskiej rozdzielczości ({}) mogą wyjść ziarniste
 The customer was told.	Klient został powiadomiony.
+cropped to portrait	przycięte pionowo
+cropped to landscape	przycięte poziomo
+in black and white	czarno-białe
+original	oryginał
 The printed sign ({}) works only from your Wi‑Fi: print it again and it will work anywhere.	Wydrukowana tabliczka ({}) działa tylko z Twojego Wi‑Fi: wydrukuj ją ponownie, a będzie działać wszędzie.
 The printed sign no longer works: it leads to {}, but the server’s address has changed. Give the server that address again in the router, or print the sign again.	Wydrukowana tabliczka już nie działa: prowadzi do {}, ale adres serwera się zmienił. Przywróć serwerowi ten adres w routerze albo wydrukuj tabliczkę ponownie.
 The phone page is off on this server.	Strona dla telefonów jest wyłączona na tym serwerze.
@@ -2750,6 +2831,12 @@ Delete “{}” with all its photos? The QR code stops working{}.	Usunąć „{}
 Close the job open on {}? The choice made so far stays saved.	Zamknąć zlecenie otwarte na: {}? Dotychczasowy wybór pozostaje zapisany.
 Remove {}? To use it again it must be connected again.	Usunąć: {}? Aby użyć go ponownie, trzeba będzie znów go połączyć.
 Remove “{}” from the customer’s photos?	Usunąć „{}” ze zdjęć klienta?
+both	oba
+for the shop	dla sklepu
+for the customer	dla klienta
+Heading and printer…	Nagłówek i drukarka…
+Open the PDF	Otwórz PDF
+Sent to “{}”	Wysłano do „{}”
 Delete what {} sent?	Usunąć to, co wysłał(a) {}?
 this customer	ten klient
 photos	zdjęcia
@@ -3494,8 +3581,11 @@ Remove this phone's access	Odbierz dostęp temu telefonowi
 The phone will have to ask for access again. Continue?	Telefon będzie musiał ponownie poprosić o dostęp. Kontynuować?
 Tablet disconnected	Tablet odłączony
 No network: your choices are saved as soon as it is back	Brak sieci: wybór zapisze się, gdy tylko wróci
+The order has been confirmed	Zamówienie zostało potwierdzone
+Another tablet reopened the order	Inny tablet ponownie otworzył zamówienie
 The shop has updated the photos	Sklep zaktualizował zdjęcia
 The shop has updated formats or prices	Sklep zaktualizował formaty lub ceny
+You are now choosing together, on more tablets	Teraz wybieracie razem, na kilku tabletach
 Your photos will open here in a moment.	Twoje zdjęcia otworzą się tu za chwilę.
 Full screen: in Safari tap Share, then “Add to Home Screen”, and open LanUSB from there.	Pełny ekran: w Safari stuknij Udostępnij, potem „Do ekranu początkowego”, i otwórz LanUSB stamtąd.
 Always on: Settings › Display & Brightness › Auto-Lock › Never.	Zawsze włączony: Ustawienia › Ekran i jasność › Autoblokada › Nigdy.
@@ -3507,6 +3597,7 @@ Hello {}!	Cześć, {}!
 Hello!	Cześć!
 Your package includes <b>{}</b>	Twój pakiet obejmuje <b>{}</b>
 , each extra photo {}	, każde dodatkowe zdjęcie {}
+You are choosing together with {}: everyone sees the same choices.	Wybieracie razem z {}: wszyscy widzą te same wybory.
 <b>Yes</b>, I want it	<b>Tak</b>, chcę je
 <b>Maybe</b>, I’ll look again later	<b>Może</b>, wrócę do niego
 <b>No</b>, not this one	<b>Nie</b>, tego nie
@@ -3517,6 +3608,7 @@ Maybe	Może
 No	Nie
 Photo size	Wielkość zdjęć
 Review and confirm	Sprawdź i potwierdź
+{} of you	Osób: {}
 You have seen them all 🎉	Wszystkie obejrzane 🎉
 Nothing here yet	Tu jeszcze nic nie ma
 {} of {} chosen	wybrano {} z {}
@@ -3527,16 +3619,22 @@ Nothing here yet	Tu jeszcze nic nie ma
 Close this job?	Zamknąć to zlecenie?
 The choice made so far stays saved: it can be resumed from the PC.	Dotychczasowy wybór pozostaje zapisany: można go wznowić z komputera.
 Continue	Dalej
-Copies and requests	Odbitki i uwagi
-A request about this photo	Uwaga do tego zdjęcia
+How many copies?	Ile odbitek?
 One less	Jedno mniej
 One more	Jedno więcej
-What would you like changed? (optional)	Co chcesz zmienić? (opcjonalnie)
-E.g. in black and white, brighter	Np. czarno-białe, jaśniejsze
+A note for us about this photo	Uwaga dla nas do tego zdjęcia
+What would you like?	Czego sobie życzysz?
+E.g. remove the reflection on the glasses, brighter	Np. usunąć odbicie w okularach, jaśniejsze
+Crop	Przytnij
+Move the frame, pull the corners	Przesuń ramkę, pociągnij za rogi
+Landscape	Poziomo
+Portrait	Pionowo
 Back to the photos	Wróć do zdjęć
-Compare two photos	Porównaj dwa zdjęcia
-Request	Uwaga
+Black and white	Czarno-białe
+Compare	Porównanie
+Note	Uwaga
 That was the last one: now review your choices	To było ostatnie: teraz sprawdź swój wybór
+We will print it like this. Tap again to go back to colour.	Tak je wydrukujemy. Dotknij ponownie, aby wrócić do koloru.
 Your choice	Twój wybór
 You still have 1 photo marked as maybe.	Masz jeszcze 1 zdjęcie oznaczone „może”.
 You still have {} photos marked as maybe.	Zdjęcia oznaczone „może”: {}.
@@ -3547,14 +3645,29 @@ You can choose {} more at no extra cost.	Bez dopłaty możesz wybrać jeszcze {}
 Photos chosen	Wybrane zdjęcia
 To add	Dopłata
 Total	Razem
-Your name	Twoje imię
-Other requests (optional)	Inne uwagi (opcjonalnie)
+Notes for us (optional)	Uwagi dla nas (opcjonalnie)
+Write here anything we should know	Wpisz tu wszystko, co powinniśmy wiedzieć
+Your details	Twoje dane
+Full name	Imię i nazwisko
+Address (optional)	Adres (opcjonalnie)
+They stay at the shop, together with this order.	Pozostają w sklepie, razem z tym zamówieniem.
+How we use your details	Jak używamy Twoich danych
 Confirm the choice	Potwierdź wybór
 Write your name so the shop can find you	Wpisz imię, żeby sklep Cię odnalazł
+Check the e‑mail: something is missing	Sprawdź adres e‑mail: czegoś brakuje
+Leave a phone number or an e‑mail so we can let you know. If you would rather not, confirm again.	Zostaw telefon lub e‑mail, abyśmy mogli dać Ci znać. Jeśli wolisz nie, potwierdź jeszcze raz.
+Confirm for everyone?	Potwierdzić za wszystkich?
+{} is choosing on this order too: after you confirm, it closes for everyone.	{} też wybiera w tym zamówieniu: po potwierdzeniu zamknie się ono dla wszystkich.
+Wait	Czekaj
 No network: try again in a moment	Brak sieci: spróbuj ponownie za chwilę
+Your details and your choices are used only for this order. They stay on the computer of {} and are deleted together with the order.	Twoje dane i wybór służą tylko do tego zamówienia. Pozostają na komputerze: {}, i są usuwane razem z zamówieniem.
+On {} at the latest.	Najpóźniej {}.
+You can ask the shop to show, correct or delete them earlier.	Możesz poprosić sklep o wgląd, poprawienie lub wcześniejsze usunięcie.
 Thank you {}!	Dziękujemy, {}!
 Thank you!	Dziękujemy!
 Your number	Twój numer
+Your summary is being printed.	Twoje podsumowanie jest drukowane.
+Scan the code to get the summary on your phone	Zeskanuj kod, aby mieć podsumowanie w telefonie
 You can hand the tablet back at the counter.	Możesz oddać tablet przy ladzie.
 I want to change something	Chcę coś zmienić
 Type\=Scrivi	Wpisz

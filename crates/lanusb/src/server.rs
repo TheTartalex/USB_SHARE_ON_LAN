@@ -573,6 +573,14 @@ impl Server {
         &self.cfg.data_dir
     }
 
+    pub fn spooler(&self) -> Arc<dyn PrintSpooler> {
+        self.cfg.spooler.clone()
+    }
+
+    pub fn print_sink(&self) -> &dyn lanusb_core::autoshare::print::PrintSink {
+        &*self.cfg.print_sink
+    }
+
     /// Rilegge i dispositivi dal backend e allinea lo stato.
     pub fn refresh_devices(&self) {
         let locals = self.locals();
@@ -1203,7 +1211,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "cast", "motion", "guests", "serial", "reprint", "tether", "disktest", "groups", "tablets"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "cast", "motion", "guests", "serial", "reprint", "tether", "disktest", "groups", "tablets", "shop"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();

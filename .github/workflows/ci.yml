@@ -14,6 +14,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --all-targets
       - run: cargo clippy --all-targets -- -D warnings
+      # Avvisi di sicurezza pubblicati sulle librerie che usiamo.
+      - run: python3 .github/scripts/avvisi.py
   # GUI: finestre flottanti dei programmi remoti, nel browser.
   gui:
     runs-on: ubuntu-latest

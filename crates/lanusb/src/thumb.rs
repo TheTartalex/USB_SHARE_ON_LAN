@@ -27,6 +27,8 @@ pub enum Want {
     Full,
     /// Per lo schermo di un tablet, `SCREEN` pixel.
     Screen,
+    /// Tutti i pixel.
+    Whole,
 }
 
 fn ext(p: &Path) -> String {
@@ -48,7 +50,7 @@ pub fn make(path: &Path, want: Want) -> Option<Vec<u8>> {
             Want::Quick => list.iter().find(|x| x.1 > 2000),
             // La più piccola che basta: le anteprime medie pesano 100–800 KB.
             Want::Sharp => list.iter().find(|x| x.1 > 60_000).or(list.last()),
-            Want::Full | Want::Screen => list.last(),
+            Want::Full | Want::Screen | Want::Whole => list.last(),
         }?;
         let jpg = read_at(&mut f, pick.0, pick.1)?;
         // Alcuni negativi hanno lì dentro i dati grezzi (JPEG senza perdita).
@@ -98,7 +100,7 @@ pub fn make(path: &Path, want: Want) -> Option<Vec<u8>> {
                     if ch < 3 { [m(p[0]); 3] } else { [m(p[0]), m(p[1]), m(p[2])] }
                 })
                 .collect();
-            encode(&rgb, i.width as usize, i.height as usize, 3, if want == Want::Screen { SCREEN } else { SIDE })
+            encode(&rgb, i.width as usize, i.height as usize, 3, match want { Want::Screen => SCREEN, Want::Whole => usize::from(u16::MAX), _ => SIDE })
         }
         _ => None,
     }
@@ -168,6 +170,31 @@ pub async fn serve_cached(path: std::path::PathBuf, level: u8, mark: Option<std:
     }
 }
 
+/// Da dove viene il pixel (`x`, `y`) della foto dritta, per ognuno degli otto
+/// versi EXIF; `sw` e `sh` sono le misure del file.
+pub fn upright(o: u8, sw: usize, sh: usize, x: usize, y: usize) -> (usize, usize) {
+    match o {
+        2 => (sw - 1 - x, y),
+        3 => (sw - 1 - x, sh - 1 - y),
+        4 => (x, sh - 1 - y),
+        5 => (y, x),
+        6 => (y, sh - 1 - x),
+        7 => (sw - 1 - y, sh - 1 - x),
+        8 => (sw - 1 - y, x),
+        _ => (x, y),
+    }
+}
+
+/// La foto intera come JPEG: quello che è, l'anteprima più grande di un
+/// negativo digitale, un PNG convertito.
+pub fn whole(path: &Path) -> Option<Vec<u8>> {
+    let e = path.extension()?.to_string_lossy().to_lowercase();
+    if matches!(e.as_str(), "jpg" | "jpeg" | "jpe") {
+        return std::fs::metadata(path).ok().filter(|m| m.len() <= 200 << 20).and_then(|_| std::fs::read(path).ok());
+    }
+    make(path, Want::Whole)
+}
+
 /// Filigrana: un riquadro trasparente ripetuto su tutta la foto. Il disegno è
 /// pensato per una foto di `SCREEN` pixel di lato e si riduce con lei.
 pub struct Mark {
@@ -226,17 +253,7 @@ impl Mark {
         let mut out = Vec::with_capacity(w * h * 3);
         for y in 0..h {
             for x in 0..w {
-                // Da dove viene il pixel, per ognuno degli otto versi EXIF.
-                let (sx, sy) = match o {
-                    2 => (sw - 1 - x, y),
-                    3 => (sw - 1 - x, sh - 1 - y),
-                    4 => (x, sh - 1 - y),
-                    5 => (y, x),
-                    6 => (y, sh - 1 - x),
-                    7 => (sw - 1 - y, sh - 1 - x),
-                    8 => (sw - 1 - y, x),
-                    _ => (x, y),
-                };
+                let (sx, sy) = upright(o, sw, sh, x, y);
                 let at = (sy * sw + sx) * ch;
                 let m = tile[(y % mh) * mw + x % mw];
                 for c in 0..3 {
@@ -313,7 +330,7 @@ fn cover(n: usize, t: usize) -> Vec<(usize, Vec<u32>)> {
 }
 
 /// Riduce facendo la media pesata dei pixel e comprime.
-fn encode(px: &[u8], w: usize, h: usize, ch: usize, to: usize) -> Option<Vec<u8>> {
+pub(crate) fn encode(px: &[u8], w: usize, h: usize, ch: usize, to: usize) -> Option<Vec<u8>> {
     if w == 0 || h == 0 || px.len() < w * h * ch {
         return None;
     }
@@ -346,7 +363,7 @@ fn encode(px: &[u8], w: usize, h: usize, ch: usize, to: usize) -> Option<Vec<u8>
         out.extend(sum.iter().map(|v| ((v + (1 << 19)) >> 20).min(255) as u8));
     }
     let mut jpg = Vec::new();
-    jpeg_encoder::Encoder::new(&mut jpg, if to > SIDE { 90 } else { 82 }).encode(&out, tw as u16, th as u16, jpeg_encoder::ColorType::Rgb).ok()?;
+    jpeg_encoder::Encoder::new(&mut jpg, match to { t if t > SCREEN => 96, t if t > SIDE => 90, _ => 82 }).encode(&out, tw as u16, th as u16, jpeg_encoder::ColorType::Rgb).ok()?;
     Some(jpg)
 }
 

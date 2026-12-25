@@ -12,6 +12,8 @@
 //! scelti e poi si cancellano anche loro. I cartelli fissi stanno anche in
 //! `cartelli.json`, che va nel backup: il QR stampato vale pure dopo un ripristino.
 
+use super::negozio::{clean_formats, PriceList};
+use super::ritocco::Edit;
 use super::{disabled, fail, free_space, local_ip, lock, put_chunk, random_hex, safe_name, ApiErr, FileQuery, MAX_CHUNK};
 use crate::server::{AuthClient, Server};
 use axum::body::Bytes;
@@ -179,12 +181,46 @@ pub struct Visitor {
     pub extra: u32,
     #[serde(default)]
     pub extra_price: Option<u32>,
+    /// Come vuole le singole foto: ritaglio, bianco e nero.
+    #[serde(default)]
+    pub edits: BTreeMap<String, Edit>,
+    /// Contatti, scritti da lui o dal negozio.
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub address: String,
+    /// La lingua del suo registro.
+    #[serde(default)]
+    pub lang: String,
+    /// Prezzi solo per lui, copiati dal listino quando gli si assegna.
+    #[serde(default)]
+    pub prices: Option<PriceList>,
+    #[serde(default)]
+    pub prices_rev: u32,
+    /// Cresce a ogni modifica: i tablet sullo stesso ordine si allineano.
+    #[serde(default)]
+    pub step: u32,
+    /// Su quale tablet è stata toccata per ultima ogni foto.
+    #[serde(default)]
+    pub by: BTreeMap<String, String>,
 }
 
 impl Visitor {
+    /// `l` con i prezzi che valgono per lui ([`Link::terms`]).
     pub(super) fn price_extra(&mut self, l: &Link) {
         self.extra = if l.quota == 0 { 0 } else { (self.picks.len() as u32).saturating_sub(l.quota) };
         self.extra_price = l.extra.filter(|_| self.extra > 0);
+    }
+
+    /// Listino cambiato: l'ordine già scritto prende i prezzi nuovi.
+    pub(super) fn reprice(&mut self, l: &Link) {
+        let l = l.clone().terms(Some(self));
+        for o in &mut self.order {
+            o.price = l.formats.iter().find(|f| f.name == o.format).and_then(|f| f.price);
+        }
+        self.price_extra(&l);
     }
 }
 
@@ -219,6 +255,7 @@ pub struct Guests {
     /// Ultima prova: `None` non ancora fatta, altrimenti il motivo (vuoto = va).
     reach: Mutex<Option<String>>,
     pub tablets: super::tablets::Tablets,
+    pub shop: super::negozio::Store,
 }
 
 fn now() -> u64 {
@@ -251,7 +288,7 @@ pub(super) fn items(dir: &FsPath) -> Vec<Item> {
 impl Guests {
     pub fn new(data_dir: &FsPath) -> Self {
         let signs: Signs = std::fs::read(data_dir.join(SIGNS)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let g = Self { root: data_dir.join(DIR), turn: Mutex::default(), signs: Mutex::new(signs), nonce: random_hex(16), reach: Mutex::default(), tablets: super::tablets::Tablets::new(data_dir) };
+        let g = Self { root: data_dir.join(DIR), turn: Mutex::default(), signs: Mutex::new(signs), nonce: random_hex(16), reach: Mutex::default(), tablets: super::tablets::Tablets::new(data_dir), shop: super::negozio::Store::new(data_dir) };
         // Dopo un ripristino su un altro PC i cartelli ci sono solo qui.
         let missing: Vec<Link> = lock(&g.signs).links.iter().filter(|l| is_hex(&l.id, 32) && g.get(&l.id).is_none()).cloned().collect();
         for l in &missing {
@@ -323,6 +360,11 @@ impl Guests {
     fn outside_address(&self) -> Option<String> {
         let s = lock(&self.signs);
         (s.on && !s.address.is_empty()).then(|| s.address.clone())
+    }
+
+    /// L'indirizzo pubblico, se ha già risposto: si può dare a un cliente.
+    pub(super) fn outside_ready(&self) -> Option<String> {
+        self.outside_address().filter(|_| lock(&self.signs).ok)
     }
 
     /// Accende o spegne la pagina da fuori. Un indirizzo nuovo va riprovato.
@@ -441,6 +483,7 @@ impl Guests {
         };
         f(&mut v);
         v.at = now();
+        v.step = v.step.wrapping_add(1);
         std::fs::create_dir_all(&d).ok()?;
         lanusb_core::fsutil::write_atomic(&d.join(format!("{who}.json")), &serde_json::to_vec(&v).ok()?).ok()?;
         Some(v)
@@ -478,16 +521,24 @@ impl Guests {
 
     /// «Pronto» del negozio (non allunga la vita delle foto).
     fn set_ready(&self, id: &str, who: &str, on: bool) -> bool {
+        self.change(id, who, |v| v.ready = on).is_some()
+    }
+
+    /// Una modifica del negozio alla scheda di un cliente che c'è già.
+    pub(super) fn change(&self, id: &str, who: &str, f: impl FnOnce(&mut Visitor)) -> Option<Visitor> {
         let _g = lock(&self.turn);
-        let (Some(d), Some(mut v)) = (self.dir(id), self.visitor(id, who)) else { return false };
-        v.ready = on;
-        serde_json::to_vec(&v).is_ok_and(|b| lanusb_core::fsutil::write_atomic(&d.join("in").join(format!("{who}.json")), &b).is_ok())
+        let (d, mut v) = (self.dir(id)?, self.visitor(id, who)?);
+        f(&mut v);
+        v.step = v.step.wrapping_add(1);
+        lanusb_core::fsutil::write_atomic(&d.join("in").join(format!("{who}.json")), &serde_json::to_vec(&v).ok()?).ok()?;
+        Some(v)
     }
 
     pub fn remove_visitor(&self, id: &str, who: &str) -> bool {
         let _g = lock(&self.turn);
         let (Some(d), true) = (self.dir(id), is_hex(who, 16)) else { return false };
         let _ = std::fs::remove_dir_all(d.join("in").join(who));
+        super::ritocco::forget(&d, who);
         self.tablets.forget(id, Some(who));
         std::fs::remove_file(d.join("in").join(format!("{who}.json"))).is_ok()
     }
@@ -554,6 +605,7 @@ pub(super) fn guest_routes() -> axum::Router<Arc<Server>> {
         .route("/api/v1/c/{id}/zip", get(c_zip))
         .route("/api/v1/c/{id}/up/{who}/{name}", put(c_up).get(c_part).delete(c_del).layer(big()))
         .route("/api/v1/c/{id}/done/{who}", post(c_done).get(c_state))
+        .route("/api/v1/c/{id}/register/{who}", get(c_register))
         .route(super::hotspot::FREE, post(super::hotspot::free))
 }
 
@@ -571,6 +623,7 @@ pub fn routes() -> axum::Router<Arc<Server>> {
         .route("/api/v1/guests/{id}/put/{name}", put(give_put).get(give_part).delete(give_del).layer(big()))
         .route("/api/v1/guests/{id}/file/{name}", get(file))
         .route("/api/v1/guests/{id}/zip", get(zip))
+        .route("/api/v1/guests/{id}/register/{who}", get(register).post(print_register))
 }
 
 // ------------------------------------------------ anche fuori dal Wi‑Fi
@@ -754,12 +807,13 @@ pub(super) fn own_page(h: &HeaderMap) -> Result<(), ApiErr> {
     h.contains_key("x-lanusb").then_some(()).ok_or_else(|| fail(StatusCode::FORBIDDEN, "x-lanusb"))
 }
 
-async fn c_info(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo(a): ConnectInfo<SocketAddr>) -> Result<Json<serde_json::Value>, ApiErr> {
+async fn c_info(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo(a): ConnectInfo<SocketAddr>, Query(q): Query<ZipQuery>) -> Result<Json<serde_json::Value>, ApiErr> {
     let l = enter(&s, &id, a, None)?;
+    let l = l.terms(s.guests().visitor(&id, &q.who).as_ref());
     let files = if l.kind == Kind::Give { items(&s.guests().folder(&id, "").ok_or_else(gone)?) } else { vec![] };
     Ok(Json(serde_json::json!({
         "kind": l.kind, "title": l.title, "server": s.name(), "expires": l.expires, "quota": l.quota, "extra": l.extra, "download": l.download, "choose": l.choose, "mark": l.mark,
-        "rev": l.rev, "keep_days": l.keep_days, "formats": l.formats, "currency": l.currency, "files": files, "max_chunk": MAX_CHUNK, "max_file": MAX_FILE, "types": TYPES,
+        "rev": l.rev, "keep_days": l.keep_days, "formats": l.formats, "currency": l.currency, "files": files, "max_chunk": MAX_CHUNK, "max_file": MAX_FILE, "types": TYPES, "privacy": s.guests().shop.get().privacy,
     })))
 }
 
@@ -785,10 +839,11 @@ async fn send(s: &Server, id: &str, who: &str, name: &str, q: &FileQuery, h: &He
     Ok(crate::transfer::serve_file(&p, &name, None, h, q.inline == Some(1)).await)
 }
 
-async fn pack(dir: PathBuf, only: Vec<String>, title: String) -> Result<Response, ApiErr> {
-    let list = tokio::task::spawn_blocking(move || items(&dir).into_iter().filter(|f| only.is_empty() || only.contains(&f.name)).map(|f| crate::transfer::ZipEntry { path: dir.join(&f.name), name: f.name }).collect::<Vec<_>>())
+async fn pack(dir: PathBuf, only: Vec<String>, title: String, more: Vec<crate::transfer::ZipEntry>) -> Result<Response, ApiErr> {
+    let mut list = tokio::task::spawn_blocking(move || items(&dir).into_iter().filter(|f| only.is_empty() || only.contains(&f.name)).map(|f| crate::transfer::ZipEntry { path: dir.join(&f.name), name: f.name }).collect::<Vec<_>>())
         .await
         .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    list.extend(more);
     let name: String = title.chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '_' }).collect();
     Ok(crate::transfer::zip_response(list, &format!("{}.zip", if name.trim().is_empty() { "foto" } else { name.trim() })))
 }
@@ -800,6 +855,9 @@ struct ZipQuery {
     only: String,
     #[serde(default)]
     who: String,
+    /// Con i ritocchi chiesti da questo cliente.
+    #[serde(default, rename = "as")]
+    like: String,
 }
 
 async fn c_zip(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo(a): ConnectInfo<SocketAddr>, Query(q): Query<ZipQuery>) -> Result<Response, ApiErr> {
@@ -807,7 +865,7 @@ async fn c_zip(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo
     if !l.download {
         return Err(fail(StatusCode::FORBIDDEN, tr!("si possono solo guardare", "viewing only")));
     }
-    pack(s.guests().folder(&id, "").ok_or_else(gone)?, q.only.lines().map(str::to_string).collect(), l.title).await
+    pack(s.guests().folder(&id, "").ok_or_else(gone)?, q.only.lines().map(str::to_string).collect(), l.title, vec![]).await
 }
 
 fn guest_file(s: &Server, id: &str, who: &str, name: &str) -> Result<(PathBuf, String), ApiErr> {
@@ -876,7 +934,7 @@ async fn c_del(State(s): State<Arc<Server>>, Path((id, who, name)): Path<(String
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(super) struct Done {
     pub name: String,
     #[serde(default)]
@@ -889,6 +947,11 @@ pub(super) struct Done {
     pub notes: BTreeMap<String, String>,
     #[serde(default)]
     pub low: Vec<String>,
+    /// Contatti, se li scrive: quelli già scritti dal negozio restano.
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default)]
+    pub email: String,
     /// Versione della pagina che il cliente aveva davanti.
     #[serde(default)]
     pub rev: Option<u32>,
@@ -904,12 +967,42 @@ async fn c_state(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, St
 async fn c_done(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>, ConnectInfo(a): ConnectInfo<SocketAddr>, h: HeaderMap, Json(b): Json<Done>) -> Result<Json<serde_json::Value>, ApiErr> {
     own_page(&h)?;
     let l = enter(&s, &id, a, None)?;
-    finish(&s, l, &who, b).map(Json)
+    let r = finish(&s, l, &who, b)?;
+    super::registro::auto(&s, &id, &who);
+    Ok(Json(r))
+}
+
+#[derive(Deserialize)]
+struct RegisterQuery {
+    /// Copia per il cliente, per il negozio o tutte e due.
+    #[serde(default)]
+    copy: super::registro::Side,
+}
+
+/// Il registro del cliente, dal telefono: lo apre chi ha tutti e due i codici.
+async fn c_register(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>, ConnectInfo(a): ConnectInfo<SocketAddr>) -> Result<Response, ApiErr> {
+    enter(&s, &id, a, None)?;
+    if !s.guests().visitor(&id, &who).is_some_and(|v| v.done) {
+        return Err(gone());
+    }
+    // Dal telefono, anche da fuori: uno alla volta.
+    static TURN: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _turn = TURN.acquire().await;
+    super::registro::pdf(s, id, who, super::registro::Side::Customer).await
+}
+
+async fn register(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>, Query(q): Query<RegisterQuery>) -> Result<Response, ApiErr> {
+    super::registro::pdf(s, id, who, q.copy).await
+}
+
+async fn print_register(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>, Query(q): Query<RegisterQuery>) -> Result<StatusCode, ApiErr> {
+    super::registro::print(s, id, who, q.copy).await.map(|()| StatusCode::NO_CONTENT)
 }
 
 /// «Ho finito»: l'ordine è completo, il negozio riceve l'avviso.
 pub(super) fn finish(s: &Server, l: Link, who: &str, b: Done) -> Result<serde_json::Value, ApiErr> {
     let id = l.id.clone();
+    let l = l.terms(s.guests().visitor(&id, who).as_ref());
     if b.rev.is_some_and(|r| r != l.rev) {
         return Err(fail(StatusCode::CONFLICT, tr!("il negozio ha appena cambiato formati o prezzi: controlla l'ordine e rimandalo", "the shop has just changed formats or prices: check the order and send it again")));
     }
@@ -944,6 +1037,15 @@ pub(super) fn finish(s: &Server, l: Link, who: &str, b: Done) -> Result<serde_js
                 v.order = order;
                 v.note = note;
                 v.notes = notes;
+            }
+            for (to, t, n) in [(&mut v.phone, &b.phone, 40), (&mut v.email, &b.email, 120)] {
+                let t = short(&t.replace('\n', " "), n);
+                if !t.is_empty() {
+                    *to = t;
+                }
+            }
+            if v.lang.is_empty() {
+                v.lang = lanusb_core::i18n::lang().code().into();
             }
             v.done = true;
             v.ready = false;
@@ -1010,7 +1112,7 @@ async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
                     .into_iter()
                     .map(|v| {
                         let f = if l.kind == Kind::Take { items(&g.folder(&l.id, &v.id).unwrap_or_default()) } else { vec![] };
-                        serde_json::json!({ "id": v.id, "name": v.name, "note": v.note, "at": v.at, "done": v.done, "number": v.number, "ready": v.ready, "picks": v.picks, "low": v.low, "order": v.order, "maybe": v.maybe.len(), "notes": v.notes, "extra": v.extra, "extra_price": v.extra_price, "files": f })
+                        serde_json::json!({ "id": v.id, "name": v.name, "note": v.note, "at": v.at, "done": v.done, "number": v.number, "ready": v.ready, "picks": v.picks, "low": v.low, "order": v.order, "maybe": v.maybe.len(), "notes": v.notes, "extra": v.extra, "extra_price": v.extra_price, "edits": v.edits, "phone": v.phone, "email": v.email, "address": v.address, "prices": v.prices, "files": f })
                     })
                     .collect();
                 serde_json::json!({ "link": l, "files": files, "visitors": who })
@@ -1055,17 +1157,10 @@ fn link_of(b: NewLink, by: Option<String>) -> Result<(Link, Option<Vec<u8>>), Ap
     let hours = b.hours.map(|h| u64::from(h.clamp(1, 24 * 90)));
     // Le copie preparate non restano in giro per sempre.
     let hours = hours.or((b.kind == Kind::Give).then_some(24 * 7));
-    let mut formats: Vec<Format> = Vec::new();
-    for f in b.formats.into_iter().take(30) {
-        let name = short(&f.name.replace('\n', " "), 40);
-        if !name.is_empty() && !formats.iter().any(|x| x.name == name) {
-            formats.push(Format { name, ..f });
-        }
-    }
     let l = Link {
         id: String::new(),
         kind: b.kind,
-        formats,
+        formats: clean_formats(b.formats),
         currency: short(&b.currency, 4),
         title: if title.is_empty() { tr!("Foto", "Photos").into() } else { title },
         by: by.unwrap_or(b.client),
@@ -1132,13 +1227,44 @@ async fn give_put(State(s): State<Arc<Server>>, Path((id, name)): Path<(String, 
 }
 
 async fn file(State(s): State<Arc<Server>>, Path((id, name)): Path<(String, String)>, Query(z): Query<ZipQuery>, Query(q): Query<FileQuery>, h: HeaderMap) -> Result<Response, ApiErr> {
+    if let (false, Some(d)) = (z.like.is_empty(), s.guests().dir(&id)) {
+        // Come la vuole quel cliente; se non si sa fare, com'è.
+        if let Some(e) = s.guests().visitor(&id, &z.like).and_then(|v| v.edits.get(&name).cloned()) {
+            let (n, who) = (name.clone(), z.like.clone());
+            if let Some(p) = heavy(move || super::ritocco::edited(&d, &who, &n, &e)).await {
+                return Ok(match q.thumb {
+                    Some(level) => crate::thumb::serve(p, level.min(1)).await,
+                    None => crate::transfer::serve_file(&p, &super::ritocco::out_name(&name), None, &h, q.inline == Some(1)).await,
+                });
+            }
+        }
+    }
     send(&s, &id, &z.who, &name, &q, &h).await
+}
+
+/// Due foto intere alla volta: il server può avere altro da fare.
+async fn heavy<T: Send + 'static>(f: impl FnOnce() -> Option<T> + Send + 'static) -> Option<T> {
+    static TURN: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let _turn = TURN.acquire().await;
+    tokio::task::spawn_blocking(f).await.ok().flatten()
 }
 
 async fn zip(State(s): State<Arc<Server>>, Path(id): Path<String>, Query(q): Query<ZipQuery>) -> Result<Response, ApiErr> {
     let l = s.guests().get(&id).ok_or_else(gone)?;
-    let title = s.guests().visitor(&id, &q.who).map(|v| v.name).filter(|n| !n.is_empty()).unwrap_or(l.title);
-    pack(s.guests().folder(&id, &q.who).ok_or_else(gone)?, q.only.lines().map(str::to_string).collect(), title).await
+    let name = |w: &str| s.guests().visitor(&id, w).map(|v| v.name).filter(|n| !n.is_empty());
+    let title = name(&q.who).or_else(|| name(&q.like)).unwrap_or_else(|| l.title.clone());
+    let only: Vec<String> = q.only.lines().map(str::to_string).collect();
+    let edits = s.guests().visitor(&id, &q.like).map(|v| v.edits).unwrap_or_default();
+    // Gli originali, e in una cartella a parte quelle ritoccate come vuole lui.
+    let mut more = Vec::new();
+    if let Some(d) = s.guests().dir(&id) {
+        for (n, e) in edits.into_iter().filter(|(n, _)| only.contains(n)) {
+            let (d, who) = (d.clone(), q.like.clone());
+            let name = format!("{}/{}", tr!("come le vuole il cliente", "as the customer wants them"), super::ritocco::out_name(&n));
+            more.extend(heavy(move || super::ritocco::edited(&d, &who, &n, &e)).await.map(|path| crate::transfer::ZipEntry { path, name }));
+        }
+    }
+    pack(s.guests().folder(&id, &q.who).ok_or_else(gone)?, only, title, more).await
 }
 
 #[cfg(test)]

@@ -15,8 +15,12 @@
 //!   come webcam e microfono virtuali di Windows). Serve l'HTTPS della porta
 //!   7346 (vedi [`tls`]).
 
+mod excel;
 pub mod guests;
 pub mod hotspot;
+pub mod negozio;
+mod registro;
+mod ritocco;
 pub mod tablets;
 pub mod tls;
 
@@ -591,6 +595,7 @@ pub fn api_routes() -> axum::Router<Arc<Server>> {
     axum::Router::new()
         .merge(guests::routes())
         .merge(tablets::routes())
+        .merge(negozio::routes())
         .route("/api/v1/m/pair", post(pair))
         .route("/api/v1/m/me", get(me))
         .route("/api/v1/m/logout", post(logout))

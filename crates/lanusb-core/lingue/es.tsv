@@ -665,6 +665,14 @@ For OBS: "Browser source" http://127.0.0.1:{}/ · "Media source" http://127.0.0.
 Audio for OBS and VLC: "Media source" http://127.0.0.1:{}/audio.wav	Audio para OBS y VLC: «Fuente multimedia» http://127.0.0.1:{}/audio.wav
 this device has no audio	este dispositivo no tiene audio
 photo too large for JPEG: use TIFF or PNG	foto demasiado grande para JPEG: usa TIFF o PNG
+this Excel file cannot be read: save it again as .xlsx	no se puede leer este archivo de Excel: guárdalo de nuevo como .xlsx
+this is an old Excel file (.xls) or is password protected: open it and save it as .xlsx	es un archivo de Excel antiguo (.xls) o está protegido con contraseña: ábrelo y guárdalo como .xlsx
+Price list	Tarifa
+no formats with a price were found in the file: it needs two columns, format and price	no se han encontrado formatos con precio en el archivo: hacen falta dos columnas, formato y precio
+Format	Formato
+Price	Precio
+Photos included	Fotos incluidas
+Each extra photo	Cada foto extra
 port {} on this PC is in use: {}	el puerto {} de este PC está ocupado: {}
 the address does not answer: is the tunnel running?	la dirección no responde: ¿está en marcha el túnel?
 the address answers ({}) but it is not this server: the tunnel must lead to http://127.0.0.1:{}	la dirección responde ({}) pero no es este servidor: el túnel debe llevar a http://127.0.0.1:{}
@@ -680,6 +688,7 @@ there are no photos yet	todavía no hay fotos
 invalid watermark	marca de agua no válida
 Photos	Fotos
 invalid name	nombre no válido
+as the customer wants them	como las quiere el cliente
 port 80 on this PC is in use ({})	el puerto 80 de este PC está ocupado ({})
 port 53 on this PC is in use ({})	el puerto 53 de este PC está ocupado ({})
 first create a sign with “Receive photos”: it is the page customers will see	primero crea un cartel con «Recibir fotos»: es la página que verán los clientes
@@ -700,8 +709,35 @@ delivery not found	entrega no encontrada
 only from a paired phone or tablet	solo desde un móvil o tableta vinculados
 managed only from the server window	se gestiona solo desde la ventana del servidor
 unknown phone	móvil desconocido
+write the name of the price list and at least one format	escribe el nombre de la tarifa y al menos un formato
+too many price lists: delete one	demasiadas tarifas: elimina una
+Confirmation	Confirmación
+price-lists.xlsx	tarifas.xlsx
+this price list no longer exists	esta tarifa ya no existe
+order number	número de pedido
+Order summary	Resumen del pedido
+Customer	Cliente
+Phone	Móvil
+E‑mail	Correo
+Address	Dirección
+Photos chosen	Fotos elegidas
+Extra photos: {}	Fotos extra: {}
+To add	A añadir
+Notes	Notas
+File numbers	Números de los archivos
+Customer’s signature	Firma del cliente
+Shop copy	Copia para la tienda
+Customer copy	Copia para el cliente
+order reminder, not a tax document	recordatorio del pedido, no es un documento fiscal
+page {} of {}	página {} de {}
+Order	Pedido
+choose the printer for the summary first	elige primero la impresora para el resumen
+black and white	blanco y negro
+portrait crop	recorte vertical
+landscape crop	recorte horizontal
 this tablet is no longer connected: connect it again from the PC	esta tableta ya no está conectada: vuelve a conectarla desde el PC
 the shop has closed this job	la tienda ha cerrado este trabajo
+the order has already been confirmed	el pedido ya se ha confirmado
 too many tablets: remove one	demasiadas tabletas: quita una
 the customer cannot choose on this job: allow it in “Change”	en este trabajo el cliente no puede elegir: permítelo en «Cambiar»
 the authority certificate cannot be read	no se puede leer el certificado de la autoridad
@@ -2591,6 +2627,8 @@ Can mark the photos they want	Puede marcar las fotos que quiere
 Can download the originals (otherwise only small previews)	Puede descargar los originales (si no, solo vistas previas pequeñas)
 Text over the previews, such as the shop’s name (optional)	Texto sobre las vistas previas, como el nombre de la tienda (opcional)
 With the text the customer can view them full screen; without it they stay small. A screenshot cannot be prevented: that is why the previews also show the title, the customer’s name and the order number.	Con el texto, el cliente puede verlas a pantalla completa; sin él se quedan pequeñas. No se puede impedir una captura de pantalla: por eso las vistas previas muestran también el título, el nombre del cliente y el número de pedido.
+Fill in from a price list	Rellenar con una tarifa
+choose…	elegir…
 Photos included (empty = no limit)	Fotos incluidas (vacío = libre)
 Price of each extra photo	Precio de cada foto extra
 Formats to choose from, one per line, with the price if you like (optional)	Formatos para elegir, uno por línea, con el precio si quieres (opcional)
@@ -2652,22 +2690,60 @@ The code opens only this tablet: do not print it or leave it in view.	El código
 ✓ Connected	✓ Conectada
 off or away	apagada o lejos
 Send to the tablet	Enviar a la tableta
-Tablet	Tableta
 Choice	Selección
 new, for another customer	nueva, para otro cliente
 resume	continuar
 No name	Sin nombre
-Customer’s name (if you enter it, the tablet greets them)	Nombre del cliente (si lo escribes, la tableta lo saluda)
+Tablet	Tableta
+More than one person? Tick a tablet for each: they work together on the same order.	¿Son varias personas? Marca una tableta para cada una: trabajan juntas en el mismo pedido.
 With the text over the photos	Con el texto sobre las fotos
-That tablet already has a job open: the choice made so far stays saved and can be resumed.	Esa tableta ya tiene un trabajo abierto: lo elegido hasta ahora queda guardado y se puede continuar.
+A tablet you chose already has another job open: the choice made so far stays saved and can be resumed.	Una de las tabletas elegidas ya tiene otro trabajo abierto: la selección hecha hasta ahora queda guardada y se puede retomar.
+Opened on {} tablets	Abierto en {} tabletas
 Opened on {}	Abierto en {}
 It opens as soon as {} is on	Se abre en cuanto {} se encienda
+Full name	Nombre y apellidos
+E‑mail	Correo
+Price list	Tarifa
+the one of the job	la del trabajo
+The customer can fill in at the end what you leave empty.	Lo que dejes vacío lo puede escribir el cliente al final.
+Customer details	Datos del cliente
+Change the price list	Modificar la tarifa
+New price list	Nueva tarifa
+E.g. Confirmations 2027	Ej. Confirmaciones 2027
+Formats, one per line, with the price	Formatos, uno por línea, con el precio
+Price lists found in the file	Tarifas encontradas en el archivo
+updates the existing one	actualiza la que ya existe
+{} photos included	{} fotos incluidas
+{} each extra photo	{} por cada foto extra
+1 format	1 formato
+{} formats	{} formatos
+Price lists	Tarifas
+Choose one when you prepare a job, or assign one to a single customer. Anyone who already has a price list keeps those prices even if you change it later.	Elige una al preparar un trabajo o asígnala a un solo cliente. Quien ya tiene una tarifa conserva esos precios aunque después la cambies.
+No price lists yet.	Todavía no hay tarifas.
+New…	Nueva…
+Load from Excel…	Cargar desde Excel…
+Save to Excel	Guardar en Excel
+Download an Excel example	Descargar un ejemplo de Excel
+In the file: one sheet per price list, the format in one column and the price in another. Both .xlsx and .csv work.	En el archivo: una hoja por tarifa, el formato en una columna y el precio en otra. Sirven tanto .xlsx como .csv.
+price-lists.xlsx	tarifas.xlsx
+Delete the price list “{}”?	¿Eliminar la tarifa «{}»?
+Order summary	Resumen del pedido
+A sheet with the numbers of the chosen photos, formats, copies, edits, contacts and total. One copy for you and one for the customer, in their language.	Una hoja con los números de las fotos elegidas, formatos, copias, retoques, contacto y total. Una copia para ti y otra para el cliente, en su idioma.
+At the top: shop name, address, phone	Arriba: nombre de la tienda, dirección, teléfono
+At the bottom (optional): opening hours, a thank‑you	Abajo (opcional): horario, un agradecimiento
+Privacy (optional): how you use customers’ details	Privacidad (opcional): cómo usas los datos de los clientes
+Empty: LanUSB says that the details are used only for the order, stay on this server and are deleted with the order.	Vacío: LanUSB indica que los datos solo se usan para el pedido, se quedan en este servidor y se borran con el pedido.
+Server printer	Impresora del servidor
+none: I print it from the PDF	ninguna: lo imprimo yo desde el PDF
+Print both copies automatically when the customer confirms	Imprimir las dos copias automáticamente cuando el cliente confirme
 Ready to collect	Listos para recoger
 Being prepared	En preparación
 Scan the code and send your photos to print	Escanea el código y envía tus fotos para imprimir
 One QR code and the customer sends you photos to print, or looks at theirs and chooses. No app, no memory sticks, no e‑mail.	Un código QR y el cliente te envía fotos para imprimir, o mira las suyas y elige. Sin apps, sin memorias USB, sin correo.
 For a monitor at the counter: the numbers being prepared and those to collect, without names	Para un monitor en el mostrador: los números en preparación y los que hay que recoger, sin nombres
 Number board	Pantalla de números
+Price lists…	Tarifas…
+Printed summary…	Resumen impreso…
 Hand over photos…	Entregar fotos…
 Receive photos…	Recibir fotos…
 The server needs LanUSB 0.4.4.	El servidor necesita LanUSB 0.4.4.
@@ -2685,12 +2761,19 @@ choice not finished	selección sin terminar
 {} files · {}	{} archivos · {}
 {} chosen	{} elegidas
 , {} maybe	, {} quizás
+Tablets…	Tabletas…
 Resume on the tablet	Continuar en la tableta
 The customer’s phone shows it is ready to collect	En el móvil del cliente aparece que ya puede recoger
 ✓ Ready	✓ Listo
+price list	tarifa
+Customer details…	Datos del cliente…
+Summary…	Resumen…
 One photo has a very low resolution and may print grainy	Una foto tiene muy poca resolución y puede salir pixelada al imprimir
 {} photos have a very low resolution and may print grainy	{} fotos tienen muy poca resolución y pueden salir pixeladas al imprimir
 The customer was told.	Se ha avisado al cliente.
+cropped to portrait	recortada en vertical
+cropped to landscape	recortada en horizontal
+in black and white	en blanco y negro
 The printed sign ({}) works only from your Wi‑Fi: print it again and it will work anywhere.	El cartel impreso ({}) solo funciona desde tu Wi‑Fi: vuelve a imprimirlo y servirá en cualquier parte.
 The printed sign no longer works: it leads to {}, but the server’s address has changed. Give the server that address again in the router, or print the sign again.	El cartel impreso ya no funciona: lleva a {}, pero la dirección del servidor ha cambiado. Devuélvele esa dirección en el router, o vuelve a imprimir el cartel.
 The phone page is off on this server.	La página para móviles está desactivada en este servidor.
@@ -2744,6 +2827,12 @@ Delete “{}” with all its photos? The QR code stops working{}.	¿Eliminar «{
 Close the job open on {}? The choice made so far stays saved.	¿Cerrar el trabajo abierto en {}? Lo elegido hasta ahora queda guardado.
 Remove {}? To use it again it must be connected again.	¿Quitar {}? Para volver a usarla habrá que conectarla de nuevo.
 Remove “{}” from the customer’s photos?	¿Quitar «{}» de las fotos del cliente?
+both	las dos
+for the shop	para la tienda
+for the customer	para el cliente
+Heading and printer…	Encabezado e impresora…
+Open the PDF	Abrir el PDF
+Sent to “{}”	Enviado a «{}»
 Delete what {} sent?	¿Eliminar lo que envió {}?
 this customer	este cliente
 photos	fotos
@@ -3490,8 +3579,11 @@ Remove this phone's access	Quitar el acceso a este móvil
 The phone will have to ask for access again. Continue?	El móvil tendrá que volver a pedir acceso. ¿Continuar?
 Tablet disconnected	Tableta desconectada
 No network: your choices are saved as soon as it is back	Sin red: lo elegido se guarda en cuanto vuelva
+The order has been confirmed	El pedido se ha confirmado
+Another tablet reopened the order	Otra tableta ha vuelto a abrir el pedido
 The shop has updated the photos	La tienda ha actualizado las fotos
 The shop has updated formats or prices	La tienda ha actualizado formatos o precios
+You are now choosing together, on more tablets	Ahora elegís juntos, en varias tabletas
 Your photos will open here in a moment.	Tus fotos se abrirán aquí en un momento.
 Full screen: in Safari tap Share, then “Add to Home Screen”, and open LanUSB from there.	Pantalla completa: en Safari toca Compartir, luego «Añadir a pantalla de inicio», y abre LanUSB desde ahí.
 Always on: Settings › Display & Brightness › Auto-Lock › Never.	Siempre encendida: Ajustes › Pantalla y brillo › Bloqueo automático › Nunca.
@@ -3503,6 +3595,7 @@ Hello {}!	¡Hola, {}!
 Hello!	¡Hola!
 Your package includes <b>{}</b>	Tu servicio incluye <b>{}</b>
 , each extra photo {}	, cada foto extra {}
+You are choosing together with {}: everyone sees the same choices.	Elegís junto con {}: todos veis la misma selección.
 <b>Yes</b>, I want it	<b>Sí</b>, la quiero
 <b>Maybe</b>, I’ll look again later	<b>Quizás</b>, la miro luego
 <b>No</b>, not this one	<b>No</b>, esta no
@@ -3512,6 +3605,7 @@ Yes	Sí
 Maybe	Quizás
 Photo size	Tamaño de las fotos
 Review and confirm	Revisar y confirmar
+{} of you	Sois {}
 You have seen them all 🎉	Ya las has visto todas 🎉
 Nothing here yet	Aquí aún no hay nada
 {} of {} chosen	{} de {} elegidas
@@ -3521,16 +3615,22 @@ Nothing here yet	Aquí aún no hay nada
 Close this job?	¿Cerrar este trabajo?
 The choice made so far stays saved: it can be resumed from the PC.	Lo elegido hasta ahora queda guardado: se puede continuar desde el PC.
 Continue	Continuar
-Copies and requests	Copias y peticiones
-A request about this photo	Una petición sobre esta foto
+How many copies?	¿Cuántas copias?
 One less	Una menos
 One more	Una más
-What would you like changed? (optional)	¿Qué te gustaría cambiar? (opcional)
-E.g. in black and white, brighter	Ej. en blanco y negro, más clara
+A note for us about this photo	Una nota para nosotros sobre esta foto
+What would you like?	¿Qué te gustaría?
+E.g. remove the reflection on the glasses, brighter	Ej. quitar el reflejo de las gafas, más clara
+Crop	Recortar
+Move the frame, pull the corners	Mueve el marco, tira de las esquinas
+Landscape	Horizontal
+Portrait	Vertical
 Back to the photos	Volver a las fotos
-Compare two photos	Comparar dos fotos
-Request	Petición
+Black and white	Blanco y negro
+Compare	Comparar
+Note	Nota
 That was the last one: now review your choices	Era la última: ahora revisa tu selección
+We will print it like this. Tap again to go back to colour.	La imprimiremos así. Toca otra vez para volver al color.
 Your choice	Tu selección
 You still have 1 photo marked as maybe.	Aún tienes 1 foto en «quizás».
 You still have {} photos marked as maybe.	Aún tienes {} fotos en «quizás».
@@ -3540,14 +3640,30 @@ You can choose 1 more at no extra cost.	Puedes elegir 1 más sin pagar extra.
 You can choose {} more at no extra cost.	Puedes elegir {} más sin pagar extra.
 Photos chosen	Fotos elegidas
 To add	A añadir
-Your name	Tu nombre
-Other requests (optional)	Otras peticiones (opcional)
+Notes for us (optional)	Notas para nosotros (opcional)
+Write here anything we should know	Escribe aquí todo lo que debamos saber
+Your details	Tus datos
+Full name	Nombre y apellidos
+E‑mail	Correo
+Address (optional)	Dirección (opcional)
+They stay at the shop, together with this order.	Se quedan en la tienda, junto con este pedido.
+How we use your details	Cómo usamos tus datos
 Confirm the choice	Confirmar la selección
 Write your name so the shop can find you	Escribe tu nombre para que la tienda te encuentre
+Check the e‑mail: something is missing	Revisa el correo: falta algo
+Leave a phone number or an e‑mail so we can let you know. If you would rather not, confirm again.	Deja un teléfono o un correo para que podamos avisarte. Si prefieres no hacerlo, confirma otra vez.
+Confirm for everyone?	¿Confirmar para todos?
+{} is choosing on this order too: after you confirm, it closes for everyone.	{} también está eligiendo en este pedido: al confirmar, se cierra para todos.
+Wait	Esperar
 No network: try again in a moment	Sin red: inténtalo de nuevo en un momento
+Your details and your choices are used only for this order. They stay on the computer of {} and are deleted together with the order.	Tus datos y tu selección solo se usan para este pedido. Se quedan en el ordenador de {} y se borran junto con el pedido.
+On {} at the latest.	Como muy tarde el {}.
+You can ask the shop to show, correct or delete them earlier.	Puedes pedir a la tienda que te los muestre, los corrija o los borre antes.
 Thank you {}!	¡Gracias, {}!
 Thank you!	¡Gracias!
 Your number	Tu número
+Your summary is being printed.	Tu resumen se está imprimiendo.
+Scan the code to get the summary on your phone	Escanea el código para tener el resumen en tu teléfono
 You can hand the tablet back at the counter.	Ya puedes devolver la tableta en el mostrador.
 I want to change something	Quiero cambiar algo
 Type\=Scrivi	Escribir
