@@ -1,6 +1,6 @@
 //! Icona di LanUSB nell'area di notifica (Windows): clic = apre la finestra
 //! di LanUSB; tasto destro = menu (dispositivi con il loro stato, Apri,
-//! Scollega tutto, Diagnostica, Impostazioni). «Scollega tutto» anche con una combinazione di tasti, da
+//! Scollega tutto, Diagnostica, Impostazioni, Chiudi, Ferma il server). «Scollega tutto» anche con una combinazione di tasti, da
 //! qualunque programma, se scelta nelle Impostazioni (di default nessuna).
 //! Sugli altri sistemi non fa niente (Debian e macOS: collegamento
 //! «LanUSB» nel menu delle applicazioni).
@@ -57,6 +57,8 @@ mod imp {
     const CMD_SETTINGS: usize = 3;
     const CMD_CLIP: usize = 90;
     const CMD_DISCONNECT_ALL: usize = 4;
+    const CMD_CLOSE: usize = 5;
+    const CMD_STOP_ALL: usize = 6;
     const HOTKEY_DISCONNECT_ALL: i32 = 1;
 
     static LAUNCHER: OnceLock<PathBuf> = OnceLock::new();
@@ -114,6 +116,48 @@ mod imp {
             }
             let _ = c.spawn();
         }
+    }
+
+    /// Questo PC è un server con il servizio che parte da solo?
+    fn runs_server() -> bool {
+        let c = crate::config::InstallConfig::load();
+        c.role.as_ref().is_some_and(|r| r.server()) && c.starts_server()
+    }
+
+    /// Chiude finestre e icona (e, con `server`, anche il servizio).
+    fn close(hwnd: HWND, server: bool) {
+        let hwnd = hwnd as isize;
+        std::thread::spawn(move || {
+            use lanusb_core::tr;
+            if server {
+                let text = tr!(
+                    "Chiudere LanUSB e fermare il server?\n\nI client non potranno più usare i dispositivi di questo PC. Riparte aprendo LanUSB o alla prossima accensione.",
+                    "Close LanUSB and stop the server?\n\nClients will no longer be able to use the devices of this PC. It starts again when you open LanUSB or at the next power on."
+                );
+                if crate::shortcuts_sync::ask("LanUSB", text, tr!("Chiudi e ferma", "Close and stop"), tr!("Annulla", "Cancel")) != Some(true) {
+                    return;
+                }
+            }
+            tracing::info!("chiusura chiesta dall'icona (server: {server})");
+            // Prima il segno: l'attività pianificata rilancia l'agente ogni minuto.
+            if let Err(e) = crate::closed::leave() {
+                tracing::warn!("chiusura: {e}");
+            }
+            let stopped = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string()).and_then(|rt| {
+                rt.block_on(async {
+                    crate::favorites::disconnect_all().await;
+                    crate::gui::close_running_instance().await;
+                    if server { crate::closed::stop_server().await } else { Ok(()) }
+                })
+            });
+            if let Err(e) = stopped {
+                tracing::warn!("server non fermato: {e}");
+                crate::popup::show("LanUSB", &tr!(format!("Il server non si è fermato: {e}"), format!("The server did not stop: {e}")), "OK", None);
+            }
+            // SAFETY: la finestra dell'icona è di questo processo.
+            unsafe { Shell_NotifyIconW(NIM_DELETE, &data(hwnd as HWND)) };
+            std::process::exit(0);
+        });
     }
 
     fn data(hwnd: HWND) -> NOTIFYICONDATAW {
@@ -174,6 +218,14 @@ mod imp {
             let tick = if id == CMD_CLIP && crate::clip::load().on { MF_CHECKED } else { 0 };
             AppendMenuW(m, MF_STRING | tick, id, t.as_ptr());
         }
+        AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+        let server = runs_server();
+        let t = w(if server { lanusb_core::tr!("Chiudi LanUSB (il server resta acceso)", "Close LanUSB (the server stays on)") } else { lanusb_core::tr!("Chiudi LanUSB", "Close LanUSB") });
+        AppendMenuW(m, MF_STRING, CMD_CLOSE, t.as_ptr());
+        if server {
+            let t = w(lanusb_core::tr!("Chiudi LanUSB e ferma il server", "Close LanUSB and stop the server"));
+            AppendMenuW(m, MF_STRING, CMD_STOP_ALL, t.as_ptr());
+        }
         SetMenuDefaultItem(m, CMD_OPEN as u32, 0);
         let mut pt = POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
@@ -187,6 +239,8 @@ mod imp {
             CMD_DOCTOR => open("diagnostica"),
             CMD_SETTINGS => open("impostazioni"),
             CMD_DISCONNECT_ALL => disconnect_all(),
+            CMD_CLOSE => close(hwnd, false),
+            CMD_STOP_ALL => close(hwnd, true),
             CMD_CLIP => {
                 let mut s = crate::clip::load();
                 s.on = !s.on;

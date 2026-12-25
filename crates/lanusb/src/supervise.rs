@@ -10,6 +10,8 @@
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
+/// Uscita del servizio quando l'utente lo ferma: non si riapre.
+pub const STOP_CODE: i32 = 86;
 pub const WORKER_ENV: &str = "LANUSB_WORKER";
 
 /// Siamo il processo che lavora (e non il supervisore)?
@@ -71,6 +73,10 @@ where
         tracing::info!("servizio avviato (PID {pid})");
         let reason = tokio::select! {
             st = child.wait() => match st {
+                Ok(s) if s.code() == Some(STOP_CODE) => {
+                    tracing::info!("servizio fermato dall'utente");
+                    return Ok(());
+                }
                 Ok(s) => describe_exit(s),
                 Err(e) => format!("stato sconosciuto ({e})"),
             },

@@ -6,6 +6,7 @@ pub mod automation;
 pub mod cast;
 pub mod client;
 pub mod clip;
+pub mod closed;
 pub mod config;
 pub mod desk;
 pub mod device_image;

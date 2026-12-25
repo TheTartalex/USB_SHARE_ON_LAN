@@ -28,6 +28,8 @@ use tokio::sync::{broadcast, mpsc, watch};
 #[cfg(target_os = "linux")]
 mod x11;
 #[cfg(windows)]
+pub mod screen;
+#[cfg(windows)]
 pub mod win;
 
 // ------------------------------------------------------------ protocollo

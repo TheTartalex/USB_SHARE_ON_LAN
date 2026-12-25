@@ -52,7 +52,7 @@ fn next(s: Saved, now: &str) -> Option<Saved> {
 /// Cosa distingue questo accesso dagli altri. Non l'ora di accensione: con
 /// l'avvio rapido di Windows spegnere e riaccendere non la cambia.
 #[cfg(windows)]
-fn current() -> Option<String> {
+pub(crate) fn current() -> Option<String> {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::Security::{GetTokenInformation, TokenStatistics, TOKEN_QUERY, TOKEN_STATISTICS};
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -71,13 +71,13 @@ fn current() -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn current() -> Option<String> {
+pub(crate) fn current() -> Option<String> {
     let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
     Some(boot.trim().to_string())
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn current() -> Option<String> {
+pub(crate) fn current() -> Option<String> {
     None
 }
 

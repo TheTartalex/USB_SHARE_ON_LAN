@@ -365,6 +365,61 @@ pub fn virtual_monitor_origin(real: &[Rect]) -> (i32, i32) {
     (right, bottom)
 }
 
+/// Gli schermi visti da chi sorveglia quello virtuale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Screens {
+    /// Monitor veri nel desktop.
+    pub real: usize,
+    /// Un monitor vero è collegato ma Windows non lo usa.
+    pub real_waiting: bool,
+    /// Quello virtuale è nel desktop, ed è lo schermo principale.
+    pub virtual_on: bool,
+    pub virtual_first: bool,
+    /// Un programma nascosto ci sta sopra.
+    pub needed: bool,
+    /// Da quanti secondi non serve a nessuno.
+    pub idle_s: u64,
+}
+
+/// Cosa fare degli schermi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenFix {
+    /// Si vede solo quello virtuale (Win+P «Solo secondo schermo»): torna
+    /// l'immagine su quello vero.
+    BringBack,
+    /// Barra e icone sono finite su quello virtuale: torna principale quello vero.
+    RealFirst,
+    /// Non serve: fuori dal desktop, così il mouse non ci può finire.
+    Detach,
+}
+
+/// Dopo tanto senza programmi nascosti lo schermo virtuale si toglie.
+pub const VIRTUAL_IDLE_S: u64 = 20;
+
+pub fn screen_fix(s: &Screens) -> Option<ScreenFix> {
+    if !s.virtual_on {
+        return None;
+    }
+    if s.real == 0 {
+        // Server senza monitor: quello virtuale è l'unico, va bene così.
+        return s.real_waiting.then_some(ScreenFix::BringBack);
+    }
+    if s.virtual_first {
+        return Some(ScreenFix::RealFirst);
+    }
+    (!s.needed && s.idle_s >= VIRTUAL_IDLE_S).then_some(ScreenFix::Detach)
+}
+
+/// Il mouse è sullo schermo virtuale: dove rimetterlo. `None` se è al suo
+/// posto o se ce l'ha portato LanUSB per comandare un programma (`busy`).
+pub fn cursor_home(at: (i32, i32), last_good: Option<(i32, i32)>, real: &[Rect], virtual_mon: &Rect, busy: bool) -> Option<(i32, i32)> {
+    if busy || !virtual_mon.contains_point(at) || real.is_empty() {
+        return None;
+    }
+    // Un punto buono di un monitor che non c'è più non vale.
+    last_good.filter(|p| real.iter().any(|r| r.contains_point(*p))).or_else(|| Some(real[0].center()))
+}
+
 /// Una finestra del programma (tipicamente un dialogo o un messaggio) è
 /// comparsa fuori dallo schermo virtuale, ad esempio sul monitor di chi è
 /// al principale? Allora va riportata sullo schermo virtuale.
@@ -591,6 +646,34 @@ mod tests {
         assert!(choose_strategy(AppPlatform::Windows, RemoteAppMode::Hidden, &deb).is_err());
         let mac = HostCaps { os: Some(AppPlatform::MacOs), installed_on_host: true, ..Default::default() };
         assert_eq!(choose_strategy(AppPlatform::MacOs, RemoteAppMode::Hidden, &mac).unwrap().0, HostStrategy::MirrorDesktop);
+    }
+
+    #[test]
+    fn virtual_screen_never_hides_the_pc() {
+        let on = Screens { real: 1, virtual_on: true, ..Default::default() };
+        assert_eq!(screen_fix(&Screens { real: 1, idle_s: 999, ..Default::default() }), None, "già fuori dal desktop");
+        // Win+P «Solo secondo schermo», anche con un programma nascosto aperto.
+        let lost = Screens { real: 0, real_waiting: true, virtual_first: true, ..on };
+        assert_eq!(screen_fix(&lost), Some(ScreenFix::BringBack));
+        assert_eq!(screen_fix(&Screens { needed: true, ..lost }), Some(ScreenFix::BringBack));
+        // Monitor spento o server senza monitor: niente da rimettere.
+        assert_eq!(screen_fix(&Screens { real_waiting: false, idle_s: 999, ..lost }), None);
+        assert_eq!(screen_fix(&Screens { virtual_first: true, needed: true, ..on }), Some(ScreenFix::RealFirst));
+        assert_eq!(screen_fix(&Screens { idle_s: 5, ..on }), None);
+        assert_eq!(screen_fix(&Screens { idle_s: 20, ..on }), Some(ScreenFix::Detach));
+        assert_eq!(screen_fix(&Screens { idle_s: 20, needed: true, ..on }), None);
+    }
+
+    #[test]
+    fn cursor_leaves_the_virtual_screen() {
+        let real = [Rect { x: 0, y: 0, w: 1920, h: 1080 }];
+        let vm = Rect { x: 1920, y: 1080, w: 1920, h: 1080 };
+        assert_eq!(cursor_home((100, 100), None, &real, &vm, false), None);
+        assert_eq!(cursor_home((1920, 1080), Some((1919, 1079)), &real, &vm, false), Some((1919, 1079)));
+        assert_eq!(cursor_home((2500, 1500), None, &real, &vm, false), Some((960, 540)));
+        assert_eq!(cursor_home((2500, 1500), Some((-500, 20)), &real, &vm, false), Some((960, 540)), "monitor staccato");
+        assert_eq!(cursor_home((2500, 1500), None, &real, &vm, true), None, "comando da un client");
+        assert_eq!(cursor_home((2500, 1500), None, &[], &vm, false), None);
     }
 
     #[test]

@@ -102,6 +102,9 @@ pub struct ServerSettings {
     /// I client abbinati aprono le impostazioni dei dispositivi e creano il
     /// pacchetto dei log (dalla 0.4.3). Vale subito.
     pub clients_manage: bool,
+    /// Schermo virtuale per i programmi nascosti (dalla 0.4.10, Windows).
+    /// Spento: Windows non lo vede più. Vale subito.
+    pub virtual_screen: bool,
     /// Avvisi ad altri programmi (dalla 0.4.4). Valgono subito.
     pub hooks: Vec<crate::hooks::Hook>,
     /// Ultimo backup automatico (data locale).
@@ -121,6 +124,7 @@ impl Default for ServerSettings {
             log_level: "info".into(),
             auto_backup: AutoBackup::Off,
             clients_manage: true,
+            virtual_screen: true,
             hooks: Vec::new(),
             last_backup: None,
         }

@@ -1293,6 +1293,11 @@ async fn run() -> anyhow::Result<()> {
         "service" if !lanusb::supervise::is_worker() && std::env::var_os("LANUSB_NO_SUPERVISOR").is_none() => "supervisore",
         f => f,
     };
+    // Chiuso dall'utente: l'attività di Windows lo rilancia ogni minuto, ma
+    // resta chiuso (senza riempire i log).
+    if first == "agent" && lanusb::closed::closed() {
+        return Ok(());
+    }
     lanusb::logfile::init(kind, what);
 
     // Pulsante di una notifica di Windows: `lanusbw.exe "lanusb://…"`.
@@ -2721,6 +2726,13 @@ async fn run_agent() -> anyhow::Result<()> {
                 }
             }
         });
+    }
+
+    // Lo schermo dei programmi nascosti non deve portarsi via il mouse o
+    // l'immagine di chi lavora a questo PC.
+    #[cfg(windows)]
+    if serve {
+        lanusb::remote::screen::guard();
     }
 
     // Principale: trasmette alle postazioni le finestre dei programmi

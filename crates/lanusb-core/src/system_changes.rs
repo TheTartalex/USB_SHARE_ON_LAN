@@ -1051,6 +1051,26 @@ pub fn install_virtual_display(sys: &dyn Sys, journal: &mut Journal, inf: &Path,
 pub const RESTART_VIRTUAL_DISPLAY: &str = "$d = @(Get-PnpDevice -PresentOnly | Where-Object { $_.HardwareID -contains 'Root\\MttVDD' }); \
      $d | Disable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1; $d | Enable-PnpDevice -Confirm:$false -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2";
 
+/// Spegne o riaccende lo schermo virtuale (dispositivo disattivato in
+/// Gestione dispositivi) senza disinstallare niente: da spento Windows non lo
+/// vede proprio. Servono i permessi di amministratore. `false`: non c'è.
+pub fn set_virtual_display(sys: &dyn Sys, on: bool) -> Result<bool> {
+    let verb = if on { "Enable-PnpDevice" } else { "Disable-PnpDevice" };
+    let out = sys.powershell(&format!(
+        "$d = @(Get-PnpDevice -PresentOnly | Where-Object {{ $_.HardwareID -contains 'Root\\MttVDD' }}); if ($d.Count -eq 0) {{ 'none' }} else {{ $d | {verb} -Confirm:$false -ErrorAction Stop; 'done' }}"
+    ))?;
+    Ok(out.trim() != "none")
+}
+
+/// Lo schermo virtuale l'ha installato LanUSB? Uno di un altro programma
+/// (stesso driver) si lascia stare.
+pub fn virtual_display_is_ours(data_dir: &Path) -> bool {
+    match std::fs::read_to_string(Journal::path_in(data_dir)) {
+        Ok(t) => t.contains("MttVDD"),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 /// Impostazioni del driver con `<count>0</count>`: le stesse con uno schermo.
 fn one_virtual_monitor(xml: &str) -> Option<String> {
     let (a, rest) = xml.split_once("<count>")?;
@@ -1444,6 +1464,17 @@ pub fn shortcut_files_from_manifests(manifests: &[PathBuf]) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn virtual_display_owner() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!virtual_display_is_ours(d.path()));
+        let mut j = Journal::load(d.path());
+        j.record(Change::CreatedFile { path: "x".into() });
+        assert!(!virtual_display_is_ours(d.path()));
+        j.record(Change::DeviceNode { hardware_id: "Root\\MttVDD".into() });
+        assert!(virtual_display_is_ours(d.path()));
+    }
+
     #[test]
     fn virtual_display_gets_one_monitor() {
         assert_eq!(one_virtual_monitor("<m><count> 0 </count></m>").as_deref(), Some("<m><count>1</count></m>"));

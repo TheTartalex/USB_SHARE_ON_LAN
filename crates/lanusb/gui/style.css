@@ -171,6 +171,10 @@ td .actions { margin: 0; }
 dialog { border: 1px solid var(--line); border-radius: 10px; padding: 0; background: var(--panel); color: var(--text); width: min(560px, 94vw); box-shadow: 0 16px 48px rgba(0,0,0,.25); }
 dialog.wide { width: min(1000px, 96vw); }
 dialog::backdrop { background: rgba(0,0,0,.35); }
+.lost { inset: 0; margin: 0; width: 100vw; max-width: none; height: 100vh; max-height: none; border: 0; padding: 24px; background: color-mix(in srgb, var(--bg) 92%, transparent); color: var(--text); }
+.lost[open] { display: grid; place-items: center; }
+.lost-box { max-width: 440px; text-align: center; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 28px 32px; box-shadow: 0 12px 36px rgba(0,0,0,.16); }
+.lost-box h2 { margin: 0 0 8px; font-size: 20px; } .lost-box p { margin: 0; color: var(--muted); } .lost-box .actions { justify-content: center; margin-top: 18px; }
 dialog form { padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; }
 dialog h3 { margin: 0; font-size: 20px; font-weight: 600; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }

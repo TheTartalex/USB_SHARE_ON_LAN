@@ -276,6 +276,13 @@ pub fn apply_fix(id: &str) -> Result<String, String> {
         }
         "virtual-display" => {
             let (inf, nefcon) = virtual_display_files().ok_or("vdd")?;
+            // Era stato spento dalle impostazioni: chi lo installa lo vuole.
+            let mut set = crate::server_admin::ServerSettings::load(&data);
+            if !set.virtual_screen {
+                set.virtual_screen = true;
+                set.save(&data).map_err(|e| e.to_string())?;
+                let _ = sc::set_virtual_display(&RealSys, true);
+            }
             let mut journal = Journal::load(&data);
             sc::install_virtual_display(&RealSys, &mut journal, &inf, &nefcon).map_err(|e| e.to_string())?;
             // Driver a posto: Windows deve anche usarlo (esteso, non duplicato).
@@ -619,8 +626,10 @@ pub async fn run_all() -> Vec<Check> {
             });
         }
         #[cfg(windows)]
-        out.push(if crate::remote::win::virtual_display_present() {
-            check(srv, tr!("Schermo virtuale", "Virtual screen"), Status::Ok, tr!("presente: modalità Nascosto disponibile", "present: Hidden mode available"), None)
+        out.push(if !crate::server_admin::ServerSettings::system().virtual_screen {
+            check(srv, tr!("Schermo virtuale", "Virtual screen"), Status::Ok, tr!("disattivato nella pagina Server: le App remote in modalità Nascosto restano visibili", "switched off in the Server page: remote apps in Hidden mode stay visible"), None)
+        } else if crate::remote::win::virtual_display_present() || crate::remote::win::virtual_monitor_waiting() {
+            check(srv, tr!("Schermo virtuale", "Virtual screen"), Status::Ok, tr!("pronto: compare solo mentre un programma Nascosto è aperto", "ready: it only appears while a Hidden program is open"), None)
         } else {
             let state = run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &lanusb_core::system_changes::virtual_display_state_script()]).unwrap_or_else(|e| e);
             check(srv, tr!("Schermo virtuale", "Virtual screen"), Status::Warn, virtual_display_problem(&state), Some("lanusb system virtual-display".into())).fix("virtual-display")

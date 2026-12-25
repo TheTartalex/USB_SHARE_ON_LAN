@@ -72,6 +72,17 @@ uscite viste.
   monitor veri, attaccato solo per l'angolo: il mouse di chi lavora al
   server non ci finisce sopra per sbaglio. Risoluzione e scala dello
   schermo virtuale seguono il client che comanda (testo nitido).
+* **Mai il mouse o l'immagine lì** (dalla 0.4.10): lo schermo virtuale è nel
+  desktop **solo mentre un programma nascosto è aperto**, poi LanUSB lo
+  toglie. Mentre c'è, il puntatore che ci finisce sopra torna subito sul
+  monitor vero, e così le finestre di chi lavora al server. Se da
+  **Proietta** (Win+P) si sceglie «Solo secondo schermo» e resta acceso solo
+  quello virtuale, LanUSB se ne accorge in un paio di secondi e rimette
+  l'immagine sul monitor vero. Un server senza monitor non viene toccato.
+* **Si può spegnere** (dalla 0.4.10): pagina **Server** → Generale →
+  «Schermo virtuale per i programmi nascosti». Spento, Windows non lo vede
+  più; i programmi nascosti si vedono sullo schermo del server (Specchio).
+  Non disinstalla niente: si riaccende dallo stesso interruttore.
 * **Finestre fuori posto**: se un dialogo o un messaggio d'errore del
   programma si apre sul monitor vero, LanUSB lo riporta subito sullo
   schermo virtuale, centrato sulla sua finestra.
