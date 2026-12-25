@@ -1,0 +1,250 @@
+767|Vom Server freigegebene Dateien|Fichiers partagés par le serveur|Archivos compartidos por el servidor|Ficheiros partilhados pelo servidor|Door de server gedeelde bestanden|Pliki udostępnione przez serwer
+768|Fotos importieren…|Importer des photos…|Importar fotos…|Importar fotos…|Foto’s importeren…|Importuj zdjęcia…
+769|Sicherungskopie…|Sauvegarde…|Copia de seguridad…|Cópia de segurança…|Back-up…|Kopia zapasowa…
+770|Festplatte testen…|Tester le disque…|Probar el disco…|Testar o disco…|Schijf testen…|Sprawdź dysk…
+771|Danach kann der Datenträger vom Server abgezogen werden|Ensuite, le disque peut être débranché du serveur|Después se puede desconectar el disco del servidor|Depois o disco pode ser desligado do servidor|Daarna kan de schijf van de server worden losgekoppeld|Potem można odłączyć dysk od serwera
+772|Sicher entfernen|Retrait sécurisé|Extracción segura|Remoção segura|Veilig verwijderen|Bezpieczne usuwanie
+773|Liste|Liste|Lista|Lista|Lijst|Lista
+774|Galerie|Galerie|Galería|Galeria|Galerij|Galeria
+775|Dateien hochladen…|Envoyer des fichiers…|Subir archivos…|Carregar ficheiros…|Bestanden uploaden…|Prześlij pliki…
+776|Neuer Ordner|Nouveau dossier|Carpeta nueva|Nova pasta|Nieuwe map|Nowy folder
+777|Als ZIP herunterladen|Télécharger en ZIP|Descargar como ZIP|Transferir como ZIP|Downloaden als ZIP|Pobierz jako ZIP
+778|Drucken…|Imprimer…|Imprimir…|Imprimir…|Afdrukken…|Drukuj…
+779|Ein QR-Code: Der Kunde sieht sie auf seinem Handy und wählt aus|Un code QR : le client les voit sur son téléphone et choisit|Un código QR: el cliente las ve en su móvil y elige|Um código QR: o cliente vê-as no telemóvel e escolhe|Een QR-code: de klant bekijkt ze op de telefoon en kiest|Kod QR: klient ogląda je na swoim telefonie i wybiera
+780|An einen Kunden…|À un client…|A un cliente…|A um cliente…|Naar een klant…|Do klienta…
+781|Alles auswählen|Tout sélectionner|Seleccionar todo|Selecionar tudo|Alles selecteren|Zaznacz wszystko
+782|Auswahl aufheben|Désélectionner|Quitar selección|Limpar seleção|Selectie wissen|Wyczyść zaznaczenie
+783|Schreibgeschützt|Lecture seule|Solo lectura|Só leitura|Alleen-lezen|Tylko do odczytu
+784|Volume|Volume|Volumen|Volume|Volume|Wolumin
+785|von|sur|de|de|van|z
+786|Ordner|Dossier|Carpeta|Pasta|Map|Folder
+787|Ordner als eine einzige ZIP-Datei herunterladen|Télécharger le dossier en un seul fichier ZIP|Descargar la carpeta como un único archivo ZIP|Transferir a pasta como um único ficheiro ZIP|De map als één ZIP-bestand downloaden|Pobierz folder jako jeden plik ZIP
+788|Umbenennen|Renommer|Cambiar nombre|Mudar o nome|Hernoemen|Zmień nazwę
+789|Leerer Ordner.|Dossier vide.|Carpeta vacía.|Pasta vazia.|Lege map.|Pusty folder.
+790|Leerer Ordner. Dateien zum Hochladen hierher ziehen.|Dossier vide. Glissez ici les fichiers à envoyer.|Carpeta vacía. Arrastra aquí los archivos que subir.|Pasta vazia. Arraste para aqui os ficheiros a carregar.|Lege map. Sleep bestanden hierheen om ze te uploaden.|Pusty folder. Przeciągnij tu pliki, aby je przesłać.
+791|Neuer Name:|Nouveau nom :|Nombre nuevo:|Novo nome:|Nieuwe naam:|Nowa nazwa:
+792|Ordner {} mit dem gesamten Inhalt löschen? Der Datenträger ist freigegeben: Der Ordner verschwindet für alle Clients.|Supprimer le dossier {} avec tout son contenu ? Le disque est partagé : il disparaît pour tous les postes.|¿Eliminar la carpeta {} con todo su contenido? El disco es compartido: desaparece para todos los equipos.|Eliminar a pasta {} com todo o conteúdo? O disco é partilhado: desaparece para todos os clientes.|Map {} met alles erin verwijderen? De schijf is gedeeld: de map verdwijnt voor alle clients.|Usunąć folder {} z całą zawartością? Dysk jest udostępniony: folder zniknie na wszystkich stanowiskach.
+793|{} löschen? Der Datenträger ist freigegeben: Es verschwindet für alle Clients.|Supprimer {} ? Le disque est partagé : il disparaît pour tous les postes.|¿Eliminar {}? El disco es compartido: desaparece para todos los equipos.|Eliminar {}? O disco é partilhado: desaparece para todos os clientes.|{} verwijderen? De schijf is gedeeld: het verdwijnt voor alle clients.|Usunąć {}? Dysk jest udostępniony: plik zniknie na wszystkich stanowiskach.
+794|{} ausgewählt|{} sélectionnés|{} seleccionados|{} selecionados|{} geselecteerd|zaznaczono: {}
+795| plus Ordner| plus les dossiers| más las carpetas| mais as pastas| plus mappen| oraz foldery
+796|{} Elemente löschen (Ordner mit dem gesamten Inhalt)? Der Datenträger ist freigegeben: Sie verschwinden für alle Clients.|Supprimer {} éléments (les dossiers avec tout leur contenu) ? Le disque est partagé : ils disparaissent pour tous les postes.|¿Eliminar {} elementos (las carpetas con todo su contenido)? El disco es compartido: desaparecen para todos los equipos.|Eliminar {} itens (as pastas com todo o conteúdo)? O disco é partilhado: desaparecem para todos os clientes.|{} items verwijderen (mappen met hun hele inhoud)? De schijf is gedeeld: ze verdwijnen voor alle clients.|Usunąć elementy: {} (foldery z całą zawartością)? Dysk jest udostępniony: znikną na wszystkich stanowiskach.
+797|angehalten|en pause|en pausa|em pausa|gepauzeerd|wstrzymane
+798|hochgeladen|envoyé|subido|carregado|geüpload|przesłano
+799|abgebrochen|annulé|cancelado|cancelado|geannuleerd|anulowano
+800|verbleibend|restant|restante|restante|resterend|pozostało
+801|Komprimierung −{} %|compression −{} %|compresión −{} %|compressão −{}%|compressie −{}%|kompresja −{}%
+802|Pause|Pause|Pausa|Pausa|Pauze|Wstrzymaj
+803|Fortsetzen|Reprendre|Reanudar|Retomar|Hervatten|Wznów
+804|das Netzwerk bricht immer wieder ab: später erneut versuchen|le réseau n’arrête pas de tomber : réessayez plus tard|la red se cae continuamente: inténtalo más tarde|a rede está sempre a cair: tente mais tarde|het netwerk valt steeds weg: probeer het later opnieuw|sieć ciągle się zrywa: spróbuj później
+805|{} Dateien hochgeladen|{} fichiers envoyés|{} archivos subidos|{} ficheiros carregados|{} bestanden geüpload|Przesłane pliki: {}
+806|Laufende Uploads|Envois en cours|Subidas en curso|Carregamentos em curso|Lopende uploads|Trwające przesyłanie
+807|Name des neuen Ordners:|Nom du nouveau dossier :|Nombre de la carpeta nueva:|Nome da nova pasta:|Naam van de nieuwe map:|Nazwa nowego folderu:
+808|{} sicher entfernen: Die Daten werden geschrieben und der Datenträger wird am Server ausgeworfen. Die Clients sehen die Dateien erst wieder, wenn er erneut angeschlossen wird. Fortfahren?|Retrait sécurisé de {} : les données sont écrites et le disque démonté sur le serveur. Les postes ne verront plus les fichiers tant qu’il ne sera pas rebranché. Continuer ?|Extracción segura de {}: se escriben los datos y se desmonta el disco en el servidor. Los equipos no verán los archivos hasta que se vuelva a conectar. ¿Continuar?|Remoção segura de {}: os dados são escritos e o disco desmontado no servidor. Os clientes não verão os ficheiros até ser ligado de novo. Continuar?|{} veilig verwijderen: de gegevens worden weggeschreven en de schijf wordt op de server ontkoppeld. Clients zien de bestanden pas weer als hij opnieuw wordt aangesloten. Doorgaan?|Bezpieczne usuwanie {}: dane zostaną zapisane, a dysk odmontowany na serwerze. Stanowiska nie zobaczą plików do czasu ponownego podłączenia. Kontynuować?
+809|{}: kann vom Server abgezogen werden|{} : peut être débranché du serveur|{}: ya se puede desconectar del servidor|{}: pode ser desligado do servidor|{}: kan van de server worden losgekoppeld|{}: można odłączyć od serwera
+810|Programme von {}, die Sie hier nutzen können: Das Fenster kommt auf diesen PC, Maus und Tastatur gehen zurück an den Server.|Programmes de {} à utiliser d’ici : la fenêtre arrive sur ce PC, la souris et le clavier repartent vers le serveur.|Programas de {} para usar desde aquí: la ventana llega a este PC, el ratón y el teclado vuelven al servidor.|Programas de {} para usar daqui: a janela vem para este PC, o rato e o teclado voltam para o servidor.|Programma’s van {} om hier te gebruiken: het venster komt naar deze pc, muis en toetsenbord gaan terug naar de server.|Programy z {} do użycia stąd: okno pojawia się na tym komputerze, a mysz i klawiatura sterują serwerem.
+811|für|pour|para|para|voor|dla
+812|Öffnen|Ouvrir|Abrir|Abrir|Openen|Otwórz
+813|Der Server bietet diesem Client keine Programme an. Sie werden in den Geräteeinstellungen am Server hinzugefügt.|Le serveur ne propose aucun programme à ce poste. On les ajoute dans les paramètres de l’appareil, sur le serveur.|El servidor no ofrece programas a este equipo. Se añaden en los ajustes del dispositivo, en el servidor.|O servidor não oferece programas a este cliente. Adicionam-se nas definições do dispositivo, no servidor.|De server biedt deze client geen programma’s aan. Je voegt ze toe in de apparaatinstellingen op de server.|Serwer nie udostępnia programów temu stanowisku. Dodaje się je w ustawieniach urządzenia na serwerze.
+814|Programm in einem eigenen Fenster geöffnet|Programme ouvert dans sa propre fenêtre|Programa abierto en su propia ventana|Programa aberto numa janela própria|Programma geopend in een eigen venster|Program otwarty w osobnym oknie
+815|Wird geöffnet…|Ouverture…|Abriendo…|A abrir…|Openen…|Otwieranie…
+816|Steuerung übernehmen|Prendre la main|Tomar el control|Assumir o controlo|Bediening overnemen|Przejmij sterowanie
+817|Austauschordner mit dem Programm|Dossier d’échange avec le programme|Carpeta de intercambio con el programa|Pasta de troca com o programa|Uitwisselmap met het programma|Folder wymiany z programem
+818|Dateien…|Fichiers…|Archivos…|Ficheiros…|Bestanden…|Pliki…
+819|Verbindung zum Server…|Connexion au serveur…|Conectando con el servidor…|A ligar ao servidor…|Verbinden met de server…|Łączenie z serwerem…
+820|Leerer Ordner. Laden Sie hier die Dateien hoch, die Sie im Programm öffnen möchten, oder speichern Sie aus dem Programm in diesen Ordner.|Dossier vide. Envoyez ici les fichiers à ouvrir dans le programme, ou enregistrez depuis le programme dans ce dossier.|Carpeta vacía. Sube aquí los archivos que quieras abrir en el programa, o guarda desde el programa en esta carpeta.|Pasta vazia. Carregue aqui os ficheiros a abrir no programa, ou guarde a partir do programa nesta pasta.|Lege map. Upload hier de bestanden die je in het programma wilt openen, of sla vanuit het programma in deze map op.|Pusty folder. Prześlij tu pliki do otwarcia w programie albo zapisz je z programu w tym folderze.
+821|{} vom Server löschen?|Supprimer {} du serveur ?|¿Eliminar {} del servidor?|Eliminar {} do servidor?|{} van de server verwijderen?|Usunąć {} z serwera?
+822|Dateien mit dem Programm|Fichiers avec le programme|Archivos con el programa|Ficheiros com o programa|Bestanden met het programma|Pliki z programem
+823|Im Programm in diesem Ordner des Servers öffnen und speichern:|Dans le programme, ouvrez et enregistrez dans ce dossier du serveur :|En el programa, abre y guarda en esta carpeta del servidor:|No programa, abra e guarde nesta pasta do servidor:|Open en bewaar in het programma in deze map van de server:|W programie otwieraj i zapisuj w tym folderze serwera:
+824|{} wird gesendet ({} von {})…|Envoi de {} ({} sur {})…|Enviando {} ({} de {})…|A enviar {} ({} de {})…|{} verzenden ({} van {})…|Wysyłanie {} ({} z {})…
+825|gleich neuer Versuch…|nouvel essai dans un instant…|reintentando en breve…|nova tentativa dentro de momentos…|zo meteen opnieuw proberen…|za chwilę kolejna próba…
+826|Verbindung unterbrochen: neuer Versuch…|Connexion perdue : nouvel essai…|Conexión perdida: reintentando…|Ligação perdida: a tentar de novo…|Verbinding verbroken: opnieuw proberen…|Utracono połączenie: kolejna próba…
+827|Sie steuern|Vous avez la main|Tú tienes el control|Tem o controlo|Jij hebt de bediening|Ty sterujesz
+828|{} steuert|{} a la main|Controla {}|{} tem o controlo|{} heeft de bediening|Steruje {}
+829|Niemand steuert|Personne n’a la main|Nadie tiene el control|Ninguém tem o controlo|Niemand heeft de bediening|Nikt nie steruje
+830|Zuschauer|Regardent|Mirando|A ver|Kijken mee|Oglądają
+831|Steuerung abgeben|Rendre la main|Ceder el control|Ceder o controlo|Bediening afgeven|Oddaj sterowanie
+832|Programm wird auf dem Server geöffnet…|Ouverture du programme sur le serveur…|Abriendo el programa en el servidor…|A abrir o programa no servidor…|Programma openen op de server…|Otwieranie programu na serwerze…
+833|{} steuert: Sie können übernehmen, sobald die Nutzung beendet ist.|{} a la main : vous pourrez la prendre quand l’utilisation s’arrêtera.|Controla {}: podrás tomar el control cuando deje de usarlo.|{} tem o controlo: pode assumi-lo quando deixar de o usar.|{} heeft de bediening: je kunt overnemen zodra het gebruik stopt.|Steruje {}: przejmiesz sterowanie, gdy przestanie używać programu.
+834|In der Warteschlange|En attente|En cola|Em fila|In de wachtrij|W kolejce
+835|Sie sind dran: Vorlage einlegen|À vous : placez l’original|Te toca: coloca el original|É a sua vez: coloque o original|Jouw beurt: plaats het origineel|Twoja kolej: połóż oryginał
+836|Läuft|En cours|En curso|Em curso|Bezig|W toku
+837|Fertig|Terminé|Hecho|Concluído|Klaar|Gotowe
+838|Fehlgeschlagen|Échoué|Fallido|Falhou|Mislukt|Niepowodzenie
+839|Abgebrochen|Annulé|Cancelado|Cancelado|Geannuleerd|Anulowano
+840|Was zwischen Ihren PCs und Handys ausgetauscht wird.|Ce qui passe entre vos PC et vos téléphones.|Lo que pasa entre tus PC y móviles.|O que passa entre os seus PC e telemóveis.|Wat er tussen je pc’s en telefoons gaat.|To, co przechodzi między Twoimi komputerami i telefonami.
+841|Fotos der Kunden…|Photos des clients…|Fotos de los clientes…|Fotos dos clientes…|Foto’s van klanten…|Zdjęcia klientów…
+842|Gemeinsame Dateien|Fichiers communs|Archivos comunes|Ficheiros comuns|Gedeelde bestanden|Wspólne pliki
+843|Auf {}: Alle zugelassenen PCs und Handys sehen sie.|Sur {} : tous les PC et téléphones autorisés les voient.|En {}: los ven todos los PC y móviles autorizados.|Em {}: todos os PC e telemóveis autorizados os veem.|Op {}: alle toegestane pc’s en telefoons zien ze.|Na {}: widzą je wszystkie dopuszczone komputery i telefony.
+844|Der Server braucht LanUSB 0.4 für freigegebene Dateien.|Le serveur a besoin de LanUSB 0.4 pour les fichiers partagés.|El servidor necesita LanUSB 0.4 para los archivos compartidos.|O servidor precisa do LanUSB 0.4 para os ficheiros partilhados.|De server heeft LanUSB 0.4 nodig voor gedeelde bestanden.|Serwer potrzebuje LanUSB 0.4 do udostępniania plików.
+845|Größe|Taille|Tamaño|Tamanho|Grootte|Rozmiar
+846|Geändert|Modifié|Modificado|Modificado|Gewijzigd|Zmodyfikowano
+847|Freier Speicher auf dem Server:|Espace libre sur le serveur :|Espacio libre en el servidor:|Espaço livre no servidor:|Vrije ruimte op de server:|Wolne miejsce na serwerze:
+848|Noch keine Dateien. Laden Sie eine hoch oder senden Sie sie vom Handy.|Pas encore de fichiers. Envoyez-en un d’ici ou depuis un téléphone.|Aún no hay archivos. Sube uno o envíalo desde un móvil.|Ainda não há ficheiros. Carregue um ou envie-o do telemóvel.|Nog geen bestanden. Upload er een of verstuur hem vanaf een telefoon.|Jeszcze nie ma plików. Prześlij jakiś albo wyślij z telefonu.
+849|„{}“ für alle löschen?|Supprimer « {} » pour tout le monde ?|¿Eliminar «{}» para todos?|Eliminar «{}» para todos?|‘{}’ voor iedereen verwijderen?|Usunąć „{}” u wszystkich?
+850|Datei gelöscht|Fichier supprimé|Archivo eliminado|Ficheiro eliminado|Bestand verwijderd|Plik usunięty
+851|das Netzwerk bricht immer wieder ab|le réseau n’arrête pas de tomber|la red se cae continuamente|a rede está sempre a cair|het netwerk valt steeds weg|sieć ciągle się zrywa
+852|Aktivität und Warteschlangen|Activité et files d’attente|Actividad y colas|Atividade e filas|Activiteit en wachtrijen|Aktywność i kolejki
+853|Scans und Drucke auf den Geräten von|Numérisations et impressions sur les appareils de|Escaneos e impresiones en los dispositivos de|Digitalizações e impressões nos dispositivos de|Scans en afdrukken op de apparaten van|Skany i wydruki na urządzeniach
+854|Keine AutoShare-Aufträge in der Warteschlange. Von hier angeforderte Scans und Drucke erscheinen auf dieser Seite.|Aucun travail AutoShare en attente. Les numérisations et impressions demandées d’ici apparaissent sur cette page.|No hay trabajos AutoShare en cola. Los escaneos e impresiones pedidos desde aquí aparecen en esta página.|Nenhum trabalho AutoShare em fila. As digitalizações e impressões pedidas daqui aparecem nesta página.|Geen AutoShare-taken in de wachtrij. Scans en afdrukken die je hier aanvraagt, verschijnen op deze pagina.|Brak zadań AutoShare w kolejce. Skany i wydruki zlecone stąd pojawią się na tej stronie.
+855|Auftrag|Travail|Trabajo|Trabalho|Taak|Zadanie
+856|Status|État|Estado|Estado|Status|Stan
+857|{} in der Warteschlange|{} en attente|{} en cola|{} em fila|{} in de wachtrij|w kolejce: {}
+858|Vorlage eingelegt|Original en place|Original colocado|Original colocado|Origineel geplaatst|Oryginał położony
+859|{} Fotos herunterladen (ZIP)|Télécharger {} photos (ZIP)|Descargar {} fotos (ZIP)|Transferir {} fotos (ZIP)|{} foto’s downloaden (ZIP)|Pobierz zdjęcia: {} (ZIP)
+860|Einzeln|Une à la fois|De una en una|Uma de cada vez|Eén voor één|Pojedynczo
+861| (Sie)| (vous)| (tú)| (este PC)| (jij)| (Ty)
+862|Scan gestartet|Numérisation démarrée|Escaneo iniciado|Digitalização iniciada|Scan gestart|Skanowanie rozpoczęte
+863|Der Druck gehört {} und hängt fest. Abbrechen, um die Warteschlange freizugeben?|L’impression appartient à {} et est bloquée. L’annuler pour débloquer la file ?|La impresión es de {} y está atascada. ¿Cancelarla para desbloquear la cola?|A impressão é de {} e está parada. Cancelá-la para desbloquear a fila?|De afdruk is van {} en zit vast. Annuleren om de wachtrij vrij te maken?|Wydruk należy do {} i utknął. Anulować go, aby odblokować kolejkę?
+864|Auftrag abgebrochen|Travail annulé|Trabajo cancelado|Trabalho cancelado|Taak geannuleerd|Zadanie anulowane
+865|Druckwarteschlange|File d’impression|Cola de impresión|Fila de impressão|Afdrukwachtrij|Kolejka wydruku
+866|Der Server braucht LanUSB 0.4.2, um die Druckwarteschlange anzuzeigen.|Le serveur a besoin de LanUSB 0.4.2 pour afficher la file d’impression.|El servidor necesita LanUSB 0.4.2 para mostrar la cola de impresión.|O servidor precisa do LanUSB 0.4.2 para mostrar a fila de impressão.|De server heeft LanUSB 0.4.2 nodig om de afdrukwachtrij te tonen.|Serwer potrzebuje LanUSB 0.4.2, aby pokazać kolejkę wydruku.
+867|Der Drucker ist als physisches USB verliehen: Die Warteschlange läuft weiter, wenn er zum Server zurückkehrt.|L’imprimante est prêtée en USB physique : la file reprend quand elle revient au serveur.|La impresora está prestada como USB físico: la cola se reanuda cuando vuelve al servidor.|A impressora está emprestada como USB físico: a fila recomeça quando voltar ao servidor.|De printer is uitgeleend als fysieke USB: de wachtrij gaat verder zodra hij terug is op de server.|Drukarka jest wypożyczona jako fizyczne USB: kolejka ruszy, gdy wróci na serwer.
+868|Warteschlange blockiert|File bloquée|Cola bloqueada|Fila bloqueada|Wachtrij vastgelopen|Kolejka zablokowana
+869|Freigeben|Débloquer|Desbloquear|Desbloquear|Deblokkeren|Odblokuj
+870|Keine Dokumente in der Warteschlange.|Aucun document en attente.|No hay documentos en cola.|Nenhum documento em fila.|Geen documenten in de wachtrij.|Brak dokumentów w kolejce.
+871|Dokument|Document|Documento|Documento|Document|Dokument
+872|Wird gedruckt|Impression en cours|Imprimiendo|A imprimir|Wordt afgedrukt|Drukowanie
+873|Wartet|En attente|En espera|Em espera|Wacht|Oczekuje
+874|Seiten|pages|páginas|páginas|pagina’s|stron
+875|jetzt|maintenant|ahora|agora|nu|teraz
+876|vor {} Min.|il y a {} min|hace {} min|há {} min|{} min geleden|{} min temu
+877|vor {} Std.|il y a {} h|hace {} h|há {} h|{} u geleden|{} godz. temu
+878|(ohne Titel)|(sans titre)|(sin título)|(sem título)|(naamloos)|(bez tytułu)
+879|„{}“ gehört {}. Aus der Warteschlange löschen?|« {} » appartient à {}. Le supprimer de la file ?|«{}» es de {}. ¿Eliminarlo de la cola?|«{}» é de {}. Eliminá-lo da fila?|‘{}’ is van {}. Uit de wachtrij verwijderen?|„{}” należy do {}. Usunąć z kolejki?
+880|„{}“ aus der Warteschlange löschen?|Supprimer « {} » de la file ?|¿Eliminar «{}» de la cola?|Eliminar «{}» da fila?|‘{}’ uit de wachtrij verwijderen?|Usunąć „{}” z kolejki?
+881|Dokument gelöscht|Document supprimé|Documento eliminado|Documento eliminado|Document verwijderd|Dokument usunięty
+882|Einige Dokumente hängen bei „Wird gelöscht“: Zum Entfernen wird der Druckdienst des Servers neu gestartet (wenige Sekunden, andere Drucke bleiben). Fortfahren?|Des documents sont bloqués en « suppression » : pour les retirer, le service d’impression du serveur redémarre (quelques secondes, les autres impressions restent). Continuer ?|Algunos documentos se han quedado «eliminando»: para quitarlos se reinicia el servicio de impresión del servidor (unos segundos, las demás impresiones se conservan). ¿Continuar?|Alguns documentos ficaram presos «em eliminação»: para os remover reinicia-se o serviço de impressão do servidor (poucos segundos, as outras impressões mantêm-se). Continuar?|Sommige documenten blijven hangen op ‘verwijderen’: om ze weg te halen herstart de afdrukservice van de server (een paar seconden, andere afdrukken blijven). Doorgaan?|Niektóre dokumenty utknęły przy „usuwaniu”: aby je usunąć, usługa drukowania serwera zostanie uruchomiona ponownie (kilka sekund, inne wydruki zostają). Kontynuować?
+883|Nichts freizugeben|Rien à débloquer|Nada que desbloquear|Nada para desbloquear|Niets te deblokkeren|Nie ma czego odblokować
+884|Server|Serveurs|Servidores|Servidores|Servers|Serwery
+885|Die PCs, die die Geräte freigeben. Dieser Client ist|Les PC qui partagent les appareils. Ce poste est|Los PC que comparten los dispositivos. Este equipo es|Os PC que partilham os dispositivos. Este cliente é|De pc’s die de apparaten delen. Deze client is|Komputery udostępniające urządzenia. To stanowisko to
+886|Kennung|identifiant|identificador|identificador|ID|identyfikator
+887|Im Netzwerk suchen|Chercher sur le réseau|Buscar en la red|Procurar na rede|Zoeken op het netwerk|Szukaj w sieci
+888|Gekoppelt|Associés|Vinculados|Emparelhados|Gekoppeld|Sparowane
+889|Letzte Adresse|Dernière adresse|Última dirección|Último endereço|Laatste adres|Ostatni adres
+890|in Verwendung|en cours d’utilisation|en uso|em uso|in gebruik|w użyciu
+891|Diesen verwenden|Utiliser celui-ci|Usar este|Usar este|Deze gebruiken|Użyj tego
+892|Kein Server gekoppelt. Im Netzwerk suchen und einen koppeln: Der Server muss diesen Client annehmen.|Aucun serveur associé. Cherchez sur le réseau et associez-en un : le serveur doit accepter ce poste.|Ningún servidor vinculado. Busca en la red y vincula uno: el servidor debe aceptar este equipo.|Nenhum servidor emparelhado. Procure na rede e emparelhe um: o servidor tem de aceitar este cliente.|Geen server gekoppeld. Zoek op het netwerk en koppel er een: de server moet deze client accepteren.|Brak sparowanego serwera. Wyszukaj w sieci i sparuj: serwer musi zaakceptować to stanowisko.
+893|Im Netzwerk|Sur le réseau|En la red|Na rede|Op het netwerk|W sieci
+894|Auf „Im Netzwerk suchen“ klicken.|Cliquez sur « Chercher sur le réseau ».|Pulsa «Buscar en la red».|Prima «Procurar na rede».|Klik op ‘Zoeken op het netwerk’.|Kliknij „Szukaj w sieci”.
+895|Verbunden mit {}|Connecté à {}|Conectado a {}|Ligado a {}|Verbonden met {}|Połączono z {}
+896|Diesen Server vergessen? Für die erneute Nutzung ist eine neue Kopplung nötig.|Oublier ce serveur ? Il faudra l’associer à nouveau pour le réutiliser.|¿Olvidar este servidor? Para volver a usarlo habrá que vincularlo de nuevo.|Esquecer este servidor? Para o usar de novo será preciso emparelhá-lo outra vez.|Deze server vergeten? Om hem weer te gebruiken moet je opnieuw koppelen.|Zapomnieć ten serwer? Ponowne użycie będzie wymagało sparowania.
+897|Server vergessen|Serveur oublié|Servidor olvidado|Servidor esquecido|Server vergeten|Serwer zapomniany
+898|Suche auf Port {}…|Recherche sur le port {}…|Buscando en el puerto {}…|A procurar na porta {}…|Zoeken op poort {}…|Wyszukiwanie na porcie {}…
+899|Suche im lokalen Netzwerk…|Recherche sur le réseau local…|Buscando en la red local…|A procurar na rede local…|Zoeken op het lokale netwerk…|Wyszukiwanie w sieci lokalnej…
+900|Adresse|Adresse|Dirección|Endereço|Adres|Adres
+901|Version|Version|Versión|Versão|Versie|Wersja
+902|Koppeln|Associer|Vincular|Emparelhar|Koppelen|Sparuj
+903|Name oder Adresse des Servers|Nom ou adresse du serveur|Nombre o dirección del servidor|Nome ou endereço do servidor|Naam of adres van de server|Nazwa lub adres serwera
+904|z. B. 192.168.1.20 oder BUERO-PC:7340|ex. 192.168.1.20 ou PC-BUREAU:7340|p. ej. 192.168.1.20 o PC-OFICINA:7340|p. ex. 192.168.1.20 ou PC-ESCRITORIO:7340|bijv. 192.168.1.20 of KANTOOR-PC:7340|np. 192.168.1.20 lub PC-BIURO:7340
+905|Kein Server antwortet. Ist er eingeschaltet und läuft LanUSB? Wurde der Suchport am Server geändert, geben Sie ihn hier ein und versuchen Sie es erneut.|Aucun serveur ne répond. Est-il allumé, avec LanUSB en marche ? Si le port de recherche a été modifié sur le serveur, saisissez-le ici et réessayez.|Ningún servidor responde. ¿Está encendido y con LanUSB en marcha? Si se cambió el puerto de búsqueda en el servidor, escríbelo aquí e inténtalo de nuevo.|Nenhum servidor responde. Está ligado e com o LanUSB a funcionar? Se a porta de pesquisa foi alterada no servidor, escreva-a aqui e tente de novo.|Geen server antwoordt. Staat hij aan en draait LanUSB? Als de zoekpoort op de server is gewijzigd, vul die hier in en probeer het opnieuw.|Żaden serwer nie odpowiada. Czy jest włączony i działa na nim LanUSB? Jeśli na serwerze zmieniono port wyszukiwania, wpisz go tutaj i spróbuj ponownie.
+906|Suchport (UDP)|Port de recherche (UDP)|Puerto de búsqueda (UDP)|Porta de pesquisa (UDP)|Zoekpoort (UDP)|Port wyszukiwania (UDP)
+907|Standard 7341|par défaut 7341|por defecto 7341|predefinida 7341|standaard 7341|domyślnie 7341
+908|Geräteeinstellungen|Paramètres des appareils|Ajustes de los dispositivos|Definições dos dispositivos|Apparaatinstellingen|Ustawienia urządzeń
+909|Gekoppelte Clients und Handys, Schlüssel und Zertifikat|Postes et téléphones associés, clés et certificat|Equipos y móviles vinculados, claves y certificado|Clientes e telemóveis emparelhados, chaves e certificado|Gekoppelde clients en telefoons, sleutels en certificaat|Sparowane stanowiska i telefony, klucze i certyfikat
+910|Serveridentität (privater Schlüssel)|Identité du serveur (clé privée)|Identidad del servidor (clave privada)|Identidade do servidor (chave privada)|Serveridentiteit (privésleutel)|Tożsamość serwera (klucz prywatny)
+911|Gefundene Programme und Remote-Programme|Programmes trouvés et programmes à distance|Programas encontrados y programas remotos|Programas encontrados e programas remotos|Gevonden programma’s en externe programma’s|Znalezione programy i programy zdalne
+912|Zustand: Auftragswarteschlangen und freigegebenes Internet|État : files de travaux et Internet partagé|Estado: colas de trabajos e Internet compartido|Estado: filas de trabalhos e Internet partilhada|Status: takenwachtrijen en gedeeld internet|Stan: kolejki zadań i udostępniony internet
+913|Diese Servereinstellungen|Ces paramètres du serveur|Estos ajustes del servidor|Estas definições do servidor|Deze serverinstellingen|Te ustawienia serwera
+914|Server|Serveur|Servidor|Servidor|Server|Serwer
+915|Einstellungen dieses Servers|Paramètres de ce serveur|Ajustes de este servidor|Definições deste servidor|Instellingen van deze server|Ustawienia tego serwera
+916|Dienst neu starten|Redémarrer le service|Reiniciar el servicio|Reiniciar o serviço|Service herstarten|Uruchom usługę ponownie
+917|Einige gespeicherte Einstellungen gelten erst nach dem nächsten Neustart des Dienstes.|Certains paramètres enregistrés s’appliqueront au prochain redémarrage du service.|Algunos ajustes guardados se aplicarán en el próximo reinicio del servicio.|Algumas definições guardadas só se aplicam no próximo reinício do serviço.|Sommige opgeslagen instellingen gelden pas na de volgende herstart van de service.|Niektóre zapisane ustawienia zaczną działać po ponownym uruchomieniu usługi.
+918|Jetzt neu starten|Redémarrer maintenant|Reiniciar ahora|Reiniciar agora|Nu herstarten|Uruchom ponownie teraz
+919|Netzwerkadressen|Adresses réseau|Direcciones de red|Endereços de rede|Netwerkadressen|Adresy sieciowe
+920|Clients verbunden|postes connectés|equipos conectados|clientes ligados|clients verbonden|połączonych stanowisk
+921|Clients dürfen die Geräteeinstellungen ändern|Les postes peuvent modifier les paramètres des appareils|Los equipos pueden cambiar los ajustes de los dispositivos|Os clientes podem alterar as definições dos dispositivos|Clients mogen de apparaatinstellingen wijzigen|Stanowiska mogą zmieniać ustawienia urządzeń
+922|Was er den Clients bietet|Ce qu’il offre aux postes|Qué ofrece a los equipos|O que oferece aos clientes|Wat hij de clients biedt|Co oferuje stanowiskom
+923|Handys und Tablets|Téléphones et tablettes|Móviles y tabletas|Telemóveis e tablets|Telefoons en tablets|Telefony i tablety
+924|Datenträger als Netzlaufwerke|Disques comme lecteurs réseau|Discos como unidades de red|Discos como unidades de rede|Schijven als netwerkstations|Dyski jako dyski sieciowe
+925|Netzwerkscanner ohne Treiber|Scanners réseau sans pilote|Escáneres de red sin controlador|Scanners de rede sem controlador|Netwerkscanners zonder stuurprogramma|Skanery sieciowe bez sterownika
+926|Meldungen an andere Programme|Alertes vers d’autres programmes|Avisos a otros programas|Avisos a outros programas|Meldingen aan andere programma’s|Powiadomienia dla innych programów
+927|Sicherung|Sauvegarde|Copia de seguridad|Cópia de segurança|Back-up|Kopia zapasowa
+928|Automatische Sicherung|Sauvegarde automatique|Copia de seguridad automática|Cópia de segurança automática|Automatische back-up|Automatyczna kopia zapasowa
+929|Jeden Tag|Tous les jours|Cada día|Todos os dias|Elke dag|Codziennie
+930|Jede Woche|Toutes les semaines|Cada semana|Todas as semanas|Elke week|Co tydzień
+931|zuletzt: {}|dernière : {}|última: {}|última: {}|laatste: {}|ostatnia: {}
+932|Passwort|Mot de passe|Contraseña|Palavra-passe|Wachtwoord|Hasło
+933|empfohlen|recommandé|recomendada|recomendada|aanbevolen|zalecane
+934|Was gesichert wird|Que sauvegarder|Qué guardar|O que guardar|Wat opslaan|Co zapisać
+935|Sicherung erstellen…|Créer une sauvegarde…|Crear copia de seguridad…|Criar cópia de segurança…|Back-up maken…|Utwórz kopię zapasową…
+936|Aus Datei wiederherstellen…|Restaurer depuis un fichier…|Restaurar desde archivo…|Restaurar a partir de ficheiro…|Herstellen uit bestand…|Przywróć z pliku…
+937|Protokolle und Hilfe|Journaux et assistance|Registros y asistencia|Registos e assistência|Logs en hulp|Dzienniki i pomoc
+938|Protokolle aufbewahren für|Conserver les journaux pendant|Conservar los registros durante|Conservar os registos durante|Logs bewaren gedurende|Przechowuj dzienniki przez
+939|Tage|jours|días|dias|dagen|dni
+940|Detailgrad|Niveau de détail|Detalle|Detalhe|Detailniveau|Szczegółowość
+941|Ordner|Dossiers|Carpetas|Pastas|Mappen|Foldery
+942|Daten|Données|Datos|Dados|Gegevens|Dane
+943|Netzwerk (erweitert)|Réseau (avancé)|Red (avanzado)|Rede (avançado)|Netwerk (geavanceerd)|Sieć (zaawansowane)
+944|Erreichbar aus|Accessible depuis|Accesible desde|Acessível a partir de|Bereikbaar vanuit|Dostępny z
+945|Clients finden ihn von selbst|Les postes le trouvent tout seuls|Los equipos lo encuentran solos|Os clientes encontram-no sozinhos|Clients vinden hem vanzelf|Stanowiska znajdują go same
+946|Verschlüsseltes physisches USB|USB physique chiffré|USB físico cifrado|USB físico cifrado|Versleutelde fysieke USB|Szyfrowane fizyczne USB
+947|Auch unverschlüsseltes USB/IP|Aussi l’USB/IP non chiffré|También USB/IP sin cifrar|Também USB/IP não cifrado|Ook onversleutelde USB/IP|Także nieszyfrowane USB/IP
+948|Datenkomprimierung|Compression des données|Compresión de datos|Compressão de dados|Gegevenscompressie|Kompresja danych
+949|Aktiv|Actif|Activo|Ativo|Actief|Aktywny
+950|Nicht gefunden|Introuvable|No encontrado|Não encontrado|Niet gevonden|Nie znaleziono
+951|Andere VPNs|Autres VPN|Otras VPN|Outras VPN|Andere VPN’s|Inne sieci VPN
+952|Proxy für Updates|Proxy pour les mises à jour|Proxy para las actualizaciones|Proxy para as atualizações|Proxy voor updates|Serwer proxy do aktualizacji
+953|Proxyadresse|Adresse du proxy|Dirección del proxy|Endereço do proxy|Proxyadres|Adres serwera proxy
+954|Ports|Ports|Puertos|Portas|Poorten|Porty
+955|Andere Server (als Client)|Autres serveurs (en tant que poste)|Otros servidores (como equipo)|Outros servidores (como cliente)|Andere servers (als client)|Inne serwery (jako stanowisko)
+956|Dienst neu starten? Verbundene Clients warten einige Sekunden.|Redémarrer le service ? Les postes connectés attendent quelques secondes.|¿Reiniciar el servicio? Los equipos conectados esperan unos segundos.|Reiniciar o serviço? Os clientes ligados esperam alguns segundos.|Service herstarten? Verbonden clients wachten een paar seconden.|Uruchomić usługę ponownie? Połączone stanowiska poczekają kilka sekund.
+957|Dienst wird neu gestartet…|Redémarrage du service…|Reiniciando el servicio…|A reiniciar o serviço…|Service herstart…|Ponowne uruchamianie usługi…
+958|Dienst neu gestartet|Service redémarré|Servicio reiniciado|Serviço reiniciado|Service herstart|Usługa uruchomiona ponownie
+959|Wählen Sie, was gesichert werden soll|Choisissez ce qu’il faut sauvegarder|Elige qué guardar|Escolha o que guardar|Kies wat je wilt opslaan|Wybierz, co zapisać
+960|Die Sicherung enthält den privaten Schlüssel des Servers ohne Passwort. Fortfahren?|La sauvegarde contiendra la clé privée du serveur sans mot de passe. Continuer ?|La copia contendrá la clave privada del servidor sin contraseña. ¿Continuar?|A cópia vai conter a chave privada do servidor sem palavra-passe. Continuar?|De back-up bevat de privésleutel van de server zonder wachtwoord. Doorgaan?|Kopia będzie zawierać klucz prywatny serwera bez hasła. Kontynuować?
+961|Sicherung erstellt: Sie liegt im Ordner Downloads|Sauvegarde créée : elle est dans le dossier Téléchargements|Copia creada: está en la carpeta Descargas|Cópia criada: está na pasta Transferências|Back-up gemaakt: hij staat in de map Downloads|Kopia utworzona: jest w folderze Pobrane
+962|„{}“ wiederherstellen? Die gewählten Einstellungen werden ersetzt und der Dienst startet neu.|Restaurer « {} » ? Les paramètres choisis sont remplacés et le service redémarre.|¿Restaurar «{}»? Los ajustes elegidos se sustituyen y el servicio se reinicia.|Restaurar «{}»? As definições escolhidas são substituídas e o serviço reinicia.|‘{}’ herstellen? De gekozen instellingen worden vervangen en de service herstart.|Przywrócić „{}”? Wybrane ustawienia zostaną zastąpione, a usługa uruchomi się ponownie.
+963|Passwort der Sicherung (leer, falls keines):|Mot de passe de la sauvegarde (vide s’il n’y en a pas) :|Contraseña de la copia (vacía si no tiene):|Palavra-passe da cópia (vazia se não tiver):|Wachtwoord van de back-up (leeg als er geen is):|Hasło kopii (puste, jeśli go nie ma):
+964|Wiederhergestellt: Der Dienst startet neu|Restauré : le service redémarre|Restaurado: el servicio se reinicia|Restaurado: o serviço reinicia|Hersteld: de service herstart|Przywrócono: usługa uruchamia się ponownie
+965|Wiederhergestellt: Server neu starten, um es zu verwenden|Restauré : redémarrez le serveur pour l’utiliser|Restaurado: reinicia el servidor para usarlo|Restaurado: reinicie o servidor para o usar|Hersteld: herstart de server om het te gebruiken|Przywrócono: uruchom serwer ponownie, aby użyć
+966|Servereinstellungen gespeichert|Paramètres du serveur enregistrés|Ajustes del servidor guardados|Definições do servidor guardadas|Serverinstellingen opgeslagen|Ustawienia serwera zapisane
+967|Einige Änderungen gelten erst nach dem Neustart des Dienstes. Jetzt neu starten?|Certaines modifications s’appliquent après le redémarrage du service. Le redémarrer maintenant ?|Algunos cambios se aplican tras reiniciar el servicio. ¿Reiniciarlo ahora?|Algumas alterações aplicam-se depois de reiniciar o serviço. Reiniciar agora?|Sommige wijzigingen gelden pas na een herstart van de service. Nu herstarten?|Niektóre zmiany zadziałają po ponownym uruchomieniu usługi. Uruchomić ponownie teraz?
+968|Die Änderungen gelten ab dem nächsten Neustart des Dienstes.|Les modifications s’appliqueront au prochain redémarrage du service.|Los cambios se aplicarán en el próximo reinicio del servicio.|As alterações aplicam-se no próximo reinício do serviço.|De wijzigingen gelden vanaf de volgende herstart van de service.|Zmiany zaczną działać po następnym uruchomieniu usługi.
+969|Mit {} gekoppelt|Associé à {}|Vinculado con {}|Emparelhado com {}|Gekoppeld met {}|Sparowano z {}
+970|Kopplung mit|Association avec|Vinculación con|Emparelhamento com|Koppelen met|Parowanie z
+971|Am Server erscheint die Anfrage von <b>{}</b>. Prüfen Sie, ob der Code übereinstimmt, und lassen Sie sie annehmen:|La demande de <b>{}</b> apparaît sur le serveur. Vérifiez que le code est identique et faites-la accepter :|En el servidor aparece la solicitud de <b>{}</b>. Comprueba que el código sea el mismo y haz que la acepten:|No servidor aparece o pedido de <b>{}</b>. Verifique se o código é o mesmo e peça para o aceitarem:|Op de server verschijnt de aanvraag van <b>{}</b>. Controleer of de code gelijk is en laat hem accepteren:|Na serwerze pojawia się prośba <b>{}</b>. Sprawdź, czy kod jest taki sam, i poproś o akceptację:
+972|Warten auf Genehmigung…|En attente d’approbation…|Esperando la aprobación…|A aguardar aprovação…|Wachten op goedkeuring…|Oczekiwanie na zatwierdzenie…
+973|{} hat diesen Client angenommen|{} a accepté ce poste|{} ha aceptado este equipo|{} aceitou este cliente|{} heeft deze client geaccepteerd|{} zaakceptował to stanowisko
+974|Der Server hat diesen Client abgelehnt.|Le serveur a refusé ce poste.|El servidor ha rechazado este equipo.|O servidor recusou este cliente.|De server heeft deze client geweigerd.|Serwer odrzucił to stanowisko.
+975|Angenommen|Accepté|Aceptado|Aceite|Geaccepteerd|Zaakceptowano
+976|Abgelehnt|Refusé|Rechazado|Recusado|Geweigerd|Odrzucono
+977|Clients|Postes|Equipos|Clientes|Clients|Stanowiska
+978|Die PCs, die die Geräte dieses Servers nutzen dürfen. Nehmen Sie nur die an, die Sie kennen (gleicher Code am Client).|Les PC qui peuvent utiliser les appareils de ce serveur. N’acceptez que ceux que vous reconnaissez (même code sur le poste).|Los PC que pueden usar los dispositivos de este servidor. Acepta solo los que reconozcas (mismo código en el equipo).|Os PC que podem usar os dispositivos deste servidor. Aceite só os que reconhece (mesmo código no cliente).|De pc’s die de apparaten van deze server mogen gebruiken. Accepteer alleen wie je herkent (zelfde code op de client).|Komputery, które mogą używać urządzeń tego serwera. Akceptuj tylko te, które rozpoznajesz (ten sam kod na stanowisku).
+979|Über den Browser des Handys, nur im lokalen Netzwerk: freigegebene Dateien, Webcams und Mikrofone des Servers, Kamera und Mikrofon des Handys als Webcam und Mikrofon der PCs.|Depuis le navigateur du téléphone, sur le réseau local uniquement : fichiers partagés, webcams et micros du serveur, caméra et micro du téléphone comme webcam et micro des PC.|Desde el navegador del móvil, solo en la red local: archivos compartidos, webcams y micrófonos del servidor, cámara y micrófono del móvil como webcam y micrófono de los PC.|A partir do navegador do telemóvel, só na rede local: ficheiros partilhados, webcams e microfones do servidor, câmara e microfone do telemóvel como webcam e microfone dos PC.|Via de browser van de telefoon, alleen op het lokale netwerk: gedeelde bestanden, webcams en microfoons van de server, camera en microfoon van de telefoon als webcam en microfoon van de pc’s.|Z przeglądarki telefonu, tylko w sieci lokalnej: udostępnione pliki, kamery i mikrofony serwera, aparat i mikrofon telefonu jako kamera i mikrofon komputerów.
+980|Der Dienst dieses PCs hat die Handyseite noch nicht (LanUSB 0.4).|Le service de ce PC n’a pas encore la page pour téléphones (LanUSB 0.4).|El servicio de este PC aún no tiene la página para móviles (LanUSB 0.4).|O serviço deste PC ainda não tem a página para telemóveis (LanUSB 0.4).|De service van deze pc heeft de telefoonpagina nog niet (LanUSB 0.4).|Usługa tego komputera nie ma jeszcze strony dla telefonów (LanUSB 0.4).
+981|Handyseite aus: Sie lässt sich unter „Server“ einschalten.|Page pour téléphones désactivée : activez-la dans « Serveur ».|Página para móviles desactivada: actívala en «Servidor».|Página para telemóveis desligada: ligue-a em «Servidor».|Telefoonpagina uit: zet hem aan bij ‘Server’.|Strona dla telefonów wyłączona: włącz ją w „Serwer”.
+982|Annehmen|Accepter|Aceptar|Aceitar|Accepteren|Akceptuj
+983|Gast…|Invité…|Invitado…|Convidado…|Gast…|Gość…
+984|Ablehnen|Refuser|Rechazar|Recusar|Weigeren|Odrzuć
+985|Gast bis|invité jusqu’à|invitado hasta|convidado até|gast tot|gość do
+986|Code mit dem Handy scannen|Scannez le code avec le téléphone|Escanea el código con el móvil|Leia o código com o telemóvel|Scan de code met de telefoon|Zeskanuj kod telefonem
+987|(gleiches WLAN) oder öffnen:|(même réseau Wi‑Fi) ou ouvrez :|(misma red Wi‑Fi) o abre:|(mesma rede Wi‑Fi) ou abra:|(zelfde wifi-netwerk) of open:|(ta sama sieć Wi‑Fi) lub otwórz:
+988|Keine Adresse im lokalen Netzwerk gefunden.|Aucune adresse de réseau local trouvée.|No se ha encontrado ninguna dirección de red local.|Nenhum endereço de rede local encontrado.|Geen adres op het lokale netwerk gevonden.|Nie znaleziono adresu sieci lokalnej.
+989|Zum Senden von Kamera und Mikrofon des Handys ist HTTPS nötig|L’envoi de la caméra et du micro du téléphone nécessite HTTPS|Para enviar la cámara y el micrófono del móvil hace falta HTTPS|Para enviar a câmara e o microfone do telemóvel é preciso HTTPS|Voor het verzenden van camera en microfoon vanaf de telefoon is HTTPS nodig|Wysyłanie obrazu i dźwięku z telefonu wymaga HTTPS
+990|Port|port|puerto|porta|poort|port
+991|die Seite erklärt, wie das Zertifikat dieses Servers einmalig installiert wird.|la page explique comment installer une fois le certificat de ce serveur.|la página explica cómo instalar una vez el certificado de este servidor.|a página explica como instalar uma vez o certificado deste servidor.|de pagina legt uit hoe je het certificaat van deze server eenmalig installeert.|strona wyjaśnia, jak jednorazowo zainstalować certyfikat tego serwera.
+992|auf diesem Server nicht aktiv.|non actif sur ce serveur.|no activo en este servidor.|não ativo neste servidor.|niet actief op deze server.|nieaktywne na tym serwerze.
+993|Fingerabdruck des Zertifikats:|Empreinte du certificat :|Huella del certificado:|Impressão digital do certificado:|Vingerafdruk van het certificaat:|Odcisk certyfikatu:
+994|Freigegebene Dateien in:|Fichiers partagés dans :|Archivos compartidos en:|Ficheiros partilhados em:|Gedeelde bestanden in:|Udostępnione pliki w:
+995|Handy|Téléphone|Móvil|Telemóvel|Telefoon|Telefon
+996|Code|Code|Código|Código|Code|Kod
+997|Zuletzt gesehen|Dernier contact|Último contacto|Último contacto|Laatst gezien|Ostatnio widziany
+998|Noch kein Handy hat Zugriff angefragt.|Aucun téléphone n’a encore demandé l’accès.|Ningún móvil ha pedido acceso todavía.|Ainda nenhum telemóvel pediu acesso.|Nog geen telefoon heeft toegang gevraagd.|Żaden telefon nie poprosił jeszcze o dostęp.
+999|Handy angenommen|Téléphone accepté|Móvil aceptado|Telemóvel aceite|Telefoon geaccepteerd|Telefon zaakceptowany
+1000|Gastzugang: für wie viele Stunden?|Accès invité : pour combien d’heures ?|Acceso de invitado: ¿cuántas horas?|Acesso de convidado: durante quantas horas?|Gasttoegang: voor hoeveel uur?|Dostęp gościa: na ile godzin?
+1001|Handy als Gast angenommen|Téléphone accepté comme invité|Móvil aceptado como invitado|Telemóvel aceite como convidado|Telefoon als gast geaccepteerd|Telefon zaakceptowany jako gość
+1002|Handy abgelehnt|Téléphone refusé|Móvil rechazado|Telemóvel recusado|Telefoon geweigerd|Telefon odrzucony
+1003|Handy entfernen? Es muss den Zugriff erneut anfragen.|Retirer le téléphone ? Il devra redemander l’accès.|¿Quitar el móvil? Tendrá que pedir acceso de nuevo.|Remover o telemóvel? Terá de pedir acesso outra vez.|Telefoon verwijderen? Hij moet opnieuw toegang vragen.|Usunąć telefon? Będzie musiał ponownie poprosić o dostęp.
+1004|Handy entfernt|Téléphone retiré|Móvil quitado|Telemóvel removido|Telefoon verwijderd|Telefon usunięty
+1005|Neuer Name des Handys:|Nouveau nom du téléphone :|Nombre nuevo del móvil:|Novo nome do telemóvel:|Nieuwe naam van de telefoon:|Nowa nazwa telefonu:
+1006|Name geändert|Nom modifié|Nombre cambiado|Nome alterado|Naam gewijzigd|Nazwa zmieniona
+1007|Noch kein Client wollte sich verbinden.|Aucun poste n’a encore demandé à se connecter.|Ningún equipo ha pedido conectarse todavía.|Ainda nenhum cliente pediu para se ligar.|Nog geen client heeft gevraagd om verbinding te maken.|Żadne stanowisko nie poprosiło jeszcze o połączenie.
+1008|Client angenommen|Poste accepté|Equipo aceptado|Cliente aceite|Client geaccepteerd|Stanowisko zaakceptowane
+1009|Client abgelehnt|Poste refusé|Equipo rechazado|Cliente recusado|Client geweigerd|Stanowisko odrzucone
+1010|Client entfernen? Er muss die Kopplung erneut anfragen.|Retirer le poste ? Il devra redemander l’association.|¿Quitar el equipo? Tendrá que pedir la vinculación de nuevo.|Remover o cliente? Terá de pedir o emparelhamento outra vez.|Client verwijderen? Hij moet opnieuw om koppeling vragen.|Usunąć stanowisko? Będzie musiało ponownie poprosić o sparowanie.
+1011|Client entfernt|Poste retiré|Equipo quitado|Cliente removido|Client verwijderd|Stanowisko usunięte
+1012|Neuer Name des Clients:|Nouveau nom du poste :|Nombre nuevo del equipo:|Novo nome do cliente:|Nieuwe naam van de client:|Nowa nazwa stanowiska:
+1013|Installieren|Installer|Instalar|Instalar|Installeren|Zainstaluj
+1014|Bereit|Prêt|Listo|Pronto|Klaar|Gotowe
+1015|PC nicht ausschalten.|N’éteignez pas le PC.|No apagues el PC.|Não desligue o PC.|Zet de pc niet uit.|Nie wyłączaj komputera.
+1016|LanUSB wurde für das Update beendet: in einer Minute über sein Symbol wieder öffnen.|LanUSB s’est fermé pour se mettre à jour : rouvrez-le depuis son icône dans une minute.|LanUSB se ha cerrado para actualizarse: ábrelo de nuevo desde su icono en un minuto.|O LanUSB fechou-se para se atualizar: abra-o de novo pelo ícone dentro de um minuto.|LanUSB is gesloten om te updaten: open het over een minuut opnieuw via het pictogram.|LanUSB zamknął się, aby się zaktualizować: za minutę otwórz go ponownie z ikony.

@@ -1,0 +1,169 @@
+1|Fehler {}|erreur {}|error {}|erro {}|fout {}|błąd {}
+2|Drucker|Imprimante|Impresora|Impressora|Printer|Drukarka
+3|Scanner|Scanner|Escáner|Scanner|Scanner|Skaner
+4|Webcam|Webcam|Webcam|Webcam|Webcam|Kamera internetowa
+5|Kamera|Appareil photo|Cámara|Câmara|Camera|Aparat
+6|Speicher|Stockage|Almacenamiento|Armazenamento|Opslag|Pamięć
+7|Audio|Audio|Audio|Áudio|Audio|Dźwięk
+8|Maus/Tastatur|Souris/clavier|Ratón/teclado|Rato/teclado|Muis/toetsenbord|Mysz/klawiatura
+9|Bluetooth|Bluetooth|Bluetooth|Bluetooth|Bluetooth|Bluetooth
+10|WLAN-Adapter|Carte Wi‑Fi|Adaptador Wi‑Fi|Adaptador Wi‑Fi|Wi‑Fi-adapter|Karta Wi‑Fi
+11|Gerät|Appareil|Dispositivo|Dispositivo|Apparaat|Urządzenie
+12|Druck|impression|impresión|impressão|afdrukken|drukowanie
+13|Scan|numérisation|escaneo|digitalização|scannen|skanowanie
+14|Fax|fax|fax|fax|fax|faks
+15|Kartenleser|lecteur de cartes|lector de tarjetas|leitor de cartões|kaartlezer|czytnik kart
+16|Speicher|stockage|almacenamiento|armazenamento|opslag|pamięć
+17|Kamera|appareil photo|cámara|câmara|camera|aparat
+18|Video|vidéo|vídeo|vídeo|video|wideo
+19|Audio|audio|audio|áudio|audio|dźwięk
+20|Eingabe|saisie|entrada|entrada|invoer|sterowanie
+21|Smartcard|carte à puce|tarjeta inteligente|smart card|smartcard|karta inteligentna
+22|serielle Schnittstelle|port série|puerto serie|porta série|seriële poort|port szeregowy
+23|Netzwerk|réseau|red|rede|netwerk|sieć
+24|Multifunktionsgerät|Multifonction|Multifunción|Multifunções|Multifunctional|Urządzenie wielofunkcyjne
+25|Smartcard-Leser|Lecteur de carte à puce|Lector de tarjetas inteligentes|Leitor de smart cards|Smartcardlezer|Czytnik kart inteligentnych
+26|🎹 MIDI|🎹 MIDI|🎹 MIDI|🎹 MIDI|🎹 MIDI|🎹 MIDI
+27|✏️ Grafiktablett|✏️ Tablette graphique|✏️ Tableta gráfica|✏️ Mesa digitalizadora|✏️ Tekentablet|✏️ Tablet graficzny
+28|🎛 Makrotastatur|🎛 Clavier de macros|🎛 Teclado de macros|🎛 Teclado de macros|🎛 Macrotoetsenbord|🎛 Klawiatura makr
+29|🏷 Barcodeleser|🏷 Lecteur de codes-barres|🏷 Lector de códigos|🏷 Leitor de códigos|🏷 Barcodelezer|🏷 Czytnik kodów
+30|🔋 USV|🔋 Onduleur|🔋 SAI|🔋 UPS|🔋 UPS|🔋 UPS
+31|📡 Funk|📡 Radio|📡 Radio|📡 Rádio|📡 Radio|📡 Radio
+32|🎮 Controller|🎮 Manette|🎮 Mando|🎮 Comando|🎮 Controller|🎮 Kontroler
+33|🏎 Lenkrad/Simulator|🏎 Volant/simulateur|🏎 Volante/simulador|🏎 Volante/simulador|🏎 Stuur/simulator|🏎 Kierownica/symulator
+34|🥽 VR|🥽 VR|🥽 VR|🥽 VR|🥽 VR|🥽 VR
+35|🧱 3D-Drucker|🧱 Imprimante 3D|🧱 Impresora 3D|🧱 Impressora 3D|🧱 3D-printer|🧱 Drukarka 3D
+36|🔦 Laser|🔦 Laser|🔦 Láser|🔦 Laser|🔦 Laser|🔦 Laser
+37|🛠 CNC|🛠 CNC|🛠 CNC|🛠 CNC|🛠 CNC|🛠 CNC
+38|🔌 Serielle Schnittstelle|🔌 Port série|🔌 Puerto serie|🔌 Porta série|🔌 Seriële poort|🔌 Port szeregowy
+39|🔑 Lizenz-Dongle|🔑 Clé de licence|🔑 Llave de licencia|🔑 Chave de licença|🔑 Licentiesleutel|🔑 Klucz licencyjny
+40|Automatisch|Automatique|Automático|Automático|Automatisch|Automatycznie
+41|Standard|Standard|Normal|Normal|Standaard|Standardowo
+42|Immer bereit (Gaming, MIDI, Tablets)|Toujours prêt (jeux, MIDI, tablettes)|Siempre listo (juegos, MIDI, tabletas)|Sempre pronto (jogos, MIDI, mesas gráficas)|Altijd klaar (gaming, MIDI, tablets)|Zawsze gotowe (gry, MIDI, tablety)
+43|Lange Aufträge|Travaux longs|Trabajos largos|Trabalhos longos|Lange taken|Długie zadania
+44|Lizenz-Dongle|Clé de licence|Llave de licencia|Chave de licença|Licentiesleutel|Klucz licencyjny
+45|Immer bereit: wird bei Inaktivität nicht freigegeben; kein USB-Ruhezustand auf Linux-Servern.|Toujours prêt : n’est pas libéré en cas d’inactivité ; pas de mise en veille USB sur un serveur Linux.|Siempre listo: no se libera por inactividad; sin suspensión USB en servidores Linux.|Sempre pronto: não é libertado por inatividade; sem suspensão USB num servidor Linux.|Altijd klaar: wordt niet vrijgegeven bij inactiviteit; geen USB-slaapstand op een Linux-server.|Zawsze gotowe: nie jest zwalniane z powodu bezczynności; bez usypiania USB na serwerze Linux.
+46|Lange Aufträge: Solange Daten fließen, wird der Auftrag nicht unterbrochen (bis zu 48 Stunden).|Travaux longs : tant que des données circulent, le travail n’est pas interrompu (jusqu’à 48 heures).|Trabajos largos: mientras pasen datos, el trabajo no se interrumpe (hasta 48 horas).|Trabalhos longos: enquanto passarem dados, o trabalho não é interrompido (até 48 horas).|Lange taken: zolang er gegevens stromen, wordt de taak niet onderbroken (tot 48 uur).|Długie zadania: dopóki płyną dane, zadanie nie jest przerywane (do 48 godzin).
+=47|License key: one PC at a time over physical USB; it is never released for inactivity, and it is handed over only after at least 5 minutes’ notice.
+47|Lizenz-Dongle: immer nur ein PC über physisches USB; wird bei Inaktivität nie freigegeben und erst nach mindestens 5 Minuten Vorankündigung weitergegeben.|Clé de licence : un seul PC à la fois en USB physique ; jamais libérée pour inactivité, elle ne change de poste qu’après un préavis d’au moins 5 minutes.|Llave de licencia: un PC a la vez por USB físico; nunca se libera por inactividad y solo pasa a otro tras un aviso de al menos 5 minutos.|Chave de licença: um PC de cada vez em USB físico; nunca é libertada por inatividade e só passa a outro após um aviso de pelo menos 5 minutos.|Licentiesleutel: één pc tegelijk via fysieke USB; wordt nooit vrijgegeven bij inactiviteit en gaat pas over na minstens 5 minuten waarschuwing.|Klucz licencyjny: jeden komputer naraz przez fizyczne USB; nigdy nie jest zwalniany z powodu bezczynności, a przekazywany dopiero po co najmniej 5 minutach od zapowiedzi.
+48|Löschen|Supprimer|Eliminar|Eliminar|Verwijderen|Usuń
+49|Entfernen|Retirer|Quitar|Remover|Weghalen|Usuń
+50|Vergessen|Oublier|Olvidar|Esquecer|Vergeten|Zapomnij
+51|Trennen|Déconnecter|Desconectar|Desligar|Loskoppelen|Odłącz
+52|Verbinden|Connecter|Conectar|Ligar|Verbinden|Połącz
+53|Neu starten|Redémarrer|Reiniciar|Reiniciar|Opnieuw starten|Uruchom ponownie
+54|Aktualisieren|Mettre à jour|Actualizar|Atualizar|Bijwerken|Zaktualizuj
+55|Wiederherstellen|Restaurer|Restaurar|Restaurar|Herstellen|Przywróć
+56|Übernehmen|Prendre|Tomar|Tomar|Overnemen|Przejmij
+57|Drucken|Imprimer|Imprimir|Imprimir|Afdrukken|Drukuj
+58|Abbrechen|Annuler|Cancelar|Cancelar|Annuleren|Anuluj
+59|Bestätigen|Confirmer|Confirmar|Confirmar|Bevestigen|Potwierdź
+60| (Server)| (serveur)| (servidor)| (servidor)| (server)| (serwer)
+61|Version|version|versión|versão|versie|wersja
+62|Server nicht erreichbar|Serveur injoignable|Servidor no disponible|Servidor inacessível|Server onbereikbaar|Serwer niedostępny
+63|Kein Server|Aucun serveur|Ningún servidor|Nenhum servidor|Geen server|Brak serwera
+64|Der Server auf diesem PC antwortet nicht|Le serveur de ce PC ne répond pas|El servidor de este PC no responde|O servidor deste PC não responde|De server op deze pc antwoordt niet|Serwer na tym komputerze nie odpowiada
+=65|LanUSB is trying to restart it on its own. If it does not come back, restart it from here.
+65|LanUSB versucht, ihn selbst neu zu starten. Klappt das nicht, starten Sie ihn hier neu.|LanUSB essaie de le redémarrer tout seul. S’il ne repart pas, redémarrez-le d’ici.|LanUSB intenta reiniciarlo solo. Si no vuelve, reinícialo desde aquí.|O LanUSB tenta reiniciá-lo sozinho. Se não voltar, reinicie-o aqui.|LanUSB probeert hem zelf opnieuw te starten. Lukt dat niet, start hem dan hier opnieuw.|LanUSB próbuje uruchomić go ponownie. Jeśli to nie pomoże, uruchom go stąd.
+66|Server neu starten|Redémarrer le serveur|Reiniciar el servidor|Reiniciar o servidor|Server opnieuw starten|Uruchom serwer ponownie
+67|Erneut versuchen|Réessayer|Reintentar|Tentar de novo|Opnieuw proberen|Spróbuj ponownie
+68|Diagnose|Diagnostic|Diagnóstico|Diagnóstico|Diagnose|Diagnostyka
+69|Neustart läuft…|Redémarrage…|Reiniciando…|A reiniciar…|Opnieuw starten…|Ponowne uruchamianie…
+70|Administratorbestätigung nötig…|Confirmation de l’administrateur requise…|Se necesita la confirmación del administrador…|É necessária a confirmação do administrador…|Bevestiging van de beheerder nodig…|Wymagane potwierdzenie administratora…
+71|Dieser Client ist noch mit keinem Server verbunden.|Ce poste n’est encore connecté à aucun serveur.|Este equipo aún no está conectado a ningún servidor.|Este PC ainda não está ligado a nenhum servidor.|Deze client is nog met geen server verbonden.|To stanowisko nie jest jeszcze połączone z żadnym serwerem.
+72|Server suchen und koppeln|Rechercher et associer un serveur|Buscar y vincular un servidor|Procurar e emparelhar um servidor|Server zoeken en koppelen|Znajdź i sparuj serwer
+73|Wird geladen…|Chargement…|Cargando…|A carregar…|Laden…|Wczytywanie…
+74|Geräte|Appareils|Dispositivos|Dispositivos|Apparaten|Urządzenia
+75|Filter|Filtrer|Filtrar|Filtrar|Filteren|Filtruj
+76|Alle|Tout|Todo|Tudo|Alle|Wszystko
+77|Frei|Libre|Libre|Livre|Vrij|Wolne
+78|Hier in Gebrauch|Utilisé ici|En uso aquí|Em uso aqui|Hier in gebruik|Używane tutaj
+79|Drucker|Imprimantes|Impresoras|Impressoras|Printers|Drukarki
+80|Scanner|Scanners|Escáneres|Scanners|Scanners|Skanery
+81|Webcams|Webcams|Webcams|Webcams|Webcams|Kamery
+82|Laufwerke|Disques|Discos|Discos|Schijven|Dyski
+83|Favoriten|Favoris|Favoritos|Favoritos|Favorieten|Ulubione
+84|Gibt die von diesem PC belegten Geräte frei und pausiert die Favoriten (Tastenkombination in den Einstellungen)|Libère les appareils pris par ce PC et met les favoris en pause (raccourci clavier dans les Paramètres)|Libera los dispositivos tomados por este PC y pausa los favoritos (atajo de teclado en Ajustes)|Liberta os dispositivos tomados por este PC e põe os favoritos em pausa (atalho de teclado nas Definições)|Geeft de apparaten van deze pc vrij en pauzeert de favorieten (sneltoets in Instellingen)|Zwalnia urządzenia zajęte przez ten komputer i wstrzymuje ulubione (skrót klawiszowy w Ustawieniach)
+85|Alle trennen|Tout déconnecter|Desconectar todo|Desligar tudo|Alles loskoppelen|Odłącz wszystko
+86|Aktualisieren|Actualiser|Actualizar|Atualizar|Vernieuwen|Odśwież
+87|{} Geräte getrennt; Favoriten pausiert|{} appareils déconnectés ; favoris en pause|{} dispositivos desconectados; favoritos en pausa|{} dispositivos desligados; favoritos em pausa|{} apparaten losgekoppeld; favorieten gepauzeerd|Odłączone urządzenia: {}; ulubione wstrzymane
+88|{} Geräte auf {}|{} appareils sur {}|{} dispositivos en {}|{} dispositivos em {}|{} apparaten op {}|Urządzenia: {} na {}
+89| (dieser PC)| (ce PC)| (este PC)| (este PC)| (deze pc)| (ten komputer)
+90|gesperrte ausblenden|masquer les bloqués|ocultar los bloqueados|ocultar os bloqueados|geblokkeerde verbergen|ukryj zablokowane
+91|gesperrte anzeigen ({})|afficher les bloqués ({})|mostrar los bloqueados ({})|mostrar os bloqueados ({})|geblokkeerde tonen ({})|pokaż zablokowane ({})
+92|Kein Gerät passt zu diesem Filter.|Aucun appareil avec ce filtre.|Ningún dispositivo con este filtro.|Nenhum dispositivo com este filtro.|Geen apparaat met dit filter.|Brak urządzeń dla tego filtra.
+93|Keine freigegebenen Geräte auf diesem Server.|Aucun appareil partagé sur ce serveur.|No hay dispositivos compartidos en este servidor.|Nenhum dispositivo partilhado neste servidor.|Geen gedeelde apparaten op deze server.|Brak udostępnionych urządzeń na tym serwerze.
+94|Favoriten fortsetzen|Reprendre les favoris|Reanudar favoritos|Retomar favoritos|Favorieten hervatten|Wznów ulubione
+95|Favoriten fortgesetzt|Favoris repris|Favoritos reanudados|Favoritos retomados|Favorieten hervat|Ulubione wznowione
+96|{} von {} an {} übergegangen|{} est passé de {} à {}|{} pasó de {} a {}|{} passou de {} para {}|{} ging van {} naar {}|{}: przejście z {} do {}
+97|{} übernommen von {}|{} pris par {}|{} tomado por {}|{} tomado por {}|{} overgenomen door {}|{} – używa {}
+=98|{} released by {}
+98|{} freigegeben von {}|{} libéré par {}|{} liberado por {}|{} libertado por {}|{} vrijgegeven door {}|{} – zwolnione przez {}
+99|{} bittet {} um {}|{} demande {} pour {}|{} pide a {} {}|{} pede a {} {}|{} vraagt {} om {}|{} prosi {} o {}
+100|{}: {} von {} fertig|{} : {} de {} terminé|{}: {} de {} terminado|{}: {} de {} concluído|{}: {} van {} klaar|{}: {} ({}) – gotowe
+101|{} am Server angeschlossen|{} branché au serveur|{} conectado al servidor|{} ligado ao servidor|{} aangesloten op de server|{} – podłączono do serwera
+102|{} vom Server getrennt|{} débranché du serveur|{} desconectado del servidor|{} desligado do servidor|{} losgekoppeld van de server|{} – odłączono od serwera
+103|{}: Auftrag von {} fehlgeschlagen|{} : échec du travail de {}|{}: falló el trabajo de {}|{}: o trabalho de {} falhou|{}: taak van {} mislukt|{}: zadanie {} nie powiodło się
+104|{}: Bewegung erkannt|{} : quelque chose a bougé|{}: algo se ha movido|{}: algo se moveu|{}: er bewoog iets|{}: wykryto ruch
+105|{}: {} Fotos {} ({})|{} : {} photos {} ({})|{}: {} fotos {} ({})|{}: {} fotos {} ({})|{}: {} foto’s {} ({})|{}: zdjęcia: {} {} ({})
+106|Letzte Aktivität|Activité récente|Actividad reciente|Atividade recente|Recente activiteit|Ostatnia aktywność
+107|Freigegeben|Partagé|Compartido|Partilhado|Gedeeld|Udostępnione
+108|Gesperrt|Bloqué|Bloqueado|Bloqueado|Geblokkeerd|Zablokowane
+109|Vom Drucker gemeldeter Füllstand|Niveau de consommable indiqué par l’imprimante|Nivel de consumible indicado por la impresora|Nível do consumível indicado pela impressora|Voorraadniveau volgens de printer|Poziom materiału podany przez drukarkę
+110|Der Name, den alle für dieses Gerät sehen.|Le nom que tout le monde voit pour cet appareil.|El nombre que todos ven para este dispositivo.|O nome que todos veem para este dispositivo.|De naam die iedereen voor dit apparaat ziet.|Nazwa urządzenia widoczna dla wszystkich.
+111|der Name des Herstellers.|le nom donné par le fabricant.|el nombre del fabricante.|o nome dado pelo fabricante.|de naam van de fabrikant.|nazwa nadana przez producenta.
+112|einen Namen wählen, den man sofort erkennt, zum Beispiel „Drucker Theke 2“.|choisissez un nom reconnaissable, par exemple « Imprimante comptoir 2 ».|ponle un nombre que reconozcas enseguida, por ejemplo «Impresora mostrador 2».|dê-lhe um nome fácil de reconhecer, por exemplo «Impressora balcão 2».|kies een naam die je meteen herkent, bijvoorbeeld ‘Printer balie 2’.|nadaj nazwę, którą od razu rozpoznasz, np. „Drukarka stanowisko 2”.
+113|Was das Gerät ist: Davon hängt ab, welche Tasten seine Karte zeigt.|Ce qu’est l’appareil : cela décide des boutons affichés sur sa fiche.|Qué es el dispositivo: decide los botones que muestra su ficha.|O que é o dispositivo: decide os botões que aparecem na sua ficha.|Wat het apparaat is: dat bepaalt welke knoppen op de kaart staan.|Czym jest urządzenie: od tego zależą przyciski na jego karcie.
+114|automatisch erkannt.|détecté automatiquement.|detectado automáticamente.|detetado automaticamente.|automatisch herkend.|wykryte automatycznie.
+115|nur ändern, wenn es falsch erkannt wurde, zum Beispiel ein Drucker als „Andere“.|à changer seulement s’il a été mal reconnu, par exemple une imprimante vue comme « Autre ».|cámbialo solo si se detectó mal, por ejemplo una impresora que aparece como «Otro».|mude só se foi mal detetado, por exemplo uma impressora vista como «Outro».|alleen wijzigen als het verkeerd herkend is, bijvoorbeeld een printer als ‘Overig’.|zmień tylko, jeśli wykryto je błędnie, np. drukarkę jako „Inne”.
+116|Ob die anderen PCs es verwenden können.|Si les autres PC peuvent l’utiliser.|Si los demás PC pueden usarlo.|Se os outros PC o podem usar.|Of de andere pc’s het kunnen gebruiken.|Czy inne komputery mogą go używać.
+117|die Clients sehen und verwenden es.|les postes le voient et l’utilisent.|los equipos lo ven y lo usan.|os PC clientes veem-no e usam-no.|de clients zien en gebruiken het.|stanowiska widzą je i używają.
+=118|only the server keeps it: clients do not see it and every request is refused.
+118|es bleibt nur beim Server: Die Clients sehen es nicht, jede Anfrage wird abgelehnt.|il reste au serveur seul : les postes ne le voient pas et toute demande est refusée.|se queda solo en el servidor: los equipos no lo ven y se rechaza toda petición.|fica só no servidor: os clientes não o veem e todos os pedidos são recusados.|het blijft alleen bij de server: clients zien het niet en elk verzoek wordt geweigerd.|zostaje tylko na serwerze: stanowiska go nie widzą, a każda prośba jest odrzucana.
+119|Freigegeben.|Partagé.|Compartido.|Partilhado.|Gedeeld.|Udostępnione.
+=120|block personal things, such as the USB stick or the webcam of whoever works on the server.
+120|Persönliches sperren, etwa den USB-Stick oder die Webcam der Person am Server.|bloquez ce qui est personnel, comme la clé USB ou la webcam de la personne au serveur.|bloquea lo personal, como la memoria USB o la webcam de quien trabaja en el servidor.|bloqueie o que é pessoal, como a pen USB ou a webcam de quem trabalha no servidor.|blokkeer persoonlijke dingen, zoals de USB-stick of webcam van wie op de server werkt.|zablokuj rzeczy osobiste, np. pendrive lub kamerę osoby pracującej na serwerze.
+121|Ein Client kann es ganz übernehmen, als steckte das Kabel in seinem PC. Immer nur einer.|Un poste peut le prendre en entier, comme si le câble était branché sur son PC. Un seul à la fois.|Un equipo puede tomarlo entero, como si el cable estuviera en su PC. Uno a la vez.|Um cliente pode tomá-lo por inteiro, como se o cabo estivesse no seu PC. Um de cada vez.|Een client kan het helemaal overnemen, alsof de kabel in zijn eigen pc zit. Eén tegelijk.|Stanowisko może przejąć je w całości, jakby kabel był wpięty w jego komputer. Jedno naraz.
+122|Ein|Activé|Activado|Ligado|Aan|Włączone
+123|die Clients bekommen die Taste „Als physisches USB verwenden“.|les postes ont le bouton « Utiliser en USB physique ».|los equipos tienen el botón «Usar como USB físico».|os clientes têm o botão «Usar como USB físico».|clients krijgen de knop ‘Gebruiken als fysieke USB’.|stanowiska mają przycisk „Użyj jako fizyczne USB”.
+124|Aus|Désactivé|Desactivado|Desligado|Uit|Wyłączone
+125|es wird nur aus der Ferne genutzt, von mehreren zugleich: Drucken, Scannen, Video.|il ne s’utilise qu’à distance, à plusieurs à la fois : impression, numérisation, vidéo.|solo se usa a distancia, varias personas a la vez: impresión, escaneo, vídeo.|só se usa à distância, por várias pessoas ao mesmo tempo: impressão, digitalização, vídeo.|het wordt alleen op afstand gebruikt, door meerdere mensen tegelijk: printen, scannen, video.|używane tylko zdalnie, przez kilka osób naraz: drukowanie, skanowanie, wideo.
+126|Ein.|Activé.|Activado.|Ligado.|Aan.|Włączone.
+127|ausschalten, wenn niemand es den anderen wegnehmen soll, etwa den gemeinsamen Drucker.|désactivez-le si personne ne doit pouvoir le prendre aux autres, par exemple l’imprimante commune.|desactívalo si nadie debe poder quitárselo a los demás, por ejemplo la impresora común.|desligue se ninguém o deve poder tirar aos outros, por exemplo a impressora comum.|zet uit als niemand het van de anderen mag afpakken, bijvoorbeeld de gedeelde printer.|wyłącz, jeśli nikt nie powinien zabierać go innym, np. wspólnej drukarki.
+=128|How careful LanUSB is before passing it to another PC.
+128|Wie vorsichtig LanUSB ist, bevor es an einen anderen PC geht.|La prudence de LanUSB avant de le passer à un autre PC.|Cuánto cuidado tiene LanUSB antes de pasarlo a otro PC.|O cuidado do LanUSB antes de o passar a outro PC.|Hoe voorzichtig LanUSB is voordat het naar een andere pc gaat.|Jak ostrożnie LanUSB przekazuje je innemu komputerowi.
+129|nach Gerätetyp entschieden.|décidé selon le type d’appareil.|se decide según el tipo de dispositivo.|decidido pelo tipo de dispositivo.|bepaald door het type apparaat.|zależnie od typu urządzenia.
+130|es gelten die Zeiten unten.|les durées ci-dessous s’appliquent.|valen los tiempos de abajo.|valem os tempos abaixo.|de tijden hieronder gelden.|obowiązują czasy poniżej.
+131|Lenkräder und Controller: werden wegen Inaktivität nie weggenommen.|volants et manettes : jamais retirés pour inactivité.|volantes y mandos: nunca se quitan por estar parados.|volantes e comandos: nunca retirados por estarem parados.|sturen en controllers: worden nooit afgepakt omdat ze stilstaan.|kierownice i kontrolery: nigdy nie zabierane z powodu bezczynności.
+132|3D-Druck, Laser, CNC: Solange Daten fließen, unterbricht sie niemand, bis zu 48 Stunden.|impression 3D, laser, CNC : tant que des données circulent, personne ne les interrompt, jusqu’à 48 heures.|impresión 3D, láser, CNC: mientras pasen datos nadie los interrumpe, hasta 48 horas.|impressão 3D, laser, CNC: enquanto passarem dados ninguém os interrompe, até 48 horas.|3D-printen, laser, CNC: zolang er gegevens stromen onderbreekt niemand ze, tot 48 uur.|druk 3D, laser, CNC: dopóki płyną dane, nikt ich nie przerywa, do 48 godzin.
+=133|handed over only on request, with at least 5 minutes’ notice.
+133|wird nur auf Anfrage weitergegeben, mit mindestens 5 Minuten Vorankündigung.|passe à un autre seulement sur demande, avec un préavis d’au moins 5 minutes.|solo pasa a otro si lo pide, con un aviso de al menos 5 minutos.|só passa a outro a pedido, com um aviso de pelo menos 5 minutos.|gaat alleen op verzoek over, met minstens 5 minuten waarschuwing.|przekazywane tylko na prośbę, z co najmniej 5-minutowym wyprzedzeniem.
+134|Automatisch.|Automatique.|Automático.|Automático.|Automatisch.|Automatycznie.
+135|so lassen, außer der Typ wurde falsch erkannt.|laissez ainsi, sauf si le type a été mal reconnu.|déjalo así, salvo que el tipo se haya detectado mal.|deixe assim, a menos que o tipo tenha sido mal detetado.|zo laten, tenzij het type verkeerd herkend is.|zostaw tak, chyba że typ wykryto błędnie.
+136|Wenn ein anderer PC es anfordert, bleibt so viel Zeit zum Fertigwerden.|Quand un autre PC le demande, la personne qui l’utilise a ce délai pour finir.|Cuando otro PC lo pide, quien lo usa tiene este tiempo para terminar.|Quando outro PC o pede, quem o está a usar tem este tempo para terminar.|Als een andere pc erom vraagt, heeft de gebruiker zoveel tijd om af te ronden.|Gdy poprosi inny komputer, bieżący użytkownik ma tyle czasu na dokończenie.
+137|1 Minute.|1 minute.|1 minuto.|1 minuto.|1 minuut.|1 minuta.
+138|verlängern, wenn noch gespeichert oder ein langsames Programm geschlossen werden muss.|allongez-le s’il faut enregistrer ou fermer un programme lent.|auméntalo si hay que guardar o cerrar un programa lento.|aumente se for preciso guardar ou fechar um programa lento.|maak langer als er opgeslagen of een traag programma gesloten moet worden.|wydłuż, jeśli trzeba zapisać pracę lub zamknąć wolny program.
+139|Wenn es ruht und jemand anderes wartet, geht es nach dieser Zeit von selbst weiter.|S’il est inactif et que quelqu’un attend, il passe tout seul après ce délai.|Si está parado y hay alguien en cola, pasa solo tras este tiempo.|Se está parado e há alguém na fila, passa sozinho após este tempo.|Als het stilstaat en iemand anders wacht, gaat het na deze tijd vanzelf over.|Jeśli jest bezczynne, a ktoś czeka w kolejce, po tym czasie samo przejdzie dalej.
+140|30 Sekunden (Webcams 20).|30 secondes (webcams 20).|30 segundos (webcams 20).|30 segundos (webcams 20).|30 seconden (webcams 20).|30 sekund (kamery 20).
+141|verlängern, wenn die Arbeitspausen lang sind.|allongez-le si les pauses pendant le travail sont longues.|auméntalo si las pausas durante el trabajo son largas.|aumente se as pausas durante o trabalho forem longas.|maak langer als de pauzes tijdens het werk lang zijn.|wydłuż, jeśli przerwy w pracy są długie.
+142|Wenn es ruht und niemand wartet, geht es nach dieser Zeit an den Server zurück.|S’il est inactif et que personne n’attend, il revient au serveur après ce délai.|Si está parado y nadie espera, vuelve al servidor tras este tiempo.|Se está parado e ninguém espera, volta ao servidor após este tempo.|Als het stilstaat en niemand wacht, gaat het na deze tijd terug naar de server.|Jeśli jest bezczynne i nikt nie czeka, po tym czasie wraca na serwer.
+143|nie: Es bleibt bei der Person, bis sie es freigibt.|jamais : il reste à qui l’a pris jusqu’à sa libération.|nunca: se queda con quien lo tomó hasta que lo libere.|nunca: fica com quem o tomou até o libertar.|nooit: het blijft bij wie het heeft tot het wordt vrijgegeven.|nigdy: zostaje u osoby, która je zajęła, aż je zwolni.
+144|Drucker nie; Webcams 5 Minuten; Scanner 15; Laufwerke und andere 30.|imprimantes jamais ; webcams 5 minutes ; scanners 15 ; disques et autres 30.|impresoras nunca; webcams 5 minutos; escáneres 15; discos y otros 30.|impressoras nunca; webcams 5 minutos; scanners 15; discos e outros 30.|printers nooit; webcams 5 minuten; scanners 15; schijven en overige 30.|drukarki nigdy; kamery 5 minut; skanery 15; dyski i inne 30.
+145|bei Druckern 0 lassen: Zurück am Server bleiben spätere Ausdrucke sonst in der PC-Warteschlange hängen.|pour les imprimantes laissez 0 : une fois revenues au serveur, les impressions suivantes restent bloquées dans la file du PC.|para las impresoras deja 0: al volver al servidor, las impresiones siguientes se quedan en la cola del PC.|para impressoras deixe 0: ao voltarem ao servidor, as impressões seguintes ficam presas na fila do PC.|laat voor printers 0 staan: eenmaal terug op de server blijven latere afdrukken in de pc-wachtrij hangen.|dla drukarek zostaw 0: po powrocie na serwer kolejne wydruki utkną w kolejce komputera.
+146|Auch wenn ein anderer PC es anfordert, wird ein laufender Auftrag nicht vor dieser Zeit abgebrochen.|Même si un autre PC le demande, un travail en cours n’est pas interrompu avant ce délai.|Aunque otro PC lo pida, un trabajo en curso no se interrumpe antes de este tiempo.|Mesmo que outro PC o peça, um trabalho em curso não é interrompido antes deste tempo.|Ook als een andere pc erom vraagt, wordt een lopende taak niet eerder afgebroken.|Nawet gdy poprosi inny komputer, trwające zadanie nie zostanie przerwane wcześniej.
+147|30 Minuten (lange Aufträge 48 Stunden).|30 minutes (travaux longs 48 heures).|30 minutos (trabajos largos 48 horas).|30 minutos (trabalhos longos 48 horas).|30 minuten (lange taken 48 uur).|30 minut (długie zadania 48 godzin).
+148|bei sehr langen Drucken oder Scans verlängern.|allongez-le pour des impressions ou numérisations très longues.|auméntalo si haces impresiones o escaneos muy largos.|aumente se fizer impressões ou digitalizações muito longas.|maak langer bij heel lange afdrukken of scans.|wydłuż przy bardzo długich wydrukach lub skanach.
+149|Welche PCs es verwenden dürfen und wer in der Warteschlange vorgeht.|Quels PC peuvent l’utiliser et qui passe devant dans la file.|Qué PC pueden usarlo y quién pasa delante en la cola.|Que PC o podem usar e quem passa à frente na fila.|Welke pc’s het mogen gebruiken en wie voorgaat in de wachtrij.|Które komputery mogą go używać i kto ma pierwszeństwo w kolejce.
+150|Keiner aktiv|Aucun activé|Ninguno activado|Nenhum ligado|Geen aan|Żaden nie włączony
+151|jeder zugelassene Client kann es verwenden.|tous les postes approuvés peuvent l’utiliser.|pueden usarlo todos los equipos aprobados.|todos os clientes aprovados o podem usar.|elke goedgekeurde client kan het gebruiken.|może go używać każde zatwierdzone stanowisko.
+152|Einer oder mehrere aktiv|Un ou plusieurs activés|Uno o más activados|Um ou mais ligados|Eén of meer aan|Jeden lub więcej włączonych
+153|nur diese.|seulement ceux-là.|solo esos.|só esses.|alleen die.|tylko te.
+154|Hohe Priorität|Priorité haute|Prioridad alta|Prioridade alta|Hoge prioriteit|Wysoki priorytet
+155|geht vor allen, die erst kurz warten; wer lange wartet, bleibt vorn.|passe devant ceux qui attendent depuis peu ; qui attend depuis longtemps reste premier.|pasa delante de quien acaba de llegar; quien lleva mucho esperando sigue primero.|passa à frente de quem acabou de chegar; quem espera há muito continua primeiro.|gaat voor op wie net wacht; wie lang wacht blijft eerst.|wyprzedza czekających od niedawna; kto czeka długo, pozostaje pierwszy.
+156|alle, normale Priorität.|tous, priorité normale.|todos, prioridad normal.|todos, prioridade normal.|iedereen, normale prioriteit.|wszyscy, zwykły priorytet.
+157|hohe Priorität für den Kassen-PC oder wer gerade Kundschaft hat.|donnez la priorité haute à la caisse ou à qui a un client devant lui.|da prioridad alta a la caja o a quien tiene un cliente delante.|dê prioridade alta à caixa ou a quem tem um cliente à frente.|geef hoge prioriteit aan de kassa of aan wie een klant voor zich heeft.|daj wysoki priorytet kasie lub osobie obsługującej klienta.
+158|Welche Windows-Kamera zu diesem Gerät gehört.|Quelle caméra de Windows correspond à cet appareil.|Qué cámara de Windows corresponde a este dispositivo.|Que câmara do Windows corresponde a este dispositivo.|Welke Windows-camera bij dit apparaat hoort.|Która kamera systemu Windows odpowiada temu urządzeniu.
+159|nur ausfüllen, wenn das Bild schwarz ist oder von einer anderen Webcam kommt.|à remplir seulement si la vidéo est noire ou vient d’une autre webcam.|rellénalo solo si el vídeo sale negro o es de otra webcam.|preencha só se o vídeo estiver preto ou vier de outra webcam.|alleen invullen als het beeld zwart is of van een andere webcam komt.|wypełnij tylko, gdy obraz jest czarny lub pochodzi z innej kamery.
+160|Bildgröße und Bilder pro Sekunde, die von der Webcam angefordert werden.|Taille de l’image et images par seconde demandées à la webcam.|Tamaño de imagen y fotogramas por segundo que se piden a la webcam.|Tamanho da imagem e fotogramas por segundo pedidos à webcam.|Beeldgrootte en beelden per seconde die van de webcam gevraagd worden.|Rozmiar obrazu i liczba klatek na sekundę żądane od kamery.
+161|das schärfste, das noch flüssig bleibt (mindestens 24 pro Sekunde).|la plus nette qui reste fluide (au moins 24 par seconde).|la más nítida que siga fluida (al menos 24 por segundo).|a mais nítida que se mantenha fluida (pelo menos 24 por segundo).|de scherpste die vloeiend blijft (minstens 24 per seconde).|najostrzejszy, który pozostaje płynny (co najmniej 24 na sekundę).
+162|Meiste Bilder pro Sekunde|Le plus d’images par seconde|Más fotogramas por segundo|Mais fotogramas por segundo|Meeste beelden per seconde|Najwięcej klatek na sekundę

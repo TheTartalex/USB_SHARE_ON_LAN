@@ -1,0 +1,231 @@
+536|z. B. Raum 1, Werkstatt|ex. Salle 1, Atelier|p. ej. Sala 1, Taller|p. ex. Sala 1, Oficina|bijv. Kamer 1, Werkplaats|np. Pokój 1, Pracownia
+537|Hinweis für alle|Note pour tous|Nota para todos|Nota para todos|Notitie voor iedereen|Notatka dla wszystkich
+538|z. B. Papier 15 × 20 eingelegt|ex. papier 15 × 20 chargé|p. ej. papel 15 × 20 cargado|p. ex. papel 15 × 20 carregado|bijv. papier 15 × 20 geladen|np. załadowany papier 15 × 20
+539|Freigabe|Partage|Uso compartido|Partilha|Delen|Udostępnianie
+540|Als physisches USB nutzbar|Peut être pris en USB physique|Se puede usar como USB físico|Pode ser usado como USB físico|Te gebruiken als fysieke USB|Można używać jako fizyczne USB
+541|Nur zu bestimmten Zeiten|Seulement à certaines heures|Solo a ciertas horas|Só a certas horas|Alleen op bepaalde tijden|Tylko w określonych godzinach
+542|Außerhalb dieser Zeiten werden neue Anfragen abgelehnt; wer das Gerät gerade nutzt, kann fertig werden.|En dehors de ces horaires, les nouvelles demandes sont refusées ; la personne qui l’utilise peut terminer.|Fuera de este horario se rechazan las solicitudes nuevas; quien lo está usando puede terminar.|Fora deste horário, os novos pedidos são recusados; quem o estiver a usar pode terminar.|Buiten deze tijden worden nieuwe aanvragen geweigerd; wie het gebruikt, mag het afmaken.|Poza tymi godzinami nowe prośby są odrzucane; kto właśnie używa, może dokończyć.
+543|Von|De|De|De|Van|Od
+544|Bis|À|A|Até|Tot|Do
+545|Lizenzdongle: immer nur ein PC, nur als physisches USB. Wer ihn nutzt, hat mindestens 5 Minuten zum Speichern, bevor er weitergegeben wird. Netzwerkdongles (z. B. Sentinel HL Net) finden die Programme selbst.|Clé de licence : un seul PC à la fois, uniquement en USB physique. La personne qui l’utilise a au moins 5 minutes pour enregistrer avant qu’elle passe à un autre. Les clés réseau (ex. Sentinel HL Net) sont trouvées par les programmes eux-mêmes.|Llave de licencia: un solo PC a la vez, solo como USB físico. Quien la usa tiene al menos 5 minutos para guardar antes de que pase a otro. Las llaves de red (p. ej. Sentinel HL Net) las encuentran los propios programas.|Chave de licença: um PC de cada vez, só como USB físico. Quem a usa tem pelo menos 5 minutos para guardar antes de passar a outro. As chaves de rede (p. ex. Sentinel HL Net) são encontradas pelos próprios programas.|Licentiesleutel: één pc tegelijk, alleen als fysieke USB. Wie hem gebruikt, heeft minstens 5 minuten om op te slaan voordat hij doorgaat naar een ander. Netwerksleutels (bijv. Sentinel HL Net) vinden de programma’s zelf.|Klucz licencyjny: jeden komputer naraz, tylko jako fizyczne USB. Kto go używa, ma co najmniej 5 minut na zapisanie pracy, zanim klucz przejdzie dalej. Klucze sieciowe (np. Sentinel HL Net) programy znajdują same.
+546|Wer es nutzen darf|Qui peut l’utiliser|Quién puede usarlo|Quem o pode usar|Wie het mag gebruiken|Kto może używać
+547|Priorität |Priorité |Prioridad |Prioridade |Prioriteit |Priorytet 
+548|Programme|Programmes|Programas|Programas|Programma’s|Programy
+549|Programme, die es nutzen|Programmes qui l’utilisent|Programas que lo usan|Programas que o usam|Programma’s die het gebruiken|Programy, które go używają
+550|Wird gelesen…|Lecture…|Leyendo…|A ler…|Lezen…|Odczyt…
+551|Name (z. B. Epson Scan 2)|Nom (ex. Epson Scan 2)|Nombre (p. ej. Epson Scan 2)|Nome (p. ex. Epson Scan 2)|Naam (bijv. Epson Scan 2)|Nazwa (np. Epson Scan 2)
+552|Programm: Pfad oder Prozess|Programme : chemin ou processus|Programa: ruta o proceso|Programa: caminho ou processo|Programma: pad of proces|Program: ścieżka lub proces
+553|Hinzufügen|Ajouter|Añadir|Adicionar|Toevoegen|Dodaj
+554|Erneut suchen|Chercher à nouveau|Buscar de nuevo|Procurar de novo|Opnieuw zoeken|Szukaj ponownie
+555|Remote-Programme|Programmes à distance|Programas remotos|Programas remotos|Externe programma’s|Programy zdalne
+556|Remote-Programm hinzufügen|Ajouter un programme à distance|Añadir programa remoto|Adicionar programa remoto|Extern programma toevoegen|Dodaj program zdalny
+557|Aus Sicherheitsgründen lassen sich neue nur am Server-PC hinzufügen.|Par sécurité, les nouveaux s’ajoutent uniquement sur le PC serveur.|Por seguridad, los nuevos solo se añaden en el PC servidor.|Por segurança, os novos só se adicionam no PC servidor.|Voor de veiligheid kun je nieuwe alleen op de server-pc toevoegen.|Ze względów bezpieczeństwa nowe można dodawać tylko na komputerze serwera.
+558|Erweitert|Avancé|Avanzado|Avançadas|Geavanceerd|Zaawansowane
+559|Typ|Type|Tipo|Tipo|Type|Typ
+560|Nutzung|Utilisation|Uso|Utilização|Gebruik|Użycie
+561|erkannt: |reconnu : |reconocido: |reconhecido: |herkend: |rozpoznano: 
+562|Bei Weitergabe an jemand anderen|Quand il passe à quelqu’un d’autre|Cuando pasa a otra persona|Quando passa para outra pessoa|Bij overdracht aan iemand anders|Gdy przechodzi do kogoś innego
+563|Zeit zum Abschließen|Temps pour terminer|Tiempo para terminar|Tempo para terminar|Tijd om af te ronden|Czas na dokończenie
+564|Untätig, jemand wartet|Inactif, quelqu’un attend|Inactivo, con alguien en cola|Parado, com alguém em espera|Inactief, iemand wacht|Bezczynne, ktoś czeka
+565|Untätig, niemand wartet|Inactif, personne n’attend|Inactivo, sin nadie en cola|Parado, sem ninguém em espera|Inactief, niemand wacht|Bezczynne, nikt nie czeka
+566|0 = nie|0 = jamais|0 = nunca|0 = nunca|0 = nooit|0 = nigdy
+567|Laufender Auftrag: höchstens warten|Travail en cours : attendre au maximum|Trabajo en curso: esperar como máximo|Trabalho em curso: esperar no máximo|Lopende taak: wacht hoogstens|Trwa zadanie: czekaj najwyżej
+568|Standardzeiten wiederherstellen|Rétablir les délais d’origine|Restablecer los tiempos predeterminados|Repor os tempos predefinidos|Standaardtijden herstellen|Przywróć domyślne czasy
+569|Weitere zu überwachende Programme|Autres programmes à surveiller|Otros programas que vigilar|Outros programas a vigiar|Andere programma’s om te volgen|Inne programy do obserwowania
+570|eines pro Zeile|un par ligne|uno por línea|um por linha|één per regel|po jednym w wierszu
+571|Bild|Image|Imagen|Imagem|Afbeelding|Obraz
+572|Foto wählen…|Choisir une photo…|Elegir foto…|Escolher foto…|Foto kiezen…|Wybierz zdjęcie…
+573|Gewähltes Foto entfernen|Retirer la photo choisie|Quitar la foto elegida|Remover a foto escolhida|Gekozen foto verwijderen|Usuń wybrane zdjęcie
+574|Standardzeiten: zum Übernehmen auf Speichern klicken|Délais d’origine : cliquez sur Enregistrer pour les appliquer|Tiempos predeterminados: pulsa Guardar para usarlos|Tempos predefinidos: prima Guardar para os usar|Standaardtijden: klik op Opslaan om ze te gebruiken|Domyślne czasy: kliknij Zapisz, aby ich użyć
+575|Bild gespeichert|Image enregistrée|Imagen guardada|Imagem guardada|Afbeelding opgeslagen|Obraz zapisany
+576|Foto entfernt: Beim nächsten Aktualisieren erscheint das Herstellerbild, falls vorhanden.|Photo retirée : à la prochaine actualisation, l’image du fabricant s’affiche, si elle existe.|Foto quitada: en la próxima actualización se verá la imagen del fabricante, si existe.|Foto removida: na próxima atualização aparece a imagem do fabricante, se existir.|Foto verwijderd: bij de volgende verversing verschijnt de afbeelding van de fabrikant, als die er is.|Zdjęcie usunięte: po następnym odświeżeniu pojawi się obraz producenta, jeśli istnieje.
+577|Zeiten nicht geändert: Beginn, Ende und mindestens einen Tag wählen.|Horaires non modifiés : choisissez le début, la fin et au moins un jour.|Horario sin cambios: elige inicio, fin y al menos un día.|Horário não alterado: escolha início, fim e pelo menos um dia.|Tijden niet gewijzigd: kies begin, einde en minstens één dag.|Godziny niezmienione: wybierz początek, koniec i co najmniej jeden dzień.
+578|Einstellungen gespeichert|Paramètres enregistrés|Ajustes guardados|Definições guardadas|Instellingen opgeslagen|Ustawienia zapisane
+579|Einstellungen auf {} gespeichert|Paramètres enregistrés sur {}|Ajustes guardados en {}|Definições guardadas em {}|Instellingen opgeslagen op {}|Ustawienia zapisane na {}
+580|gefunden|trouvé|encontrado|encontrado|gevonden|znaleziony
+581|von Hand hinzugefügt|ajouté à la main|añadido a mano|adicionado à mão|met de hand toegevoegd|dodany ręcznie
+582|entfernt|retiré|quitado|removido|verwijderd|usunięty
+583|Wieder aufnehmen|Remettre|Volver a poner|Repor|Terugzetten|Przywróć
+584|Kein bekanntes Programm für dieses Gerät.|Aucun programme connu pour cet appareil.|Ningún programa conocido para este dispositivo.|Nenhum programa conhecido para este dispositivo.|Geen bekend programma voor dit apparaat.|Brak znanego programu dla tego urządzenia.
+585|Suche auf diesem Server nicht verfügbar.|Recherche non disponible sur ce serveur.|Búsqueda no disponible en este servidor.|Pesquisa não disponível neste servidor.|Zoeken is niet beschikbaar op deze server.|Wyszukiwanie niedostępne na tym serwerze.
+586|Programme werden gesucht…|Recherche des programmes…|Buscando programas…|A procurar programas…|Programma’s zoeken…|Wyszukiwanie programów…
+587|Letzte Suche: {}|Dernière recherche : {}|Última búsqueda: {}|Última pesquisa: {}|Laatst gezocht: {}|Ostatnie wyszukiwanie: {}
+588|Programmpfad oder Prozessnamen eingeben|Saisissez le chemin du programme ou le nom du processus|Escribe la ruta del programa o el nombre del proceso|Escreva o caminho do programa ou o nome do processo|Typ het pad van het programma of de naam van het proces|Wpisz ścieżkę programu lub nazwę procesu
+589|Live|En direct|En directo|Em direto|Live|Na żywo
+590|Karte wird gelesen…|Lecture de la carte…|Leyendo la tarjeta…|A ler o cartão…|Kaart lezen…|Odczyt karty…
+591|Server nicht erreichbar: |Serveur injoignable : |Servidor no accesible: |Servidor inacessível: |Server niet bereikbaar: |Serwer nieosiągalny: 
+592|{} Dateien auf der Karte (neueste zuerst)|{} fichiers sur la carte (les plus récents d’abord)|{} archivos en la tarjeta (los más recientes primero)|{} ficheiros no cartão (os mais recentes primeiro)|{} bestanden op de kaart (nieuwste eerst)|Pliki na karcie: {} (najnowsze najpierw)
+593|Keine Fotos auf der Karte|Aucune photo sur la carte|No hay fotos en la tarjeta|Nenhuma foto no cartão|Geen foto’s op de kaart|Brak zdjęć na karcie
+594|Herunterladen|Télécharger|Descargar|Transferir|Downloaden|Pobierz
+595|Diese Kamera bietet keine Aufnahmeeinstellungen über den Computer an.|Cet appareil photo n’offre pas de réglages de prise de vue depuis l’ordinateur.|Esta cámara no ofrece ajustes de disparo desde el ordenador.|Esta câmara não oferece definições de disparo a partir do computador.|Deze camera biedt geen opname-instellingen vanaf de computer.|Ten aparat nie udostępnia ustawień zdjęć z komputera.
+596|Wird an die Kamera gesendet…|Envoi à l’appareil photo…|Enviando a la cámara…|A enviar para a câmara…|Verzenden naar de camera…|Wysyłanie do aparatu…
+597|Einstellung geändert|Réglage modifié|Ajuste cambiado|Definição alterada|Instelling gewijzigd|Ustawienie zmienione
+598|Einstellungen werden gelesen…|Lecture des réglages…|Leyendo los ajustes…|A ler as definições…|Instellingen lezen…|Odczyt ustawień…
+599|Foto oder Vorschau|Photo ou aperçu|Foto o vista previa|Foto ou pré-visualização|Foto of voorbeeld|Zdjęcie lub podgląd
+600|Auslösen|Photographier|Disparar|Disparar|Foto maken|Zrób zdjęcie
+601|Der Sucher live, an jedem Arbeitsplatz sichtbar (bei Spiegelreflexkameras klappt der Spiegel hoch)|Le viseur en direct, visible depuis tous les postes (sur les reflex, le miroir se relève)|El visor en directo, visible desde todos los equipos (en las réflex levanta el espejo)|O visor em direto, visível em todos os postos (nas reflex levanta o espelho)|De zoeker live, zichtbaar op alle werkplekken (bij spiegelreflexcamera’s klapt de spiegel op)|Wizjer na żywo, widoczny z każdego stanowiska (w lustrzankach podnosi lustro)
+602|Ein Live-Bild (bei Spiegelreflexkameras klappt der Spiegel hoch)|Une image en direct (sur les reflex, le miroir se relève)|Un fotograma en directo (en las réflex levanta el espejo)|Uma imagem em direto (nas reflex levanta o espelho)|Eén livebeeld (bij spiegelreflexcamera’s klapt de spiegel op)|Jedna klatka na żywo (w lustrzankach podnosi lustro)
+603|Vorschau|Aperçu|Vista previa|Pré-visualização|Voorbeeld|Podgląd
+604|Foto speichern|Enregistrer la photo|Guardar la foto|Guardar a foto|Foto opslaan|Zapisz zdjęcie
+605|Liste aktualisieren|Actualiser la liste|Actualizar lista|Atualizar lista|Lijst verversen|Odśwież listę
+606|ISO, Belichtungszeit, Blende, Weißabgleich, Qualität|ISO, vitesse, ouverture, balance des blancs, qualité|ISO, velocidad, diafragma, balance de blancos, calidad|ISO, velocidade, abertura, balanço de brancos, qualidade|ISO, sluitertijd, diafragma, witbalans, kwaliteit|ISO, czas, przysłona, balans bieli, jakość
+607|Einstellungen|Paramètres|Ajustes|Definições|Instellingen|Ustawienia
+608|Schließen|Fermer|Cerrar|Fechar|Sluiten|Zamknij
+609|Live beenden|Arrêter le direct|Detener el directo|Parar o direto|Live stoppen|Zatrzymaj na żywo
+610|Verbindung zum Sucher…|Connexion au viseur…|Conectando con el visor…|A ligar ao visor…|Verbinden met de zoeker…|Łączenie z wizjerem…
+611|Live von der Kamera|En direct de l’appareil photo|En directo desde la cámara|Em direto da câmara|Live van de camera|Na żywo z aparatu
+612|Live nicht verfügbar: |Direct non disponible : |Directo no disponible: |Direto não disponível: |Live niet beschikbaar: |Podgląd na żywo niedostępny: 
+613|erneut versuchen|réessayer|reintentar|tentar de novo|opnieuw proberen|spróbuj ponownie
+614|Vorschau…|Aperçu…|Vista previa…|Pré-visualização…|Voorbeeld…|Podgląd…
+615|Live-Vorschau|Aperçu en direct|Vista previa en directo|Pré-visualização em direto|Livevoorbeeld|Podgląd na żywo
+616|Aufnahme…|Prise de vue…|Disparando…|A fotografar…|Foto maken…|Robienie zdjęcia…
+617|Aufgenommen: {}|Prise : {}|Tomada: {}|Tirada: {}|Gemaakt: {}|Zrobione: {}
+618|Sekunden|secondes|segundos|segundos|seconden|sekundy
+619|Minuten|minutes|minutos|minutos|minuten|minuty
+620|Stunden|heures|horas|horas|uur|godziny
+621| (unkomprimiert)| (non compressé)| (sin comprimir)| (não comprimido)| (ongecomprimeerd)| (bez kompresji)
+622|Qualität|Qualité|Calidad|Qualidade|Kwaliteit|Jakość
+623|Videokomprimierung|Compression vidéo|Compresión de vídeo|Compressão de vídeo|Videocompressie|Kompresja wideo
+624|ffmpeg fehlt auf dem Server: kein Video.|ffmpeg manque sur le serveur : pas de vidéo.|Falta ffmpeg en el servidor: no hay vídeo.|Falta o ffmpeg no servidor: não há vídeo.|ffmpeg ontbreekt op de server: geen video.|Na serwerze brakuje ffmpeg: brak obrazu wideo.
+625|keiner: Das Video wird als MJPEG übertragen|aucun : la vidéo est transmise en MJPEG|ninguno: el vídeo viaja en MJPEG|nenhum: o vídeo segue em MJPEG|geen: de video gaat als MJPEG|brak: wideo jest przesyłane jako MJPEG
+626|Kodierung im Videochip des Servers: |Encodage dans la puce vidéo du serveur : |Codificación en el chip de vídeo del servidor: |Codificação no chip de vídeo do servidor: |Codering in de videochip van de server: |Kodowanie w układzie wideo serwera: 
+627|. Die Übertragung passt sich selbst an Netzwerk und PCs an, um über 24 fps zu bleiben.|. La diffusion s’adapte seule au réseau et aux PC pour rester au-dessus de 24 i/s.|. La transmisión se adapta sola a la red y a los PC para mantenerse por encima de 24 fps.|. A transmissão adapta-se sozinha à rede e aos PC para ficar acima dos 24 fps.|. De stream past zich vanzelf aan netwerk en pc’s aan om boven 24 fps te blijven.|. Transmisja sama dostosowuje się do sieci i komputerów, aby utrzymać ponad 24 kl./s.
+628|dieser PC kann das Video nicht aus dem Fenster aufnehmen|ce PC ne sait pas enregistrer la vidéo depuis la fenêtre|este PC no puede grabar el vídeo desde la ventana|este PC não consegue gravar o vídeo a partir da janela|deze pc kan de video niet vanuit het venster opnemen|ten komputer nie potrafi nagrywać wideo z okna
+629|in der gewählten Datei gespeichert|enregistrée dans le fichier choisi|guardada en el archivo elegido|guardada no ficheiro escolhido|opgeslagen in het gekozen bestand|zapisano w wybranym pliku
+630|im Ordner Downloads gespeichert|enregistrée dans le dossier Téléchargements|guardada en la carpeta Descargas|guardada na pasta Transferências|opgeslagen in de map Downloads|zapisano w folderze Pobrane
+631|Helligkeit|Luminosité|Brillo|Brilho|Helderheid|Jasność
+632|Kontrast|Contraste|Contraste|Contraste|Contrast|Kontrast
+633|Sättigung|Saturation|Saturación|Saturação|Verzadiging|Nasycenie
+634|Webcam-Video|Vidéo de la webcam|Vídeo de la webcam|Vídeo da webcam|Webcamvideo|Obraz z kamery
+635|Aufnahme beenden|Arrêter l’enregistrement|Detener la grabación|Parar a gravação|Opname stoppen|Zatrzymaj nagrywanie
+636|Vollbild beenden|Quitter le plein écran|Salir de pantalla completa|Sair do ecrã inteiro|Volledig scherm verlaten|Zamknij pełny ekran
+637|Verbindung zum Video…|Connexion à la vidéo…|Conectando con el vídeo…|A ligar ao vídeo…|Verbinden met de video…|Łączenie z wideo…
+638|Vollbild|Plein écran|Pantalla completa|Ecrã inteiro|Volledig scherm|Pełny ekran
+639|Aufnehmen|Enregistrer|Grabar|Gravar|Opnemen|Nagraj
+640|Automatisch (höchstmöglich)|Automatique (la plus haute possible)|Automática (la más alta posible)|Automática (a mais alta possível)|Automatisch (hoogst mogelijk)|Automatyczna (najwyższa możliwa)
+641|Bild…|Image…|Imagen…|Imagem…|Beeld…|Obraz…
+642|Vom Server in der Auflösung der Webcam aufgenommen, ohne Notizen oder Zoom|Prise par le serveur à la résolution de la webcam, sans notes ni zoom|Tomada por el servidor con la resolución de la webcam, sin notas ni zoom|Tirada pelo servidor na resolução da webcam, sem notas nem zoom|Door de server gemaakt in de resolutie van de webcam, zonder notities of zoom|Zrobione przez serwer w rozdzielczości kamery, bez notatek i powiększenia
+643|Originalfoto|Photo originale|Foto original|Foto original|Originele foto|Oryginalne zdjęcie
+644|Wo aufnehmen?|Où enregistrer ?|¿Dónde grabar?|Onde gravar?|Waar opnemen?|Gdzie nagrywać?
+645|Auf dem Server (interne SSD)|Sur le serveur (SSD interne)|En el servidor (SSD interno)|No servidor (SSD interno)|Op de server (interne ssd)|Na serwerze (wewnętrzny dysk SSD)
+646|Originalbilder der Webcam, keine Arbeit für den Server oder diesen PC; läuft weiter, auch wenn Sie das Fenster schließen. Am Ende kommt die Datei auf diesen PC.|Images originales de la webcam, aucun travail pour le serveur ni pour ce PC ; l’enregistrement continue même si vous fermez la fenêtre. À la fin, le fichier arrive sur ce PC.|Imágenes originales de la webcam, sin trabajo para el servidor ni para este PC; sigue aunque cierres la ventana. Al final el archivo llega a este PC.|Imagens originais da webcam, sem trabalho para o servidor nem para este PC; continua mesmo fechando a janela. No fim, o ficheiro chega a este PC.|Originele webcambeelden, geen werk voor de server of deze pc; het gaat door, ook als je het venster sluit. Aan het eind komt het bestand op deze pc.|Oryginalne obrazy z kamery, bez obciążania serwera i tego komputera; nagrywanie trwa nawet po zamknięciu okna. Na koniec plik trafia na ten komputer.
+647|Auf diesem PC|Sur ce PC|En este PC|Neste PC|Op deze pc|Na tym komputerze
+648|Nimmt auf, was Sie hier sehen (mit der Qualität der Übertragung und den Bildanpassungen dieses PCs), direkt auf diesen PC geschrieben.|Enregistre ce que vous voyez ici (avec la qualité de la diffusion et les réglages de ce PC), écrit directement sur ce PC.|Graba lo que ves aquí (con la calidad de la transmisión y los ajustes de este PC), escrito directamente en este PC.|Grava o que vê aqui (com a qualidade da transmissão e os ajustes deste PC), escrito diretamente neste PC.|Neemt op wat je hier ziet (met de streamkwaliteit en de aanpassingen van deze pc), rechtstreeks op deze pc geschreven.|Nagrywa to, co widać tutaj (z jakością transmisji i korektami tego komputera), bezpośrednio na tym komputerze.
+649|Zeitraffer auf dem Server…|Time-lapse sur le serveur…|Time-lapse en el servidor…|Time-lapse no servidor…|Timelapse op de server…|Film poklatkowy na serwerze…
+650|Ein Bild alle paar Sekunden: Stunden 3D-Druck in wenigen Sekunden Video, fast ohne Speicherplatz.|Une image toutes les quelques secondes : des heures d’impression 3D en quelques secondes de vidéo, presque sans occuper le disque.|Una imagen cada pocos segundos: horas de impresión 3D en unos segundos de vídeo, casi sin ocupar disco.|Uma imagem a cada poucos segundos: horas de impressão 3D em poucos segundos de vídeo, quase sem ocupar disco.|Eén beeld om de paar seconden: uren 3D-printen in enkele seconden video, bijna zonder schijfruimte.|Jedna klatka co kilka sekund: godziny druku 3D w kilku sekundach filmu, prawie bez zajmowania dysku.
+651|Nur Bewegung, auf dem Server…|Uniquement les mouvements, sur le serveur…|Solo movimientos, en el servidor…|Só movimentos, no servidor…|Alleen beweging, op de server…|Tylko ruch, na serwerze…
+652|Schreibt nur, wenn sich etwas bewegt, und meldet es: zum Überwachen eines Raums oder um zu sehen, wer da war.|N’écrit que si quelque chose bouge, et vous prévient : pour surveiller une pièce ou voir qui est passé.|Solo escribe cuando algo se mueve, y te avisa: para vigilar una sala o ver quién ha pasado.|Só escreve quando algo se move, e avisa: para vigiar um espaço ou ver quem passou.|Schrijft alleen als er iets beweegt en waarschuwt je: om een ruimte te bewaken of te zien wie er was.|Zapisuje tylko wtedy, gdy coś się rusza, i powiadamia: do pilnowania pomieszczenia lub sprawdzenia, kto był.
+653|Original {}p (höchste, auch mit weniger fps)|Original {}p (maximale, même avec moins d’i/s)|Original {}p (máxima, aunque con menos fps)|Original {}p (máxima, mesmo com menos fps)|Origineel {}p (hoogste, ook met minder fps)|Oryginalna {}p (najwyższa, nawet przy mniejszej liczbie kl./s)
+654|Live vom Server, adaptive Übertragung|En direct du serveur, diffusion adaptative|En directo desde el servidor, transmisión adaptativa|Em direto do servidor, transmissão adaptativa|Live van de server, adaptieve streaming|Na żywo z serwera, transmisja adaptacyjna
+655|Noch kein Video: Ist die Webcam am Server angeschlossen und frei?|Pas encore de vidéo : la webcam est-elle branchée et libre sur le serveur ?|Aún no hay vídeo: ¿está la webcam conectada y libre en el servidor?|Ainda não há vídeo: a webcam está ligada e livre no servidor?|Nog geen video: is de webcam aangesloten en vrij op de server?|Jeszcze nie ma obrazu: czy kamera jest podłączona i wolna na serwerze?
+656|Automatische Qualität: die höchste, die Netzwerk, Server und PC schaffen|Qualité automatique : la plus haute que supportent le réseau, le serveur et le PC|Calidad automática: la más alta que soportan la red, el servidor y el PC|Qualidade automática: a mais alta que rede, servidor e PC suportam|Automatische kwaliteit: de hoogste die netwerk, server en pc aankunnen|Jakość automatyczna: najwyższa, na jaką pozwalają sieć, serwer i komputer
+657|Feste Qualität: bleibt, auch wenn die fps sinken|Qualité fixe : elle reste même si les i/s baissent|Calidad fija: se mantiene aunque bajen los fps|Qualidade fixa: mantém-se mesmo que os fps desçam|Vaste kwaliteit: blijft zo, ook als de fps dalen|Stała jakość: zostaje nawet przy spadku liczby kl./s
+658|Aufnahme|Enregistrement|Grabación|Gravação|Opname|Nagrywanie
+659|auf diesem PC|sur ce PC|en este PC|neste PC|op deze pc|na tym komputerze
+660|auf dem Server|sur le serveur|en el servidor|no servidor|op de server|na serwerze
+661|Bewegungsüberwachung auf dem Server|Surveillance des mouvements, sur le serveur|Vigilando movimientos, en el servidor|A vigiar movimentos, no servidor|Let op beweging, op de server|Wykrywanie ruchu na serwerze
+662|1 bisher gesehen|1 vu jusqu’ici|1 visto hasta ahora|1 visto até agora|1 gezien tot nu toe|1 wykryty do tej pory
+663|{} bisher gesehen|{} vus jusqu’ici|{} vistos hasta ahora|{} vistos até agora|{} gezien tot nu toe|wykryto do tej pory: {}
+664|Zeitraffer auf dem Server|Time-lapse sur le serveur|Time-lapse en el servidor|Time-lapse no servidor|Timelapse op de server|Film poklatkowy na serwerze
+665|Bilder|images|imágenes|imagens|beelden|klatek
+666|In dieser ganzen Zeit keine Bewegung.|Aucun mouvement pendant tout ce temps.|Ningún movimiento en todo este tiempo.|Nenhum movimento em todo este tempo.|Al die tijd geen beweging.|Przez cały ten czas żadnego ruchu.
+667|Aufnahme beendet: |Enregistrement arrêté : |Grabación detenida: |Gravação parada: |Opname gestopt: |Nagrywanie zatrzymane: 
+668|Aufnahme von {} ({}): wird auf diesen PC in den Ordner Downloads heruntergeladen. Sie bleibt auch auf dem Server.|Enregistrement de {} ({}) : téléchargement sur ce PC, dans le dossier Téléchargements. Il reste aussi sur le serveur.|Grabación de {} ({}): descargando en este PC, en la carpeta Descargas. También queda en el servidor.|Gravação de {} ({}): a transferir para este PC, para a pasta Transferências. Fica também no servidor.|Opname van {} ({}): wordt naar deze pc gedownload, in de map Downloads. Hij blijft ook op de server.|Nagranie {} ({}): pobieranie na ten komputer, do folderu Pobrane. Zostaje też na serwerze.
+669|Aufnahme |Enregistrement |Grabación |Gravação |Opname |Nagranie 
+670|Datei auf dem Server wird abgeschlossen…|Fermeture du fichier sur le serveur…|Cerrando el archivo en el servidor…|A fechar o ficheiro no servidor…|Bestand op de server afsluiten…|Zamykanie pliku na serwerze…
+671|Aufnahme nicht gestartet: |Enregistrement non démarré : |Grabación no iniciada: |Gravação não iniciada: |Opname niet gestart: |Nagrywanie nie rozpoczęte: 
+672|Der Server achtet auf Bewegung und nimmt sie auf: Sie können das Fenster schließen.|Le serveur surveille et enregistre les mouvements : vous pouvez fermer la fenêtre.|El servidor vigila y graba los movimientos: puedes cerrar la ventana.|O servidor vigia e grava os movimentos: pode fechar a janela.|De server let op beweging en neemt die op: je kunt het venster sluiten.|Serwer wykrywa i nagrywa ruch: możesz zamknąć okno.
+673|Zeitraffer läuft: Sie können das Fenster schließen, er läuft auf dem Server weiter.|Time-lapse en cours : vous pouvez fermer la fenêtre, il continue sur le serveur.|Time-lapse en marcha: puedes cerrar la ventana, sigue en el servidor.|Time-lapse em curso: pode fechar a janela, continua no servidor.|Timelapse loopt: je kunt het venster sluiten, hij gaat door op de server.|Trwa film poklatkowy: możesz zamknąć okno, serwer pracuje dalej.
+674|Zeitraffer nicht gestartet: |Time-lapse non démarré : |Time-lapse no iniciado: |Time-lapse não iniciado: |Timelapse niet gestart: |Film poklatkowy nie rozpoczęty: 
+675|Aufnahmen auf dem Server|Enregistrements sur le serveur|Grabaciones en el servidor|Gravações no servidor|Opnamen op de server|Nagrania na serwerze
+676|frei|libres|libres|livres|vrij|wolne
+677|Zeitraffer|time-lapse|time-lapse|time-lapse|timelapse|film poklatkowy
+678|in|en|en|em|in|w
+679|1 Bewegung|1 mouvement|1 movimiento|1 movimento|1 beweging|1 ruch
+680|{} Bewegungen|{} mouvements|{} movimientos|{} movimentos|{} bewegingen|ruchy: {}
+681|Video von|vidéo de|vídeo de|vídeo de|video van|film z
+682|vom Server|depuis le serveur|desde el servidor|do servidor|van de server|z serwera
+683|läuft|en cours|en curso|em curso|bezig|w toku
+684|Sie werden nach {} Tagen automatisch gelöscht oder, die ältesten zuerst, wenn die Serverfestplatte zu mehr als {} % voll ist: Laden Sie herunter, was Sie behalten möchten.|Ils sont supprimés automatiquement après {} jours ou, les plus anciens d’abord, quand le disque du serveur est plein à plus de {} % : téléchargez ceux que vous voulez garder.|Se eliminan solas a los {} días o, las más antiguas primero, cuando el disco del servidor supera el {} %: descarga las que quieras conservar.|São eliminadas automaticamente ao fim de {} dias ou, as mais antigas primeiro, quando o disco do servidor passa dos {}%: transfira as que quer guardar.|Ze worden na {} dagen automatisch verwijderd of, de oudste eerst, als de serverschijf voor meer dan {}% vol is: download wat je wilt bewaren.|Są usuwane automatycznie po {} dniach albo, od najstarszych, gdy dysk serwera jest zajęty w ponad {}%: pobierz te, które chcesz zachować.
+685|Aufnahme vom Server löschen?|Supprimer l’enregistrement du serveur ?|¿Eliminar la grabación del servidor?|Eliminar a gravação do servidor?|Opname van de server verwijderen?|Usunąć nagranie z serwera?
+686|Automatisch (höchste mit mindestens 24 fps, höchstens Full HD, wenn die fps unbekannt sind)|Automatique (la plus haute avec au moins 24 i/s, au maximum Full HD si les i/s sont inconnues)|Automática (la más alta con al menos 24 fps, como máximo Full HD si no se conocen los fps)|Automática (a mais alta com pelo menos 24 fps, no máximo Full HD se os fps forem desconhecidos)|Automatisch (hoogste met minstens 24 fps, hoogstens Full HD als de fps onbekend zijn)|Automatyczny (najwyższy z co najmniej 24 kl./s, najwyżej Full HD, gdy liczba kl./s jest nieznana)
+687|Webcam-Modus (gilt für alle; große Modi zeigen mehr Details und weniger fps)|Mode de la webcam (vaut pour tous ; les grands modes donnent plus de détails et moins d’i/s)|Modo de la webcam (vale para todos; los modos grandes dan más detalle y menos fps)|Modo da webcam (vale para todos; os modos grandes dão mais detalhe e menos fps)|Webcammodus (geldt voor iedereen; grote modi geven meer detail en minder fps)|Tryb kamery (dla wszystkich; duże tryby dają więcej szczegółów i mniej kl./s)
+688|Webcam-Regler: gelten für alle Zuschauer und für Aufnahmen und bleiben gespeichert.|Réglages de la webcam : ils valent pour tous ceux qui regardent et pour les enregistrements, et sont conservés.|Controles de la webcam: valen para todos los que miran y para las grabaciones, y quedan guardados.|Controlos da webcam: valem para todos os que veem e para as gravações, e ficam guardados.|Webcaminstellingen: ze gelden voor iedereen die kijkt en voor opnamen, en blijven bewaard.|Regulacja kamery: dotyczy wszystkich oglądających i nagrań, i jest zapisywana.
+689|Standardwerte der Webcam|Valeurs d’origine de la webcam|Valores de fábrica de la webcam|Valores de origem da webcam|Standaardwaarden van de webcam|Domyślne wartości kamery
+690|Der Server bietet für diese Webcam keine Regler an: Das Bild wird nur auf diesem PC angepasst (gilt auch für die Aufnahme auf diesem PC).|Le serveur n’offre pas de réglages pour cette webcam : l’image est réglée sur ce PC seulement (vaut aussi pour l’enregistrement sur ce PC).|El servidor no ofrece controles para esta webcam: la imagen se ajusta solo en este PC (vale también para la grabación en este PC).|O servidor não oferece controlos para esta webcam: a imagem ajusta-se só neste PC (vale também para a gravação neste PC).|De server biedt geen regelaars voor deze webcam: het beeld wordt alleen op deze pc aangepast (geldt ook voor opnemen op deze pc).|Serwer nie udostępnia regulacji tej kamery: obraz dostosowuje się tylko na tym komputerze (także przy nagrywaniu na tym komputerze).
+691|Zurücksetzen|Réinitialiser|Restablecer|Repor|Herstellen|Przywróć
+692|Moduswechsel: Die Webcam startet neu…|Changement de mode : la webcam redémarre…|Cambiando de modo: la webcam se reinicia…|A mudar de modo: a webcam reinicia…|Modus wijzigen: de webcam start opnieuw…|Zmiana trybu: kamera uruchamia się ponownie…
+693|Regler werden gelesen…|Lecture des réglages…|Leyendo los controles…|A ler os controlos…|Regelaars lezen…|Odczyt regulacji…
+694|Die Aufnahme auf dem Server läuft weiter: Zum Beenden „Live ansehen“ erneut öffnen.|L’enregistrement sur le serveur continue : arrêtez-le en rouvrant « Voir en direct ».|La grabación en el servidor continúa: detenla volviendo a abrir «Ver en directo».|A gravação no servidor continua: pare-a reabrindo «Ver em direto».|De opname op de server gaat door: stop hem door ‘Live kijken’ opnieuw te openen.|Nagrywanie na serwerze trwa: zatrzymasz je, otwierając ponownie „Oglądaj na żywo”.
+695|Kanäle|canaux|canales|canais|kanalen|kanały
+696|Verzögerung|retard|retardo|atraso|vertraging|opóźnienie
+697|neu synchronisiert|resynchronisé|resincronizado|ressincronizado|opnieuw gelijkgezet|zsynchronizowano
+698|Audio vom Server beendet|Audio arrêté par le serveur|Audio terminado por el servidor|Áudio terminado pelo servidor|Audio beëindigd door de server|Dźwięk zakończony przez serwer
+699|Das Bluetooth des Servers, von allen Clients gleichzeitig nutzbar|Le Bluetooth du serveur, utilisé par tous les postes à la fois|El Bluetooth del servidor, usado por todos los equipos a la vez|O Bluetooth do servidor, usado por todos os clientes ao mesmo tempo|De bluetooth van de server, door alle clients tegelijk gebruikt|Bluetooth serwera, używany przez wszystkie stanowiska jednocześnie
+700|Dateien senden|Envoyer des fichiers|Enviar archivos|Enviar ficheiros|Bestanden verzenden|Wyślij pliki
+701|Am Handy muss Bluetooth eingeschaltet und sichtbar sein|Le Bluetooth du téléphone doit être activé et visible|El móvil debe tener el Bluetooth activado y visible|O telemóvel deve ter o Bluetooth ligado e visível|De telefoon moet bluetooth aan en zichtbaar hebben|Telefon musi mieć włączony i widoczny Bluetooth
+702|Geräte in der Nähe suchen|Chercher les appareils à proximité|Buscar dispositivos cercanos|Procurar dispositivos próximos|Apparaten in de buurt zoeken|Szukaj urządzeń w pobliżu
+703|Zu sendende Dateien wählen…|Choisir les fichiers à envoyer…|Elegir los archivos que enviar…|Escolher os ficheiros a enviar…|Kies bestanden om te verzenden…|Wybierz pliki do wysłania…
+704|Der Empfänger muss die Datei meist auf seinem Bildschirm annehmen.|Le destinataire doit en général accepter le fichier sur son écran.|Normalmente el destinatario debe aceptar el archivo en su pantalla.|Normalmente o destinatário tem de aceitar o ficheiro no ecrã.|De ontvanger moet het bestand meestal op zijn scherm accepteren.|Odbiorca zwykle musi zaakceptować plik na swoim ekranie.
+705|Empfangene Dateien|Fichiers reçus|Archivos recibidos|Ficheiros recebidos|Ontvangen bestanden|Odebrane pliki
+706|in der Warteschlange|en attente|en cola|em fila|in de wachtrij|w kolejce
+707|wird gesendet…|envoi…|enviando…|a enviar…|verzenden…|wysyłanie…
+708|gesendet|envoyé|enviado|enviado|verzonden|wysłano
+709|fehlgeschlagen|échec|fallido|falhou|mislukt|niepowodzenie
+710| · verbunden| · connecté| · conectado| · ligado| · verbonden| · połączono
+711| · gekoppelt| · jumelé| · emparejado| · emparelhado| · gekoppeld| · sparowano
+712|Keine Geräte: auf „Geräte in der Nähe suchen“ klicken|Aucun appareil : cliquez sur « Chercher les appareils à proximité »|Ningún dispositivo: pulsa «Buscar dispositivos cercanos»|Nenhum dispositivo: prima «Procurar dispositivos próximos»|Geen apparaten: klik op ‘Apparaten in de buurt zoeken’|Brak urządzeń: kliknij „Szukaj urządzeń w pobliżu”
+713|Der Server empfängt Dateien: am Handy Teilen → Bluetooth → wählen: |Le serveur reçoit les fichiers : sur le téléphone, choisissez Partager → Bluetooth → |El servidor recibe archivos: en el móvil elige Compartir → Bluetooth → |O servidor recebe ficheiros: no telemóvel escolha Partilhar → Bluetooth → |De server ontvangt bestanden: kies op de telefoon Delen → Bluetooth → |Serwer odbiera pliki: w telefonie wybierz Udostępnij → Bluetooth → 
+714|Servername|nom du serveur|nombre del servidor|nome do servidor|servernaam|nazwa serwera
+715|Empfang nicht aktiv.|Réception inactive.|Recepción no activa.|Receção não ativa.|Ontvangen niet actief.|Odbieranie nieaktywne.
+716|Keine Dateien empfangen.|Aucun fichier reçu.|No se han recibido archivos.|Nenhum ficheiro recebido.|Geen bestanden ontvangen.|Brak odebranych plików.
+717|{} löschen? Es verschwindet für alle Clients.|Supprimer {} ? Il disparaît pour tous les postes.|¿Eliminar {}? Desaparece para todos los equipos.|Eliminar {}? Desaparece para todos os clientes.|{} verwijderen? Het verdwijnt voor alle clients.|Usunąć {}? Zniknie na wszystkich stanowiskach.
+718|Suche nach Geräten in der Nähe (etwa 10 Sekunden)…|Recherche des appareils à proximité (environ 10 secondes)…|Buscando dispositivos cercanos (unos 10 segundos)…|A procurar dispositivos próximos (cerca de 10 segundos)…|Apparaten in de buurt zoeken (ongeveer 10 seconden)…|Szukanie urządzeń w pobliżu (około 10 sekund)…
+719|{} Geräte gefunden|{} appareils trouvés|{} dispositivos encontrados|{} dispositivos encontrados|{} apparaten gevonden|Znalezione urządzenia: {}
+720|Zuerst den Empfänger wählen|Choisissez d’abord le destinataire|Elige primero el destinatario|Escolha primeiro o destinatário|Kies eerst de ontvanger|Najpierw wybierz odbiorcę
+721|{}: zu groß für Bluetooth|{} : trop volumineux pour le Bluetooth|{}: demasiado grande para Bluetooth|{}: demasiado grande para Bluetooth|{}: te groot voor bluetooth|{}: za duży na Bluetooth
+722|{} wird auf den Server hochgeladen…|Envoi de {} au serveur…|Subiendo {} al servidor…|A enviar {} para o servidor…|{} uploaden naar de server…|Przesyłanie {} na serwer…
+723|Internet des Servers|Internet du serveur|Internet del servidor|Internet do servidor|Internet van de server|Internet serwera
+724|Internetverbindung und WLAN von {}, für die Clients freigegeben|Connexion Internet et Wi‑Fi de {}, partagés avec les postes|Conexión a Internet y Wi‑Fi de {}, compartidos con los equipos|Ligação à Internet e Wi‑Fi de {}, partilhados com os clientes|Internetverbinding en wifi van {}, gedeeld met de clients|Połączenie internetowe i Wi‑Fi {}, udostępnione stanowiskom
+725|Werkzeuge|Outils|Herramientas|Ferramentas|Hulpmiddelen|Narzędzia
+726|Status|État|Estado|Estado|Status|Stan
+727|WLAN-Adapter des Servers|Cartes Wi‑Fi du serveur|Adaptadores Wi‑Fi del servidor|Adaptadores Wi‑Fi do servidor|Wifi-adapters van de server|Karty Wi‑Fi serwera
+728|Verfügbare Netzwerke|Réseaux disponibles|Redes disponibles|Redes disponíveis|Beschikbare netwerken|Dostępne sieci
+729|Netzwerke suchen|Chercher les réseaux|Buscar redes|Procurar redes|Netwerken zoeken|Szukaj sieci
+730|Internet des Servers|Internet du serveur|Internet del servidor|Internet do servidor|Internet van de server|Internet serwera
+731|Verbunden|Connecté|Conectado|Ligado|Verbonden|Połączono
+732|Nicht verbunden|Non connecté|No conectado|Não ligado|Niet verbonden|Niepołączono
+733|Freigabe für die Clients|Partage avec les postes|Uso compartido con los equipos|Partilha com os clientes|Delen met clients|Udostępnianie stanowiskom
+734|Port {} · {} Verbindung{3||en}|port {} · {} connexion{3||s}|puerto {} · {} {3|conexión|conexiones}|porta {} · {} {3|ligação|ligações}|poort {} · {} verbinding{3||en}|port {} · {} {3|połączenie|poł.}
+735|Kein Adapter|Aucune carte|Ningún adaptador|Nenhum adaptador|Geen adapter|Brak karty
+736|der Server nutzt das Kabel|le serveur utilise le câble|el servidor usa el cable|o servidor usa o cabo|de server gebruikt de kabel|serwer korzysta z kabla
+737|Dieser PC|Ce PC|Este PC|Este PC|Deze pc|Ten komputer
+738|Nutzt den Server|Utilise le serveur|Usa el servidor|Usa o servidor|Gebruikt de server|Używa serwera
+739|Eigenes Netzwerk|Réseau propre|Red propia|Rede própria|Eigen netwerk|Własna sieć
+740|Internet für die Clients freigeben|Partager Internet avec les postes|Compartir Internet con los equipos|Partilhar a Internet com os clientes|Internet delen met clients|Udostępniaj internet stanowiskom
+741|Freigegebene Clients surfen über die Verbindung dieses Servers.|Les postes approuvés naviguent avec la connexion de ce serveur.|Los equipos aprobados navegan con la conexión de este servidor.|Os clientes aprovados navegam com a ligação deste servidor.|Goedgekeurde clients surfen via de verbinding van deze server.|Zatwierdzone stanowiska korzystają z internetu przez połączenie tego serwera.
+742|Aus: Die Clients nutzen nur ihre eigene Verbindung.|Désactivé : les postes utilisent uniquement leur propre connexion.|Desactivado: los equipos solo usan su propia conexión.|Desligado: os clientes usam só a sua ligação.|Uit: clients gebruiken alleen hun eigen verbinding.|Wyłączone: stanowiska używają tylko własnego połączenia.
+743|funktioniert auch ohne USB-WLAN-Adapter in AutoShare|fonctionne même sans carte Wi‑Fi USB en AutoShare|funciona incluso sin un adaptador Wi‑Fi USB en AutoShare|funciona mesmo sem um adaptador Wi‑Fi USB em AutoShare|werkt ook zonder usb-wifi-adapter in AutoShare|działa nawet bez karty Wi‑Fi USB w AutoShare
+744|Ein USB-WLAN-Adapter ist in AutoShare: Die Freigabe bleibt an, solange er angeschlossen ist.|Une carte Wi‑Fi USB est en AutoShare : le partage reste actif tant qu’elle est branchée.|Hay un adaptador Wi‑Fi USB en AutoShare: el uso compartido sigue activo mientras esté conectado.|Há um adaptador Wi‑Fi USB em AutoShare: a partilha fica ativa enquanto estiver ligado.|Een usb-wifi-adapter staat in AutoShare: delen blijft aan zolang hij is aangesloten.|Karta Wi‑Fi USB jest w AutoShare: udostępnianie działa, dopóki jest podłączona.
+745|Dieser PC kann das Internet des Servers nicht nutzen.|Ce PC ne peut pas utiliser l’Internet du serveur.|Este PC no puede usar el Internet del servidor.|Este PC não pode usar a Internet do servidor.|Deze pc kan het internet van de server niet gebruiken.|Ten komputer nie może korzystać z internetu serwera.
+746|Internet des Servers auf diesem PC nutzen|Utiliser l’Internet du serveur sur ce PC|Usar el Internet del servidor en este PC|Usar a Internet do servidor neste PC|Internet van de server op deze pc gebruiken|Używaj internetu serwera na tym komputerze
+747|Dieser PC surft über den Server.|Ce PC navigue en passant par le serveur.|Este PC navega a través del servidor.|Este PC navega através do servidor.|Deze pc surft via de server.|Ten komputer łączy się z internetem przez serwer.
+748|Aus: Dieser PC nutzt seine eigene Verbindung.|Désactivé : ce PC utilise sa propre connexion.|Desactivado: este PC usa su propia conexión.|Desligado: este PC usa a sua própria ligação.|Uit: deze pc gebruikt zijn eigen verbinding.|Wyłączone: ten komputer używa własnego połączenia.
+749|stellt den Systemproxy ein; beim Ausschalten kehren die vorherigen Einstellungen zurück|configure le proxy du système ; en le désactivant, les paramètres précédents reviennent|configura el proxy del sistema; al desactivarlo vuelven los ajustes anteriores|define o proxy do sistema; ao desligar, voltam as definições anteriores|stelt de systeemproxy in; bij uitschakelen komen de vorige instellingen terug|ustawia systemowy serwer proxy; po wyłączeniu wracają poprzednie ustawienia
+750|der Server gibt seine Verbindung nicht frei|le serveur ne partage pas sa connexion|el servidor no comparte su conexión|o servidor não partilha a sua ligação|de server deelt zijn verbinding niet|serwer nie udostępnia swojego połączenia
+751|Von Hand einzustellender Proxy|Proxy à configurer à la main|Proxy que configurar a mano|Proxy a definir manualmente|Proxy om met de hand in te stellen|Serwer proxy do ręcznego ustawienia
+752|nur für Programme, die den Systemproxy ignorieren (HTTP, HTTPS oder SOCKS5)|seulement pour les programmes qui ignorent le proxy du système (HTTP, HTTPS ou SOCKS5)|solo para programas que ignoran el proxy del sistema (HTTP, HTTPS o SOCKS5)|só para programas que ignoram o proxy do sistema (HTTP, HTTPS ou SOCKS5)|alleen voor programma’s die de systeemproxy negeren (HTTP, HTTPS of SOCKS5)|tylko dla programów, które ignorują systemowy serwer proxy (HTTP, HTTPS lub SOCKS5)
+753|Internet des Servers für diesen PC eingeschaltet|Internet du serveur activé pour ce PC|Internet del servidor activado para este PC|Internet do servidor ativada para este PC|Internet van de server aan voor deze pc|Internet serwera włączony na tym komputerze
+754|Netzwerkeinstellungen wiederhergestellt|Paramètres réseau rétablis|Ajustes de red restablecidos|Definições de rede repostas|Netwerkinstellingen hersteld|Przywrócono ustawienia sieci
+755|Verbunden mit „{}“|Connectée à « {} »|Conectado a «{}»|Ligado a «{}»|Verbonden met ‘{}’|Połączono z „{}”
+756|Kein WLAN-Adapter am Server: Er nutzt seine Kabelverbindung.|Aucune carte Wi‑Fi sur le serveur : il utilise sa connexion filaire.|No hay adaptador Wi‑Fi en el servidor: usa su conexión por cable.|Nenhum adaptador Wi‑Fi no servidor: usa a sua ligação por cabo.|Geen wifi-adapter op de server: hij gebruikt zijn kabelverbinding.|Brak karty Wi‑Fi na serwerze: używa połączenia kablowego.
+757|WLAN des Servers trennen? Wenn es seine einzige Verbindung ist, haben die Clients kein Internet mehr.|Déconnecter le Wi‑Fi du serveur ? Si c’est sa seule connexion, les postes perdent Internet.|¿Desconectar el Wi‑Fi del servidor? Si es su única conexión, los equipos se quedan sin Internet.|Desligar o Wi‑Fi do servidor? Se for a única ligação, os clientes ficam sem Internet.|Wifi van de server verbreken? Als dat zijn enige verbinding is, hebben de clients geen internet meer.|Rozłączyć Wi‑Fi serwera? Jeśli to jego jedyne połączenie, stanowiska stracą internet.
+758|🔒 gesichert|🔒 sécurisé|🔒 protegida|🔒 protegida|🔒 beveiligd|🔒 zabezpieczona
+759|offen|ouvert|abierta|aberta|open|otwarta
+760|Bekannt|Connu|Conocida|Conhecida|Bekend|Znana
+761|Keine Netzwerke gefunden. Auf „Netzwerke suchen“ klicken.|Aucun réseau trouvé. Cliquez sur « Chercher les réseaux ».|No se han encontrado redes. Pulsa «Buscar redes».|Nenhuma rede encontrada. Prima «Procurar redes».|Geen netwerken gevonden. Klik op ‘Netwerken zoeken’.|Nie znaleziono sieci. Kliknij „Szukaj sieci”.
+762|Passwort des Netzwerks „{}“:|Mot de passe du réseau « {} » :|Contraseña de la red «{}»:|Palavra-passe da rede «{}»:|Wachtwoord van het netwerk ‘{}’:|Hasło do sieci „{}”:
+763|Server mit „{}“ verbinden? Die Clients haben eventuell einige Sekunden kein Internet.|Connecter le serveur à « {} » ? Les postes peuvent perdre Internet quelques secondes.|¿Conectar el servidor a «{}»? Los equipos pueden quedarse sin Internet unos segundos.|Ligar o servidor a «{}»? Os clientes podem ficar sem Internet durante alguns segundos.|Server verbinden met ‘{}’? Clients kunnen een paar seconden zonder internet zitten.|Połączyć serwer z „{}”? Stanowiska mogą na kilka sekund stracić internet.
+764|Verbindung mit „{}“…|Connexion à « {} »…|Conectando a «{}»…|A ligar a «{}»…|Verbinden met ‘{}’…|Łączenie z „{}”…
+765|Server verbunden mit „{}“|Serveur connecté à « {} »|Servidor conectado a «{}»|Servidor ligado a «{}»|Server verbonden met ‘{}’|Serwer połączony z „{}”
+766|Netzwerke werden gesucht…|Recherche des réseaux…|Buscando redes…|A procurar redes…|Netwerken zoeken…|Wyszukiwanie sieci…
