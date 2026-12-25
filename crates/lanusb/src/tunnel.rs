@@ -91,14 +91,14 @@ pub fn check_import(first: &[u8], busid: &str) -> Result<(), String> {
     }
     let code = u16::from_be_bytes([first[2], first[3]]);
     if code != OP_REQ_IMPORT {
-        return Err(format!("richiesta USB/IP non ammessa nel tunnel (0x{code:04x})"));
+        return Err(lanusb_core::tr!(format!("richiesta USB/IP non ammessa nel tunnel (0x{code:04x})"), format!("USB/IP request not allowed in the tunnel (0x{code:04x})")));
     }
     let raw = &first[8..IMPORT_LEN];
     let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
     match std::str::from_utf8(&raw[..end]) {
         Ok(b) if b == busid => Ok(()),
-        Ok(b) => Err(format!("dispositivo {b} non assegnato a questo client")),
-        Err(_) => Err("bus id non valido".into()),
+        Ok(b) => Err(lanusb_core::tr!(format!("dispositivo {b} non assegnato a questo client"), format!("device {b} is not assigned to this client"))),
+        Err(_) => Err(lanusb_core::tr!("bus id non valido", "invalid bus id").into()),
     }
 }
 
@@ -166,7 +166,7 @@ impl Opener {
             return Ok(None);
         }
         self.plain.resize(self.frame.len(), 0);
-        let n = self.t.read_message(self.nonce, &self.frame, &mut self.plain).map_err(|_| bad("messaggio alterato o fuori ordine"))?;
+        let n = self.t.read_message(self.nonce, &self.frame, &mut self.plain).map_err(|_| bad(lanusb_core::tr!("messaggio alterato o fuori ordine", "message altered or out of order")))?;
         self.nonce += 1;
         Ok(Some(&self.plain[..n]))
     }
@@ -209,7 +209,7 @@ impl Channel {
         write_frame(&mut stream, &buf[..n]).await?;
         let mut frame = Vec::new();
         if !read_frame(&mut stream, &mut frame).await? {
-            return Err(bad("il server ha chiuso la connessione"));
+            return Err(bad(lanusb_core::tr!("il server ha chiuso la connessione", "the server closed the connection")));
         }
         hs.read_message(&frame, &mut buf).map_err(bad)?;
         Self::new(stream, hs)
@@ -220,7 +220,7 @@ impl Channel {
         let mut buf = vec![0u8; 1024];
         let mut frame = Vec::new();
         if !read_frame(&mut stream, &mut frame).await? {
-            return Err(bad("connessione chiusa"));
+            return Err(bad(lanusb_core::tr!("connessione chiusa", "connection closed")));
         }
         hs.read_message(&frame, &mut buf).map_err(bad)?;
         let n = hs.write_message(&[], &mut buf).map_err(bad)?;
@@ -241,7 +241,7 @@ impl Channel {
     async fn recv_json<T: DeserializeOwned>(&mut self) -> std::io::Result<T> {
         match self.rx.recv(&mut self.reader).await? {
             Some(d) => serde_json::from_slice(d).map_err(bad),
-            None => Err(bad("connessione chiusa")),
+            None => Err(bad(lanusb_core::tr!("connessione chiusa", "connection closed"))),
         }
     }
 
@@ -318,7 +318,7 @@ impl MsgRx {
             if let Some(h) = self.buf.get(..4) {
                 let n = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as usize;
                 if n > MAX_MESSAGE {
-                    return Err(bad("messaggio troppo lungo"));
+                    return Err(bad(lanusb_core::tr!("messaggio troppo lungo", "message too long")));
                 }
                 if let Some(m) = self.buf.get(4..4 + n) {
                     self.used = 4 + n;
@@ -368,15 +368,15 @@ pub trait Gate: Send + Sync + 'static {
     /// Appunti condivisi: smistamento, identificativo e nome di chi si
     /// collega.
     fn clip(&self, _proof: &ClientProof, _hash: &[u8], _peer: IpAddr) -> Result<(Arc<crate::clip::hub::Hub>, String, String), String> {
-        Err("appunti condivisi non disponibili".into())
+        Err(lanusb_core::tr!("appunti condivisi non disponibili", "shared clipboard not available").into())
     }
     /// Programmi da guardare dai telefoni: come [`Gate::clip`].
     fn cast(&self, _proof: &ClientProof, _hash: &[u8], _peer: IpAddr) -> Result<(Arc<crate::cast::Hub>, String, String), String> {
-        Err("trasmissione dei programmi non disponibile".into())
+        Err(lanusb_core::tr!("trasmissione dei programmi non disponibile", "program streaming not available").into())
     }
     /// Mouse e tastiera per più PC: come [`Gate::clip`].
     fn desk(&self, _proof: &ClientProof, _hash: &[u8], _peer: IpAddr) -> Result<(Arc<crate::desk::hub::Hub>, String, String), String> {
-        Err("mouse condiviso non disponibile".into())
+        Err(lanusb_core::tr!("mouse condiviso non disponibile", "shared mouse not available").into())
     }
 }
 
@@ -424,8 +424,8 @@ async fn handle(gate: Arc<dyn Gate>, stream: TcpStream, peer: SocketAddr, permit
         Ok::<_, std::io::Error>(ch)
     })
     .await
-    .map_err(|_| anyhow!("tempo scaduto durante l'accordo"))??;
-    let proof: ClientProof = tokio::time::timeout(HANDSHAKE_TIMEOUT, ch.recv_json()).await.map_err(|_| anyhow!("tempo scaduto"))??;
+    .map_err(|_| anyhow!(lanusb_core::tr!("tempo scaduto durante l'accordo", "timed out during the handshake")))??;
+    let proof: ClientProof = tokio::time::timeout(HANDSHAKE_TIMEOUT, ch.recv_json()).await.map_err(|_| anyhow!(lanusb_core::tr!("tempo scaduto", "timed out")))??;
     if proof.busid == crate::desk::BUSID || proof.busid.starts_with(crate::desk::BUSID_LOCAL) {
         let (hub, id, name) = match gate.desk(&proof, &ch.hash, peer.ip()) {
             Ok(x) => x,
@@ -484,14 +484,14 @@ async fn handle(gate: Arc<dyn Gate>, stream: TcpStream, peer: SocketAddr, permit
         Ok(true)
     };
     let got = tokio::select! {
-        r = tokio::time::timeout(FIRST_REQUEST_TIMEOUT, read_first) => r.map_err(|_| anyhow!("nessuna richiesta USB/IP"))??,
+        r = tokio::time::timeout(FIRST_REQUEST_TIMEOUT, read_first) => r.map_err(|_| anyhow!(lanusb_core::tr!("nessuna richiesta USB/IP", "no USB/IP request")))??,
         _ = adm.stop.cancelled() => false,
     };
     if !got {
         return Ok(());
     }
     check_import(&first, &proof.busid).map_err(|e| anyhow!(e))?;
-    let local = TcpStream::connect(adm.usbip).await.with_context(|| format!("demone USB/IP {} non raggiungibile", adm.usbip))?;
+    let local = TcpStream::connect(adm.usbip).await.with_context(|| lanusb_core::tr!(format!("demone USB/IP {} non raggiungibile", adm.usbip), format!("USB/IP daemon {} unreachable", adm.usbip)))?;
     #[cfg(target_os = "linux")]
     let speed = lanusb_core::backend::linux::usb_speed(&proof.busid).map(|s| format!(" ({s} Mbit/s)")).unwrap_or_default();
     #[cfg(not(target_os = "linux"))]

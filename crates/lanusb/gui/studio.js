@@ -154,7 +154,7 @@ function paginate(o, photos) {
 const nextMonth = () => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth() + 1, 15).toISOString().slice(0, 7); };
 /** La griglia di un mese nel riquadro `a` (mm). */
 function drawMonth(g, a, at, k, ink = '#222') {
-  const y = at.getFullYear(), m = at.getMonth(), loc = IT ? 'it-IT' : 'en-GB', days = new Date(y, m + 1, 0).getDate(), first = (at.getDay() + 6) % 7, rows = Math.ceil((first + days) / 7), red = '#c62828', fest = IT ? holidays(y) : new Set();
+  const y = at.getFullYear(), m = at.getMonth(), loc = LOC, days = new Date(y, m + 1, 0).getDate(), first = (at.getDay() + 6) % 7, rows = Math.ceil((first + days) / 7), red = '#c62828', fest = IT ? holidays(y) : new Set();
   const title = Math.min(a.h * 0.17, a.w * 0.105), cw = a.w / 7, top = a.y + title * 1.45, head = Math.min(a.h * 0.08, cw * 0.42), rh = (a.y + a.h - top - head) / rows, fs = Math.min(rh * 0.62, cw * 0.5), name = at.toLocaleDateString(loc, { month: 'long' });
   const put = (t, x, yy, px, col, w = 500, al = 'center') => { g.fillStyle = col; g.textAlign = al; g.textBaseline = 'middle'; g.font = `${w} ${px * k}px "Segoe UI", system-ui, sans-serif`; g.fillText(t, x * k, yy * k); };
   put(name[0].toUpperCase() + name.slice(1), a.x, a.y + title * 0.6, title, ink, 700, 'left'); put(String(y), a.x + a.w, a.y + title * 0.66, title * 0.7, ink, 400, 'right');
@@ -353,7 +353,7 @@ async function printStudio(d, files = [], { preset = '' } = {}) {
   el.dpi.onchange = () => { o.dpi = +el.dpi.value; };
   capsWait.then((c) => {
     if (!c || !c.known || !c.papers.length || !document.contains(view)) return;
-    papers = c.papers.map((p) => ({ name: p.name, w: p.w_mm, h: p.h_mm, label: `${p.name} · ${(p.w_mm / 10).toFixed(1).replace('.', IT ? ',' : '.')} × ${(p.h_mm / 10).toFixed(1).replace('.', IT ? ',' : '.')} cm${p.name === c.default ? L(' (impostata adesso)', ' (set now)') : ''}` }));
+    papers = c.papers.map((p) => ({ name: p.name, w: p.w_mm, h: p.h_mm, label: `${p.name} · ${(p.w_mm / 10).toFixed(1).replace('.', DOT)} × ${(p.h_mm / 10).toFixed(1).replace('.', DOT)} cm${p.name === c.default ? L(' (impostata adesso)', ' (set now)') : ''}` }));
     fillPapers(c.default); options(); draw();
   });
 

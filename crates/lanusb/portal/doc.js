@@ -150,7 +150,7 @@ function docBox(host) {
     // Fotocopia: ogni pagina intera sul foglio, dalla stampante scelta in «Stampa foto».
     const pr = host.querySelector('#doc-print'); if (pr) pr.onclick = async () => {
       const o = state.print || {}, p = state.mail.printers.find((x) => x.key === o.key) || state.mail.printers[0], copies = o.copies || 1;
-      if (!(await sure(T(`Stampare ${n === 1 ? 'la pagina' : `le ${n} pagine`} su ${p.name}${copies > 1 ? `, ${copies} copie` : ''}?`, `Print ${n === 1 ? 'the page' : `the ${n} pages`} on ${p.name}${copies > 1 ? `, ${copies} copies` : ''}?`)))) return;
+      if (!(await sure(T(`Stampare ${n === 1 ? 'la pagina' : `le ${n} pagine`} su ${p.name}${copies > 1 ? `, ${copies} copie` : ''}?`, `Print ${n === 1 ? T('la pagina', 'the page') : T(`le ${n} pagine`, `the ${n} pages`)} on ${p.name}${copies > 1 ? `, ${copies} copies` : ''}?`)))) return;
       printPhotos(d.pages.map((x, i) => new File([x.blob], `${T('Documento', 'Document')}-${i + 1}.jpg`, { type: 'image/jpeg' })), { key: p.key, copies, whole: true }); $('#printbox').scrollIntoView({ block: 'nearest' });
     };
     if (n) host.querySelector('#doc-go').onclick = async (e) => {

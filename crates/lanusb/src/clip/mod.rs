@@ -795,7 +795,7 @@ async fn follow(id: &str, st: &Settings, sh: &Arc<Shared>, mut copies: tokio::sy
         crate::tunnel::connect_clip(None, &addr).await?
     } else {
         let api = crate::net::Connector::system().connect(Some(id)).await?;
-        let peer = api.tunnel_peer().ok_or_else(|| anyhow::anyhow!("server non abbinato"))?;
+        let peer = api.tunnel_peer().ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!("server non abbinato", "server not paired")))?;
         crate::tunnel::connect_clip(Some(&peer), &api.clip_addr().await?).await?
     };
     let (mut rx, mut tx) = ch.messages();

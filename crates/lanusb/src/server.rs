@@ -305,7 +305,7 @@ fn err<T>(code: StatusCode, msg: impl Into<String>) -> ApiResult<T> {
 impl Server {
     pub fn new(cfg: ServerConfig) -> anyhow::Result<Arc<Self>> {
         let store = SettingsStore::open(&cfg.data_dir)?;
-        let identity = Identity::load_or_create(&cfg.data_dir).map_err(|e| lanusb_core::tr!(anyhow::anyhow!("identità del PC non leggibile: {e}"), anyhow::anyhow!("PC identity unreadable: {e}")))?;
+        let identity = Identity::load_or_create(&cfg.data_dir).map_err(|e| anyhow::anyhow!("{}", lanusb_core::tr!(format!("identità del PC non leggibile: {e}"), format!("PC identity unreadable: {e}"))))?;
         let registry = ClientRegistry::load(&cfg.data_dir);
         let jobs = crate::jobs::JobsService::new(&cfg.data_dir, cfg.scanner.clone(), cfg.print_sink.clone())?;
         Ok(Arc::new(Self {
@@ -513,6 +513,7 @@ impl Server {
         r.layer(tower_http::decompression::RequestDecompressionLayer::new())
             .layer(axum::middleware::from_fn_with_state(self.clone(), crate::portal::hotspot::fence))
             .layer(axum::middleware::from_fn(crate::guard::layer))
+            .layer(axum::middleware::from_fn(crate::language::layer))
             .with_state(self.clone())
     }
 
@@ -1989,7 +1990,7 @@ impl Server {
             JobKind::Print => e.kind == DeviceKind::Printer,
         };
         if !ok_kind {
-            return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è {}", e.info.description, if kind == JobKind::Scan { "uno scanner" } else { "una stampante" }), format!("{} is not {}", e.info.description, if kind == JobKind::Scan { "uno scanner" } else { "una stampante" }))));
+            return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è {}", e.info.description, if kind == JobKind::Scan { "uno scanner" } else { "una stampante" }), format!("{} is not {}", e.info.description, if kind == JobKind::Scan { "a scanner" } else { "a printer" }))));
         }
         if client.trim().is_empty() {
             return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("nome client mancante", "client name missing").into()));
@@ -2538,10 +2539,10 @@ async fn print_queue_unblock(State(s): State<Arc<Server>>, who: Option<axum::Ext
         if !deleting.is_empty() {
             match sp.purge_stuck(&queue, &deleting) {
                 Ok(()) => done.push(match deleting.len() {
-                    1 => lanusb_core::tr!("tolto il documento rimasto «in eliminazione» (servizio di stampa riavviato)", "removed the document stuck «deleting» (print service restarted)").to_string(),
-                    n => lanusb_core::tr!(format!("tolti {n} documenti rimasti «in eliminazione» (servizio di stampa riavviato)"), format!("removed {n} documents stuck «deleting» (print service restarted)")),
+                    1 => lanusb_core::tr!("tolto il documento rimasto «in eliminazione» (servizio di stampa riavviato)", "removed the document stuck “deleting” (print service restarted)").to_string(),
+                    n => lanusb_core::tr!(format!("tolti {n} documenti rimasti «in eliminazione» (servizio di stampa riavviato)"), format!("removed {n} documents stuck “deleting” (print service restarted)")),
                 }),
-                Err(e) => done.push(lanusb_core::tr!(format!("lavori «in eliminazione» non tolti: {e}"), format!("jobs «deleting» not removed: {e}"))),
+                Err(e) => done.push(lanusb_core::tr!(format!("lavori «in eliminazione» non tolti: {e}"), format!("jobs “deleting” not removed: {e}"))),
             }
         }
         for j in &jobs {
@@ -2554,8 +2555,8 @@ async fn print_queue_unblock(State(s): State<Arc<Server>>, who: Option<axum::Ext
             };
             match action {
                 Some(a) => match sp.control(&queue, j.id, a) {
-                    Ok(()) => done.push(lanusb_core::tr!(format!("«{}» rimandato in stampa", j.document), format!("«{}» sent to print again", j.document))),
-                    Err(e) => done.push(lanusb_core::tr!(format!("«{}» non rimandato: {e}", j.document), format!("«{}» not sent again: {e}", j.document))),
+                    Ok(()) => done.push(lanusb_core::tr!(format!("«{}» rimandato in stampa", j.document), format!("“{}” sent to print again", j.document))),
+                    Err(e) => done.push(lanusb_core::tr!(format!("«{}» non rimandato: {e}", j.document), format!("“{}” not sent again: {e}", j.document))),
                 },
                 None if p != JobProblem::Deleting => done.push(format!(
                     "«{}»: {} — {}",
@@ -3841,7 +3842,7 @@ async fn watch_blocking(s: &Arc<Server>, key: &str, who: &Option<axum::Extension
     let (s, key) = (s.clone(), key.to_string());
     tokio::task::spawn_blocking(move || s.watch_camera(&key, client.as_deref()))
         .await
-        .unwrap_or_else(|e| Err((StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: format!("errore interno: {e}") }))))
+        .unwrap_or_else(|e| Err((StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: lanusb_core::tr!(format!("errore interno: {e}"), format!("internal error: {e}")) }))))
 }
 
 async fn video_stream(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>) -> axum::response::Response {
@@ -3907,7 +3908,7 @@ async fn audio_stream(State(s): State<Arc<Server>>, who: Option<axum::Extension<
         match tokio::task::spawn_blocking(move || s.listen_audio(&key, client.as_deref(), format)).await {
             Ok(Ok(l)) => l,
             Ok(Err(e)) => return e.into_response(),
-            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: format!("errore interno: {e}") })).into_response(),
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiError { error: lanusb_core::tr!(format!("errore interno: {e}"), format!("internal error: {e}")) })).into_response(),
         }
     };
     let raw = q.format.as_deref() == Some("pcm");
@@ -4801,14 +4802,14 @@ async fn list_clients(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectIn
 }
 
 fn find_client(s: &Server, q: &str) -> Result<String, (StatusCode, Json<ApiError>)> {
-    s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner).registry.find(q).map(|c| c.id.clone()).ok_or((StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!(format!("nessun client «{q}»"), format!("no client «{q}»")) })))
+    s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner).registry.find(q).map(|c| c.id.clone()).ok_or((StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!(format!("nessun client «{q}»"), format!("no client “{q}”")) })))
 }
 
 async fn approve_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(q): Path<String>) -> ApiResult<Vec<ClientRecord>> {
     loopback_only(&addr)?;
     match s.approve_client(&q) {
         Some(removed) => Ok(Json(removed)),
-        None => err(StatusCode::NOT_FOUND, lanusb_core::tr!(format!("nessun client «{q}»"), format!("no client «{q}»"))),
+        None => err(StatusCode::NOT_FOUND, lanusb_core::tr!(format!("nessun client «{q}»"), format!("no client “{q}”"))),
     }
 }
 
@@ -4893,7 +4894,7 @@ impl TunnelGate {
         let s = &self.0;
         let a = s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let rec = a.registry.get(&p.id).filter(|r| r.status == ClientStatus::Approved).ok_or_else(|| lanusb_core::tr!("client non abbinato o non approvato", "client not paired or not approved").to_string())?;
-        let key = identity::public_from_hex(&rec.public_key).ok_or("chiave del client non valida")?;
+        let key = identity::public_from_hex(&rec.public_key).ok_or(lanusb_core::tr!("chiave del client non valida", "invalid client key"))?;
         let msg = crate::tunnel::client_message(&s.identity.id(), &p.id, &p.session, &p.busid, hash);
         if !identity::verify(&key, &msg, &p.sig) {
             return Err(lanusb_core::tr!("firma del client non valida", "invalid client signature").into());
@@ -4930,7 +4931,7 @@ impl crate::tunnel::Gate for TunnelGate {
         if let Some(n) = p.busid.strip_prefix(crate::tunnel::CLIP_LOCAL) {
             // Agente di questo PC (chi è qui può già comandare il server).
             if !peer.is_loopback() || n.is_empty() || n.len() > 64 {
-                return Err("solo da questo PC".into());
+                return Err(lanusb_core::tr!("solo da questo PC", "only from this PC").into());
             }
             return Ok((s.clip.clone(), String::new(), n.into()));
         }
@@ -4941,7 +4942,7 @@ impl crate::tunnel::Gate for TunnelGate {
         let s = &self.0;
         if let Some(n) = p.busid.strip_prefix(crate::desk::BUSID_LOCAL) {
             if !peer.is_loopback() || n.is_empty() || n.len() > 64 {
-                return Err("solo da questo PC".into());
+                return Err(lanusb_core::tr!("solo da questo PC", "only from this PC").into());
             }
             return Ok((s.desk.clone(), String::new(), n.into()));
         }
@@ -4952,7 +4953,7 @@ impl crate::tunnel::Gate for TunnelGate {
         let s = &self.0;
         if let Some(n) = p.busid.strip_prefix(crate::cast::BUSID_LOCAL) {
             if !peer.is_loopback() || n.is_empty() || n.len() > 64 {
-                return Err("solo da questo PC".into());
+                return Err(lanusb_core::tr!("solo da questo PC", "only from this PC").into());
             }
             return Ok((s.cast.clone(), String::new(), n.into()));
         }
@@ -5280,7 +5281,7 @@ impl Server {
         if usb {
             return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("questa postazione non è ammessa per la scheda Wi‑Fi del server", "this workstation is not allowed for the server's Wi‑Fi adapter")));
         }
-        Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il server non condivide la sua connessione: metti la scheda Wi‑Fi in condivisione o attiva «Condividi internet con i client» sul server, in Strumenti → Internet", "the server does not share its connection: share the Wi‑Fi adapter or turn on «Share internet with clients» on the server, in Tools → Internet")))
+        Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il server non condivide la sua connessione: metti la scheda Wi‑Fi in condivisione o attiva «Condividi internet con i client» sul server, in Strumenti → Internet", "the server does not share its connection: share the Wi‑Fi adapter or turn on “Share internet with clients” on the server, in Tools → Internet")))
     }
 
     fn known_client_ip(&self, ip: IpAddr) -> bool {

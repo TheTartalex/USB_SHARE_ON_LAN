@@ -125,9 +125,10 @@ Page custom ShortcutsPage ShortcutsPageLeave
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
-; Lingua: quella di Windows se è l'italiano, altrimenti inglese (la prima).
+; Lingua: quella di Windows se c'è, altrimenti inglese (la prima).
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Italian"
+!include "lingue.nsh"
 
 LangString WelcomeTitle ${LANG_ENGLISH} "${APP} ${VERSION} setup"
 LangString WelcomeTitle ${LANG_ITALIAN} "Installazione di ${APP} ${VERSION}"
@@ -250,7 +251,7 @@ LangString ScAppMenuL ${LANG_ENGLISH} "LanUSB in the Start menu"
 LangString ScAppMenuL ${LANG_ITALIAN} "LanUSB nel menu Start"
 LangString ScAppDeskL ${LANG_ENGLISH} "LanUSB on the desktop"
 LangString ScAppDeskL ${LANG_ITALIAN} "LanUSB sul desktop"
-LangString ScPrintL ${LANG_ENGLISH} "«Print with LanUSB» in the right-click menu of images"
+LangString ScPrintL ${LANG_ENGLISH} "“Print with LanUSB” in the right-click menu of images"
 LangString ScPrintL ${LANG_ITALIAN} "«Stampa con LanUSB» nel menu del tasto destro delle immagini"
 LangString ScAppsMenuL ${LANG_ENGLISH} "Remote programs of the server in the Start menu"
 LangString ScAppsMenuL ${LANG_ITALIAN} "Programmi remoti del server nel menu Start"

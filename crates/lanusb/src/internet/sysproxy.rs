@@ -188,10 +188,10 @@ mod imp {
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod imp {
     pub fn read() -> Result<Vec<(String, String)>, String> {
-        Err("non disponibile".into())
+        Err(lanusb_core::tr!("non disponibile", "not available").into())
     }
     pub fn apply(_: &str, _: &str, _: u16) -> Result<(), String> {
-        Err("non disponibile".into())
+        Err(lanusb_core::tr!("non disponibile", "not available").into())
     }
     pub fn restore(_: &[(String, String)]) -> Result<(), String> {
         Ok(())

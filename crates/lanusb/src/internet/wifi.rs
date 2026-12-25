@@ -99,11 +99,10 @@ mod imp {
 
     fn nmcli(args: &[&str], secs: u64) -> Result<String, String> {
         lanusb_core::backend::run_limited("nmcli", args, secs).map_err(|e| {
-            let e = e.to_string();
-            if e.contains("non trovato") || e.contains("not found") {
+            if matches!(e, lanusb_core::backend::BackendError::Spawn { .. }) {
                 lanusb_core::tr!("serve NetworkManager (nmcli) per gestire il Wi‑Fi del server", "NetworkManager (nmcli) is needed to manage the server's Wi‑Fi").to_string()
             } else {
-                e
+                e.to_string()
             }
         })
     }
@@ -220,7 +219,7 @@ mod imp {
                 let r = WlanGetAvailableNetworkList(self.0, g, 0, std::ptr::null(), &mut nl);
                 if r != 0 {
                     return Err(if r == 5 {
-                        lanusb_core::tr!("Windows nega l'elenco delle reti: attiva «Posizione» nelle impostazioni di privacy del server", "Windows denies the network list: turn on «Location» in the server's privacy settings").into()
+                        lanusb_core::tr!("Windows nega l'elenco delle reti: attiva «Posizione» nelle impostazioni di privacy del server", "Windows denies the network list: turn on “Location” in the server's privacy settings").into()
                     } else {
                         format!("WlanGetAvailableNetworkList: {r}")
                     });
@@ -301,7 +300,7 @@ mod imp {
         let w = Wlan::open()?;
         let g = pick(&w, interface)?;
         let nets = w.available(&g)?;
-        let net = nets.iter().find(|n| ssid_of(n) == ssid).ok_or_else(|| lanusb_core::tr!(format!("la rete «{ssid}» non è visibile dal server"), format!("network «{ssid}» is not visible from the server")))?;
+        let net = nets.iter().find(|n| ssid_of(n) == ssid).ok_or_else(|| lanusb_core::tr!(format!("la rete «{ssid}» non è visibile dal server"), format!("network “{ssid}” is not visible from the server")))?;
         let has_profile = net.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE != 0 && password.is_none();
         let profile_name: Vec<u16> = if has_profile { wide(&net.strProfileName) } else { ssid.to_string() }.encode_utf16().chain(std::iter::once(0)).collect();
         if !has_profile {

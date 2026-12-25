@@ -141,7 +141,7 @@ pub enum Change {
 impl Change {
     pub fn describe_it(&self) -> String {
         match self {
-            Change::FirewallRule { name } => crate::tr!(format!("regola del firewall «{name}»"), format!("firewall rule «{name}»")),
+            Change::FirewallRule { name } => crate::tr!(format!("regola del firewall «{name}»"), format!("firewall rule “{name}”")),
             Change::DefenderExclusion { process } => crate::tr!(format!("eccezione di Microsoft Defender per {process}"), format!("Microsoft Defender exclusion for {process}")),
             Change::ControlledFolderApp { app } => crate::tr!(format!("{app} ammesso nelle cartelle protette dal ransomware"), format!("{app} allowed in ransomware-protected folders")),
             Change::ScheduledTask { path, name } => crate::tr!(format!("attività pianificata {path}{name}"), format!("scheduled task {path}{name}")),
@@ -159,7 +159,7 @@ impl Change {
             Change::TrustedPeople { thumbprint } => crate::tr!(format!("certificato del menu di Windows 11 {thumbprint}"), format!("Windows 11 menu certificate {thumbprint}")),
             Change::AppxPackage { name } => crate::tr!(format!("pacchetto {name} (menu di Windows 11)"), format!("package {name} (Windows 11 menu)")),
             Change::CreatedFile { path } => crate::tr!(format!("file {}", path.display()), format!("file {}", path.display())),
-            Change::UfwRule { rule } => crate::tr!(format!("regola ufw «{rule}»"), format!("ufw rule «{rule}»")),
+            Change::UfwRule { rule } => crate::tr!(format!("regola ufw «{rule}»"), format!("ufw rule “{rule}”")),
             Change::FirewalldPort { port } => crate::tr!(format!("porta firewalld {port}"), format!("firewalld port {port}")),
             Change::SystemdUnit { name } => crate::tr!(format!("servizio {name}"), format!("service {name}")),
             Change::LaunchdJob { plist } => crate::tr!(format!("servizio {}", plist.display()), format!("service {}", plist.display())),
@@ -852,7 +852,7 @@ pub fn windows_setup(sys: &dyn Sys, inst: &WinInstall, journal: &mut Journal) ->
         let public = std::env::var_os("PUBLIC").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Users\Public"));
         let lnk = public.join("Desktop").join("USBip.lnk");
         if lnk.is_file() && std::fs::remove_file(&lnk).is_ok() {
-            log.push(crate::tr!("✓ tolta l'icona «USBip» dal desktop", "✓ removed the «USBip» desktop icon").to_string());
+            log.push(crate::tr!("✓ tolta l'icona «USBip» dal desktop", "✓ removed the “USBip” desktop icon").to_string());
         }
     }
 
@@ -1042,7 +1042,7 @@ pub fn install_virtual_display(sys: &dyn Sys, journal: &mut Journal, inf: &Path,
     }
     Err(crate::backend::BackendError::Unavailable(crate::tr!(
         format!("il dispositivo dello schermo virtuale non funziona ({}): riavvia il PC e riprova; se resta così, in Gestione dispositivi → Schede video → «Virtual Display Driver» guarda il messaggio di errore", state.trim()),
-        format!("the virtual screen device does not work ({}): restart the PC and try again; if it stays like this, see the error in Device Manager → Display adapters → «Virtual Display Driver»", state.trim())
+        format!("the virtual screen device does not work ({}): restart the PC and try again; if it stays like this, see the error in Device Manager → Display adapters → “Virtual Display Driver”", state.trim())
     )))
 }
 

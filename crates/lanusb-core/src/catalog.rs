@@ -246,6 +246,15 @@ pub fn apps_for(kind: DeviceKind, vid: Option<u16>) -> Vec<&'static KnownApp> {
         .collect()
 }
 
+/// Il nome da mostrare: i programmi di Windows cambiano nome con la lingua.
+pub fn shown(name: &str) -> String {
+    match name {
+        "Fax e scanner di Windows" => crate::tr!("Fax e scanner di Windows", "Windows Fax and Scan").into(),
+        "Fotocamera di Windows" => crate::tr!("Fotocamera di Windows", "Windows Camera").into(),
+        n => n.into(),
+    }
+}
+
 /// Il catalogo riconosce il processo? (usato per dare un nome leggibile).
 pub fn app_for_process(process: &str) -> Option<&'static KnownApp> {
     APPS.iter().find(|a| a.processes.iter().any(|p| glob_match(p, process)))

@@ -60,7 +60,7 @@ function labelTable(txt) {
 }
 /** Riempie i segnaposto: {colonna}, {n}, {n:4}, {data}. */
 function labelFill(t, names, row, n) {
-  return t.replace(/\{([^{}]+)\}/g, (m, k) => { const [a, w] = k.trim().toLowerCase().split(':'); if (a === 'n') return String(n).padStart(Math.min(12, +w || 0), '0'); if (a === 'data' || a === 'date') return new Date().toLocaleDateString(IT ? 'it-IT' : 'en-GB'); const i = names.indexOf(k.trim().toLowerCase()); return i >= 0 ? row[i] || '' : m; });
+  return t.replace(/\{([^{}]+)\}/g, (m, k) => { const [a, w] = k.trim().toLowerCase().split(':'); if (a === 'n') return String(n).padStart(Math.min(12, +w || 0), '0'); if (['data', 'date', 'datum', 'fecha'].includes(a)) return new Date().toLocaleDateString(LOC); const i = names.indexOf(k.trim().toLowerCase()); return i >= 0 ? row[i] || '' : m; });
 }
 
 async function pageLabels(main, arg, alive) {
@@ -97,7 +97,7 @@ async function pageLabels(main, arg, alive) {
   const dims = () => { const s = sheet(); if (s[0]) return [s[4], s[5]]; if (c.size === 'x') return [+c.w || 62, +c.h || 29]; return c.size.split('x').map(Number); };
   /** Tutte le etichette: { lines, code }. */
   function items() {
-    const out = [], one = (names, row, n) => { let k = c.copies; const q = names.findIndex((x) => ['copie', 'copies', 'qta', 'qtà', 'quantità', 'qty'].includes(x)); if (q >= 0 && row[q] !== undefined && row[q] !== '') k = Math.max(0, Math.min(500, parseInt(row[q], 10) || 0)) * c.copies; const it = { lines: labelFill(c.text, names, row, n).split('\n').map((x) => x.trimEnd()), code: c.code ? labelFill(c.value, names, row, n).trim() : '', k }; if (k) out.push(it); };
+    const out = [], one = (names, row, n) => { let k = c.copies; const q = names.findIndex((x) => ['copie', 'copies', 'kopien', 'copias', 'cópias', 'kopieën', 'kopie', 'qta', 'qtà', 'quantità', 'qty', 'quantity', 'anzahl', 'menge', 'quantité', 'cantidad', 'quantidade', 'aantal', 'ilość'].includes(x)); if (q >= 0 && row[q] !== undefined && row[q] !== '') k = Math.max(0, Math.min(500, parseInt(row[q], 10) || 0)) * c.copies; const it = { lines: labelFill(c.text, names, row, n).split('\n').map((x) => x.trimEnd()), code: c.code ? labelFill(c.value, names, row, n).trim() : '', k }; if (k) out.push(it); };
     if (c.serie === 'count') for (let i = 0; i < Math.min(2000, c.count); i++) one([], [], +c.from + i);
     else { const t = labelTable(c.table); t.rows.slice(0, 5000).forEach((r, i) => one(t.names, r, i + 1)); }
     return out;
@@ -167,7 +167,7 @@ async function pageLabels(main, arg, alive) {
     try { await needQr(p.its.filter(Boolean)); } catch (e) { if (alive()) $('#la-err').textContent = e.message; return; }
     if (me !== turn || !alive()) return; const r = render(p, +c.dpi); r.cv.className = 'la-cv'; $('#la-prev').replaceChildren(r.cv); $('#la-err').textContent = r.err;
   }
-  const num0 = (n) => n.toLocaleString(IT ? 'it-IT' : 'en-GB');
+  const num0 = (n) => n.toLocaleString(LOC);
   /** Tutte le pagine, con la prima riga sbagliata segnalata prima di stampare. */
   async function check() { await needQr(list); if (c.code) for (let i = 0; i < pg.length; i++) { const { err } = render(pg[i], +c.dpi); if (err) { page = i; await show(); throw new Error(err); } if (i % 20 === 19) await new Promise((ok) => setTimeout(ok)); } }
   async function work(btn, f) { if (busy) return; busy = true; const t = btn.textContent; btn.disabled = true; try { await f((x) => { btn.textContent = x; }); } catch (e) { toast(e.message, true); } busy = false; if (!alive()) return; btn.textContent = t; show(); }

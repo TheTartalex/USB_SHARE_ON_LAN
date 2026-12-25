@@ -131,7 +131,8 @@ Wi‑Fi. Ogni foto nuova compare da sola, con gli stessi strumenti.
 
 In **Strumenti → Clienti con il telefono**. Il cliente inquadra un
 QR con la fotocamera: nessuna app, nessun abbinamento, pagina nella sua lingua
-(italiano, inglese, tedesco, francese, spagnolo).
+(italiano, inglese, tedesco, francese, spagnolo, portoghese, olandese,
+polacco).
 
 - **Ricevi foto**: il cliente sceglie le foto (anche tante insieme, e PDF),
   scrive nome e richieste, preme «Ho finito». Al PC che ha creato il QR arriva

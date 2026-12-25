@@ -172,9 +172,9 @@ pub fn describe(e: &Event) -> String {
         EventKind::Revoked { client, reason: RevokeReason::Released } => tr!(format!("{d} rilasciato da {client}"), format!("{d} released by {client}")),
         EventKind::Revoked { client, reason } => tr!(format!("{d} tolto a {client} ({})", reason.label_it()), format!("{d} taken from {client} ({})", reason.label_it())),
         EventKind::HandoffRequested { client, to } => tr!(format!("{to} chiede {d} a {client}"), format!("{to} asks {client} for {d}")),
-        EventKind::JobWaitingConfirm { client, title, .. } => tr!(format!("{d}: «{title}» di {client} aspetta l'originale"), format!("{d}: «{title}» from {client} waits for the original")),
-        EventKind::JobDone { client, title, .. } => tr!(format!("{d}: «{title}» di {client} completato"), format!("{d}: «{title}» from {client} done")),
-        EventKind::JobFailed { client, title, error, .. } => tr!(format!("{d}: «{title}» di {client} non riuscito: {error}"), format!("{d}: «{title}» from {client} failed: {error}")),
+        EventKind::JobWaitingConfirm { client, title, .. } => tr!(format!("{d}: «{title}» di {client} aspetta l'originale"), format!("{d}: “{title}” from {client} waits for the original")),
+        EventKind::JobDone { client, title, .. } => tr!(format!("{d}: «{title}» di {client} completato"), format!("{d}: “{title}” from {client} done")),
+        EventKind::JobFailed { client, title, error, .. } => tr!(format!("{d}: «{title}» di {client} non riuscito: {error}"), format!("{d}: “{title}” from {client} failed: {error}")),
         EventKind::PrinterAlert { text, .. } => format!("{d}: {text}"),
         EventKind::Plugged => tr!(format!("{d} collegato al server"), format!("{d} plugged into the server")),
         EventKind::Unplugged => tr!(format!("{d} staccato dal server"), format!("{d} unplugged from the server")),
@@ -208,32 +208,32 @@ pub fn notification(e: &Event, server: &str) -> Option<crate::notify::Note> {
     Some(match &e.kind {
         EventKind::JobWaitingConfirm { title, .. } => Note {
             title: tr!(format!("Tocca a te su {d}"), format!("Your turn on {d}")),
-            body: tr!(format!("«{title}»: metti l'originale sullo scanner e conferma in LanUSB."), format!("«{title}»: place the original on the scanner and confirm in LanUSB.")),
+            body: tr!(format!("«{title}»: metti l'originale sullo scanner e conferma in LanUSB."), format!("“{title}”: place the original on the scanner and confirm in LanUSB.")),
             actions: vec![open_jobs],
         },
         EventKind::JobDone { title, scan: true, .. } => Note {
             title: tr!(format!("Scansione pronta su {d}"), format!("Scan ready on {d}")),
-            body: tr!(format!("«{title}» è pronta da scaricare."), format!("«{title}» is ready to download.")),
+            body: tr!(format!("«{title}» è pronta da scaricare."), format!("“{title}” is ready to download.")),
             actions: vec![open_jobs],
         },
         EventKind::JobDone { title, job, scan: false, .. } if job.starts_with("bt-") => Note {
             title: tr!("File inviato via Bluetooth", "File sent over Bluetooth").into(),
-            body: format!("«{title}»"),
+            body: tr!(format!("«{title}»"), format!("“{title}”")),
             actions: vec![],
         },
         EventKind::JobFailed { title, job, error, .. } if job.starts_with("bt-") => Note {
             title: tr!("Invio Bluetooth non riuscito", "Bluetooth send failed").into(),
-            body: format!("«{title}»: {error}"),
+            body: tr!(format!("«{title}»: {error}"), format!("“{title}”: {error}")),
             actions: vec![],
         },
         EventKind::JobDone { title, scan: false, .. } => Note {
             title: tr!(format!("Stampa completata su {d}"), format!("Print completed on {d}")),
-            body: format!("«{title}»"),
+            body: tr!(format!("«{title}»"), format!("“{title}”")),
             actions: vec![],
         },
         EventKind::Guest { name, count, chosen, .. } => Note {
             title: guest_text(name, *count, *chosen),
-            body: format!("«{d}»"),
+            body: tr!(format!("«{d}»"), format!("“{d}”")),
             actions: vec![NoteAction { label: tr!("Apri", "Open").into(), url: crate::notify::url("open", &[("page", "clienti"), ("server", server)]) }],
         },
         EventKind::Motion { .. } => Note {
@@ -248,7 +248,7 @@ pub fn notification(e: &Event, server: &str) -> Option<crate::notify::Note> {
         },
         EventKind::JobFailed { title, error, .. } => Note {
             title: tr!(format!("Lavoro non riuscito su {d}"), format!("Job failed on {d}")),
-            body: format!("«{title}»: {error}"),
+            body: tr!(format!("«{title}»: {error}"), format!("“{title}”: {error}")),
             actions: vec![open_jobs],
         },
         _ => return None,

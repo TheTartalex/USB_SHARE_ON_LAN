@@ -84,7 +84,7 @@ impl Tls {
         let params = ca_params(name);
         let (ca_key, ca_pem, ca_der) = match (std::fs::read_to_string(&key_path), std::fs::read_to_string(&cert_path)) {
             (Ok(k), Ok(c)) if KeyPair::from_pem(&k).is_ok() && c.contains("BEGIN CERTIFICATE") => {
-                let der = pem_to_der(&c).ok_or_else(|| anyhow::anyhow!("certificato dell'autorità illeggibile"))?;
+                let der = pem_to_der(&c).ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!("certificato dell'autorità illeggibile", "the authority certificate cannot be read")))?;
                 (KeyPair::from_pem(&k)?, c, der)
             }
             _ => {

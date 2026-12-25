@@ -57,13 +57,13 @@ pub struct Job<S> {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JobError {
-    #[error("lavoro sconosciuto")]
+    #[error("{}", crate::tr!("lavoro sconosciuto", "unknown job"))]
     Unknown,
-    #[error("il lavoro è di un altro client")]
+    #[error("{}", crate::tr!("il lavoro è di un altro client", "the job belongs to another client"))]
     NotOwner,
-    #[error("il lavoro non è più annullabile")]
+    #[error("{}", crate::tr!("il lavoro non è più annullabile", "the job can no longer be cancelled"))]
     NotCancellable,
-    #[error("il lavoro non aspetta conferma")]
+    #[error("{}", crate::tr!("il lavoro non aspetta conferma", "the job is not waiting for confirmation"))]
     NotWaiting,
 }
 

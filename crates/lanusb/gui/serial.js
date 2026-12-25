@@ -58,7 +58,7 @@ function serialPlot(box) {
   const series = new Map(), MAX = 6000; let span = 30, hover = null, raf = 0, last = 0;
   box.innerHTML = `<div class="sp-top"><div class="sp-leg" role="list"></div><label class="meta">${L('Ultimi', 'Last')} <select>${[[10, '10 s'], [30, '30 s'], [120, '2 min'], [600, '10 min']].map(([v, t]) => `<option value="${v}" ${v === 30 ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div><div class="sp-c"><canvas role="img" aria-label="${L('Grafico dei valori ricevuti', 'Chart of the received values')}"></canvas><div class="sp-tip" hidden></div><p class="meta sp-no">${L('Qui compaiono i numeri che arrivano: «nome:valore», o numeri separati da virgole o spazi.', 'Numbers show up here as they arrive: “name:value”, or numbers separated by commas or spaces.')}</p></div>`;
   const cv = box.querySelector('canvas'), g = cv.getContext('2d'), leg = box.querySelector('.sp-leg'), tip = box.querySelector('.sp-tip'), css = (n) => getComputedStyle(box).getPropertyValue(n).trim();
-  const fmt = (v) => (Math.abs(v) >= 1000 ? Math.round(v) : +v.toPrecision(5)).toLocaleString(IT ? 'it-IT' : 'en-GB'); let map = null;
+  const fmt = (v) => (Math.abs(v) >= 1000 ? Math.round(v) : +v.toPrecision(5)).toLocaleString(LOC); let map = null;
   const legend = () => { leg.innerHTML = [...series].map(([n, s]) => `<button type="button" role="listitem" class="${s.off ? 'off' : ''}" data-n="${esc(n)}" title="${L('Mostra o nascondi', 'Show or hide')}"><i style="background:var(--v${s.i})"></i>${esc(n)} <b></b></button>`).join(''); leg.querySelectorAll('button').forEach((b) => (b.onclick = () => { const s = series.get(b.dataset.n); s.off = !s.off; b.classList.toggle('off', s.off); draw(); })); };
   function add(list, t) {
     for (const [n, v] of list) { let s = series.get(n); if (!s) { if (series.size >= 8) continue; s = { i: series.size + 1, p: [], off: false }; series.set(n, s); legend(); } s.p.push([t, v]); if (s.p.length > MAX) s.p.splice(0, MAX / 4); }
@@ -84,7 +84,7 @@ function serialPlot(box) {
   }
   cv.onpointermove = (e) => { const r = cv.getBoundingClientRect(); hover = map ? Math.max(map.x0, Math.min(map.x1, e.clientX - r.left)) : null; draw(); }; cv.onpointerleave = () => { hover = null; draw(); };
   box.querySelector('select').onchange = (e) => { span = +e.target.value; draw(); };
-  return { add, draw, clear() { series.clear(); legend(); draw(); }, csv() { const r = []; for (const [n, s] of series) for (const [t, v] of s.p) r.push([t, n, v]); r.sort((a, b) => a[0] - b[0]); return `${L('ora;nome;valore', 'time;name;value')}\r\n${r.map(([t, n, v]) => `${new Date(t).toISOString()};${n};${IT ? String(v).replace('.', ',') : v}`).join('\r\n')}\r\n`; }, get size() { return series.size; } };
+  return { add, draw, clear() { series.clear(); legend(); draw(); }, csv() { const r = []; for (const [n, s] of series) for (const [t, v] of s.p) r.push([t, n, v]); r.sort((a, b) => a[0] - b[0]); return `${L('ora;nome;valore', 'time;name;value')}\r\n${r.map(([t, n, v]) => `${new Date(t).toISOString()};${n};${DOT === ',' ? String(v).replace('.', ',') : v}`).join('\r\n')}\r\n`; }, get size() { return series.size; } };
 }
 
 async function serialDialog(d, net = false) {

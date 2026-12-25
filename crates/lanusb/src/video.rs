@@ -449,7 +449,7 @@ pub fn camera_source(description: &str, busid: &str, camera_id: Option<&str>, mo
         } else {
             lanusb_core::tr!(
                 format!("nessuna videocamera corrisponde a «{description}» (trovate: {}): scegline una nelle impostazioni del dispositivo", cams.join(", ")),
-                format!("no camera matches «{description}» (found: {}): pick one in the device settings", cams.join(", "))
+                format!("no camera matches “{description}” (found: {}): pick one in the device settings", cams.join(", "))
             )
         }
     };

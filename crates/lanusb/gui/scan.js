@@ -259,10 +259,10 @@ async function scanDialog(d) {
       const j = await run(bodyOf(c)); if (!j) return;
       const n = Math.max(1, (j.files || []).length); const t = new Date();
       for (let i = 1; i <= n; i++) {
-        msg(L(`Ricevo ${n > 1 ? `il file ${i} di ${n}` : 'il file'}…`, `Receiving ${n > 1 ? `file ${i} of ${n}` : 'the file'}…`));
+        msg(L(`Ricevo ${n > 1 ? `il file ${i} di ${n}` : 'il file'}…`, `Receiving ${n > 1 ? L(`il file ${i} di ${n}`, `file ${i} of ${n}`) : L('il file', 'the file')}…`));
         const r = await fetch(`/api/p/s/jobs/${enc(j.id)}/result/${i}?client=${enc(S.me.name)}`); if (!r.ok) throw new Error(L('file non arrivato: lo trovi in «Attività e code»', 'file did not arrive: find it in “Activity and queues”'));
         const blob = await r.blob(); if (!alive()) return; const ext = { jpeg: 'jpg', tiff: 'tif', png: 'png', pdf: 'pdf' }[c.format];
-        const p = { blob, url: URL.createObjectURL(blob), dpi: c.dpi, rot: 0, name: `${L('scansione', 'scan')} ${t.toLocaleString(IT ? 'it-IT' : 'en-GB').replace(/[/:]/g, '-').replace(',', '')}${n > 1 ? ' ' + i : ''}.${ext}`, view: ['jpeg', 'png'].includes(c.format), ext };
+        const p = { blob, url: URL.createObjectURL(blob), dpi: c.dpi, rot: 0, name: `${L('scansione', 'scan')} ${t.toLocaleString(LOC).replace(/[/:]/g, '-').replace(',', '')}${n > 1 ? ' ' + i : ''}.${ext}`, view: ['jpeg', 'png'].includes(c.format), ext };
         pages.push(p); if (el.autosave.checked) downloadUrl(p.url, p.name);
       }
       msg(n > 1 ? L(`${n} file pronti`, `${n} files ready`) + (el.autosave.checked ? L(', salvati in Download', ', saved in Downloads') : '') : L('Scansione pronta', 'Scan ready') + (el.autosave.checked ? L(' e salvata in Download. Metti il prossimo originale e premi di nuovo «Scansiona» per aggiungerlo.', ' and saved in Downloads. Place the next original and press “Scan” again to add it.') : ''));

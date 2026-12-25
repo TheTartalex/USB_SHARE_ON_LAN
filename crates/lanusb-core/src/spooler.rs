@@ -449,7 +449,7 @@ impl PrintSpooler for WindowsSpooler {
     fn jobs(&self, queue: &str) -> Result<Vec<SysJob>> {
         #[cfg(windows)]
         {
-            native_jobs(queue).ok_or_else(|| crate::backend::BackendError::NotFound(crate::tr!(format!("coda di stampa «{queue}» non trovata"), format!("print queue «{queue}» not found"))))
+            native_jobs(queue).ok_or_else(|| crate::backend::BackendError::NotFound(crate::tr!(format!("coda di stampa «{queue}» non trovata"), format!("print queue “{queue}” not found"))))
         }
         #[cfg(not(windows))]
         {

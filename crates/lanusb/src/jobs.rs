@@ -120,11 +120,11 @@ pub struct JobsService {
 pub enum JobsError {
     #[error("{0}")]
     Invalid(String),
-    #[error("lavoro sconosciuto")]
+    #[error("{}", lanusb_core::tr!("lavoro sconosciuto", "unknown job"))]
     Unknown,
     #[error(transparent)]
     Job(#[from] lanusb_core::autoshare::jobs::JobError),
-    #[error("file non salvato: {0}")]
+    #[error("{}", lanusb_core::tr!(format!("file non salvato: {0}", .0), format!("file not saved: {0}", .0)))]
     Io(#[from] std::io::Error),
 }
 

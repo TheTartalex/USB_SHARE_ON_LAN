@@ -153,7 +153,7 @@ pub fn normalize(mut p: ShortcutPrefs) -> Result<ShortcutPrefs, String> {
             None => {
                 return Err(lanusb_core::tr!(
                     format!("combinazione non valida: «{t}» (serve Ctrl, Alt o Win più una lettera, una cifra o F1…F24)"),
-                    format!("invalid key combination: «{t}» (Ctrl, Alt or Win plus a letter, a digit or F1…F24)")
+                    format!("invalid key combination: “{t}” (Ctrl, Alt or Win plus a letter, a digit or F1…F24)")
                 ))
             }
         }
