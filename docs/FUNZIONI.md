@@ -215,6 +215,14 @@ Dalla 0.4.13, in alto nella pagina dei clienti:
   foglio per listino, con il formato in una colonna e il prezzo in un'altra; le righe
   «Foto comprese» e «Foto in più» dicono quante ne include il servizio. Prima di salvare
   vedi che cosa ha capito. **Scarica un esempio Excel** dà un file già pronto da riempire.
+- **Insieme costano meno**: due prodotti sulla stessa foto con un prezzo loro. La stampa
+  15×20 costa 5 €, il file digitale 5 €, tutti e due 7 €: lo dici come **prezzo insieme**
+  (7), come **sconto** (3) o come **quanto costa il secondo** quando si aggiunge (2). Il
+  primo può essere «Qualsiasi altro»: il file aggiunto a una stampa qualunque. Il conto è
+  foto per foto: la stampa di una e il file di un'altra restano a prezzo pieno. In Excel
+  è una riga «15×20 + File digitale» con 7,00; anche «-3,00» e «+2,00» vanno bene.
+- Un formato che si chiama «file» o «digitale» conta una volta sola per foto e, al posto
+  di **Stampa…**, ha **Scarica**.
 - Un listino riempie un lavoro nuovo, o vale **per un solo cliente**: lo scegli in «Manda
   al tablet…» o in **Dati del cliente…**, e il conto cambia subito. Il cliente tiene una
   copia dei prezzi: modificare il listino dopo non cambia gli ordini già presi.
@@ -226,6 +234,16 @@ Dalla 0.4.13, in alto nella pagina dei clienti:
   nella sua lingua. È un promemoria, non un documento fiscale.
 - **Riepilogo stampato…**: qui metti l'intestazione del negozio e, se vuoi, la stampante
   del server su cui le due copie **si stampano da sole** alla conferma.
+
+**Quando si vedono i prezzi** lo scegli per ogni lavoro: *solo alla fine* (di base per le
+foto da guardare: il cliente sceglie con calma e vede il conto intero prima di
+confermare), *sempre*, o *mai* (il totale glielo dici tu; i prezzi non arrivano nemmeno
+al suo tablet, e nella sua copia del riepilogo non ci sono). Che una foto sia «in più»
+rispetto a quelle comprese si vede comunque.
+
+**Foto scelte e poi tolte.** Sotto la scelta di ogni cliente vedi quelle che aveva preso e
+poi tolto, in che formato, da quale tablet e quando: a volte basta parlarne. Il cliente non
+ha questo elenco davanti, ma nelle note sui suoi dati legge che il negozio lo vede.
 
 Anche chi sceglie dal proprio telefono può lasciare i contatti e aprire il PDF. Bianco e
 nero e ritaglio per ora sono solo sui tablet del negozio.

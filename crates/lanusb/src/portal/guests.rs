@@ -12,7 +12,8 @@
 //! scelti e poi si cancellano anche loro. I cartelli fissi stanno anche in
 //! `cartelli.json`, che va nel backup: il QR stampato vale pure dopo un ripristino.
 
-use super::negozio::{clean_formats, PriceList};
+use super::combinati::{Combo, Deal};
+use super::negozio::PriceList;
 use super::ritocco::Edit;
 use super::{disabled, fail, free_space, local_ip, lock, put_chunk, random_hex, safe_name, ApiErr, FileQuery, MAX_CHUNK};
 use crate::server::{AuthClient, Server};
@@ -98,14 +99,52 @@ pub struct Link {
     /// Centesimi per ogni foto in più.
     #[serde(default)]
     pub extra: Option<u32>,
+    /// Prodotti che insieme costano meno.
+    #[serde(default)]
+    pub combos: Vec<Combo>,
+    /// Quando il cliente vede i prezzi; vuoto = [`Link::showing`].
+    #[serde(default)]
+    pub show: Option<Show>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Un prezzo sotto ogni foto fa pensare al conto e non alla foto: di solito
+/// si sceglie prima e si guarda il totale alla fine, prima di confermare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Show {
+    Always,
+    End,
+    /// Il totale lo dice il negozio al banco.
+    Never,
+}
+
+/// Una foto scelta e poi tolta: la vede solo il negozio.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Dropped {
+    pub at: u64,
+    /// Il tablet; vuoto dal telefono.
+    #[serde(default)]
+    pub by: String,
+    /// Come la voleva: «15×20 ×2, File digitale».
+    #[serde(default)]
+    pub was: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Format {
     pub name: String,
     /// Centesimi per copia.
     #[serde(default)]
     pub price: Option<u32>,
+    /// Un file, non una stampa: uno per foto.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub digital: bool,
+}
+
+impl Format {
+    pub(super) fn copies(&self, n: u32) -> u32 {
+        n.clamp(1, if self.digital { 1 } else { 99 })
+    }
 }
 
 /// Una riga dell'ordine: quella foto, in quel formato, quante copie.
@@ -126,7 +165,7 @@ pub(super) fn order(lines: Vec<Line>, have: &[Item], formats: &[Format]) -> Vec<
     for l in lines {
         let Some(f) = formats.iter().find(|f| f.name == l.format) else { continue };
         if have.iter().any(|f| f.name == l.file) && !out.iter().any(|o| o.file == l.file && o.format == l.format) {
-            out.push(Line { copies: l.copies.clamp(1, 99), price: f.price, ..l });
+            out.push(Line { copies: f.copies(l.copies), price: f.price, ..l });
         }
     }
     out
@@ -159,6 +198,9 @@ pub struct Visitor {
     pub picks: Vec<String>,
     #[serde(default)]
     pub order: Vec<Line>,
+    /// Quanto risparmia con i prodotti combinati.
+    #[serde(default)]
+    pub deals: Vec<Deal>,
     /// Foto con pochi punti per il formato scelto (lo misura il telefono).
     #[serde(default)]
     pub low: Vec<String>,
@@ -205,13 +247,29 @@ pub struct Visitor {
     /// Su quale tablet è stata toccata per ultima ogni foto.
     #[serde(default)]
     pub by: BTreeMap<String, String>,
+    /// Le foto scelte e poi tolte.
+    #[serde(default)]
+    pub dropped: BTreeMap<String, Dropped>,
 }
 
 impl Visitor {
+    /// Prima di togliere `file` dalle scelte: si segna com'era.
+    pub(super) fn drop_pick(&mut self, file: &str, by: &str) {
+        let was = self.order.iter().filter(|o| o.file == file).map(|o| format!("{} ×{}", o.format, o.copies)).collect::<Vec<_>>().join(", ");
+        self.dropped.insert(file.into(), Dropped { at: now(), by: by.into(), was });
+    }
+
     /// `l` con i prezzi che valgono per lui ([`Link::terms`]).
     pub(super) fn price_extra(&mut self, l: &Link) {
         self.extra = if l.quota == 0 { 0 } else { (self.picks.len() as u32).saturating_sub(l.quota) };
         self.extra_price = l.extra.filter(|_| self.extra > 0);
+    }
+
+    /// I combinati delle foto toccate; le altre tengono quello che avevano.
+    pub(super) fn combine(&mut self, l: &Link, touched: impl Fn(&str) -> bool) {
+        self.deals.retain(|d| !touched(&d.file) && self.order.iter().any(|o| o.file == d.file));
+        let new: Vec<Line> = self.order.iter().filter(|o| touched(&o.file)).cloned().collect();
+        self.deals.extend(super::combinati::deals(&new, &l.pairs()));
     }
 
     /// Listino cambiato: l'ordine già scritto prende i prezzi nuovi.
@@ -221,6 +279,7 @@ impl Visitor {
             o.price = l.formats.iter().find(|f| f.name == o.format).and_then(|f| f.price);
         }
         self.price_extra(&l);
+        self.combine(&l, |_| true);
     }
 }
 
@@ -809,11 +868,11 @@ pub(super) fn own_page(h: &HeaderMap) -> Result<(), ApiErr> {
 
 async fn c_info(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo(a): ConnectInfo<SocketAddr>, Query(q): Query<ZipQuery>) -> Result<Json<serde_json::Value>, ApiErr> {
     let l = enter(&s, &id, a, None)?;
-    let l = l.terms(s.guests().visitor(&id, &q.who).as_ref());
+    let l = l.terms(s.guests().visitor(&id, &q.who).as_ref()).seen();
     let files = if l.kind == Kind::Give { items(&s.guests().folder(&id, "").ok_or_else(gone)?) } else { vec![] };
     Ok(Json(serde_json::json!({
         "kind": l.kind, "title": l.title, "server": s.name(), "expires": l.expires, "quota": l.quota, "extra": l.extra, "download": l.download, "choose": l.choose, "mark": l.mark,
-        "rev": l.rev, "keep_days": l.keep_days, "formats": l.formats, "currency": l.currency, "files": files, "max_chunk": MAX_CHUNK, "max_file": MAX_FILE, "types": TYPES, "privacy": s.guests().shop.get().privacy,
+        "rev": l.rev, "keep_days": l.keep_days, "formats": l.formats, "pairs": l.pairs(), "show": l.showing(), "currency": l.currency, "files": files, "max_chunk": MAX_CHUNK, "max_file": MAX_FILE, "types": TYPES, "privacy": s.guests().shop.get().privacy,
     })))
 }
 
@@ -947,6 +1006,9 @@ pub(super) struct Done {
     pub notes: BTreeMap<String, String>,
     #[serde(default)]
     pub low: Vec<String>,
+    /// Segnate e poi tolte prima di mandare la scelta.
+    #[serde(default)]
+    pub dropped: Vec<String>,
     /// Contatti, se li scrive: quelli già scritti dal negozio restano.
     #[serde(default)]
     pub phone: String,
@@ -1025,6 +1087,7 @@ pub(super) fn finish(s: &Server, l: Link, who: &str, b: Done) -> Result<serde_js
         .note(&id, who, |v| {
             v.name = name.clone();
             let note = short(&b.note, 1000);
+            let mine: Vec<String> = order.iter().map(|o| o.file.clone()).collect();
             if l.kind == Kind::Take {
                 // Foto aggiunte dopo: l'ordine di prima resta.
                 add_order(&mut v.order, order);
@@ -1034,6 +1097,12 @@ pub(super) fn finish(s: &Server, l: Link, who: &str, b: Done) -> Result<serde_js
                     v.note = short(&format!("{}\n{note}", v.note), 1000);
                 }
             } else {
+                for f in v.picks.clone().iter().chain(&b.dropped).filter(|f| !picks.contains(f) && have.iter().any(|h| h.name == **f)) {
+                    if !v.dropped.contains_key(f) {
+                        v.drop_pick(f, "");
+                    }
+                }
+                v.dropped.retain(|f, _| !picks.contains(f));
                 v.order = order;
                 v.note = note;
                 v.notes = notes;
@@ -1054,6 +1123,7 @@ pub(super) fn finish(s: &Server, l: Link, who: &str, b: Done) -> Result<serde_js
             v.low.extend(low);
             v.picks = picks;
             v.price_extra(&l);
+            v.combine(&l, |f| mine.iter().any(|m| m == f));
         })
         .ok_or_else(|| fail(StatusCode::BAD_REQUEST, "who"))?;
     tracing::info!("clienti: «{}», {n} foto", l.title);
@@ -1080,6 +1150,10 @@ struct NewLink {
     client: String,
     #[serde(default)]
     formats: Vec<Format>,
+    #[serde(default)]
+    combos: Vec<Combo>,
+    #[serde(default)]
+    show: Option<Show>,
     #[serde(default)]
     currency: String,
     #[serde(default)]
@@ -1112,7 +1186,7 @@ async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
                     .into_iter()
                     .map(|v| {
                         let f = if l.kind == Kind::Take { items(&g.folder(&l.id, &v.id).unwrap_or_default()) } else { vec![] };
-                        serde_json::json!({ "id": v.id, "name": v.name, "note": v.note, "at": v.at, "done": v.done, "number": v.number, "ready": v.ready, "picks": v.picks, "low": v.low, "order": v.order, "maybe": v.maybe.len(), "notes": v.notes, "extra": v.extra, "extra_price": v.extra_price, "edits": v.edits, "phone": v.phone, "email": v.email, "address": v.address, "prices": v.prices, "files": f })
+                        serde_json::json!({ "id": v.id, "name": v.name, "note": v.note, "at": v.at, "done": v.done, "number": v.number, "ready": v.ready, "picks": v.picks, "low": v.low, "order": v.order, "deals": v.deals, "dropped": v.dropped.iter().map(|(f, d)| serde_json::json!({ "file": f, "at": d.at, "by": d.by, "was": d.was, "maybe": v.maybe.contains(f) })).collect::<Vec<_>>(), "maybe": v.maybe.len(), "notes": v.notes, "extra": v.extra, "extra_price": v.extra_price, "edits": v.edits, "phone": v.phone, "email": v.email, "address": v.address, "prices": v.prices, "files": f })
                     })
                     .collect();
                 serde_json::json!({ "link": l, "files": files, "visitors": who })
@@ -1157,10 +1231,13 @@ fn link_of(b: NewLink, by: Option<String>) -> Result<(Link, Option<Vec<u8>>), Ap
     let hours = b.hours.map(|h| u64::from(h.clamp(1, 24 * 90)));
     // Le copie preparate non restano in giro per sempre.
     let hours = hours.or((b.kind == Kind::Give).then_some(24 * 7));
+    let (formats, combos) = super::combinati::tidy(b.formats, b.combos);
     let l = Link {
         id: String::new(),
         kind: b.kind,
-        formats: clean_formats(b.formats),
+        formats,
+        combos,
+        show: b.show,
         currency: short(&b.currency, 4),
         title: if title.is_empty() { tr!("Foto", "Photos").into() } else { title },
         by: by.unwrap_or(b.client),
@@ -1273,7 +1350,7 @@ mod tests {
     use super::*;
 
     fn link(kind: Kind, expires: Option<u64>) -> Link {
-        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], currency: String::new(), booth: false, mark: false, mark_text: String::new(), rev: 0, printed: String::new(), quota: 0, extra: None }
+        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], combos: vec![], show: None, currency: String::new(), booth: false, mark: false, mark_text: String::new(), rev: 0, printed: String::new(), quota: 0, extra: None }
     }
 
     #[test]
@@ -1393,7 +1470,7 @@ mod tests {
     #[test]
     fn orders_only_what_exists() {
         let have = [Item { name: "a.jpg".into(), size: 1 }, Item { name: "b.jpg".into(), size: 1 }];
-        let f = [Format { name: "10×15".into(), price: Some(30) }];
+        let f = [Format { name: "10×15".into(), price: Some(30), ..Default::default() }];
         let l = |file: &str, format: &str, copies| Line { file: file.into(), format: format.into(), copies, price: Some(30) };
         let o = order(vec![l("a.jpg", "10×15", 2), l("a.jpg", "10×15", 5), l("x.jpg", "10×15", 1), l("b.jpg", "50×70", 1), l("b.jpg", "10×15", 5000)], &have, &f);
         assert_eq!(o, [l("a.jpg", "10×15", 2), l("b.jpg", "10×15", 99)]);

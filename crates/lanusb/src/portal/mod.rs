@@ -15,6 +15,7 @@
 //!   come webcam e microfono virtuali di Windows). Serve l'HTTPS della porta
 //!   7346 (vedi [`tls`]).
 
+mod combinati;
 mod excel;
 pub mod guests;
 pub mod hotspot;

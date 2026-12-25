@@ -661,6 +661,7 @@ Format	Indeling
 Price	Prijs
 Photos included	Inbegrepen foto’s
 Each extra photo	Elke extra foto
+Any other	Elk ander
 port {} on this PC is in use: {}	poort {} op deze pc is in gebruik: {}
 the address does not answer: is the tunnel running?	het adres antwoordt niet: draait de tunnel?
 the address answers ({}) but it is not this server: the tunnel must lead to http://127.0.0.1:{}	het adres antwoordt ({}) maar is niet deze server: de tunnel moet naar http://127.0.0.1:{} leiden
@@ -699,6 +700,7 @@ managed only from the server window	alleen te beheren vanuit het servervenster
 unknown phone	onbekende telefoon
 write the name of the price list and at least one format	vul de naam van de prijslijst en minstens één formaat in
 too many price lists: delete one	te veel prijslijsten: verwijder er een
+Digital file	Digitaal bestand
 Confirmation	Vormsel
 price-lists.xlsx	prijslijsten.xlsx
 this price list no longer exists	deze prijslijst bestaat niet meer
@@ -707,8 +709,10 @@ Order summary	Overzicht van de bestelling
 Customer	Klant
 Phone	Telefoon
 Address	Adres
+together	samen
 Photos chosen	Gekozen foto’s
 Extra photos: {}	Extra foto’s: {}
+Together: {} × {}	Samen: {} × {}
 To add	Bij te betalen
 Total	Totaal
 Notes	Opmerkingen
@@ -2594,6 +2598,10 @@ Text over the previews, such as the shop’s name (optional)	Tekst over de voorb
 With the text the customer can view them full screen; without it they stay small. A screenshot cannot be prevented: that is why the previews also show the title, the customer’s name and the order number.	Met de tekst kan de klant ze schermvullend bekijken; zonder blijven ze klein. Een schermafdruk is niet te voorkomen: daarom tonen de voorbeelden ook de titel, de naam van de klant en het bestelnummer.
 Fill in from a price list	Invullen vanuit een prijslijst
 choose…	kiezen…
+The customer sees the prices	De klant ziet de prijzen
+only at the end, before confirming	pas aan het eind, vóór het bevestigen
+always, while choosing	altijd, tijdens het kiezen
+never: you tell them the total	nooit: jij vertelt het totaal
 Photos included (empty = no limit)	Inbegrepen foto’s (leeg = vrij)
 Price of each extra photo	Prijs per extra foto
 Formats to choose from, one per line, with the price if you like (optional)	Formaten om uit te kiezen, één per regel, desgewenst met prijs (optioneel)
@@ -2670,6 +2678,23 @@ Price list	Prijslijst
 the one of the job	die van de opdracht
 The customer can fill in at the end what you leave empty.	Wat je leeg laat, kan de klant aan het eind invullen.
 Customer details	Gegevens van de klant
+Any other	Elk ander
+Cheaper together	Samen goedkoper
+For example the print and the file of the same photo. A format called “file” or “digital” counts only once per photo and is not printed.	Bijvoorbeeld de afdruk en het bestand van dezelfde foto. Een formaat met de naam ‘bestand’ of ‘digitaal’ telt maar één keer per foto en wordt niet afgedrukt.
+Add two products…	Twee producten toevoegen…
+Choose the two products.	Kies de twee producten.
+Enter the amount.	Vul het bedrag in.
+One of the two formats has no price.	Een van de twee formaten heeft geen prijs.
+{}: {} more instead of {}	{}: {} extra in plaats van {}
+This is not cheaper: it is not applied.	Zo is het niet goedkoper: het wordt niet toegepast.
+Together {} instead of {}	Samen {} in plaats van {}
+First product	Eerste product
+Second product	Tweede product
+How it is priced	Hoe het wordt berekend
+together cost	kosten samen
+discount of	korting van
+the second costs	het tweede kost
+Amount	Mate
 Change the price list	Prijslijst wijzigen
 New price list	Nieuwe prijslijst
 E.g. Confirmations 2027	Bijv. Vormsels 2027
@@ -2680,6 +2705,8 @@ updates the existing one	werkt de bestaande bij
 {} each extra photo	{} per extra foto
 1 format	1 formaat
 {} formats	{} formaten
+1 combination	1 combinatie
+{} combinations	{} combinaties
 Price lists	Prijslijsten
 Choose one when you prepare a job, or assign one to a single customer. Anyone who already has a price list keeps those prices even if you change it later.	Kies er een bij het voorbereiden van een opdracht, of wijs er een toe aan één klant. Wie al een prijslijst heeft, houdt die prijzen, ook als je de lijst later wijzigt.
 No price lists yet.	Nog geen prijslijsten.
@@ -2687,7 +2714,7 @@ New…	Nieuw…
 Load from Excel…	Laden uit Excel…
 Save to Excel	Opslaan in Excel
 Download an Excel example	Excel-voorbeeld downloaden
-In the file: one sheet per price list, the format in one column and the price in another. Both .xlsx and .csv work.	In het bestand: één blad per prijslijst, het formaat in de ene kolom en de prijs in de andere. Zowel .xlsx als .csv werkt.
+In the file: one sheet per price list, the format in one column and the price in another. A combination is a row “15×20 + Digital file” with the price of the two together. Both .xlsx and .csv work.	In het bestand: één blad per prijslijst, het formaat in de ene kolom en de prijs in een andere. Een combinatie is een rij ‘15×20 + Digitaal bestand’ met de prijs van beide samen. Zowel .xlsx als .csv werkt.
 price-lists.xlsx	prijslijsten.xlsx
 Delete the price list “{}”?	Prijslijst ‘{}’ verwijderen?
 Order summary	Overzicht van de bestelling
@@ -2718,6 +2745,7 @@ less than an hour	minder dan een uur
 In the package	In het pakket
 {} chosen of {} included	{} gekozen, {} inbegrepen
 {} photos, {} {}	{} foto’s, {} {}
+Together	Samen
 Total	Totaal
 Order number	Bestelnummer
 choosing on {}	kiest op {}
@@ -2738,6 +2766,9 @@ cropped to portrait	staand bijgesneden
 cropped to landscape	liggend bijgesneden
 in black and white	in zwart-wit
 original	origineel
+1 photo chosen and then removed	1 foto gekozen en weer weggehaald
+{} photos chosen and then removed	{} foto’s gekozen en weer weggehaald
+now a maybe	nu bij ‘misschien’
 The printed sign ({}) works only from your Wi‑Fi: print it again and it will work anywhere.	Het afgedrukte bordje ({}) werkt alleen via jouw wifi: druk het opnieuw af en het werkt overal.
 The printed sign no longer works: it leads to {}, but the server’s address has changed. Give the server that address again in the router, or print the sign again.	Het afgedrukte bordje werkt niet meer: het leidt naar {}, maar het adres van de server is veranderd. Geef de server dat adres terug in de router, of druk het bordje opnieuw af.
 The phone page is off on this server.	De telefoonpagina staat uit op deze server.
@@ -2911,7 +2942,6 @@ Photo not readable	Foto onleesbaar
 Compare	Vergelijken
 Slider	Schuif
 Transparency	Transparantie
-Amount	Mate
 Pick an earlier photo: it shows over the video, to put everything back in the same position or to see what changed.	Kies een eerdere foto: die ligt over de video, om alles weer op dezelfde plek te zetten of te zien wat er is veranderd.
 Use the current picture	Huidig beeld gebruiken
 From a file…	Uit een bestand…
@@ -3546,6 +3576,7 @@ Hello {}!	Hallo {}!
 Hello!	Hallo!
 Your package includes <b>{}</b>	In je pakket zitten er <b>{}</b>
 , each extra photo {}	, elke extra foto {}
+, any others are extra	, de andere zijn extra
 You are choosing together with {}: everyone sees the same choices.	Jullie kiezen samen met {}: iedereen ziet dezelfde keuzes.
 <b>Yes</b>, I want it	<b>Ja</b>, die wil ik
 <b>Maybe</b>, I’ll look again later	<b>Misschien</b>, later nog eens kijken
@@ -3570,6 +3601,10 @@ Continue	Doorgaan
 How many copies?	Hoeveel afdrukken?
 One less	Eén minder
 One more	Eén meer
+Add {}: <b>cheaper together</b>	{} toevoegen: <b>samen goedkoper</b>
+Add {}: <b>{}</b> instead of {}	{} toevoegen: <b>{}</b> in plaats van {}
+Together: {} + {}	Samen: {} + {}
+This photo	Deze foto
 A note for us about this photo	Een opmerking voor ons over deze foto
 What would you like?	Wat wil je graag?
 E.g. remove the reflection on the glasses, brighter	Bijv. de weerspiegeling in de bril weghalen, lichter
@@ -3591,6 +3626,8 @@ Look at them again	Nog eens bekijken
 You can choose 1 more at no extra cost.	Je kunt er nog 1 kiezen zonder bij te betalen.
 You can choose {} more at no extra cost.	Je kunt er nog {} kiezen zonder bij te betalen.
 Photos chosen	Gekozen foto’s
+Together: {} × {}	Samen: {} × {}
+We will tell you the total at the counter.	Het totaal hoor je aan de balie.
 To add	Bij te betalen
 Total	Totaal
 Notes for us (optional)	Opmerkingen voor ons (optioneel)
@@ -3608,7 +3645,7 @@ Confirm for everyone?	Voor iedereen bevestigen?
 {} is choosing on this order too: after you confirm, it closes for everyone.	{} kiest ook mee aan deze bestelling: na het bevestigen sluit die voor iedereen.
 Wait	Wachten
 No network: try again in a moment	Geen netwerk: probeer het zo nog eens
-Your details and your choices are used only for this order. They stay on the computer of {} and are deleted together with the order.	Je gegevens en je keuzes worden alleen voor deze bestelling gebruikt. Ze blijven op de computer van {} en worden samen met de bestelling verwijderd.
+Your details and your choices, including the photos you remove, are used only for this order. They stay on the computer of {} and are deleted together with the order.	Je gegevens en je keuzes, ook de foto’s die je weghaalt, worden alleen voor deze bestelling gebruikt. Ze blijven op de computer van {} en worden samen met de bestelling verwijderd.
 On {} at the latest.	Uiterlijk op {}.
 You can ask the shop to show, correct or delete them earlier.	Je kunt de winkel vragen ze te tonen, te verbeteren of eerder te verwijderen.
 Thank you {}!	Bedankt {}!

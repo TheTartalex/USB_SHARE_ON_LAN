@@ -671,6 +671,7 @@ no formats with a price were found in the file: it needs two columns, format and
 Price	Cena
 Photos included	Zdjęcia w cenie
 Each extra photo	Każde dodatkowe zdjęcie
+Any other	Dowolny inny
 port {} on this PC is in use: {}	port {} na tym komputerze jest zajęty: {}
 the address does not answer: is the tunnel running?	adres nie odpowiada: czy tunel działa?
 the address answers ({}) but it is not this server: the tunnel must lead to http://127.0.0.1:{}	adres odpowiada ({}), ale to nie ten serwer: tunel musi prowadzić do http://127.0.0.1:{}
@@ -709,6 +710,7 @@ managed only from the server window	zarządza się tym tylko z okna serwera
 unknown phone	nieznany telefon
 write the name of the price list and at least one format	wpisz nazwę cennika i co najmniej jeden format
 too many price lists: delete one	za dużo cenników: usuń jeden
+Digital file	Plik cyfrowy
 Confirmation	Bierzmowanie
 price-lists.xlsx	cenniki.xlsx
 this price list no longer exists	ten cennik już nie istnieje
@@ -717,8 +719,10 @@ Order summary	Podsumowanie zamówienia
 Customer	Klient
 Phone	Telefon
 Address	Adres
+together	razem
 Photos chosen	Wybrane zdjęcia
 Extra photos: {}	Dodatkowe zdjęcia: {}
+Together: {} × {}	Razem: {} × {}
 To add	Dopłata
 Total	Razem
 Notes	Uwagi
@@ -2635,6 +2639,10 @@ Text over the previews, such as the shop’s name (optional)	Tekst na podglądac
 With the text the customer can view them full screen; without it they stay small. A screenshot cannot be prevented: that is why the previews also show the title, the customer’s name and the order number.	Z tekstem klient może oglądać je na pełnym ekranie; bez niego pozostają małe. Zrzutu ekranu nie da się uniemożliwić: dlatego na podglądach widać też tytuł, imię klienta i numer zamówienia.
 Fill in from a price list	Wypełnij z cennika
 choose…	wybierz…
+The customer sees the prices	Klient widzi ceny
+only at the end, before confirming	dopiero na końcu, przed potwierdzeniem
+always, while choosing	zawsze, podczas wybierania
+never: you tell them the total	nigdy: kwotę podajesz Ty
 Photos included (empty = no limit)	Zdjęcia w cenie (puste = dowolnie)
 Price of each extra photo	Cena każdego dodatkowego zdjęcia
 Formats to choose from, one per line, with the price if you like (optional)	Formaty do wyboru, po jednym w wierszu, z ceną, jeśli chcesz (opcjonalnie)
@@ -2711,6 +2719,23 @@ Price list	Cennik
 the one of the job	ten ze zlecenia
 The customer can fill in at the end what you leave empty.	To, co zostawisz puste, klient może uzupełnić na końcu.
 Customer details	Dane klienta
+Any other	Dowolny inny
+Cheaper together	Razem taniej
+For example the print and the file of the same photo. A format called “file” or “digital” counts only once per photo and is not printed.	Na przykład odbitka i plik tego samego zdjęcia. Format o nazwie „plik” lub „cyfrowy” liczy się tylko raz na zdjęcie i nie jest drukowany.
+Add two products…	Dodaj dwa produkty…
+Choose the two products.	Wybierz dwa produkty.
+Enter the amount.	Wpisz kwotę.
+One of the two formats has no price.	Jeden z dwóch formatów nie ma ceny.
+{}: {} more instead of {}	{}: dopłata {} zamiast {}
+This is not cheaper: it is not applied.	Tak nie jest taniej: nie zostanie zastosowane.
+Together {} instead of {}	Razem {} zamiast {}
+First product	Pierwszy produkt
+Second product	Drugi produkt
+How it is priced	Sposób liczenia
+together cost	razem kosztują
+discount of	rabat
+the second costs	drugi kosztuje
+Amount	Stopień
 Change the price list	Zmień cennik
 New price list	Nowy cennik
 E.g. Confirmations 2027	Np. Bierzmowania 2027
@@ -2720,6 +2745,8 @@ updates the existing one	aktualizuje istniejący
 {} photos included	zdjęcia w cenie: {}
 {} each extra photo	{} za każde dodatkowe zdjęcie
 {} formats	formaty: {}
+1 combination	1 zestaw
+{} combinations	Zestawy: {}
 Price lists	Cenniki
 Choose one when you prepare a job, or assign one to a single customer. Anyone who already has a price list keeps those prices even if you change it later.	Wybierz cennik podczas przygotowywania zlecenia albo przypisz go jednemu klientowi. Kto ma już cennik, zachowuje te ceny, nawet jeśli później go zmienisz.
 No price lists yet.	Nie ma jeszcze cenników.
@@ -2727,7 +2754,7 @@ New…	Nowy…
 Load from Excel…	Wczytaj z Excela…
 Save to Excel	Zapisz w Excelu
 Download an Excel example	Pobierz przykład w Excelu
-In the file: one sheet per price list, the format in one column and the price in another. Both .xlsx and .csv work.	W pliku: jeden arkusz na cennik, format w jednej kolumnie, a cena w drugiej. Działają pliki .xlsx i .csv.
+In the file: one sheet per price list, the format in one column and the price in another. A combination is a row “15×20 + Digital file” with the price of the two together. Both .xlsx and .csv work.	W pliku: jeden arkusz na cennik, format w jednej kolumnie, a cena w drugiej. Zestaw to wiersz „15×20 + Plik cyfrowy” z ceną za oba razem. Działają pliki .xlsx i .csv.
 price-lists.xlsx	cenniki.xlsx
 Delete the price list “{}”?	Usunąć cennik „{}”?
 Order summary	Podsumowanie zamówienia
@@ -2759,6 +2786,7 @@ In the package	W pakiecie
 {} chosen of {} included	wybrano {}, w cenie {}
 {} extra	dodatkowo {}
 {} photos, {} {}	zdjęcia: {}, {} {}
+Together	Razem
 Total	Razem
 Order number	Numer zamówienia
 choosing on {}	wybiera na: {}
@@ -2780,6 +2808,9 @@ cropped to portrait	przycięte pionowo
 cropped to landscape	przycięte poziomo
 in black and white	czarno-białe
 original	oryginał
+1 photo chosen and then removed	1 zdjęcie wybrane, a potem usunięte
+{} photos chosen and then removed	Zdjęcia wybrane, a potem usunięte: {}
+now a maybe	teraz „może”
 The printed sign ({}) works only from your Wi‑Fi: print it again and it will work anywhere.	Wydrukowana tabliczka ({}) działa tylko z Twojego Wi‑Fi: wydrukuj ją ponownie, a będzie działać wszędzie.
 The printed sign no longer works: it leads to {}, but the server’s address has changed. Give the server that address again in the router, or print the sign again.	Wydrukowana tabliczka już nie działa: prowadzi do {}, ale adres serwera się zmienił. Przywróć serwerowi ten adres w routerze albo wydrukuj tabliczkę ponownie.
 The phone page is off on this server.	Strona dla telefonów jest wyłączona na tym serwerze.
@@ -2954,7 +2985,6 @@ Photo not readable	Nie można odczytać zdjęcia
 Compare	Porównanie
 Slider	Suwak
 Transparency	Przezroczystość
-Amount	Stopień
 Pick an earlier photo: it shows over the video, to put everything back in the same position or to see what changed.	Wybierz wcześniejsze zdjęcie: pojawi się na obrazie wideo, by ustawić wszystko tak samo lub zobaczyć zmiany.
 Use the current picture	Użyj bieżącego obrazu
 From a file…	Z pliku…
@@ -3599,6 +3629,7 @@ Hello {}!	Cześć, {}!
 Hello!	Cześć!
 Your package includes <b>{}</b>	Twój pakiet obejmuje <b>{}</b>
 , each extra photo {}	, każde dodatkowe zdjęcie {}
+, any others are extra	, pozostałe są dodatkowo płatne
 You are choosing together with {}: everyone sees the same choices.	Wybieracie razem z {}: wszyscy widzą te same wybory.
 <b>Yes</b>, I want it	<b>Tak</b>, chcę je
 <b>Maybe</b>, I’ll look again later	<b>Może</b>, wrócę do niego
@@ -3624,6 +3655,10 @@ Continue	Dalej
 How many copies?	Ile odbitek?
 One less	Jedno mniej
 One more	Jedno więcej
+Add {}: <b>cheaper together</b>	Dodaj {}: <b>razem taniej</b>
+Add {}: <b>{}</b> instead of {}	Dodaj {}: <b>{}</b> zamiast {}
+Together: {} + {}	Razem: {} + {}
+This photo	To zdjęcie
 A note for us about this photo	Uwaga dla nas do tego zdjęcia
 What would you like?	Czego sobie życzysz?
 E.g. remove the reflection on the glasses, brighter	Np. usunąć odbicie w okularach, jaśniejsze
@@ -3645,6 +3680,8 @@ Look at them again	Obejrzyj ponownie
 You can choose 1 more at no extra cost.	Możesz wybrać jeszcze 1 bez dopłaty.
 You can choose {} more at no extra cost.	Bez dopłaty możesz wybrać jeszcze {}.
 Photos chosen	Wybrane zdjęcia
+Together: {} × {}	Razem: {} × {}
+We will tell you the total at the counter.	Kwotę podamy przy ladzie.
 To add	Dopłata
 Total	Razem
 Notes for us (optional)	Uwagi dla nas (opcjonalnie)
@@ -3662,7 +3699,7 @@ Confirm for everyone?	Potwierdzić za wszystkich?
 {} is choosing on this order too: after you confirm, it closes for everyone.	{} też wybiera w tym zamówieniu: po potwierdzeniu zamknie się ono dla wszystkich.
 Wait	Czekaj
 No network: try again in a moment	Brak sieci: spróbuj ponownie za chwilę
-Your details and your choices are used only for this order. They stay on the computer of {} and are deleted together with the order.	Twoje dane i wybór służą tylko do tego zamówienia. Pozostają na komputerze: {}, i są usuwane razem z zamówieniem.
+Your details and your choices, including the photos you remove, are used only for this order. They stay on the computer of {} and are deleted together with the order.	Twoje dane i wybory, także usunięte zdjęcia, służą tylko do tego zamówienia. Pozostają na komputerze {} i są usuwane razem z zamówieniem.
 On {} at the latest.	Najpóźniej {}.
 You can ask the shop to show, correct or delete them earlier.	Możesz poprosić sklep o wgląd, poprawienie lub wcześniejsze usunięcie.
 Thank you {}!	Dziękujemy, {}!

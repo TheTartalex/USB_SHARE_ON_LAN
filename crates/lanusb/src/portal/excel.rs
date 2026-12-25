@@ -3,6 +3,7 @@
 //! foglio è un listino. Quello che si capisce torna alla finestra, che lo fa
 //! rileggere al negozio prima di salvarlo.
 
+use super::combinati::{self, Combo, How};
 use super::guests::Format;
 use super::negozio::PriceList;
 use lanusb_core::tr;
@@ -70,6 +71,19 @@ fn price(t: &str) -> Option<(u32, Option<&'static str>)> {
     u32::try_from(cents).ok().map(|c| (c, cur))
 }
 
+/// Un importo con il segno: «-3,00» è uno sconto, «+2,00» un'aggiunta.
+fn signed(c: &Cell) -> Option<(How, u32)> {
+    match c {
+        Cell::Num(v) if *v < 0.0 => cents(-v).map(|c| (How::Off, c)),
+        Cell::Text(t) => {
+            let t = t.trim();
+            let (how, t) = t.strip_prefix(['-', '−', '–']).map(|x| (How::Off, x)).or_else(|| t.strip_prefix('+').map(|x| (How::Add, x)))?;
+            price(t).map(|p| (how, p.0))
+        }
+        _ => None,
+    }
+}
+
 fn cents(v: f64) -> Option<u32> {
     (v.is_finite() && (0.0..1e7).contains(&v)).then(|| (v * 100.0).round() as u32)
 }
@@ -82,6 +96,8 @@ fn list_of(name: &str, rows: &[Vec<Cell>]) -> Option<PriceList> {
         (c > 0 && row.iter().filter(|c| **c != Cell::Empty).count() > 1).then_some((r, c))
     });
     let mut l = PriceList { name: super::guests::short(&name.replace('\n', " "), 60), ..Default::default() };
+    // Sconti e aggiunte: si leggono quando si conoscono tutti i formati.
+    let mut plus: Vec<(String, How, u32)> = Vec::new();
     for row in rows.iter().skip(head.map_or(0, |h| h.0 + 1)) {
         let value = |c: &Cell| match c {
             Cell::Num(v) => cents(*v).map(|c| (c, None)),
@@ -89,7 +105,7 @@ fn list_of(name: &str, rows: &[Vec<Cell>]) -> Option<PriceList> {
             Cell::Empty => None,
         };
         // Senza intestazioni il prezzo è la prima cella con un numero dopo il nome.
-        let at = head.map(|h| h.1).or_else(|| row.iter().enumerate().skip(1).find(|(i, c)| value(c).is_some() && row[..*i].iter().any(|c| matches!(c, Cell::Text(_)))).map(|(i, _)| i));
+        let at = head.map(|h| h.1).or_else(|| row.iter().enumerate().skip(1).find(|(i, c)| (value(c).is_some() || signed(c).is_some()) && row[..*i].iter().any(|c| matches!(c, Cell::Text(_)))).map(|(i, _)| i));
         let label = row[..at.unwrap_or(1).min(row.len())].iter().filter_map(|c| match c { Cell::Text(t) => Some(t.trim().to_string()), Cell::Num(v) => Some(v.to_string()), Cell::Empty => None }).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
         if label.is_empty() {
             continue;
@@ -110,15 +126,22 @@ fn list_of(name: &str, rows: &[Vec<Cell>]) -> Option<PriceList> {
                 continue;
             }
         }
+        if let Some((how, n)) = at.and_then(|i| row.get(i)).and_then(signed).filter(|_| label.contains('+')) {
+            plus.push((label, how, n));
+            continue;
+        }
         // Senza prezzo si tiene solo se le colonne sono dichiarate: altrimenti è un titolo.
         if v.is_none() && head.is_none() {
             continue;
         }
-        let name = super::guests::short(&label, 40);
+        // Un combinato porta due nomi: più lungo di un formato.
+        let name = super::guests::short(&label, 90);
         if !l.formats.iter().any(|f| f.name == name) {
-            l.formats.push(Format { name, price: v.map(|v| v.0) });
+            l.formats.push(Format { name, price: v.map(|v| v.0), ..Default::default() });
         }
     }
+    let names: Vec<String> = l.formats.iter().map(|f| f.name.clone()).collect();
+    l.combos = plus.iter().filter_map(|(t, how, n)| combinati::read(t, &names, *how, *n)).collect();
     let l = l.clean();
     (l.formats.iter().any(|f| f.price.is_some()) || l.quota > 0).then_some(l)
 }
@@ -399,6 +422,17 @@ pub fn write(lists: &[PriceList]) -> Vec<u8> {
             let r = rows.len() + 1;
             rows.push(format!("{}{}", text("A", r, &f.name, false), num(r, f.price, false)));
         }
+        for Combo { a, b, how, amount } in &l.combos {
+            let r = rows.len() + 1;
+            let a = if a.is_empty() { tr!("Qualsiasi altro", "Any other") } else { a };
+            let money = format!("{}{}", amount / 100, format_args!(",{:02}", amount % 100));
+            let v = match how {
+                How::Total => num(r, Some(*amount), false),
+                How::Off => text("B", r, &format!("-{money}"), false),
+                How::Add => text("B", r, &format!("+{money}"), false),
+            };
+            rows.push(format!("{}{v}", text("A", r, &format!("{a} + {b}"), false)));
+        }
         let rows: String = rows.iter().enumerate().map(|(i, c)| format!("<row r=\"{}\">{c}</row>", i + 1)).collect();
         format!("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cols><col min=\"1\" max=\"1\" width=\"34\" customWidth=\"1\"/><col min=\"2\" max=\"2\" width=\"14\" customWidth=\"1\"/></cols><sheetData>{rows}</sheetData></worksheet>")
     };
@@ -480,20 +514,34 @@ mod tests {
     }
 
     #[test]
+    fn a_print_with_its_file_in_a_sheet() {
+        let l = &lists("Prodotto;Prezzo\n15x20;5,00\nSolo file digitale;5,00\n15 × 20 + solo file digitale;7,00\n".as_bytes(), "a.csv").unwrap()[0];
+        assert_eq!(formats(l), [("15x20", Some(500)), ("Solo file digitale", Some(500))]);
+        let c = |a: &str, how, amount| Combo { a: a.into(), b: "Solo file digitale".into(), how, amount };
+        assert_eq!(l.combos, [c("15x20", How::Total, 700)]);
+        for (t, want) in [("-3,00", How::Off), ("+3", How::Add), ("€ 3", How::Add)] {
+            let l = &lists(format!("15x20;5,00\n15x20 + solo file digitale;{t}\nSolo file digitale;5,00\n").as_bytes(), "a.csv").unwrap()[0];
+            assert_eq!(l.combos, [c("15x20", want, 300)], "{t}");
+        }
+    }
+
+    #[test]
     fn what_we_write_we_read_back() {
-        let a = PriceList { id: String::new(), name: "Cresima <2027> & co".into(), currency: String::new(), quota: 40, extra: Some(500), formats: vec![Format { name: "10×15".into(), price: Some(30) }, Format { name: "Album \"grande\"".into(), price: None }, Format { name: "20×30".into(), price: Some(605) }] };
-        let b = PriceList { name: "Cresima <2027> & co".into(), quota: 0, extra: None, formats: vec![Format { name: "Tela".into(), price: Some(9000) }], ..a.clone() };
+        let c = |a: &str, how, amount| Combo { a: a.into(), b: "File".into(), how, amount };
+        let a = PriceList { id: String::new(), name: "Cresima <2027> & co".into(), currency: String::new(), quota: 40, extra: Some(500), formats: vec![Format { name: "10×15".into(), price: Some(30), ..Default::default() }, Format { name: "Album \"grande\"".into(), ..Default::default() }, Format { name: "20×30".into(), price: Some(605), ..Default::default() }, Format { name: "File".into(), price: Some(500), digital: true }], combos: vec![c("10×15", How::Total, 505), c("20×30", How::Off, 300), c("", How::Add, 200)] };
+        let b = PriceList { name: "Cresima <2027> & co".into(), quota: 0, extra: None, formats: vec![Format { name: "Tela".into(), price: Some(9000), ..Default::default() }], combos: vec![], ..a.clone() };
         let r = lists(&write(&[a.clone(), b.clone()]), "x.xlsx").unwrap();
         assert_eq!(r.len(), 2);
         assert_eq!((r[0].name.as_str(), r[0].quota, r[0].extra), (a.name.as_str(), 40, Some(500)));
         assert_eq!(r[0].formats, a.formats);
+        assert!(r[0].combos.len() == 3 && a.combos.iter().all(|c| r[0].combos.contains(c)), "{:?}", r[0].combos);
         assert_eq!(r[1].formats, b.formats);
         assert_eq!(r[1].name, "Cresima <2027> & co 2");
     }
 
     #[test]
     fn broken_files_do_not_hurt() {
-        let good = write(&[PriceList { name: "A".into(), formats: vec![Format { name: "a".into(), price: Some(1) }], ..Default::default() }]);
+        let good = write(&[PriceList { name: "A".into(), formats: vec![Format { name: "a".into(), price: Some(1), ..Default::default() }], ..Default::default() }]);
         for n in 0..good.len() {
             let _ = lists(&good[..n], "x.xlsx");
         }

@@ -675,6 +675,7 @@ Format	Formato
 Price	Precio
 Photos included	Fotos incluidas
 Each extra photo	Cada foto extra
+Any other	Cualquier otro
 port {} on this PC is in use: {}	el puerto {} de este PC está ocupado: {}
 the address does not answer: is the tunnel running?	la dirección no responde: ¿está en marcha el túnel?
 the address answers ({}) but it is not this server: the tunnel must lead to http://127.0.0.1:{}	la dirección responde ({}) pero no es este servidor: el túnel debe llevar a http://127.0.0.1:{}
@@ -713,6 +714,7 @@ managed only from the server window	se gestiona solo desde la ventana del servid
 unknown phone	móvil desconocido
 write the name of the price list and at least one format	escribe el nombre de la tarifa y al menos un formato
 too many price lists: delete one	demasiadas tarifas: elimina una
+Digital file	Archivo digital
 Confirmation	Confirmación
 price-lists.xlsx	tarifas.xlsx
 this price list no longer exists	esta tarifa ya no existe
@@ -722,8 +724,10 @@ Customer	Cliente
 Phone	Móvil
 E‑mail	Correo
 Address	Dirección
+together	juntos
 Photos chosen	Fotos elegidas
 Extra photos: {}	Fotos extra: {}
+Together: {} × {}	Juntos: {} × {}
 To add	A añadir
 Notes	Notas
 File numbers	Números de los archivos
@@ -2631,6 +2635,10 @@ Text over the previews, such as the shop’s name (optional)	Texto sobre las vis
 With the text the customer can view them full screen; without it they stay small. A screenshot cannot be prevented: that is why the previews also show the title, the customer’s name and the order number.	Con el texto, el cliente puede verlas a pantalla completa; sin él se quedan pequeñas. No se puede impedir una captura de pantalla: por eso las vistas previas muestran también el título, el nombre del cliente y el número de pedido.
 Fill in from a price list	Rellenar con una tarifa
 choose…	elegir…
+The customer sees the prices	El cliente ve los precios
+only at the end, before confirming	solo al final, antes de confirmar
+always, while choosing	siempre, mientras elige
+never: you tell them the total	nunca: el total se lo dices tú
 Photos included (empty = no limit)	Fotos incluidas (vacío = libre)
 Price of each extra photo	Precio de cada foto extra
 Formats to choose from, one per line, with the price if you like (optional)	Formatos para elegir, uno por línea, con el precio si quieres (opcional)
@@ -2709,6 +2717,23 @@ Price list	Tarifa
 the one of the job	la del trabajo
 The customer can fill in at the end what you leave empty.	Lo que dejes vacío lo puede escribir el cliente al final.
 Customer details	Datos del cliente
+Any other	Cualquier otro
+Cheaper together	Juntos cuestan menos
+For example the print and the file of the same photo. A format called “file” or “digital” counts only once per photo and is not printed.	Por ejemplo, la copia y el archivo de la misma foto. Un formato llamado «archivo» o «digital» cuenta una sola vez por foto y no se imprime.
+Add two products…	Añadir dos productos…
+Choose the two products.	Elige los dos productos.
+Enter the amount.	Escribe el importe.
+One of the two formats has no price.	Falta el precio de uno de los dos formatos.
+{}: {} more instead of {}	{}: {} más en lugar de {}
+This is not cheaper: it is not applied.	Así no sale más barato: no se aplica.
+Together {} instead of {}	Juntos {} en lugar de {}
+First product	Primer producto
+Second product	Segundo producto
+How it is priced	Cómo se calcula
+together cost	juntos cuestan
+discount of	descuento de
+the second costs	el segundo cuesta
+Amount	Cantidad
 Change the price list	Modificar la tarifa
 New price list	Nueva tarifa
 E.g. Confirmations 2027	Ej. Confirmaciones 2027
@@ -2719,6 +2744,8 @@ updates the existing one	actualiza la que ya existe
 {} each extra photo	{} por cada foto extra
 1 format	1 formato
 {} formats	{} formatos
+1 combination	1 combinación
+{} combinations	{} combinaciones
 Price lists	Tarifas
 Choose one when you prepare a job, or assign one to a single customer. Anyone who already has a price list keeps those prices even if you change it later.	Elige una al preparar un trabajo o asígnala a un solo cliente. Quien ya tiene una tarifa conserva esos precios aunque después la cambies.
 No price lists yet.	Todavía no hay tarifas.
@@ -2726,7 +2753,7 @@ New…	Nueva…
 Load from Excel…	Cargar desde Excel…
 Save to Excel	Guardar en Excel
 Download an Excel example	Descargar un ejemplo de Excel
-In the file: one sheet per price list, the format in one column and the price in another. Both .xlsx and .csv work.	En el archivo: una hoja por tarifa, el formato en una columna y el precio en otra. Sirven tanto .xlsx como .csv.
+In the file: one sheet per price list, the format in one column and the price in another. A combination is a row “15×20 + Digital file” with the price of the two together. Both .xlsx and .csv work.	En el archivo: una hoja por lista de precios, el formato en una columna y el precio en otra. Una combinación es una fila «15×20 + Archivo digital» con el precio de los dos juntos. Sirven .xlsx y .csv.
 price-lists.xlsx	tarifas.xlsx
 Delete the price list “{}”?	¿Eliminar la tarifa «{}»?
 Order summary	Resumen del pedido
@@ -2757,6 +2784,7 @@ less than an hour	menos de una hora
 In the package	En el servicio
 {} chosen of {} included	{} elegidas de {} incluidas
 {} photos, {} {}	{} fotos, {} {}
+Together	Juntos
 Order number	Número de pedido
 choosing on {}	eligiendo en {}
 choice not finished	selección sin terminar
@@ -2776,6 +2804,9 @@ The customer was told.	Se ha avisado al cliente.
 cropped to portrait	recortada en vertical
 cropped to landscape	recortada en horizontal
 in black and white	en blanco y negro
+1 photo chosen and then removed	1 foto elegida y luego quitada
+{} photos chosen and then removed	{} fotos elegidas y luego quitadas
+now a maybe	ahora en «quizás»
 The printed sign ({}) works only from your Wi‑Fi: print it again and it will work anywhere.	El cartel impreso ({}) solo funciona desde tu Wi‑Fi: vuelve a imprimirlo y servirá en cualquier parte.
 The printed sign no longer works: it leads to {}, but the server’s address has changed. Give the server that address again in the router, or print the sign again.	El cartel impreso ya no funciona: lleva a {}, pero la dirección del servidor ha cambiado. Devuélvele esa dirección en el router, o vuelve a imprimir el cartel.
 The phone page is off on this server.	La página para móviles está desactivada en este servidor.
@@ -2950,7 +2981,6 @@ Photo not readable	Foto ilegible
 Compare	Comparar
 Slider	Cortinilla
 Transparency	Transparencia
-Amount	Cantidad
 Pick an earlier photo: it shows over the video, to put everything back in the same position or to see what changed.	Elige una foto anterior: se ve sobre el vídeo, para volver a colocarlo todo igual o ver qué ha cambiado.
 Use the current picture	Usar la imagen actual
 From a file…	Desde un archivo…
@@ -3597,6 +3627,7 @@ Hello {}!	¡Hola, {}!
 Hello!	¡Hola!
 Your package includes <b>{}</b>	Tu servicio incluye <b>{}</b>
 , each extra photo {}	, cada foto extra {}
+, any others are extra	, las demás van aparte
 You are choosing together with {}: everyone sees the same choices.	Elegís junto con {}: todos veis la misma selección.
 <b>Yes</b>, I want it	<b>Sí</b>, la quiero
 <b>Maybe</b>, I’ll look again later	<b>Quizás</b>, la miro luego
@@ -3620,6 +3651,10 @@ Continue	Continuar
 How many copies?	¿Cuántas copias?
 One less	Una menos
 One more	Una más
+Add {}: <b>cheaper together</b>	Añadir {}: <b>juntos cuestan menos</b>
+Add {}: <b>{}</b> instead of {}	Añadir {}: <b>{}</b> en lugar de {}
+Together: {} + {}	Juntos: {} + {}
+This photo	Esta foto
 A note for us about this photo	Una nota para nosotros sobre esta foto
 What would you like?	¿Qué te gustaría?
 E.g. remove the reflection on the glasses, brighter	Ej. quitar el reflejo de las gafas, más clara
@@ -3641,6 +3676,8 @@ Look at them again	Volver a verlas
 You can choose 1 more at no extra cost.	Puedes elegir 1 más sin pagar extra.
 You can choose {} more at no extra cost.	Puedes elegir {} más sin pagar extra.
 Photos chosen	Fotos elegidas
+Together: {} × {}	Juntos: {} × {}
+We will tell you the total at the counter.	El total te lo decimos en el mostrador.
 To add	A añadir
 Notes for us (optional)	Notas para nosotros (opcional)
 Write here anything we should know	Escribe aquí todo lo que debamos saber
@@ -3658,7 +3695,7 @@ Confirm for everyone?	¿Confirmar para todos?
 {} is choosing on this order too: after you confirm, it closes for everyone.	{} también está eligiendo en este pedido: al confirmar, se cierra para todos.
 Wait	Esperar
 No network: try again in a moment	Sin red: inténtalo de nuevo en un momento
-Your details and your choices are used only for this order. They stay on the computer of {} and are deleted together with the order.	Tus datos y tu selección solo se usan para este pedido. Se quedan en el ordenador de {} y se borran junto con el pedido.
+Your details and your choices, including the photos you remove, are used only for this order. They stay on the computer of {} and are deleted together with the order.	Tus datos y tus elecciones, también las fotos que quitas, solo se usan para este pedido. Se quedan en el ordenador de {} y se borran junto con el pedido.
 On {} at the latest.	Como muy tarde el {}.
 You can ask the shop to show, correct or delete them earlier.	Puedes pedir a la tienda que te los muestre, los corrija o los borre antes.
 Thank you {}!	¡Gracias, {}!

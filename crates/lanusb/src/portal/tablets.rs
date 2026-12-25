@@ -209,7 +209,7 @@ async fn t_state(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectIn
     let dir = s.guests().folder(&l.id, "").ok_or_else(gone)?;
     let n = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
     let v = s.guests().visitor(&l.id, &j.who).unwrap_or_default();
-    let l = l.terms(Some(&v));
+    let l = l.terms(Some(&v)).seen();
     let with = s.guests().tablets.others(&t.id, &j);
     let key = format!("{}.{}.{n}.{}.{}", j.turn, l.rev, v.step, with.len());
     if key == q.key {
@@ -218,7 +218,7 @@ async fn t_state(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectIn
     Ok(Json(serde_json::json!({
         "key": key, "name": t.name, "sign": t.sign,
         "job": {
-            "turn": j.turn, "title": l.title, "rev": l.rev, "quota": l.quota, "extra": l.extra, "formats": l.formats, "currency": l.currency, "files": items(&dir), "step": v.step, "with": with,
+            "turn": j.turn, "title": l.title, "rev": l.rev, "quota": l.quota, "extra": l.extra, "formats": l.formats, "pairs": l.pairs(), "show": l.showing(), "currency": l.currency, "files": items(&dir), "step": v.step, "with": with,
             // Il registro sul telefono del cliente, se la pagina è aperta anche da fuori.
             "take": s.guests().outside_ready().is_some(), "printed": s.guests().shop.get().auto, "privacy": s.guests().shop.get().privacy, "until": l.expires,
             "mine": { "name": v.name, "note": v.note, "phone": v.phone, "email": v.email, "address": v.address, "picks": v.picks, "maybe": v.maybe, "no": v.no, "order": v.order, "notes": v.notes, "edits": v.edits, "by": v.by, "done": v.done, "number": v.number },
@@ -289,10 +289,16 @@ fn apply(v: &mut Visitor, mut b: Draft, have: &[Item], l: &Link, tablet: &str) {
     // Il listino lo sceglie solo il negozio.
     b.who.list = None;
     let l = l.clone().terms(Some(v));
-    let price = |n: &str| l.formats.iter().find(|f: &&Format| f.name == n).map(|f| f.price);
+    let format = |n: &str| l.formats.iter().find(|f: &&Format| f.name == n);
+    let touched: Vec<String> = b.set.keys().cloned().collect();
     for (n, t) in b.set {
         if !have.iter().any(|h| h.name == n) {
             continue;
+        }
+        if t.v == "y" {
+            v.dropped.remove(&n);
+        } else if v.picks.contains(&n) {
+            v.drop_pick(&n, tablet);
         }
         for x in [&mut v.picks, &mut v.maybe, &mut v.no] {
             x.retain(|p| *p != n);
@@ -305,7 +311,7 @@ fn apply(v: &mut Visitor, mut b: Draft, have: &[Item], l: &Link, tablet: &str) {
         }
         v.order.retain(|o| o.file != n);
         if t.v == "y" {
-            v.order.extend(t.order.into_iter().filter(|(_, k)| *k > 0).filter_map(|(f, k)| price(&f).map(|price| Line { file: n.clone(), format: f, copies: k.min(99), price })));
+            v.order.extend(t.order.into_iter().filter(|(_, k)| *k > 0).filter_map(|(f, k)| format(&f).map(|x| Line { file: n.clone(), copies: x.copies(k), price: x.price, format: f })));
         }
         match short(&t.note, 300) {
             x if x.is_empty() => v.notes.remove(&n),
@@ -326,6 +332,7 @@ fn apply(v: &mut Visitor, mut b: Draft, have: &[Item], l: &Link, tablet: &str) {
     b.who.put(None, &l, v);
     v.low.clear();
     v.price_extra(&l);
+    v.combine(&l, |f| touched.iter().any(|t| t == f));
 }
 
 /// Il giro di `turn`, se è ancora quello del tablet.
@@ -505,10 +512,12 @@ mod tests {
         // La figlia cambia idea su a.jpg: vale l'ultima, e le copie vanno via.
         send(&mut v, "figlia", serde_json::json!({ "turn": "3", "set": { "a.jpg": { "v": "n" }, "b.jpg": { "v": "y" } }, "list": "altro" }));
         assert_eq!((v.picks.as_slice(), v.no.as_slice(), v.order.len(), v.extra), (["b.jpg".to_string()].as_slice(), ["a.jpg".to_string()].as_slice(), 0, 0));
+        // Scelta e poi tolta: il negozio lo vede, e com'era.
+        assert_eq!(v.dropped.iter().map(|(f, d)| (f.as_str(), d.was.contains("×2"))).collect::<Vec<_>>(), [("a.jpg", true)]);
         assert!(v.edits.is_empty() && v.notes.is_empty() && v.prices.is_none());
         // Un listino solo per loro cambia il conto già fatto.
         send(&mut v, "papà", serde_json::json!({ "turn": "1", "set": { "b.jpg": { "v": "y", "order": { "20×30": 1 } } } }));
-        let p = super::super::negozio::PriceList { name: "Amici".into(), formats: vec![Format { name: "20×30".into(), price: Some(400) }], ..Default::default() };
+        let p = super::super::negozio::PriceList { name: "Amici".into(), formats: vec![Format { name: "20×30".into(), price: Some(400), ..Default::default() }], ..Default::default() };
         Customer::default().put(Some(Some(p)), &l, &mut v);
         assert_eq!((v.order[0].price, v.prices_rev, l.clone().terms(Some(&v)).quota), (Some(400), 1, 0));
     }

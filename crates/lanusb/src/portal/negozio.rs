@@ -1,7 +1,8 @@
 //! Quello che il negozio decide una volta per tutti i lavori (dalla 0.4.13): i
 //! listini, l'intestazione del registro e la stampante che lo stampa da sola.
 
-use super::guests::{gone, short, Format, Link, Visitor};
+use super::combinati::{is_digital, Combo, How};
+use super::guests::{gone, short, Format, Kind, Link, Show, Visitor};
 use super::{excel, fail, lock, random_hex, ApiErr};
 use crate::server::Server;
 use axum::body::Bytes;
@@ -33,6 +34,9 @@ pub struct PriceList {
     pub extra: Option<u32>,
     #[serde(default)]
     pub formats: Vec<Format>,
+    /// Prodotti che insieme costano meno.
+    #[serde(default)]
+    pub combos: Vec<Combo>,
 }
 
 /// Solo nomi veri, una volta sola.
@@ -41,7 +45,7 @@ pub fn clean_formats(f: Vec<Format>) -> Vec<Format> {
     for f in f.into_iter().take(MAX_FORMATS) {
         let name = short(&f.name.replace('\n', " "), 40);
         if !name.is_empty() && !out.iter().any(|x| x.name == name) {
-            out.push(Format { name, ..f });
+            out.push(Format { digital: is_digital(&name), name, ..f });
         }
     }
     out
@@ -50,7 +54,8 @@ pub fn clean_formats(f: Vec<Format>) -> Vec<Format> {
 impl PriceList {
     pub fn clean(self) -> Self {
         let quota = self.quota.min(10_000);
-        Self { id: self.id, name: short(&self.name.replace('\n', " "), 60), currency: short(&self.currency, 4), quota, extra: self.extra.filter(|e| quota > 0 && *e > 0), formats: clean_formats(self.formats) }
+        let (formats, combos) = super::combinati::tidy(self.formats, self.combos);
+        Self { id: self.id, name: short(&self.name.replace('\n', " "), 60), currency: short(&self.currency, 4), quota, extra: self.extra.filter(|e| quota > 0 && *e > 0), formats, combos }
     }
 }
 
@@ -112,13 +117,33 @@ impl Link {
             // Le due versioni crescono soltanto: la somma cambia sempre.
             self.rev = self.rev.wrapping_add(v.prices_rev);
             if let Some(p) = &v.prices {
-                (self.quota, self.extra, self.formats) = (p.quota, p.extra, p.formats.clone());
+                (self.quota, self.extra, self.formats, self.combos) = (p.quota, p.extra, p.formats.clone(), p.combos.clone());
                 if !p.currency.is_empty() {
                     self.currency.clone_from(&p.currency);
                 }
             }
         }
         self
+    }
+
+    /// Chi manda foto da stampare sceglie il formato anche dal prezzo; chi
+    /// guarda le sue foto lo vede alla fine.
+    pub fn showing(&self) -> Show {
+        self.show.unwrap_or(if self.kind == Kind::Take { Show::Always } else { Show::End })
+    }
+
+    /// Quello che arriva al cliente: senza prezzi, se li dice il negozio.
+    pub fn seen(mut self) -> Self {
+        if self.showing() == Show::Never {
+            (self.extra, self.combos) = (None, vec![]);
+            self.formats.iter_mut().for_each(|f| f.price = None);
+        }
+        self
+    }
+
+    /// I combinati di questo lavoro, con il conto fatto.
+    pub fn pairs(&self) -> Vec<super::combinati::Pair> {
+        super::combinati::pairs(&self.formats, &self.combos)
     }
 }
 
@@ -221,8 +246,9 @@ async fn export(State(s): State<Arc<Server>>, Query(q): Query<NameQuery>) -> Res
         l.retain(|l| l.id == q.id);
     }
     if l.is_empty() {
-        let f = |n: &str, p| Format { name: n.into(), price: Some(p) };
-        l.push(PriceList { name: tr!("Cresima", "Confirmation").into(), quota: 40, extra: Some(500), formats: vec![f("10×15", 30), f("13×18", 60), f("20×30", 600)], ..Default::default() });
+        let f = |n: &str, p| Format { name: n.into(), price: Some(p), ..Default::default() };
+        let file = tr!("File digitale", "Digital file");
+        l.push(PriceList { name: tr!("Cresima", "Confirmation").into(), quota: 40, extra: Some(500), formats: vec![f("10×15", 30), f("13×18", 60), f("15×20", 500), f("20×30", 600), f(file, 500)], combos: vec![Combo { a: "15×20".into(), b: file.into(), how: How::Total, amount: 700 }], ..Default::default() });
     }
     let name = tr!("listini.xlsx", "price-lists.xlsx");
     ([(header::CONTENT_TYPE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))], excel::write(&l)).into_response()
@@ -291,7 +317,7 @@ mod tests {
 
     #[test]
     fn a_price_list_makes_sense() {
-        let l = PriceList { name: " A\nB ".into(), quota: 0, extra: Some(5), formats: vec![Format { name: "x".into(), price: None }, Format { name: "x ".into(), price: Some(2) }, Format { name: " ".into(), price: None }], ..Default::default() }.clean();
+        let l = PriceList { name: " A\nB ".into(), quota: 0, extra: Some(5), formats: ["x", "x ", " "].map(|n| Format { name: n.into(), ..Default::default() }).to_vec(), ..Default::default() }.clean();
         assert_eq!((l.name.as_str(), l.extra, l.formats.len()), ("A B", None, 1));
     }
 }

@@ -5,7 +5,7 @@
 //! Prima si impagina ([`Doc`]), poi si scrive: come PDF con testo vero, oppure
 //! come immagini per la stampa da un server Windows, che i PDF non li stampa.
 
-use super::guests::{gone, items, short, Kind, Link, Visitor};
+use super::guests::{gone, items, short, Kind, Link, Show, Visitor};
 use super::negozio::Shop;
 use super::{fail, ApiErr};
 use crate::server::Server;
@@ -170,6 +170,8 @@ fn money(c: u32, cur: &str) -> String {
 
 /// Impagina una copia in coda a `doc`, nella lingua in uso.
 pub fn lay(doc: &mut Doc, d: &Data, side: Side) {
+    // Il negozio i prezzi li dice a voce: nella copia del cliente non ci sono.
+    let hide = side == Side::Customer && d.link.showing() == Show::Never;
     let first = doc.pages.len();
     let imgs: Vec<Option<usize>> = d
         .rows
@@ -237,8 +239,12 @@ pub fn lay(doc: &mut Doc, d: &Data, side: Side) {
             let max = col - tx;
             let mut t = vec![(cut(&r.name, 10.0, true, max - 34.0), true, INK)];
             for (f, n, price) in &r.lines {
-                let price = price.map(|c| format!("  {}", money(c.saturating_mul(*n), &cur))).unwrap_or_default();
+                let price = price.filter(|_| !hide).map(|c| format!("  {}", money(c.saturating_mul(*n), &cur))).unwrap_or_default();
                 t.push((cut(&format!("{f} × {n}{price}"), 9.0, false, max), false, INK));
+            }
+            let off: u32 = v.deals.iter().filter(|d| d.file == r.name).map(|d| d.off.saturating_mul(d.n)).sum();
+            if off > 0 && !hide {
+                t.push((cut(&format!("{}  −{}", tr!("insieme", "together"), money(off, &cur)), 9.0, false, max), false, INK));
             }
             for (x, c) in [(&r.edit, BLUE), (&r.note, DIM)] {
                 t.extend(wrap(x, 9.0, false, max).into_iter().take(6).map(|x| (x, false, c)));
@@ -275,13 +281,14 @@ pub fn lay(doc: &mut Doc, d: &Data, side: Side) {
     let mut sums: Vec<(String, String)> = vec![(tr!("Foto scelte", "Photos chosen").into(), if l.quota > 0 { format!("{} / {}", d.rows.len(), l.quota) } else { d.rows.len().to_string() })];
     let mut total = 0u64;
     if v.extra > 0 {
-        let c = v.extra_price.map(|e| e.saturating_mul(v.extra));
+        let c = v.extra_price.filter(|_| !hide).map(|e| e.saturating_mul(v.extra));
         total += u64::from(c.unwrap_or(0));
         let n = v.extra;
         sums.push((tr!(format!("Foto in più: {n}"), format!("Extra photos: {n}")), c.map(|c| money(c, &cur)).unwrap_or_default()));
     }
     let mut by: Vec<(String, u32, u64, bool)> = Vec::new();
     for (f, n, price) in d.rows.iter().flat_map(|r| &r.lines) {
+        let price = price.filter(|_| !hide);
         let c = u64::from(price.unwrap_or(0)) * u64::from(*n);
         match by.iter_mut().find(|b| b.0 == *f) {
             Some(b) => (b.1, b.2, b.3) = (b.1 + n, b.2 + c, b.3 || price.is_some()),
@@ -291,6 +298,19 @@ pub fn lay(doc: &mut Doc, d: &Data, side: Side) {
     for (f, n, c, priced) in by {
         total += c;
         sums.push((format!("{} × {n}", short(&f, 40)), if priced { money(u32::try_from(c).unwrap_or(u32::MAX), &cur) } else { String::new() }));
+    }
+    // I combinati: la somma di sopra, meno quello che risparmia.
+    let mut both: Vec<(String, u32, u64)> = Vec::new();
+    for x in v.deals.iter().filter(|_| !hide).filter(|x| d.rows.iter().any(|r| r.name == x.file)) {
+        let (k, c) = (format!("{} + {}", x.a, x.b), u64::from(x.off) * u64::from(x.n));
+        match both.iter_mut().find(|b| b.0 == k) {
+            Some(b) => (b.1, b.2) = (b.1 + x.n, b.2 + c),
+            None => both.push((k, x.n, c)),
+        }
+    }
+    for (k, n, c) in both {
+        total = total.saturating_sub(c);
+        sums.push((tr!(format!("Insieme: {k} × {n}"), format!("Together: {k} × {n}")), format!("−{}", money(u32::try_from(c).unwrap_or(u32::MAX), &cur))));
     }
     p.y += 12.0;
     p.room(sums.len() as f32 * 15.0 + 40.0);
@@ -651,13 +671,37 @@ mod tests {
 
     fn data(n: usize) -> Data {
         let link: Link = serde_json::from_value(serde_json::json!({ "id": "a", "kind": "give", "title": "Cresima Demo", "by": "", "created": 0, "expires": null, "keep_days": 7, "quota": 4, "extra": 500, "currency": "€" })).unwrap();
-        let link = Link { formats: vec![Format { name: "20×30".into(), price: Some(600) }], ..link };
+        let link = Link { formats: vec![Format { name: "20×30".into(), price: Some(600), ..Default::default() }], ..link };
         let px = vec![120u8; 90 * 60 * 3];
         let mut jpg = Vec::new();
         jpeg_encoder::Encoder::new(&mut jpg, 80).encode(&px, 90, 60, jpeg_encoder::ColorType::Rgb).unwrap();
         let rows = (0..n).map(|i| Row { at: i + 1, name: format!("DSC_{:04}.jpg", i + 1), thumb: (i % 3 > 0).then(|| jpg.clone()), lines: vec![("20×30".into(), 2, Some(600))], edit: "bianco e nero".into(), note: if i == 1 { "Togliere il riflesso sugli occhiali, per favore: si vede molto nella stampa grande".into() } else { String::new() } }).collect();
         let v = Visitor { name: "Łucja Kowalska".into(), phone: "555 0100".into(), number: 418, note: "Album blu".into(), extra: 2, extra_price: Some(500), ..Default::default() };
         Data { shop: Shop { heading: "Foto Demo\nVia Esempio 1".into(), ..Default::default() }, link, v, rows }
+    }
+
+    #[test]
+    fn a_print_and_its_file_are_cheaper_on_paper() {
+        let mut x = data(2);
+        x.v.extra = 0;
+        x.link.quota = 0;
+        for r in &mut x.rows {
+            r.lines = vec![("15×20".into(), 1, Some(500)), ("File digitale".into(), 1, Some(500))];
+            x.v.deals.push(super::super::combinati::Deal { file: r.name.clone(), a: "15×20".into(), b: "File digitale".into(), n: 1, off: 300 });
+        }
+        let mut d = Doc::default();
+        lay(&mut d, &x, Side::Customer);
+        let t: Vec<&str> = d.pages.iter().flatten().filter_map(|o| if let Op::Text { text, .. } = o { Some(text.as_str()) } else { None }).collect();
+        for want in ["10,00 €", "−6,00 €", "14,00 €"] {
+            assert!(t.iter().any(|t| t.replace('.', ",") == want), "{want}: {t:?}");
+        }
+        x.link.show = Some(Show::Never);
+        for (side, euro) in [(Side::Customer, false), (Side::Shop, true)] {
+            let mut d = Doc::default();
+            lay(&mut d, &x, side);
+            assert_eq!(d.pages.iter().flatten().any(|o| matches!(o, Op::Text { text, .. } if text.contains('€'))), euro);
+        }
+        assert_eq!(t.iter().filter(|t| t.ends_with("−3,00 €") || t.ends_with("−3.00 €")).count(), 2);
     }
 
     #[test]
