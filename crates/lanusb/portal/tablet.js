@@ -23,6 +23,7 @@ let vote = new Map(), copies = new Map(), notes = new Map(), who = '', note = ''
 let looks = new Map(), by = new Map(), info = { phone: '', email: '', address: '' };
 let filter = 'all', view = null, endTimer = 0;
 
+const hush = () => $('#toast').classList.remove('on');
 function toast(t) { const b = $('#toast'); b.textContent = t; b.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => b.classList.remove('on'), 3500); }
 async function api(path, o = {}) {
   const r = await fetch(API + path, { method: o.method || 'GET', headers: { 'x-lanusb': '1', ...(o.json ? { 'content-type': 'application/json' } : {}) }, body: o.json ? JSON.stringify(o.json) : undefined, keepalive: !!o.last });
@@ -189,7 +190,7 @@ function leave() {
 }
 async function free() { const turn = J && J.turn; if (!turn) return; try { await api('/free', { method: 'POST', json: { turn } }); } catch (_) { /* si libera al prossimo giro */ return; } if (J && J.turn === turn) news({ key: '', name, sign, job: null }); }
 
-function sheet(html) { const w = document.createElement('div'); w.className = 'shade'; w.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${html}</div>`; document.body.append(w); w.onclick = (e) => { if (e.target === w || e.target.closest('[data-x]')) { w.remove(); if (w.gone) w.gone(); } }; return w; }
+function sheet(html) { hush(); const w = document.createElement('div'); w.className = 'shade'; w.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${html}</div>`; document.body.append(w); w.onclick = (e) => { if (e.target === w || e.target.closest('[data-x]')) { w.remove(); if (w.gone) w.gone(); } }; return w; }
 
 /** Le copie di una foto, formato per formato. */
 function options(f, then) {
@@ -211,7 +212,7 @@ function remark(f, then) {
 /** Il cliente sceglie l'inquadratura: in orizzontale o in verticale, sempre
  *  con le proporzioni della foto. */
 function cropper(f, then) {
-  const w = document.createElement('div'); w.className = 'crp shade0'; w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', T('Ritaglia', 'Crop'));
+  hush(); const w = document.createElement('div'); w.className = 'crp shade0'; w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', T('Ritaglia', 'Crop'));
   w.innerHTML = `<div class="top2"><button class="pill2" type="button" data-x>${T('Annulla', 'Cancel')}</button><div class="t"><b>${T('Ritaglia', 'Crop')}</b><small>${T('Sposta il riquadro, tira gli angoli', 'Move the frame, pull the corners')}</small></div><button class="pill2 go" type="button" data-ok disabled>${T('Fatto', 'Done')}</button></div><div class="cs"><div class="cb"><img alt=""${bwOf(f.name) ? ' class="bw"' : ''}><div class="cf" tabindex="0">${['nw', 'ne', 'sw', 'se'].map((c) => `<i class="${c}" data-c="${c}"></i>`).join('')}</div></div></div>
     <div class="tools"><button type="button" data-o="h"><span class="sh h"></span>${T('Orizzontale', 'Landscape')}</button><button type="button" data-o="v"><span class="sh v"></span>${T('Verticale', 'Portrait')}</button><button type="button" data-all><span class="sh a"></span>${T('Foto intera', 'Whole photo')}</button></div>`;
   document.body.append(w); const im = w.querySelector('img'), cs = w.querySelector('.cs'), cb = w.querySelector('.cb'), cf = w.querySelector('.cf'); let W = 0, H = 0, k = 1, c = null, tall = false;
