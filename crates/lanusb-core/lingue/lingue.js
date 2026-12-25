@@ -9,6 +9,8 @@ const LINGUE = [['it', 'Italiano'], ['en', 'English'], ['de', 'Deutsch'], ['fr',
 const WEEK = (w) => [1, 2, 3, 4, 5, 6, 7].map((d) => new Date(2024, 0, d).toLocaleDateString(LOC, { weekday: w }));
 /** Virgola o punto dei decimali. */
 const DOT = LINGUA === 'en' ? '.' : ',';
+/** Le grandezze in byte, come si scrivono qui: 17 GB, in francese 17 Go. */
+const UNIT = (t) => (LINGUA === 'fr' ? t.replace(/B$/, 'o') : t);
 const LX = (() => {
   const T = { /* TESTI */ }, has = (k) => Object.prototype.hasOwnProperty.call(T, k), found = new Map(), from = new Map();
   if (!Object.keys(T).length) return Object.assign((en) => en, { source: (t) => t });

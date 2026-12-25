@@ -97,7 +97,7 @@ async function guestSign(link, url, out, wifi) {
   let y = text(link.title, 230, 120, W - 240); g.fillStyle = '#444';
   y = text(link.kind === 'take' ? L('Manda le foto dal tuo telefono', 'Send photos from your phone') : L('Guarda e scegli le tue foto', 'See and choose your photos'), y + 20, 62, W - 240, 500); g.fillStyle = '#111';
   if (qr[1]) {
-    const side = 600, l = 170, r = W - 170 - side, t = y + 190, cap = (n, a, cx, yy) => { g.font = `700 54px ${F}`; g.fillText(`${n}. ${a}`, cx, yy); };
+    const side = 600, l = 170, r = W - 170 - side, t = y + 190, cap = (n, a, cx, yy) => { for (let z = 54; ; z -= 2) { g.font = `700 ${z}px ${F}`; if (z < 30 || g.measureText(`${n}. ${a}`).width <= side + 60) break; } g.fillText(`${n}. ${a}`, cx, yy); };
     cap(1, L('Entra nel Wi‑Fi', 'Join the Wi‑Fi'), l + side / 2, t - 50); cap(2, L('Apri la pagina', 'Open the page'), r + side / 2, t - 50); code(qr[1], l, t, side); code(qr[0], r, t, side);
     g.font = `500 38px ${F}`; g.fillStyle = '#444'; g.fillText(s, l + side / 2, t + side + 70, side); if (p) g.fillText(p, l + side / 2, t + side + 122, side); y = t + side + 130;
   } else { const side = 1000, t = y + 60; code(qr[0], (W - side) / 2, t, side); y = t + side; }

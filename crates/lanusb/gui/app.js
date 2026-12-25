@@ -2708,7 +2708,7 @@ async function pageFloat(main, arg) {
 
 // Cartella di scambio sul principale: i file caricati da qui si aprono nel
 // programma remoto, quelli salvati dal programma si scaricano qui.
-const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`).replace('.', DOT);
+const size = (n) => UNIT((n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`).replace('.', DOT));
 async function filesDialog() {
   const base = `/exchange`;
   const q = `?client=${enc(S.me.name)}`;

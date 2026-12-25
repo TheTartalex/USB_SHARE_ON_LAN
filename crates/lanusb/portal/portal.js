@@ -17,7 +17,7 @@ function size(n) {
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
   let i = 0;
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + ' ' + u[i];
+  return UNIT((i ? n.toFixed(n < 10 ? 1 : 0).replace('.', DOT) : n) + ' ' + u[i]);
 }
 function when(sec) {
   if (!sec) return '';
@@ -157,7 +157,7 @@ function expiredScreen() {
 document.querySelectorAll('#tabs button').forEach((b) => {
   b.onclick = () => showTab(b.dataset.tab);
   const s = b.querySelector('[data-t]');
-  if (!IT) s.textContent = T({}, { Condivisi: 'Shared', Guarda: 'Watch', Invia: 'Send', Comanda: 'Control', Camera: 'Camera', Telefono: 'Phone' })[s.dataset.t] || s.textContent;
+  if (!IT) s.textContent = T({ Condivisi: 'Condivisi', Camera: 'Camera' }, { Condivisi: 'Shared', Guarda: 'Watch', Invia: 'Send', Comanda: 'Control', Camera: 'Camera', Telefono: 'Phone' })[s.dataset.t] || s.textContent;
 });
 
 function showTab(tab) {
