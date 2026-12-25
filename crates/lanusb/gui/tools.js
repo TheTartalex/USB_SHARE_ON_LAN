@@ -18,7 +18,7 @@ async function fileSink(name, type, ext) {
   return { write: (b, position) => { if (position === undefined) parts.push(b); else parts[0] = b; return Promise.resolve(); }, end: async () => { const u = URL.createObjectURL(new Blob(parts, { type })); downloadUrl(u, name); setTimeout(() => URL.revokeObjectURL(u), 60000); return name; } };
 }
 
-const stamp = () => new Date().toLocaleString(IT ? 'it-IT' : 'en-GB').replace(/[/:]/g, '-').replace(',', '');
+const stamp = () => new Date().toLocaleString(LOC).replace(/[/:]/g, '-').replace(',', '');
 const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
 // ---------------------------------------------------------------- audio
@@ -67,7 +67,7 @@ async function audioDialog(d) {
         document.querySelectorAll('#vu .vu-row').forEach((r, c) => {
           const x = peak[c] || 0; peak[c] = x * 0.86; const h = hold[c]; if (h && now - h[1] > 1400) hold[c] = [x, now];
           r.querySelector('i').style.clipPath = `inset(0 ${(100 - pos(x)).toFixed(1)}% 0 0)`; r.querySelector('b').style.left = pos(h ? h[0] : 0) + '%';
-          r.classList.toggle('clip', now - (clip[c] || -9e9) < 1500); r.querySelector('output').textContent = h && h[0] > 0.0005 ? db(h[0]).toFixed(1).replace('.', IT ? ',' : '.') + ' dB' : '−∞';
+          r.classList.toggle('clip', now - (clip[c] || -9e9) < 1500); r.querySelector('output').textContent = h && h[0] > 0.0005 ? db(h[0]).toFixed(1).replace('.', DOT) + ' dB' : '−∞';
         });
         const w = cv.clientWidth, dpr = devicePixelRatio || 1; if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(120 * dpr); }
         g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, 120); p.an.getByteFrequencyData(fq);

@@ -27,47 +27,52 @@ const VENDOR_HINTS: &[(u16, DeviceKind)] = &[
     (0x1452, DeviceKind::Printer), // Dai Nippon Printing (stampanti DNP)
 ];
 
+/// Il motivo è solo un indizio: un modello noto nel catalogo vale di più.
+pub fn is_guess(reason: &str) -> bool {
+    reason == crate::tr!("descrizione del dispositivo", "device description") || reason == crate::tr!("produttore", "manufacturer")
+}
+
 /// Classifica un dispositivo. Restituisce il tipo e il motivo (mostrato
 /// nell'interfaccia, così l'utente capisce perché è stato riconosciuto così).
 pub fn classify(dev: &UsbDeviceInfo) -> (DeviceKind, &'static str) {
     // Chiavi di licenza: anche quando si presentano come HID o disco restano
     // un dispositivo generico, solo in USB fisico.
     if dev.vid.is_some_and(|v| crate::special::LICENSE_KEY_VIDS.iter().any(|(x, _)| *x == v)) {
-        return (DeviceKind::Other, "chiave hardware di licenza");
+        return (DeviceKind::Other, crate::tr!("chiave hardware di licenza", "hardware license key"));
     }
     if let Some(k) = dev.os_class.as_deref().and_then(from_os_class) {
-        return (k, "classe di periferica di sistema");
+        return (k, crate::tr!("classe di periferica di sistema", "system device class"));
     }
     // Schede di rete: solo quelle Wi‑Fi (le Ethernet USB restano «altro»).
     if dev.os_class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("net")) && from_keywords(&dev.description.to_lowercase()) == Some(DeviceKind::Network) {
-        return (DeviceKind::Network, "scheda di rete Wi‑Fi");
+        return (DeviceKind::Network, crate::tr!("scheda di rete Wi‑Fi", "Wi‑Fi network adapter"));
     }
     if dev.interfaces.iter().any(|i| i.class == CLASS_WIRELESS && i.subclass == 1 && i.protocol == 1) || (dev.device_class == Some(CLASS_WIRELESS) && dev.description.to_lowercase().contains("bluetooth")) {
-        return (DeviceKind::Bluetooth, "classe USB Bluetooth");
+        return (DeviceKind::Bluetooth, crate::tr!("classe USB Bluetooth", "Bluetooth USB class"));
     }
     let from_ifaces: Vec<u8> = dev.interfaces.iter().map(|i| i.class).collect();
     let classes = if dev.interface_classes.is_empty() { &from_ifaces } else { &dev.interface_classes };
     if let Some(k) = from_interface_classes(classes) {
-        return (k, "classe USB delle interfacce");
+        return (k, crate::tr!("classe USB delle interfacce", "USB class of the interfaces"));
     }
     // Lettore di smart card (CCID): non è un disco anche se si chiama
     // «card reader». Resta un dispositivo generico, solo in USB fisico.
     if classes.contains(&CLASS_SMART_CARD) {
-        return (DeviceKind::Other, "lettore di smart card (CCID)");
+        return (DeviceKind::Other, crate::tr!("lettore di smart card (CCID)", "smart card reader (CCID)"));
     }
     if let Some(k) = dev.device_class.and_then(|c| from_interface_classes(&[c])) {
-        return (k, "classe USB del dispositivo");
+        return (k, crate::tr!("classe USB del dispositivo", "USB class of the device"));
     }
     let text = dev.description.to_lowercase();
     if let Some(k) = from_keywords(&text) {
-        return (k, "descrizione del dispositivo");
+        return (k, crate::tr!("descrizione del dispositivo", "device description"));
     }
     if let Some(vid) = dev.vid {
         if let Some((_, k)) = VENDOR_HINTS.iter().find(|(v, _)| *v == vid) {
-            return (*k, "produttore");
+            return (*k, crate::tr!("produttore", "manufacturer"));
         }
     }
-    (DeviceKind::Other, "nessun indizio: tipo generico")
+    (DeviceKind::Other, crate::tr!("nessun indizio: tipo generico", "no clue: generic type"))
 }
 
 /// Parole che indicano una multifunzione (stampa e scansione insieme).

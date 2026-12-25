@@ -142,6 +142,7 @@ mod imp {
     const RETRY_TIMER: usize = 1;
 
     unsafe fn menu(hwnd: HWND) {
+        crate::language::refresh();
         let m = CreatePopupMenu();
         if m.is_null() {
             return;

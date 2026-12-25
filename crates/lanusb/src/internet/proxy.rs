@@ -77,7 +77,7 @@ async fn serve_with(listener: TcpListener, allowed: Allowed, stats: Arc<Stats>, 
 
 async fn handle(c: TcpStream, block: bool) -> std::io::Result<()> {
     let mut first = [0u8; 1];
-    let n = tokio::time::timeout(HEAD_TIMEOUT, c.peek(&mut first)).await.map_err(|_| std::io::Error::other("nessuna richiesta"))??;
+    let n = tokio::time::timeout(HEAD_TIMEOUT, c.peek(&mut first)).await.map_err(|_| std::io::Error::other(lanusb_core::tr!("nessuna richiesta", "no request")))??;
     if n == 0 {
         return Ok(());
     }
@@ -90,12 +90,12 @@ async fn handle(c: TcpStream, block: bool) -> std::io::Result<()> {
 
 /// Risolve e collega, scartando gli indirizzi vietati.
 async fn connect(host: &str, port: u16, block: bool) -> std::io::Result<TcpStream> {
-    let addrs: Vec<SocketAddr> = tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host((host, port))).await.map_err(|_| std::io::Error::other("risoluzione del nome troppo lenta"))??.collect();
+    let addrs: Vec<SocketAddr> = tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host((host, port))).await.map_err(|_| std::io::Error::other(lanusb_core::tr!("risoluzione del nome troppo lenta", "looking up the name took too long")))??.collect();
     let ok: Vec<SocketAddr> = addrs.into_iter().filter(|a| !block || !forbidden_target(a.ip())).collect();
     if ok.is_empty() {
-        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "destinazione non permessa"));
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, lanusb_core::tr!("destinazione non permessa", "destination not allowed")));
     }
-    let mut last = std::io::Error::other("nessun indirizzo");
+    let mut last = std::io::Error::other(lanusb_core::tr!("nessun indirizzo", "no address"));
     for a in ok {
         match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(a)).await {
             Ok(Ok(s)) => {

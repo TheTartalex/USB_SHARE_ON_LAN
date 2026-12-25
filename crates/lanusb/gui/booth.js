@@ -83,7 +83,7 @@ async function pageBooth(main, arg, alive) {
   let papers = PAPERS_STD().map(([name, label, w, h]) => ({ name, label, w, h }));
   const kind = () => BOOTH_KINDS().find((k) => k[0] === c.kind) || BOOTH_KINDS()[0];
   const paper = () => papers.find((p) => (p.name || p.label) === c.paper) || papers[0];
-  const when = () => new Date().toLocaleDateString(IT ? 'it-IT' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  const when = () => new Date().toLocaleDateString(LOC, { day: 'numeric', month: 'long', year: 'numeric' });
   const logo = new Image(); let logoOk = false;
   if (localStorage.getItem('lanusb-print-logo')) { logo.src = localStorage.getItem('lanusb-print-logo'); logo.decode().then(() => { logoOk = true; prev(); }).catch(() => {}); }
   const across = () => { const p = paper(); return kind()[0] === 'four' ? { ...p, w: Math.max(p.w, p.h), h: Math.min(p.w, p.h) } : p; };
@@ -127,7 +127,7 @@ async function pageBooth(main, arg, alive) {
     if (c.printer === '-' || !(await features()).includes('print-caps')) return;
     const r = await srv(`/devices/${enc(c.printer)}/print-caps?client=${enc(S.me.name)}`).catch(() => null);
     if (!alive() || capsFor !== c.printer || !r || !r.known || !r.papers.length) return;
-    const cm = (v) => (v / 10).toFixed(1).replace('.', IT ? ',' : '.'); papers = r.papers.map((p) => ({ name: p.name, w: p.w_mm, h: p.h_mm, label: `${p.name} · ${cm(p.w_mm)} × ${cm(p.h_mm)} cm` })); c.paper = jsonOf('lanusb-booth', {}).paper || ''; fill(r.default);
+    const cm = (v) => (v / 10).toFixed(1).replace('.', DOT); papers = r.papers.map((p) => ({ name: p.name, w: p.w_mm, h: p.h_mm, label: `${p.name} · ${cm(p.w_mm)} × ${cm(p.h_mm)} cm` })); c.paper = jsonOf('lanusb-booth', {}).paper || ''; fill(r.default);
   }
   form.onsubmit = (e) => e.preventDefault();
   form.oninput = (e) => { const n = e.target.name; if (!n) return; c[n] = e.target.type === 'checkbox' ? e.target.checked : n === 'tol' ? +e.target.value : ['secs', 'copies'].includes(n) ? Math.max(1, +e.target.value || 1) : e.target.value; localStorage.setItem('lanusb-booth', JSON.stringify(c)); if (n === 'chroma') picRow(); if (n === 'printer') caps(); else prev(); };

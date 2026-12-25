@@ -7,9 +7,9 @@ const ago = (secs) => {
   if (d < 60) return L('adesso', 'now');
   if (d < 3600) return L(`${Math.floor(d / 60)} min fa`, `${Math.floor(d / 60)} min ago`);
   if (d < 86400) return L(`${Math.floor(d / 3600)} h fa`, `${Math.floor(d / 3600)} h ago`);
-  return new Date(secs * 1000).toLocaleDateString(IT ? 'it-IT' : 'en-GB', { day: 'numeric', month: 'short' });
+  return new Date(secs * 1000).toLocaleDateString(LOC, { day: 'numeric', month: 'short' });
 };
-const num = (v, dec = 0) => Number(v).toLocaleString(IT ? 'it-IT' : 'en-GB', { maximumFractionDigits: dec, minimumFractionDigits: dec });
+const num = (v, dec = 0) => Number(v).toLocaleString(LOC, { maximumFractionDigits: dec, minimumFractionDigits: dec });
 
 // ------------------------------------------------------------ invia a un PC
 
@@ -288,7 +288,7 @@ async function pageUsage(main, _arg, alive) {
       cols.push({ a, v });
     }
     const max = Math.max(...cols.map((c) => c.v), 1), nice = niceMax(max, metric === 'secs' ? 3600 : 1), W = 900, H = 190, bw = W / cols.length;
-    const day = (d) => d.toLocaleDateString(IT ? 'it-IT' : 'en-GB', { day: 'numeric', month: 'short' }), full = (c) => (step > 1 ? L('settimana dal ', 'week of ') : '') + c.a.toLocaleDateString(IT ? 'it-IT' : 'en-GB', { weekday: step > 1 ? undefined : 'short', day: 'numeric', month: 'long' });
+    const day = (d) => d.toLocaleDateString(LOC, { day: 'numeric', month: 'short' }), full = (c) => (step > 1 ? L('settimana dal ', 'week of ') : '') + c.a.toLocaleDateString(LOC, { weekday: step > 1 ? undefined : 'short', day: 'numeric', month: 'long' });
     const every_ = Math.ceil(cols.length / 7);
     const failed = sum('failed'), jobs = sum('prints') + sum('scans');
     $('#us').innerHTML = `<div class="tiles">${tile(L('In USB fisico', 'As physical USB'), hoursText(sum('secs')), L(`${num(sum('uses'))} collegamenti`, `${num(sum('uses'))} connections`))}${tile(L('Stampe', 'Prints'), num(sum('prints')), costs ? L(`costo ${M.cost.f(rows.reduce((n, r) => n + M.cost.of(r), 0))}`, `cost ${M.cost.f(rows.reduce((n, r) => n + M.cost.of(r), 0))}`) : L('in AutoShare', 'with AutoShare'))}${tile(L('Scansioni', 'Scans'), num(sum('scans')), L('in AutoShare', 'with AutoShare'))}${tile(L('Lavori non riusciti', 'Failed jobs'), num(failed), jobs + failed ? L(`${num((failed / (jobs + failed)) * 100, 1)}% di tutti i lavori`, `${num((failed / (jobs + failed)) * 100, 1)}% of all jobs`) : '')}</div>
@@ -319,7 +319,7 @@ async function pageUsage(main, _arg, alive) {
     for (const d of await srv('/devices').catch(() => [])) if (d.kind === 'printer') prs.set(d.key, d.name);
     if (!prs.size) { toast(L('Nessuna stampante su questo server', 'No printer on this server'), true); return; }
     const r = await dialog(`<h3>${L('Quanto costa una stampa', 'What one print costs')}</h3><p class="meta">${L('Carta e nastro, o inchiostro. Lascia vuoto per non contarla. Vale solo per i conti su questo PC.', 'Paper and ribbon, or ink. Leave empty not to count it. Only used for the figures on this PC.')}</p>
-      <div class="fields">${[...prs].map(([k, n]) => `<label class="field">${esc(n)} (€) <input type="text" inputmode="decimal" data-cost="${esc(k)}" value="${have[k] ? (have[k] / 100).toLocaleString(IT ? 'it-IT' : 'en-GB', { maximumFractionDigits: 3 }) : ''}" placeholder="${L('es. 0,12', 'e.g. 0.12')}"></label>`).join('')}</div>
+      <div class="fields">${[...prs].map(([k, n]) => `<label class="field">${esc(n)} (€) <input type="text" inputmode="decimal" data-cost="${esc(k)}" value="${have[k] ? (have[k] / 100).toLocaleString(LOC, { maximumFractionDigits: 3 }) : ''}" placeholder="${L('es. 0,12', 'e.g. 0.12')}"></label>`).join('')}</div>
       <div class="actions"><button class="btn" value="">${L('Annulla', 'Cancel')}</button><button class="btn p" value="ok">${L('Salva', 'Save')}</button></div>`);
     if (!r) return;
     const next = { ...have }; let wrong = false;
@@ -348,7 +348,7 @@ function niceMax(v, unit) {
 
 // ------------------------------------------------------------ quando collegare un preferito
 
-const DAYS = () => (IT ? ['L', 'M', 'M', 'G', 'V', 'S', 'D'] : ['M', 'T', 'W', 'T', 'F', 'S', 'S']);
+const DAYS = () => WEEK('narrow');
 const hm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 /** `short`: sul pulsante della scheda, dove c'è poco posto. */
 function favWhen(f, short) {

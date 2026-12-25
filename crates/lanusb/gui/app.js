@@ -3,13 +3,14 @@
 // postazione.
 'use strict';
 
-// Lingua: quella del sistema se è l'italiano, altrimenti inglese (la sceglie lanusb).
-const IT = (document.documentElement.lang || 'it') === 'it';
-const L = (it, en) => (IT ? it : en);
+// Lingua: la sceglie lanusb (Impostazioni o sistema); /lang.js porta i testi
+// delle lingue diverse da italiano e inglese.
+const IT = LINGUA === 'it';
+const L = (it, en) => (IT ? it : LX(en, it));
 if (!IT) {
-  document.querySelectorAll('[data-en]').forEach((e) => (e.textContent = e.dataset.en));
-  document.querySelectorAll('[data-en-title]').forEach((e) => (e.title = e.dataset.enTitle));
-  document.querySelectorAll('[data-en-aria]').forEach((e) => e.setAttribute('aria-label', e.dataset.enAria));
+  document.querySelectorAll('[data-en]').forEach((e) => (e.textContent = LX(e.dataset.en)));
+  document.querySelectorAll('[data-en-title]').forEach((e) => (e.title = LX(e.dataset.enTitle)));
+  document.querySelectorAll('[data-en-aria]').forEach((e) => e.setAttribute('aria-label', LX(e.dataset.enAria)));
 }
 const nth = (n) => L(`${n}°`, `#${n}`);
 
@@ -121,13 +122,15 @@ async function act(fn, ok) {
   }
 }
 
-const KIND = IT
-  ? { printer: 'Stampante', scanner: 'Scanner', webcam: 'Webcam', still_camera: 'Fotocamera', storage: 'Memoria', audio: 'Audio', input: 'Mouse/tastiera', bluetooth: 'Bluetooth', network: 'Scheda Wi‑Fi', other: 'Dispositivo' }
-  : { printer: 'Printer', scanner: 'Scanner', webcam: 'Webcam', still_camera: 'Camera', storage: 'Storage', audio: 'Audio', input: 'Mouse/keyboard', bluetooth: 'Bluetooth', network: 'Wi‑Fi adapter', other: 'Device' };
+const KIND = L(
+  { printer: 'Stampante', scanner: 'Scanner', webcam: 'Webcam', still_camera: 'Fotocamera', storage: 'Memoria', audio: 'Audio', input: 'Mouse/tastiera', bluetooth: 'Bluetooth', network: 'Scheda Wi‑Fi', other: 'Dispositivo' },
+  { printer: 'Printer', scanner: 'Scanner', webcam: 'Webcam', still_camera: 'Camera', storage: 'Storage', audio: 'Audio', input: 'Mouse/keyboard', bluetooth: 'Bluetooth', network: 'Wi‑Fi adapter', other: 'Device' },
+);
 // Funzioni dei dispositivi compositi (server 0.3.9 e successivi).
-const FUNC = IT
-  ? { print: 'stampa', scan: 'scansione', fax: 'fax', card_reader: 'lettore di schede', storage: 'memoria', camera: 'fotocamera', video: 'video', audio: 'audio', input: 'input', smart_card: 'smart card', serial: 'porta seriale', bluetooth: 'Bluetooth', network: 'rete' }
-  : { print: 'print', scan: 'scan', fax: 'fax', card_reader: 'card reader', storage: 'storage', camera: 'camera', video: 'video', audio: 'audio', input: 'input', smart_card: 'smart card', serial: 'serial port', bluetooth: 'Bluetooth', network: 'network' };
+const FUNC = L(
+  { print: 'stampa', scan: 'scansione', fax: 'fax', card_reader: 'lettore di schede', storage: 'memoria', camera: 'fotocamera', video: 'video', audio: 'audio', input: 'input', smart_card: 'smart card', serial: 'porta seriale', bluetooth: 'Bluetooth', network: 'rete' },
+  { print: 'print', scan: 'scan', fax: 'fax', card_reader: 'card reader', storage: 'storage', camera: 'camera', video: 'video', audio: 'audio', input: 'input', smart_card: 'smart card', serial: 'serial port', bluetooth: 'Bluetooth', network: 'network' },
+);
 function kindText(d) {
   const f = Array.isArray(d.functions) ? d.functions : [];
   if (f.includes('print') && f.includes('scan')) return L('Multifunzione', 'Multifunction') + ': ' + f.map((x) => FUNC[x] || x).join(' · ');
@@ -153,9 +156,10 @@ const deviceIcon = (d) => d.image
   ? `<div class="ico photo"><img src="${imageUrl(d)}" alt="" loading="lazy" data-kind="${esc(d.kind)}"></div>`
   : `<div class="ico model">${M3.html(d)}</div>`;
 // Gaming e maker (dalla 0.3.7): categoria riconosciuta e uso.
-const SPECIAL = IT
-  ? { midi: '🎹 MIDI', tablet: '✏️ Tavoletta grafica', deck: '🎛 Tastierino', barcode: '🏷 Lettore di codici', ups: '🔋 Gruppo di continuità', radio: '📡 Radio', controller: '🎮 Controller', sim_rig: '🏎 Volante/simulatore', vr: '🥽 VR', printer3d: '🧱 Stampante 3D', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Porta seriale', license_key: '🔑 Chiave di licenza' }
-  : { midi: '🎹 MIDI', tablet: '✏️ Drawing tablet', deck: '🎛 Macro keypad', barcode: '🏷 Barcode reader', ups: '🔋 UPS', radio: '📡 Radio', controller: '🎮 Controller', sim_rig: '🏎 Wheel/sim gear', vr: '🥽 VR', printer3d: '🧱 3D printer', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Serial port', license_key: '🔑 License key' };
+const SPECIAL = L(
+  { midi: '🎹 MIDI', tablet: '✏️ Tavoletta grafica', deck: '🎛 Tastierino', barcode: '🏷 Lettore di codici', ups: '🔋 Gruppo di continuità', radio: '📡 Radio', controller: '🎮 Controller', sim_rig: '🏎 Volante/simulatore', vr: '🥽 VR', printer3d: '🧱 Stampante 3D', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Porta seriale', license_key: '🔑 Chiave di licenza' },
+  { midi: '🎹 MIDI', tablet: '✏️ Drawing tablet', deck: '🎛 Macro keypad', barcode: '🏷 Barcode reader', ups: '🔋 UPS', radio: '📡 Radio', controller: '🎮 Controller', sim_rig: '🏎 Wheel/sim gear', vr: '🥽 VR', printer3d: '🧱 3D printer', laser: '🔦 Laser', cnc: '🛠 CNC', serial: '🔌 Serial port', license_key: '🔑 License key' },
+);
 const USAGE_OPTS = () => [
   ['', L('Automatico', 'Automatic')],
   ['standard', L('Normale', 'Standard')],
@@ -177,11 +181,13 @@ function sure(text, o = {}) { return askBox(text, o).then((v) => v !== null); }
 /** Chiede un testo; `null` se si annulla. */
 function typed(text, value = '', o = {}) { return askBox(text, { ...o, value: value == null ? '' : String(value) }); }
 function askBox(text, { value, ok } = {}) {
-  const t = String(text).trim(), m = /^([^\n]*?[?:])\s*([\s\S]*)$/.exec(t), head = m ? m[1].replace(/:$/, '') : t, rest = m ? m[2] : '', first = head.split(/\s/)[0];
-  const VERB = { Eliminare: 'Elimina', Rimuovere: 'Rimuovi', Togliere: 'Togli', Dimenticare: 'Dimentica', Scollegare: 'Scollega', Collegare: 'Collega', Riavviare: 'Riavvia', Aggiornare: 'Aggiorna', Ripristinare: 'Ripristina', Prendere: 'Prendi', Stampare: 'Stampa', Annullare: 'Conferma', Delete: 'Delete', Remove: 'Remove', Forget: 'Forget', Disconnect: 'Disconnect', Connect: 'Connect', Restart: 'Restart', Update: 'Update', Restore: 'Restore', Take: 'Take', Print: 'Print' };
+  const t = String(text).trim(), m = /^([^\n]*?[?:])\s*([\s\S]*)$/.exec(t), head = m ? m[1].replace(/:$/, '') : t, rest = m ? m[2] : '';
+  // Il verbo del pulsante si ricava dall'italiano o dall'inglese: nelle altre lingue può stare in fondo.
+  const src = LX.source(String(text)).trim(), first = src.split(/\s/)[0];
+  const VERB = { Eliminare: 'Elimina', Rimuovere: 'Rimuovi', Togliere: 'Togli', Dimenticare: 'Dimentica', Scollegare: 'Scollega', Collegare: 'Collega', Riavviare: 'Riavvia', Aggiornare: 'Aggiorna', Ripristinare: 'Ripristina', Prendere: 'Prendi', Stampare: 'Stampa', Annullare: 'Conferma' }, VERBS = L({}, { Delete: 'Delete', Remove: 'Remove', Forget: 'Forget', Disconnect: 'Disconnect', Connect: 'Connect', Restart: 'Restart', Update: 'Update', Restore: 'Restore', Take: 'Take', Print: 'Print' };
   const bad = /^(Eliminare|Rimuovere|Togliere|Dimenticare|Delete|Remove|Forget)$/.test(first), field = value !== undefined;
   const d = document.createElement('dialog'); d.className = 'askb'; d.setAttribute('aria-labelledby', 'askb-t');
-  d.innerHTML = `<form method="dialog"><h3 id="askb-t">${esc(head)}</h3>${rest ? `<p>${esc(rest).replace(/\n+/g, '<br>')}</p>` : ''}${field ? `<input type="${/password/i.test(head) ? 'password' : 'text'}" name="v" autocomplete="off" aria-labelledby="askb-t">` : ''}<div class="actions"><button class="btn" value="">${L('Annulla', 'Cancel')}</button><button class="btn ${bad ? 'askb-bad' : 'p'}" value="ok">${esc(ok || (!field && VERB[first]) || (field ? 'OK' : L('Conferma', 'Confirm')))}</button></div></form>`;
+  d.innerHTML = `<form method="dialog"><h3 id="askb-t">${esc(head)}</h3>${rest ? `<p>${esc(rest).replace(/\n+/g, '<br>')}</p>` : ''}${field ? `<input type="${/password/i.test(src.split('\n')[0]) ? 'password' : 'text'}" name="v" autocomplete="off" aria-labelledby="askb-t">` : ''}<div class="actions"><button class="btn" value="">${L('Annulla', 'Cancel')}</button><button class="btn ${bad ? 'askb-bad' : 'p'}" value="ok">${esc(ok || (!field && (VERB[first] || VERBS[first])) || (field ? 'OK' : L('Conferma', 'Confirm')))}</button></div></form>`;
   document.body.append(d); const i = d.querySelector('input'), [no, yes] = d.querySelectorAll('button'), was = document.activeElement;
   if (i) { i.value = value; i.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); yes.click(); } }; }
   // I tasti qui dentro non devono comandare la pagina sotto.
@@ -424,7 +430,7 @@ async function pageDevices(main, _arg, alive) {
     };
     const list = p.events.map((e) => [e, line(e)]).filter((x) => x[1]).slice(-3).reverse();
     box.hidden = !list.length;
-    box.innerHTML = `<span class="recent-t">${L('Attività recente', 'Recent activity')}</span>${list.map(([e, t]) => `<span><time>${new Date(e.at).toLocaleTimeString(IT ? 'it-IT' : 'en-GB', { hour: '2-digit', minute: '2-digit' })}</time> ${t}</span>`).join('')}<a href="#/attivita">${L('Tutte', 'All')}</a>`;
+    box.innerHTML = `<span class="recent-t">${L('Attività recente', 'Recent activity')}</span>${list.map(([e, t]) => `<span><time>${new Date(e.at).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' })}</time> ${t}</span>`).join('')}<a href="#/attivita">${L('Tutte', 'All')}</a>`;
   }
   S.redraw = draw;
   await draw();
@@ -603,7 +609,7 @@ const seeAll = (x) => x.scrollIntoView({ block: 'nearest', behavior: fxCalm() ? 
 /** Le impostazioni di scatto con il nome che hanno sulla macchina in italiano
  *  (gphoto2 le dà solo in inglese). */
 const camLabel = (s) => ({ expprogram: L('Programma', 'Exposure program'), iso: 'ISO', shutterspeed: L('Tempo', 'Shutter speed'), 'f-number': L('Diaframma', 'Aperture'), aperture: L('Diaframma', 'Aperture'), exposurecompensation: L('Compensazione', 'Exposure compensation'), whitebalance: L('Bilanciamento del bianco', 'White balance'), focusmode: L('Messa a fuoco', 'Focus mode'), imagequality: L('Qualità', 'Image quality'), imageformat: L('Formato', 'Image format'), capturetarget: L('Salva le foto in', 'Save photos to'), batterylevel: L('Batteria', 'Battery') }[s.name] || s.label);
-const CAM_VALUES = IT ? { Automatic: 'Automatico', Auto: 'Automatico', Daylight: 'Luce diurna', Sunny: 'Luce diurna', Cloudy: 'Nuvoloso', Shade: 'Ombra', Tungsten: 'Incandescenza', Fluorescent: 'Fluorescenza', Preset: 'Premisurato', 'Color Temperature': 'Temperatura colore', Manual: 'Manuale', 'Memory card': 'Scheda di memoria', 'Internal RAM': 'Memoria interna (solo computer)' } : {};
+const CAM_VALUES = L({ Automatic: 'Automatico', Auto: 'Automatico', Daylight: 'Luce diurna', Sunny: 'Luce diurna', Cloudy: 'Nuvoloso', Shade: 'Ombra', Tungsten: 'Incandescenza', Fluorescent: 'Fluorescenza', Preset: 'Premisurato', 'Color Temperature': 'Temperatura colore', Manual: 'Manuale', 'Memory card': 'Scheda di memoria', 'Internal RAM': 'Memoria interna (solo computer)' }, { Automatic: 'Automatic', Auto: 'Auto', Daylight: 'Daylight', Sunny: 'Sunny', Cloudy: 'Cloudy', Shade: 'Shade', Tungsten: 'Tungsten', Fluorescent: 'Fluorescent', Preset: 'Preset', 'Color Temperature': 'Color Temperature', Manual: 'Manual', 'Memory card': 'Memory card', 'Internal RAM': 'Internal RAM' });
 const camValue = (v) => CAM_VALUES[v] || v;
 const fxSleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const fxSvg = (body) => `<svg class="fx-ic" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
@@ -991,7 +997,7 @@ function groupedCards(list, card) {
 }
 /** «lun–ven 09:00–18:00». */
 function openHours(h) {
-  const n = IT ? ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'] : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], d = h.days & 127;
+  const n = WEEK('short'), d = h.days & 127;
   return `${{ 127: L('ogni giorno', 'every day'), 31: `${n[0]}–${n[4]}`, 63: `${n[0]}–${n[5]}` }[d] || n.filter((_, i) => d & (1 << i)).join(' ')} ${hm(h.from)}–${hm(h.to)}`;
 }
 
@@ -1473,7 +1479,7 @@ async function settingsDialog(d) {
 // Le modifiche valgono con «Salva».
 function programsSection(d, progs, hidden) {
   let found = [];
-  const time = (iso) => (iso ? new Date(iso).toLocaleString(IT ? 'it-IT' : 'en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
+  const time = (iso) => (iso ? new Date(iso).toLocaleString(LOC, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
   const draw = () => {
     const box = $('#pg-list');
     if (!box) return;
@@ -1565,7 +1571,7 @@ async function cameraDialog(d) {
     const files = (info.files || []).slice(0, 500);
     $('#cam-model').textContent = info.model || '';
     msg(info.error ? info.error : files.length ? L(`${info.files.length} file sulla scheda (i più recenti prima)`, `${info.files.length} files on the card (newest first)`) : L('Nessuna foto sulla scheda', 'No photos on the card'));
-    $('#cam-files').innerHTML = files.map((f) => `<tr><td>${esc(f.name)}</td><td class="meta">${size(f.size)}</td><td class="meta">${f.mtime ? new Date(f.mtime * 1000).toLocaleString(IT ? 'it-IT' : 'en-GB') : ''}</td><td><a class="btn" href="${base}/file?${q}&path=${enc(f.path)}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a></td></tr>`).join('');
+    $('#cam-files').innerHTML = files.map((f) => `<tr><td>${esc(f.name)}</td><td class="meta">${size(f.size)}</td><td class="meta">${f.mtime ? new Date(f.mtime * 1000).toLocaleString(LOC) : ''}</td><td><a class="btn" href="${base}/file?${q}&path=${enc(f.path)}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a></td></tr>`).join('');
   }
   // Impostazioni di scatto: menu con i valori che dà la fotocamera; ogni
   // cambio va subito alla fotocamera e torna lo stato nuovo.
@@ -1783,7 +1789,7 @@ async function webcamDialog(d) {
   const filterText = () => LOCAL_ADJ.filter(([k]) => adj[k] && adj[k] !== 100).map(([k]) => `${k}(${adj[k]}%)`).join(' ');
   let quality = null; // null = automatica, 0 = originale, altrimenti altezza
   let rec = null; let recTimer = 0; let listTimer = 0; let closed = false;
-  const fileBase = () => `${d.name} ${new Date().toLocaleString(IT ? 'it-IT' : 'en-GB').replace(/[/:]/g, '-').replace(',', '')}`.replace(/[\\/:*?"<>|]/g, '_');
+  const fileBase = () => `${d.name} ${new Date().toLocaleString(LOC).replace(/[/:]/g, '-').replace(',', '')}`.replace(/[\\/:*?"<>|]/g, '_');
   await dialog(`<h3>${esc(d.name)}</h3>
     <div class="camwrap" id="camwrap">
       <div class="camview" id="camview"><div class="camstage" id="camstage"><canvas class="cam" id="cam" aria-label="${L('Video della webcam', 'Webcam video')}"></canvas></div></div>
@@ -1957,7 +1963,7 @@ async function webcamDialog(d) {
         // Registrazione avviata prima (finestra chiusa e riaperta): si riprende.
         const running = list.find((r) => r.recording);
         if (running && !rec) { rec = { id: running.id, local: false, t0: Date.now() - running.seconds * 1000 }; showRec(true); tickRec(); }
-        $('#cam-recs').innerHTML = list.length ? `<h4>${L('Registrazioni sul server', 'Recordings on the server')}${l.free != null ? ` <span class="meta">· ${L('liberi', 'free')} ${size(l.free)}</span>` : ''}</h4><table><tbody>${list.map((r) => `<tr><td><span class="name">🎬 ${esc(r.name)}</span><div class="meta">${r.every ? `${L('time-lapse', 'time-lapse')}: ${clock(r.seconds)} ${L('in', 'in')} ${(r.frames || 0) < 300 ? ((r.frames || 0) / 30).toFixed(1).replace('.', IT ? ',' : '.') + ' s' : clock((r.frames || 0) / 30)} (${r.frames || 0} ${L('immagini', 'images')})` : r.moves != null ? `${r.moves === 1 ? L('1 movimento', '1 movement') : L(`${num(r.moves)} movimenti`, `${num(r.moves)} movements`)} ${L('in', 'in')} ${clock(r.seconds)}, ${L('video di', 'video of')} ${clock(r.video_secs || 0)}` : clock(r.seconds)} · ${size(r.bytes)}${r.client ? '' : ' · ' + L('dal server', 'from the server')}${r.recording ? ' · ' + L('in corso', 'running') : ''}${r.error ? ' · ' + esc(r.error) : ''}</div></td>
+        $('#cam-recs').innerHTML = list.length ? `<h4>${L('Registrazioni sul server', 'Recordings on the server')}${l.free != null ? ` <span class="meta">· ${L('liberi', 'free')} ${size(l.free)}</span>` : ''}</h4><table><tbody>${list.map((r) => `<tr><td><span class="name">🎬 ${esc(r.name)}</span><div class="meta">${r.every ? `${L('time-lapse', 'time-lapse')}: ${clock(r.seconds)} ${L('in', 'in')} ${(r.frames || 0) < 300 ? ((r.frames || 0) / 30).toFixed(1).replace('.', DOT) + ' s' : clock((r.frames || 0) / 30)} (${r.frames || 0} ${L('immagini', 'images')})` : r.moves != null ? `${r.moves === 1 ? L('1 movimento', '1 movement') : L(`${num(r.moves)} movimenti`, `${num(r.moves)} movements`)} ${L('in', 'in')} ${clock(r.seconds)}, ${L('video di', 'video of')} ${clock(r.video_secs || 0)}` : clock(r.seconds)} · ${size(r.bytes)}${r.client ? '' : ' · ' + L('dal server', 'from the server')}${r.recording ? ' · ' + L('in corso', 'running') : ''}${r.error ? ' · ' + esc(r.error) : ''}</div></td>
           <td class="acts">${r.recording ? '' : `<a class="btn" href="${base}/recordings/${enc(r.id)}/file?${q}" download="${esc(r.name)}">${L('Scarica', 'Download')}</a> <button class="btn" type="button" data-del="${esc(r.id)}">${L('Elimina', 'Delete')}</button>`}</td></tr>`).join('')}</tbody></table>${l.max_days ? `<p class="meta">${L(`Si eliminano da sole dopo ${l.max_days} giorni o, le più vecchie per prime, quando il disco del server è pieno oltre il ${l.max_used}%: scarica quelle che vuoi tenere.`, `They are deleted automatically after ${l.max_days} days or, oldest first, when the server disk is more than ${l.max_used}% full: download the ones you want to keep.`)}</p>` : ''}` : '';
         $('#cam-recs').querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => {
           if (!(await sure(L('Eliminare la registrazione dal server?', 'Delete the recording from the server?')))) return;
@@ -2172,7 +2178,7 @@ async function pageBluetooth(main, key, alive) {
     $('#bt-jobs').innerHTML = jobs.length ? `<table><tbody>${jobs.map((j) => `<tr><td><span class="name">${esc(j.file)}</span> → ${esc(j.to_name)}
         <div class="meta">${esc(j.client)} · ${size(j.size)} · ${STATE[j.state] || j.state}${j.state === 'sending' && j.size ? ` ${Math.round((j.sent / j.size) * 100)}%` : ''}${j.error ? ` · <span class="bad">${esc(j.error)}</span>` : ''}</div></td></tr>`).join('')}</tbody></table>` : '';
     const inbox = st.inbox || [];
-    $('#bt-inbox').innerHTML = inbox.length ? `<table><tbody>${inbox.map((f) => `<tr><td><span class="name">📄 ${esc(f.name)}</span><div class="meta">${size(f.size)} · ${new Date(f.at * 1000).toLocaleString(IT ? 'it-IT' : 'en-GB')}</div></td>
+    $('#bt-inbox').innerHTML = inbox.length ? `<table><tbody>${inbox.map((f) => `<tr><td><span class="name">📄 ${esc(f.name)}</span><div class="meta">${size(f.size)} · ${new Date(f.at * 1000).toLocaleString(LOC)}</div></td>
         <td><div class="actions"><a class="btn p" href="/api/p/s${base}/inbox/${enc(f.name)}?${cq}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a><button class="btn danger" type="button" data-del="${esc(f.name)}">${L('Elimina', 'Delete')}</button></div></td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${L('Nessun file ricevuto.', 'No files received.')}</div>`;
     $('#bt-inbox').querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
@@ -2458,7 +2464,7 @@ async function pageDisk(main, key, alive) {
     box.innerHTML = l.entries.length ? `<table><thead><tr><th class="chk">${zip || !ro ? `<input type="checkbox" id="dk-all" title="${L('Seleziona tutto', 'Select all')}">` : ''}</th><th></th><th></th></tr></thead><tbody>${l.entries.map((f) => `<tr>
         <td class="chk">${zip || !ro ? `<input type="checkbox" data-sel="${esc(f.name)}" ${sel.has(f.name) ? 'checked' : ''}>` : ''}</td>
         <td>${f.dir ? `<a href="#" class="name" data-open="${esc(f.name)}">📁 ${esc(f.name)}</a>` : previewKind(f.name) ? `<a href="#" class="name" data-view="${esc(f.name)}" title="${L('Anteprima', 'Preview')}">${fileIcon(f.name)} ${esc(f.name)}</a>` : `<span class="name">${fileIcon(f.name)} ${esc(f.name)}</span>`}
-          <div class="meta">${f.dir ? L('Cartella', 'Folder') : size(f.size)} · ${new Date(f.modified * 1000).toLocaleString(IT ? 'it-IT' : 'en-GB')}</div></td>
+          <div class="meta">${f.dir ? L('Cartella', 'Folder') : size(f.size)} · ${new Date(f.modified * 1000).toLocaleString(LOC)}</div></td>
         <td><div class="actions">${f.dir ? (zip ? `<a class="btn" href="${zipUrl([join(f.name)])}" download="${esc(f.name)}.zip" title="${L('Scarica la cartella come un unico file ZIP', 'Download the folder as a single ZIP file')}">ZIP</a>` : '') : `<a class="btn p" href="${fileUrl(join(f.name))}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a>`}
           ${ro ? '' : `<button class="btn" type="button" data-ren="${esc(f.name)}">${L('Rinomina', 'Rename')}</button><button class="btn danger" type="button" data-del="${esc(f.name)}" data-dir="${f.dir ? 1 : ''}">${L('Elimina', 'Delete')}</button>`}</div></td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${ro ? L('Cartella vuota.', 'Empty folder.') : L('Cartella vuota. Trascina qui i file da caricare.', 'Empty folder. Drag files here to upload them.')}</div>`;
@@ -2702,7 +2708,7 @@ async function pageFloat(main, arg) {
 
 // Cartella di scambio sul principale: i file caricati da qui si aprono nel
 // programma remoto, quelli salvati dal programma si scaricano qui.
-const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`).replace('.', IT ? ',' : '.');
+const size = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`).replace('.', DOT);
 async function filesDialog() {
   const base = `/exchange`;
   const q = `?client=${enc(S.me.name)}`;
@@ -2712,7 +2718,7 @@ async function filesDialog() {
     let l;
     try { l = await srv(base + q); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     $('#xf-path').textContent = l.path;
-    box.innerHTML = l.files.length ? `<table><tbody>${l.files.map((f) => `<tr><td><b>${esc(f.name)}</b><div class="meta">${size(f.size)} · ${new Date(f.modified * 1000).toLocaleString(IT ? 'it-IT' : 'en-GB')}</div></td>
+    box.innerHTML = l.files.length ? `<table><tbody>${l.files.map((f) => `<tr><td><b>${esc(f.name)}</b><div class="meta">${size(f.size)} · ${new Date(f.modified * 1000).toLocaleString(LOC)}</div></td>
       <td><div class="actions"><a class="btn p" href="/api/p/s${base}/${enc(f.name)}${q}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a><button class="btn danger" type="button" data-xdel="${esc(f.name)}">${L('Elimina', 'Delete')}</button></div></td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${L('Cartella vuota. Carica qui i file da aprire nel programma, oppure salva dal programma in questa cartella.', 'Empty folder. Upload here the files to open in the program, or save from the program into this folder.')}</div>`;
     box.querySelectorAll('[data-xdel]').forEach((b) => (b.onclick = async () => {
@@ -3088,7 +3094,7 @@ async function pageShared(main, arg, alive) {
       return;
     }
     if (!alive()) return;
-    $('#sh-list').innerHTML = r.files.length ? `<table><thead><tr><th>${L('Nome', 'Name')}</th><th>${L('Dimensione', 'Size')}</th><th>${L('Modificato', 'Modified')}</th><th></th></tr></thead><tbody>${r.files.map((f) => `<tr><td><b>${esc(f.name)}</b></td><td class="meta">${size(f.size)}</td><td class="meta">${new Date(f.modified * 1000).toLocaleString(IT ? 'it-IT' : 'en-GB')}</td>
+    $('#sh-list').innerHTML = r.files.length ? `<table><thead><tr><th>${L('Nome', 'Name')}</th><th>${L('Dimensione', 'Size')}</th><th>${L('Modificato', 'Modified')}</th><th></th></tr></thead><tbody>${r.files.map((f) => `<tr><td><b>${esc(f.name)}</b></td><td class="meta">${size(f.size)}</td><td class="meta">${new Date(f.modified * 1000).toLocaleString(LOC)}</td>
       <td><div class="actions"><a class="btn p" href="/api/p/s${url(f.name)}" download="${esc(f.name)}">${L('Scarica', 'Download')}</a><button class="btn danger" type="button" data-del="${esc(f.name)}">${L('Elimina', 'Delete')}</button></div></td></tr>`).join('')}</tbody></table>
       ${r.free != null ? `<p class="meta">${L('Spazio libero sul server:', 'Free space on the server:')} ${size(r.free)}</p>` : ''}`
       : `<div class="empty">${L('Ancora nessun file. Caricane uno o mandalo dal telefono.', 'No files yet. Upload one or send it from a phone.')}</div>`;
@@ -3650,8 +3656,10 @@ async function pageSettings(main, _arg, alive) {
     <div class="card" id="sc-card"><div class="name">${L('Scorciatoie', 'Shortcuts')}</div><p class="meta">${L('Lettura…', 'Reading…')}</p></div>
     <div class="card"><div class="name">${L('Pacchetto dei log', 'Log package')}${tip('logpack')}</div>
       <div class="actions"><button class="btn p" type="button" id="lp-make">${L('Crea pacchetto dei log…', 'Create log package…')}</button>${S.local ? `<a class="btn" href="#/principali">${L('Dove inviarlo…', 'Where to send it…')}</a>` : ''}</div></div>
-    <div class="card"><div class="name">${L('Lingua', 'Language')}</div><p class="meta">${L('Italiano, come il sistema.', 'English. Italian is used when the system is in Italian.')}</p></div>`;
+    <div class="card"><div class="name"><label for="lingua">${L('Lingua', 'Language')}</label></div><p class="meta">${L('Della finestra di LanUSB su questo PC.', 'Of the LanUSB window on this PC.')}</p>
+      <select id="lingua">${[['', L('Come il sistema', 'Like the system')], ...LINGUE].map(([v, t]) => `<option value="${v}"${v ? ` lang="${v}"` : ''} ${(st.language || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`;
   $('#lp-make').onclick = logPack;
+  $('#lingua').onchange = async (e) => { if (await act(() => call('/api/settings/language', { method: 'POST', json: { language: e.target.value || null } }))) location.reload(); };
   main.querySelectorAll('input[name=th]').forEach((x) => (x.onchange = async () => {
     if (await act(() => call('/api/settings/theme', { method: 'POST', json: { theme: x.value } }))) { paintTheme(x.value); THEME.postMessage(x.value); }
   }));
@@ -3780,7 +3788,7 @@ function paintDoctor(list, secs, at = Date.now()) {
   const warn = list.filter((c) => c.status === 'warn').length;
   const ok = list.length - bad - warn;
   const fixes = [...new Map(list.filter((c) => c.status !== 'ok' && c.fix && !c.fix.id.startsWith('page:')).map((c) => [c.fix.id, c.fix])).values()];
-  const when = new Date(at).toLocaleTimeString(IT ? 'it-IT' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+  const when = new Date(at).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' });
   $('#doc-sub').textContent = L(`Ultimo controllo: oggi ${when}${secs ? ` · durata ${secs.toFixed(1).replace('.', ',')} s` : ''} · ${S.me.name}`, `Last check: today ${when}${secs ? ` · took ${secs.toFixed(1)} s` : ''} · ${S.me.name}`);
   // Riepilogo come nel mockup: stato generale, rete verso il principale, versione.
   const server = list.find((c) => / · \d+ ms$/.test(c.detail || ''));

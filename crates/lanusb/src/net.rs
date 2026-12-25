@@ -80,14 +80,14 @@ impl Connector {
     async fn no_default(&self, known: &KnownServers) -> anyhow::Error {
         if known.servers.len() > 1 {
             let list: Vec<String> = known.servers.iter().map(|s| format!("  {} · {} · {}", s.name, s.id, s.last_addr)).collect();
-            return lanusb_core::tr!(anyhow::anyhow!("questo client è abbinato a più server: indicane uno con --server\n{}", list.join("\n")), anyhow::anyhow!("this client is paired with several servers: pick one with --server\n{}", list.join("\n")));
+            return anyhow::anyhow!("{}", lanusb_core::tr!(format!("questo client è abbinato a più server: indicane uno con --server\n{}", list.join("\n")), format!("this client is paired with several servers: pick one with --server\n{}", list.join("\n"))));
         }
         let found = self.search().await;
         match found.len() {
-            0 => lanusb_core::tr!(anyhow::anyhow!("nessun server LanUSB trovato in rete: è acceso, con LanUSB avviato, nella stessa rete?"), anyhow::anyhow!("no LanUSB server found on the network: is it on, with LanUSB running, on the same network?")),
+            0 => anyhow::anyhow!("{}", lanusb_core::tr!("nessun server LanUSB trovato in rete: è acceso, con LanUSB avviato, nella stessa rete?", "no LanUSB server found on the network: is it on, with LanUSB running, on the same network?")),
             _ => {
                 let list: Vec<String> = found.iter().map(|f| format!("  {} · {} · {}", f.reply.name, f.reply.id, f.address())).collect();
-                lanusb_core::tr!(anyhow::anyhow!("questo client non è ancora abbinato a un server. Trovati in rete:\n{}\nAbbinalo con: lanusb pair <nome>", list.join("\n")), anyhow::anyhow!("this client is not paired with a server yet. Found on the network:\n{}\nPair it with: lanusb pair <name>", list.join("\n")))
+                anyhow::anyhow!("{}", lanusb_core::tr!(format!("questo client non è ancora abbinato a un server. Trovati in rete:\n{}\nAbbinalo con: lanusb pair <nome>", list.join("\n")), format!("this client is not paired with a server yet. Found on the network:\n{}\nPair it with: lanusb pair <name>", list.join("\n"))))
             }
         }
     }
@@ -105,15 +105,11 @@ impl Connector {
                 k.last_addr = api.host_port();
                 self.connect_known(&k).await
             }
-            None => lanusb_core::tr!(bail!(
-                "il PC {addr} («{}», ID {}) non è ancora abbinato a questo client.\nAbbinalo con: lanusb pair {addr}",
+            None => bail!("{}", lanusb_core::tr!(format!("il PC {addr} («{}», ID {}) non è ancora abbinato a questo client.\nAbbinalo con: lanusb pair {addr}",
                 hello.name,
-                hello.id
-            ), bail!(
-                "the PC {addr} («{}», ID {}) is not paired with this client yet.\nPair it with: lanusb pair {addr}",
+                hello.id), format!("the PC {addr} («{}», ID {}) is not paired with this client yet.\nPair it with: lanusb pair {addr}",
                 hello.name,
-                hello.id
-            )),
+                hello.id))),
         }
     }
 
@@ -129,7 +125,7 @@ impl Connector {
                 // Indirizzo cambiato (DHCP) o PC spento: lo si cerca per ID.
                 let found = self.search().await;
                 let Some(f) = found.iter().find(|f| f.reply.id == k.id && f.reply.public_key == k.public_key) else {
-                    lanusb_core::tr!(bail!("server «{}» ({}) non trovato in rete: è acceso? ({e})", k.name, k.id), bail!("server «{}» ({}) not found on the network: is it on? ({e})", k.name, k.id));
+                    bail!("{}", lanusb_core::tr!(format!("server «{}» ({}) non trovato in rete: è acceso? ({e})", k.name, k.id), format!("server «{}» ({}) not found on the network: is it on? ({e})", k.name, k.id)));
                 };
                 tracing::info!("server «{}» ritrovato a {} (prima {})", k.name, f.address(), k.last_addr);
                 ApiClient::new(&f.address())?.login(me, &k.id, &k.public_key).await?
@@ -177,11 +173,11 @@ impl Connector {
         }
         let found = self.search().await;
         match found.as_slice() {
-            [] => lanusb_core::tr!(bail!("nessun server LanUSB trovato in rete: indica il suo nome o indirizzo"), bail!("no LanUSB server found on the network: give its name or address")),
+            [] => bail!("{}", lanusb_core::tr!("nessun server LanUSB trovato in rete: indica il suo nome o indirizzo", "no LanUSB server found on the network: give its name or address")),
             [one] => Ok(one.address()),
             many => {
                 let list: Vec<String> = many.iter().map(|f| format!("  {} · {} · {}", f.reply.name, f.reply.id, f.address())).collect();
-                lanusb_core::tr!(bail!("ci sono più server in rete, indica quale:\n{}", list.join("\n")), bail!("there are several servers on the network, say which one:\n{}", list.join("\n")))
+                bail!("{}", lanusb_core::tr!(format!("ci sono più server in rete, indica quale:\n{}", list.join("\n")), format!("there are several servers on the network, say which one:\n{}", list.join("\n"))))
             }
         }
     }
@@ -194,12 +190,12 @@ impl Connector {
         let known = self.known();
         if let Some(k) = known.get(&hello.id) {
             if k.public_key != hello.public_key {
-                lanusb_core::tr!(bail!("il PC {addr} dice di essere «{}» ma la sua chiave è diversa da quella abbinata: possibile impostore", k.name), bail!("the PC {addr} claims to be «{}» but its key differs from the paired one: possible impostor", k.name));
+                bail!("{}", lanusb_core::tr!(format!("il PC {addr} dice di essere «{}» ma la sua chiave è diversa da quella abbinata: possibile impostore", k.name), format!("the PC {addr} claims to be «{}» but its key differs from the paired one: possible impostor", k.name)));
             }
         }
         let me = self.identity()?;
         if me.id() == hello.id {
-            lanusb_core::tr!(bail!("è questo stesso PC: non serve abbinarlo"), bail!("it is this very PC: no need to pair it"));
+            bail!("{}", lanusb_core::tr!("è questo stesso PC: non serve abbinarlo", "it is this very PC: no need to pair it"));
         }
         let resp = api.pair_request(&me, &hello.id, &self.client_name).await?;
         if resp.status == ClientStatus::Approved {
@@ -238,9 +234,9 @@ impl Connector {
                     let _ = known.save();
                     return Ok(hello);
                 }
-                ClientStatus::Rejected => lanusb_core::tr!(bail!("il server «{}» ha rifiutato questo client", hello.name), bail!("the server «{}» refused this client", hello.name)),
+                ClientStatus::Rejected => bail!("{}", lanusb_core::tr!(format!("il server «{}» ha rifiutato questo client", hello.name), format!("the server «{}» refused this client", hello.name))),
                 ClientStatus::Pending if tokio::time::Instant::now() >= deadline => {
-                    lanusb_core::tr!(bail!("ancora in attesa di approvazione sul server «{}»: la richiesta resta valida, riprova più tardi", hello.name), bail!("still waiting for approval on the server «{}»: the request stays valid, try again later", hello.name))
+                    bail!("{}", lanusb_core::tr!(format!("ancora in attesa di approvazione sul server «{}»: la richiesta resta valida, riprova più tardi", hello.name), format!("still waiting for approval on the server «{}»: the request stays valid, try again later", hello.name)))
                 }
                 ClientStatus::Pending => tokio::time::sleep(Duration::from_secs(2)).await,
             }

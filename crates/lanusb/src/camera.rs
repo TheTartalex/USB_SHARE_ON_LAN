@@ -198,7 +198,7 @@ pub(crate) fn explain(stderr: &str) -> String {
     if s.contains("can not capture previews") || s.contains("not supported") || s.contains("unsupported operation") {
         return lanusb_core::tr!("questa fotocamera non lo permette via USB", "this camera does not allow it over USB").into();
     }
-    let line = stderr.lines().map(str::trim).rfind(|l| !l.is_empty() && !l.starts_with("***")).unwrap_or("errore sconosciuto");
+    let line = stderr.lines().map(str::trim).rfind(|l| !l.is_empty() && !l.starts_with("***")).unwrap_or(lanusb_core::tr!("errore sconosciuto", "unknown error"));
     format!("gphoto2: {line}")
 }
 
@@ -288,7 +288,7 @@ pub async fn file(t: &Target, path: &str) -> Result<(axum::body::Body, String), 
     let mut c = command(t);
     c.args(["--folder", folder, "--no-recurse", "--get-file", &index.to_string(), "--stdout"]);
     let mut child = c.spawn().map_err(not_installed)?;
-    let stdout = child.stdout.take().ok_or("gphoto2: nessun output")?;
+    let stdout = child.stdout.take().ok_or(lanusb_core::tr!("gphoto2: nessun output", "gphoto2: no output"))?;
     let mut stderr = child.stderr.take();
     let mut stream = tokio_util::io::ReaderStream::with_capacity(stdout, 256 * 1024);
     let first = match tokio::time::timeout(Duration::from_secs(60), stream.next()).await {

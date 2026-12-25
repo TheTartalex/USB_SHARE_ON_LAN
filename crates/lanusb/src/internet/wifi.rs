@@ -99,11 +99,10 @@ mod imp {
 
     fn nmcli(args: &[&str], secs: u64) -> Result<String, String> {
         lanusb_core::backend::run_limited("nmcli", args, secs).map_err(|e| {
-            let e = e.to_string();
-            if e.contains("non trovato") || e.contains("not found") {
+            if matches!(e, lanusb_core::backend::BackendError::Spawn { .. }) {
                 lanusb_core::tr!("serve NetworkManager (nmcli) per gestire il Wi‑Fi del server", "NetworkManager (nmcli) is needed to manage the server's Wi‑Fi").to_string()
             } else {
-                e
+                e.to_string()
             }
         })
     }

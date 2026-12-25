@@ -1,8 +1,10 @@
 // LanUSB: pagina per telefoni e tablet (dalla 0.4). Solo rete locale.
 'use strict';
 
-const IT = (navigator.language || 'it').toLowerCase().startsWith('it');
-const T = (it, en) => (IT ? it : en);
+// La lingua è quella del telefono: /m/lang.js la sceglie il server.
+const IT = LINGUA === 'it';
+const T = (it, en) => (IT ? it : LX(en, it));
+document.documentElement.lang = LINGUA;
 const $ = (s, el = document) => el.querySelector(s);
 const main = $('#main');
 const state = { me: null, tab: 'files', timers: [], viewing: null, sending: { cam: null, mic: null } };
@@ -155,7 +157,7 @@ function expiredScreen() {
 document.querySelectorAll('#tabs button').forEach((b) => {
   b.onclick = () => showTab(b.dataset.tab);
   const s = b.querySelector('[data-t]');
-  if (!IT) s.textContent = { Condivisi: 'Shared', Guarda: 'Watch', Invia: 'Send', Comanda: 'Control', Camera: 'Camera', Telefono: 'Phone' }[s.dataset.t] || s.textContent;
+  if (!IT) s.textContent = T({}, { Condivisi: 'Shared', Guarda: 'Watch', Invia: 'Send', Comanda: 'Control', Camera: 'Camera', Telefono: 'Phone' })[s.dataset.t] || s.textContent;
 });
 
 function showTab(tab) {

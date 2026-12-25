@@ -266,7 +266,7 @@ pub fn profile(dev: &UsbDeviceInfo, facts: &HostFacts, installed: &[CatalogMatch
     let (base_kind, base_reason) = classify(dev);
     let (kind, kind_reason) = match known {
         // Il catalogo vince solo sul "non so" o sulle classi generiche.
-        Some(k) if matches!(base_kind, DeviceKind::Other) || base_reason.starts_with("descrizione") || base_reason.starts_with("produttore") => (k.kind, crate::tr!(format!("modello noto: {}", k.name), format!("known model: {}", k.name))),
+        Some(k) if matches!(base_kind, DeviceKind::Other) || crate::classify::is_guess(base_reason) => (k.kind, crate::tr!(format!("modello noto: {}", k.name), format!("known model: {}", k.name))),
         _ => (base_kind, base_reason.to_string()),
     };
     let vendor = dev.vid.and_then(catalog::vendor_name).map(String::from).or_else(|| dev.manufacturer.clone());
@@ -359,7 +359,7 @@ pub fn profile(dev: &UsbDeviceInfo, facts: &HostFacts, installed: &[CatalogMatch
             let m = installed.iter().find(|m| m.app.id == a.id);
             AppSuggestion {
                 id: a.id.into(),
-                name: a.name.into(),
+                name: catalog::shown(a.name).into(),
                 installed: m.is_some(),
                 version: m.and_then(|m| m.installed.version.clone()),
                 role: a.role,

@@ -370,12 +370,12 @@ impl Drop for Eyes {
 async fn link(id: &str, st: &Settings, seen: &Seen) -> anyhow::Result<()> {
     let ch = if id.is_empty() {
         let api = crate::client::ApiClient::new("127.0.0.1")?;
-        anyhow::ensure!(api.has("cast").await, "nessun server qui");
+        anyhow::ensure!(api.has("cast").await, lanusb_core::tr!("nessun server qui", "no server here"));
         crate::tunnel::connect_service(None, &api.clip_addr().await?, BUSID).await?
     } else {
         let api = crate::net::Connector::system().connect(Some(id)).await?;
-        anyhow::ensure!(api.has("cast").await, "server senza questa funzione");
-        let peer = api.tunnel_peer().ok_or_else(|| anyhow::anyhow!("server non abbinato"))?;
+        anyhow::ensure!(api.has("cast").await, lanusb_core::tr!("server senza questa funzione", "the server does not have this function"));
+        let peer = api.tunnel_peer().ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!("server non abbinato", "server not paired")))?;
         crate::tunnel::connect_service(Some(&peer), &api.clip_addr().await?, BUSID).await?
     };
     let (mut rx, mut tx) = ch.messages();

@@ -33,7 +33,7 @@ function parseFormats(t) {
   const formats = t.split('\n').map((l) => { const m = l.trim().match(/^(.+?)(?:\s*[=:;\t]\s*([€$£]|CHF)?\s*(\d+(?:[.,]\d{1,2})?)\s*([€$£]|CHF)?)?$/); if (!m) return null; if (m[2] || m[4]) currency = m[2] || m[4]; return { name: m[1].trim().slice(0, 40), price: m[3] ? Math.round(parseFloat(m[3].replace(',', '.')) * 100) : null }; }).filter(Boolean);
   return { formats, currency };
 }
-const money = (c, cur) => `${(c / 100).toLocaleString(IT ? 'it-IT' : 'en-GB', { minimumFractionDigits: 2 })} ${cur || '€'}`;
+const money = (c, cur) => `${(c / 100).toLocaleString(LOC, { minimumFractionDigits: 2 })} ${cur || '€'}`;
 
 /** Filigrana da ripetere sulla foto: un riquadro trasparente con la scritta in
  *  diagonale, chiara con l'ombra, che si legge su qualsiasi foto. */
@@ -49,7 +49,7 @@ function markOf(text) {
 /** Domande per un collegamento nuovo, o per cambiare `was`; torna quello salvato, o `null`. */
 async function newGuestLink(kind, was) {
   const give = kind === 'give', o = (v, t, on) => `<option value="${v}" ${on ? 'selected' : ''}>${t}</option>`; const keep = was && !['', 1, 3, 7, 30].includes(was.keep_days) ? was.keep_days : 0; let b = null;
-  const list = was ? was.formats.map((f) => f.name + (f.price ? ` = ${(f.price / 100).toFixed(2).replace('.', IT ? ',' : '.')}${was.currency && was.currency !== '€' ? ' ' + was.currency : ''}` : '')).join('\n') : localStorage.getItem('lanusb-gformats') || '';
+  const list = was ? was.formats.map((f) => f.name + (f.price ? ` = ${(f.price / 100).toFixed(2).replace('.', DOT)}${was.currency && was.currency !== '€' ? ' ' + was.currency : ''}` : '')).join('\n') : localStorage.getItem('lanusb-gformats') || '';
   const ok = await dialog(`<h3>${was ? L('Modifica', 'Change') : give ? L('Consegna foto a un cliente', 'Hand photos to a customer') : L('Ricevi foto dai clienti', 'Receive photos from customers')}</h3>
     <p class="meta">${was ? L('Il QR e il cartello restano gli stessi. Chi ha la pagina aperta vede le novità entro pochi secondi; gli ordini già mandati tengono il loro prezzo.', 'The QR code and the sign stay the same. Anyone with the page open sees the changes within seconds; orders already sent keep their price.') : give ? L('Il cliente inquadra un QR, guarda le foto sul suo telefono e segna quelle che vuole.', 'The customer scans a QR code, looks at the photos on their phone and marks the ones they want.') : L('Il cliente inquadra un QR e manda le foto dal suo telefono, senza installare niente. Le trovi qui, divise per cliente.', 'The customer scans a QR code and sends photos from their phone, with nothing to install. You find them here, one group per customer.')}</p>
     <label class="field">${give ? L('Titolo (lo vede il cliente)', 'Title (the customer sees it)') : L('Nome del negozio o dell’evento', 'Name of the shop or event')} <input type="text" name="title" maxlength="80" value="${esc(was ? was.title : '')}" placeholder="${give ? L('Es. Battesimo di Anna', 'E.g. Anna’s christening') : L('Es. Stampa le tue foto', 'E.g. Print your photos')}"></label>
@@ -178,7 +178,7 @@ async function pageGuests(main, _arg, alive) {
   // Il QR mostrato è lo stesso del cartello stampato, finché porta qui.
   const gurl = (l) => `${out || (data.bases.includes(l.printed) ? l.printed : base)}/c/${l.id}`;
   const left = (l) => { if (!l.expires) return L('sempre attivo', 'always on'); const h = (l.expires - Date.now() / 1000) / 3600; return h <= 0 ? L('scaduto', 'expired') : h < 1 ? L('meno di un’ora', 'less than an hour') : h < 48 ? L(`ancora ${Math.round(h)} ore`, `${Math.round(h)} more hours`) : L(`ancora ${Math.round(h / 24)} giorni`, `${Math.round(h / 24)} more days`); };
-  const ago = (t) => new Date(t * 1000).toLocaleString(IT ? 'it-IT' : 'en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  const ago = (t) => new Date(t * 1000).toLocaleString(LOC, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
   const strip = (id, who, files, del) => `<div class="gb-strip">${files.slice(0, open.has(id + who) ? 500 : 9).map((f) => `${del ? '<span class="gb-w">' : ''}<a class="gb-ph" href="${gbUrl(id, f.name, who, '&inline=1')}" target="_blank" rel="noopener" title="${esc(f.name)} · ${size(f.size)}">${thumbable(f.name) ? `<img loading="lazy" alt="" src="${gbUrl(id, f.name, who, '&thumb=1&v=' + f.size)}">` : ''}<span>${esc(extOf(f.name).toUpperCase())}</span></a>${del ? `<button class="gb-x" type="button" data-delf="${id} ${esc(f.name)}" aria-label="${L('Togli', 'Remove')} ${esc(f.name)}" title="${L('Togli', 'Remove')}">✕</button></span>` : ''}`).join('')}${files.length > 9 && !open.has(id + who) ? `<button class="gb-ph more" type="button" data-more="${id}${who}">+${files.length - 9}</button>` : ''}</div>`;
   const by = (x, v) => (x.link.kind === 'take' ? v.files : x.files.filter((f) => v.picks.includes(f.name)));
   /** Formati di un ordine, anche quelli tolti dal listino dopo. */

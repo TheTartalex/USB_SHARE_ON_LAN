@@ -89,14 +89,11 @@ pub async fn run(api: ApiClient, key: String, client: String, vol: usize, label:
     let mounted = os::mount(port, &label, letter).await;
     let result = match mounted {
         Ok(m) => {
-            lanusb_core::tr!(
-                println!("✓ {label} collegato come {}. Resta collegato finché questo comando è attivo (Ctrl+C per scollegare).", m.shown),
-                println!("✓ {label} connected as {}. It stays connected while this command runs (Ctrl+C to disconnect).", m.shown)
-            );
+            println!("{}", lanusb_core::tr!(format!("✓ {label} collegato come {}. Resta collegato finché questo comando è attivo (Ctrl+C per scollegare).", m.shown), format!("✓ {label} connected as {}. It stays connected while this command runs (Ctrl+C to disconnect).", m.shown)));
             os::open(&m);
             stop.await;
             os::unmount(&m).await;
-            lanusb_core::tr!(println!("Scollegato {}.", m.shown), println!("Disconnected {}.", m.shown));
+            println!("{}", lanusb_core::tr!(format!("Scollegato {}.", m.shown), format!("Disconnected {}.", m.shown)));
             Ok(())
         }
         Err(e) => Err(e),
@@ -214,10 +211,7 @@ mod os {
             return Ok(Mounted { shown: url.clone(), target: url, port, manual: false });
         }
         let http = format!("http://127.0.0.1:{port}/");
-        lanusb_core::tr!(
-            eprintln!("Il file manager non ha collegato l'unità (GVfs): collegala a mano con l'indirizzo {http}"),
-            eprintln!("The file manager did not connect the drive (GVfs): connect it by hand with the address {http}")
-        );
+        eprintln!("{}", lanusb_core::tr!(format!("Il file manager non ha collegato l'unità (GVfs): collegala a mano con l'indirizzo {http}"), format!("The file manager did not connect the drive (GVfs): connect it by hand with the address {http}")));
         Ok(Mounted { shown: http.clone(), target: http, port, manual: true })
     }
 

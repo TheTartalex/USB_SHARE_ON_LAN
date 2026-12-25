@@ -50,11 +50,11 @@ pub fn profile(p: &serde_json::Value) -> String {
     let mut o = String::new();
     let vendor = p["vendor"].as_str().map(|v| format!("{v} · ")).unwrap_or_default();
     let _ = writeln!(o, "{vendor}{}", s(&p["model"]));
-    let _ = lanusb_core::tr!(writeln!(o, "  Tipo: {} ({})", s(&p["kind_label"]), s(&p["kind_reason"])), writeln!(o, "  Type: {} ({})", s(&p["kind_label"]), s(&p["kind_reason"])));
+    let _ = writeln!(o, "{}", lanusb_core::tr!(format!("  Tipo: {} ({})", s(&p["kind_label"]), s(&p["kind_reason"])), format!("  Type: {} ({})", s(&p["kind_label"]), s(&p["kind_reason"]))));
     let protos: Vec<String> = p["protocol_labels"].as_array().into_iter().flatten().map(s).collect();
-    let _ = lanusb_core::tr!(writeln!(o, "  Protocolli USB: {}", if protos.is_empty() { lanusb_core::tr!("non noti", "unknown").into() } else { protos.join(", ") }), writeln!(o, "  USB protocols: {}", if protos.is_empty() { lanusb_core::tr!("non noti", "unknown").into() } else { protos.join(", ") }));
+    let _ = writeln!(o, "{}", lanusb_core::tr!(format!("  Protocolli USB: {}", if protos.is_empty() { lanusb_core::tr!("non noti", "unknown").into() } else { protos.join(", ") }), format!("  USB protocols: {}", if protos.is_empty() { lanusb_core::tr!("non noti", "unknown").into() } else { protos.join(", ") })));
     for d in p["drivers"].as_array().into_iter().flatten() {
-        let _ = lanusb_core::tr!(writeln!(o, "  Driver: {} · classe {} · servizio {}", s(&d["name"]), s(&d["class"]), s(&d["service"])), writeln!(o, "  Driver: {} · class {} · service {}", s(&d["name"]), s(&d["class"]), s(&d["service"])));
+        let _ = writeln!(o, "{}", lanusb_core::tr!(format!("  Driver: {} · classe {} · servizio {}", s(&d["name"]), s(&d["class"]), s(&d["service"])), format!("  Driver: {} · class {} · service {}", s(&d["name"]), s(&d["class"]), s(&d["service"]))));
     }
     let access: Vec<String> = p["access"]
         .as_array()
@@ -65,12 +65,12 @@ pub fn profile(p: &serde_json::Value) -> String {
             format!("{}{extra}", s(&a["via"]))
         })
         .collect();
-    let _ = lanusb_core::tr!(writeln!(o, "  Il sistema lo usa tramite: {}", if access.is_empty() { "nulla (manca il driver?)".into() } else { access.join(", ") }), writeln!(o, "  The system uses it through: {}", if access.is_empty() { "nulla (manca il driver?)".into() } else { access.join(", ") }));
+    let _ = writeln!(o, "{}", lanusb_core::tr!(format!("  Il sistema lo usa tramite: {}", if access.is_empty() { "nulla (manca il driver?)".into() } else { access.join(", ") }), format!("  The system uses it through: {}", if access.is_empty() { "nulla (manca il driver?)".into() } else { access.join(", ") })));
     let r = &p["recommendation"];
     let methods: Vec<String> = r["autoshare"].as_array().into_iter().flatten().map(s).collect();
-    let _ = lanusb_core::tr!(writeln!(o, "  Consigliato: {} — {}", s(&r["mode_label"]), s(&r["why"])), writeln!(o, "  Recommended: {} — {}", s(&r["mode_label"]), s(&r["why"])));
+    let _ = writeln!(o, "{}", lanusb_core::tr!(format!("  Consigliato: {} — {}", s(&r["mode_label"]), s(&r["why"])), format!("  Recommended: {} — {}", s(&r["mode_label"]), s(&r["why"]))));
     if !methods.is_empty() {
-        let _ = lanusb_core::tr!(writeln!(o, "  AutoShare possibile: {}", methods.join(", ")), writeln!(o, "  AutoShare possible: {}", methods.join(", ")));
+        let _ = writeln!(o, "{}", lanusb_core::tr!(format!("  AutoShare possibile: {}", methods.join(", ")), format!("  AutoShare possible: {}", methods.join(", "))));
     }
     let apps: Vec<String> = p["apps"]
         .as_array()
@@ -79,7 +79,7 @@ pub fn profile(p: &serde_json::Value) -> String {
         .filter(|a| a["installed"].as_bool() == Some(true))
         .map(|a| format!("{}{}", s(&a["name"]), a["version"].as_str().map(|v| format!(" {v}")).unwrap_or_default()))
         .collect();
-    let _ = lanusb_core::tr!(writeln!(o, "  Programmi installati sul server: {}", if apps.is_empty() { "nessuno del catalogo".into() } else { apps.join(", ") }), writeln!(o, "  Programs installed on the server: {}", if apps.is_empty() { "nessuno del catalogo".into() } else { apps.join(", ") }));
+    let _ = writeln!(o, "{}", lanusb_core::tr!(format!("  Programmi installati sul server: {}", if apps.is_empty() { "nessuno del catalogo".into() } else { apps.join(", ") }), format!("  Programs installed on the server: {}", if apps.is_empty() { "nessuno del catalogo".into() } else { apps.join(", ") })));
     for w in p["warnings"].as_array().into_iter().flatten() {
         let _ = writeln!(o, "  ⚠ {}", s(w));
     }

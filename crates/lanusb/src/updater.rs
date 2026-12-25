@@ -112,7 +112,7 @@ impl Updater {
         let url = format!("{}/repos/{}/releases?per_page=20", self.api_base, settings.repo);
         let resp = self.github(&url, "application/vnd.github+json").send().await?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND || resp.status() == reqwest::StatusCode::UNAUTHORIZED {
-            lanusb_core::tr!(anyhow::bail!("GitHub non mostra il repository {}: il token di sola lettura manca o è scaduto", settings.repo), anyhow::bail!("GitHub does not show the repository {}: the read-only token is missing or expired", settings.repo));
+            anyhow::bail!("{}", lanusb_core::tr!(format!("GitHub non mostra il repository {}: il token di sola lettura manca o è scaduto", settings.repo), format!("GitHub does not show the repository {}: the read-only token is missing or expired", settings.repo)));
         }
         let body = resp.error_for_status()?.text().await?;
         let latest = update::latest_release(&body, settings.prereleases);
@@ -146,7 +146,7 @@ impl Updater {
 
     /// I pacchetti di una release (con `only`, quello di un solo sistema).
     async fn download(&self, rel: &update::ReleaseInfo, only: Option<PackageTarget>) -> anyhow::Result<std::collections::BTreeMap<PackageTarget, (String, String)>> {
-        let sums_asset = rel.assets.iter().find(|a| a.name == "SHA256SUMS.txt").ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("la versione {} non ha SHA256SUMS.txt", rel.version), anyhow::anyhow!("version {} has no SHA256SUMS.txt", rel.version)))?;
+        let sums_asset = rel.assets.iter().find(|a| a.name == "SHA256SUMS.txt").ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!(format!("la versione {} non ha SHA256SUMS.txt", rel.version), format!("version {} has no SHA256SUMS.txt", rel.version))))?;
         let sums = update::parse_sha256sums(&self.github(&sums_asset.api_url, "application/octet-stream").send().await?.error_for_status()?.text().await?);
         let dir = self.version_dir(rel.version);
         std::fs::create_dir_all(&dir)?;
@@ -154,14 +154,14 @@ impl Updater {
         for target in PackageTarget::ALL.into_iter().filter(|t| only.is_none_or(|o| o == *t)) {
             let name = target.asset_name(rel.version);
             let Some(asset) = rel.assets.iter().find(|a| a.name == name) else { continue };
-            let Some(want) = sums.get(&name) else { lanusb_core::tr!(anyhow::bail!("{name} senza impronta in SHA256SUMS.txt"), anyhow::bail!("{name} without a checksum in SHA256SUMS.txt")) };
+            let Some(want) = sums.get(&name) else { anyhow::bail!("{}", lanusb_core::tr!(format!("{name} senza impronta in SHA256SUMS.txt"), format!("{name} without a checksum in SHA256SUMS.txt"))) };
             let path = dir.join(&name);
             let ok = std::fs::read(&path).map(|b| &update::sha256_hex(&b) == want).unwrap_or(false);
             if !ok {
                 let bytes = self.github(&asset.api_url, "application/octet-stream").send().await?.error_for_status()?.bytes().await?;
                 let got = update::sha256_hex(&bytes);
                 if &got != want {
-                    lanusb_core::tr!(anyhow::bail!("{name}: impronta diversa da quella pubblicata (scaricamento rovinato o manomesso), non lo uso"), anyhow::bail!("{name}: checksum differs from the published one (broken or tampered download), not using it"));
+                    anyhow::bail!("{}", lanusb_core::tr!(format!("{name}: impronta diversa da quella pubblicata (scaricamento rovinato o manomesso), non lo uso"), format!("{name}: checksum differs from the published one (broken or tampered download), not using it")));
                 }
                 std::fs::write(&path, &bytes)?;
             }
@@ -184,9 +184,9 @@ impl Updater {
     /// ufficiale appena riparte, e intanto i client la seguono.
     pub fn go_back(self: &Arc<Self>) -> anyhow::Result<Version> {
         let mut st = self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let v = st.official.ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("non c'è una versione ufficiale a cui tornare: premi prima «Controlla ora»"), anyhow::anyhow!("there is no official version to go back to: press «Check now» first")))?;
+        let v = st.official.ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!("non c'è una versione ufficiale a cui tornare: premi prima «Controlla ora»", "there is no official version to go back to: press «Check now» first")))?;
         if st.installing {
-            lanusb_core::tr!(anyhow::bail!("un'installazione è già in corso"), anyhow::bail!("an installation is already running"));
+            anyhow::bail!("{}", lanusb_core::tr!("un'installazione è già in corso", "an installation is already running"));
         }
         st.installing = true;
         st.last_error = None;
@@ -211,10 +211,10 @@ impl Updater {
     /// Scarica e verifica il pacchetto di questo sistema per la versione `v`.
     #[doc(hidden)]
     pub async fn fetch_version(&self, v: Version) -> anyhow::Result<()> {
-        let target = PackageTarget::current().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("sistema non supportato"), anyhow::anyhow!("unsupported system")))?;
+        let target = PackageTarget::current().ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!("sistema non supportato", "unsupported system")))?;
         let repo = self.settings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).repo.clone();
         let body = self.github(&format!("{}/repos/{repo}/releases/tags/v{v}", self.api_base), "application/vnd.github+json").send().await?.error_for_status()?.text().await?;
-        let rel = update::all_releases(&body, false).into_iter().find(|r| r.version == v).ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("release {v} non trovata"), anyhow::anyhow!("release {v} not found")))?;
+        let rel = update::all_releases(&body, false).into_iter().find(|r| r.version == v).ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!(format!("release {v} non trovata"), format!("release {v} not found"))))?;
         let p = self.download(&rel, Some(target)).await?;
         *self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((v, p));
         Ok(())
@@ -222,16 +222,16 @@ impl Updater {
 
     /// Installa sul principale la versione scaricata.
     pub fn install_now(&self) -> anyhow::Result<()> {
-        let target = PackageTarget::current().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("sistema non supportato"), anyhow::anyhow!("unsupported system")))?;
+        let target = PackageTarget::current().ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!("sistema non supportato", "unsupported system")))?;
         let (v, name, sha) = {
             let next = self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let (v, p) = next.as_ref().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("nessun aggiornamento scaricato"), anyhow::anyhow!("no update downloaded")))?;
-            let (name, sha) = p.get(&target).cloned().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("nessun aggiornamento pronto per questo sistema"), anyhow::anyhow!("no update ready for this system")))?;
+            let (v, p) = next.as_ref().ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!("nessun aggiornamento scaricato", "no update downloaded")))?;
+            let (name, sha) = p.get(&target).cloned().ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!("nessun aggiornamento pronto per questo sistema", "no update ready for this system")))?;
             (*v, name, sha)
         };
         let path = self.version_dir(v).join(name);
         if update::sha256_hex(&std::fs::read(&path)?) != sha {
-            lanusb_core::tr!(anyhow::bail!("il pacchetto scaricato è stato modificato: non lo installo"), anyhow::bail!("the downloaded package was modified: not installing it"));
+            anyhow::bail!("{}", lanusb_core::tr!("il pacchetto scaricato è stato modificato: non lo installo", "the downloaded package was modified: not installing it"));
         }
         tracing::info!("aggiornamento: installo {}", path.display());
         spawn_installer(target, &path)?;
@@ -362,7 +362,7 @@ pub async fn follow_servers(data_dir: PathBuf, stop: impl std::future::Future<Ou
 
 async fn follow_once(api: &ApiClient, data_dir: &Path, attempted: &mut Option<(Version, std::time::Instant)>, failed: &mut Option<(Version, std::time::Instant)>) -> anyhow::Result<Option<Version>> {
     let info = api.info().await?;
-    let server_v = Version::parse(&info.version).ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("versione del server illeggibile"), anyhow::anyhow!("unreadable server version")))?;
+    let server_v = Version::parse(&info.version).ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!("versione del server illeggibile", "unreadable server version")))?;
     let own = Version::current();
     // Tentativo fatto da più di 15 minuti e versione ancora diversa: fallito.
     if let Some((v, t)) = *attempted {
@@ -378,7 +378,7 @@ async fn follow_once(api: &ApiClient, data_dir: &Path, attempted: &mut Option<(V
     if !update::client_should_follow(own, server_v, failed_recently) {
         return Ok(None);
     }
-    let target = PackageTarget::current().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("sistema non supportato"), anyhow::anyhow!("unsupported system")))?;
+    let target = PackageTarget::current().ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!("sistema non supportato", "unsupported system")))?;
     // Prima dal server; se non riesce (pacchetto mancante, rete lenta,
     // impronta diversa) la stessa versione da GitHub.
     let mut repo = update::DEFAULT_REPO.to_string();
@@ -387,10 +387,10 @@ async fn follow_once(api: &ApiClient, data_dir: &Path, attempted: &mut Option<(V
         if let Some(r) = status.settings.as_ref().map(|s| s.repo.trim()).filter(|r| !r.is_empty()) {
             repo = r.to_string();
         }
-        let (_, sha) = status.packages.get(&target).cloned().ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("il server non ha il pacchetto per questo sistema"), anyhow::anyhow!("the server does not have the package for this system")))?;
+        let (_, sha) = status.packages.get(&target).cloned().ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!("il server non ha il pacchetto per questo sistema", "the server does not have the package for this system")))?;
         let bytes = api.update_package(target).await?;
         if update::sha256_hex(&bytes) != sha {
-            lanusb_core::tr!(anyhow::bail!("pacchetto ricevuto dal server con impronta diversa: scartato"), anyhow::bail!("package received from the server with a different checksum: discarded"));
+            anyhow::bail!("{}", lanusb_core::tr!("pacchetto ricevuto dal server con impronta diversa: scartato", "package received from the server with a different checksum: discarded"));
         }
         anyhow::Ok(bytes)
     };
@@ -422,15 +422,15 @@ pub async fn package_from_github_at(api_base: &str, repo: &str, version: Version
     let http = reqwest::Client::builder().user_agent("LanUSB-updater").timeout(Duration::from_secs(900)).build()?;
     let get = |url: &str, accept: &'static str| http.get(url).header("Accept", accept).header("X-GitHub-Api-Version", "2022-11-28");
     let body = get(&format!("{api_base}/repos/{repo}/releases/tags/v{version}"), "application/vnd.github+json").send().await?.error_for_status()?.text().await?;
-    let rel = update::all_releases(&format!("[{body}]"), true).into_iter().find(|r| r.version == version).ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("release {version} non trovata"), anyhow::anyhow!("release {version} not found")))?;
+    let rel = update::all_releases(&format!("[{body}]"), true).into_iter().find(|r| r.version == version).ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!(format!("release {version} non trovata"), format!("release {version} not found"))))?;
     let name = target.asset_name(version);
     let sums_asset = rel.assets.iter().find(|a| a.name == "SHA256SUMS.txt").ok_or_else(|| anyhow::anyhow!("SHA256SUMS.txt?"))?;
-    let asset = rel.assets.iter().find(|a| a.name == name).ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("{name} non c'è nella release"), anyhow::anyhow!("{name} is not in the release")))?;
+    let asset = rel.assets.iter().find(|a| a.name == name).ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!(format!("{name} non c'è nella release"), format!("{name} is not in the release"))))?;
     let sums = update::parse_sha256sums(&get(&sums_asset.api_url, "application/octet-stream").send().await?.error_for_status()?.text().await?);
-    let want = sums.get(&name).ok_or_else(|| lanusb_core::tr!(anyhow::anyhow!("{name} senza impronta in SHA256SUMS.txt"), anyhow::anyhow!("{name} without a checksum in SHA256SUMS.txt")))?;
+    let want = sums.get(&name).ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!(format!("{name} senza impronta in SHA256SUMS.txt"), format!("{name} without a checksum in SHA256SUMS.txt"))))?;
     let bytes = get(&asset.api_url, "application/octet-stream").send().await?.error_for_status()?.bytes().await?.to_vec();
     if &update::sha256_hex(&bytes) != want {
-        lanusb_core::tr!(anyhow::bail!("{name}: impronta diversa da quella pubblicata, non lo uso"), anyhow::bail!("{name}: checksum differs from the published one, not using it"));
+        anyhow::bail!("{}", lanusb_core::tr!(format!("{name}: impronta diversa da quella pubblicata, non lo uso"), format!("{name}: checksum differs from the published one, not using it")));
     }
     Ok(bytes)
 }

@@ -19,15 +19,15 @@ use std::process::Command;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BackendError {
-    #[error("comando `{cmd}` non trovato o non eseguibile: {source}")]
+    #[error("{}", crate::tr!(format!("comando `{cmd}` non trovato o non eseguibile: {source}"), format!("command `{cmd}` not found or cannot be run: {source}")))]
     Spawn { cmd: String, source: std::io::Error },
-    #[error("comando `{cmd}` fallito (codice {code:?}): {stderr}")]
+    #[error("{}", crate::tr!(format!("comando `{cmd}` fallito (codice {code:?}): {stderr}"), format!("command `{cmd}` failed (code {code:?}): {stderr}")))]
     Failed { cmd: String, code: Option<i32>, stderr: String },
-    #[error("risposta non comprensibile da `{cmd}`: {detail}")]
+    #[error("{}", crate::tr!(format!("risposta non comprensibile da `{cmd}`: {detail}"), format!("unexpected answer from `{cmd}`: {detail}")))]
     Parse { cmd: String, detail: String },
     #[error("{0}")]
     Io(#[from] std::io::Error),
-    #[error("dispositivo {0} non trovato")]
+    #[error("{}", crate::tr!(format!("dispositivo {0} non trovato", .0), format!("device {0} not found", .0)))]
     NotFound(String),
     /// Programma necessario assente: il messaggio dice già cosa fare.
     #[error("{0}")]

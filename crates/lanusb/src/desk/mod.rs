@@ -361,7 +361,7 @@ async fn link(id: &str, allow: &[String], links: &Links, inbox: &mpsc::Sender<Op
     } else {
         let api = crate::net::Connector::system().connect(Some(id)).await?;
         anyhow::ensure!(api.has("desk").await, "server senza mouse condiviso");
-        let peer = api.tunnel_peer().ok_or_else(|| anyhow::anyhow!("server non abbinato"))?;
+        let peer = api.tunnel_peer().ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!("server non abbinato", "server not paired")))?;
         crate::tunnel::connect_service(Some(&peer), &api.clip_addr().await?, BUSID).await?
     };
     let (mut rx, mut tx) = ch.messages();

@@ -44,10 +44,7 @@ pub async fn run(api: &ApiClient, key: &str, label: &str, client: &str, target: 
     let mut sink = Sink::open(&target, wanted)?;
     let format = sink.format();
     let mut r = api.audio_request(key, client, &format, true).await?;
-    lanusb_core::tr!(
-        println!("Audio di «{label}» → {} ({} Hz, {} canali). CTRL+C per fermare.", sink.describe(), format.rate, format.channels),
-        println!("Audio of «{label}» → {} ({} Hz, {} channels). CTRL+C to stop.", sink.describe(), format.rate, format.channels)
-    );
+    println!("{}", lanusb_core::tr!(format!("Audio di «{label}» → {} ({} Hz, {} canali). CTRL+C per fermare.", sink.describe(), format.rate, format.channels), format!("Audio of «{label}» → {} ({} Hz, {} channels). CTRL+C to stop.", sink.describe(), format.rate, format.channels)));
     tokio::pin!(stop);
     let mut aligner = Aligner::new(format);
     loop {
@@ -125,7 +122,7 @@ impl Sink {
                         "no virtual audio cable on this PC: install VB-CABLE (free) or the virtual audio driver and try again; then pick its microphone in your program"
                     ));
                 };
-                lanusb_core::tr!(println!("Nei programmi scegli il microfono «{mic}»."), println!("In your programs pick the microphone «{mic}»."));
+                println!("{}", lanusb_core::tr!(format!("Nei programmi scegli il microfono «{mic}»."), format!("In your programs pick the microphone «{mic}».")));
                 Ok(Sink::Device(win::Player::open(Some(&out), wanted)?))
             }
             #[cfg(unix)]
@@ -177,7 +174,7 @@ impl Sink {
                 match f.write(pcm) {
                     Ok(_) => {}
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-                    Err(e) => return Err(lanusb_core::tr!(anyhow::anyhow!("il microfono virtuale si è chiuso: {e}"), anyhow::anyhow!("the virtual microphone closed: {e}"))),
+                    Err(e) => return Err(anyhow::anyhow!("{}", lanusb_core::tr!(format!("il microfono virtuale si è chiuso: {e}"), format!("the virtual microphone closed: {e}")))),
                 }
             }
             #[cfg(windows)]
@@ -302,10 +299,7 @@ fn linux_mic(f: AudioFormat) -> anyhow::Result<Sink> {
         unload_mic(&module, &path);
         anyhow::bail!(lanusb_core::tr!("il microfono virtuale non si apre", "the virtual microphone does not open"));
     };
-    lanusb_core::tr!(
-        println!("Microfono virtuale «{VIRTUAL_MIC}» pronto: sceglilo in Zoom, Teams, Discord, OBS o nelle impostazioni audio."),
-        println!("Virtual microphone «{VIRTUAL_MIC}» ready: pick it in Zoom, Teams, Discord, OBS or in the sound settings.")
-    );
+    println!("{}", lanusb_core::tr!(format!("Microfono virtuale «{VIRTUAL_MIC}» pronto: sceglilo in Zoom, Teams, Discord, OBS o nelle impostazioni audio."), format!("Virtual microphone «{VIRTUAL_MIC}» ready: pick it in Zoom, Teams, Discord, OBS or in the sound settings.")));
     Ok(Sink::Fifo { f: fh, module, path, format: f })
 }
 
@@ -358,7 +352,7 @@ pub mod win {
             // ricampionamento qui.
             let format = AudioFormat::from_query(Some(cfg.sample_rate().0), Some(cfg.channels()), Some(16));
             if format.rate != cfg.sample_rate().0 {
-                anyhow::bail!("frequenza dell'uscita non gestita: {} Hz", cfg.sample_rate().0);
+                anyhow::bail!("{}", lanusb_core::tr!(format!("frequenza dell'uscita non gestita: {} Hz", cfg.sample_rate().0), format!("unsupported output rate: {} Hz", cfg.sample_rate().0)));
             }
             let _ = wanted;
             let buf: Arc<Mutex<VecDeque<f32>>> = Arc::default();
@@ -381,7 +375,7 @@ pub mod win {
                     cpal::SampleFormat::I16 => dev.build_output_stream(&config, move |d: &mut [i16], _| { let n = d.len(); fill(&mut |i, s| d[i] = (s * 32767.0) as i16, n) }, err, None),
                     cpal::SampleFormat::I32 => dev.build_output_stream(&config, move |d: &mut [i32], _| { let n = d.len(); fill(&mut |i, s| d[i] = (s * 2_147_483_647.0) as i32, n) }, err, None),
                     other => {
-                        let _ = ready_tx.send(Err(format!("formato dell'uscita non gestito: {other:?}")));
+                        let _ = ready_tx.send(Err(lanusb_core::tr!(format!("formato dell'uscita non gestito: {other:?}"), format!("unsupported output format: {other:?}"))));
                         return;
                     }
                 };

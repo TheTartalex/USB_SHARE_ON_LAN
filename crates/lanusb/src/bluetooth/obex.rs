@@ -80,7 +80,7 @@ fn header_u32(out: &mut Vec<u8>, id: u8, v: u32) {
 
 /// Intestazioni di un pacchetto: (identificativo, valore grezzo).
 pub fn parse_headers(mut d: &[u8]) -> io::Result<Vec<(u8, Vec<u8>)>> {
-    let bad = || io::Error::new(io::ErrorKind::InvalidData, "intestazione OBEX non valida");
+    let bad = || io::Error::new(io::ErrorKind::InvalidData, lanusb_core::tr!("intestazione OBEX non valida", "invalid OBEX header"));
     let mut out = Vec::new();
     while let Some(&id) = d.first() {
         match id >> 6 {

@@ -118,6 +118,11 @@ fn net_cause(e: &reqwest::Error) -> String {
     cause.to_string()
 }
 
+/// Il server risponde nella lingua di questo PC.
+fn spoken() -> reqwest::header::HeaderMap {
+    [(reqwest::header::ACCEPT_LANGUAGE, reqwest::header::HeaderValue::from_static(lanusb_core::i18n::lang().code()))].into_iter().collect()
+}
+
 impl ApiClient {
     /// `server`: "host", "host:porta" o URL completo.
     pub fn new(server: &str) -> anyhow::Result<Self> {
@@ -131,7 +136,7 @@ impl ApiClient {
         } else {
             format!("http://{server}:{}", lanusb_core::CONTROL_PORT)
         };
-        let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?;
+        let http = reqwest::Client::builder().default_headers(spoken()).timeout(Duration::from_secs(10)).build()?;
         Ok(Self { base, http, session: None, features: Arc::default() })
     }
 
@@ -313,7 +318,7 @@ impl ApiClient {
 
     async fn stream_request(&self, path: &str, q: &[(&str, String)], unavailable: &str) -> anyhow::Result<reqwest::Response> {
         // Nessun limite di tempo sul flusso (solo sulla connessione).
-        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).build()?;
+        let http = reqwest::Client::builder().default_headers(spoken()).connect_timeout(Duration::from_secs(10)).build()?;
         let mut rb = http.get(self.url(path)).query(q);
         if let Some(sess) = &self.session {
             if let Some(t) = sess.token.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
@@ -711,8 +716,8 @@ impl ApiClient {
     fn status(r: reqwest::Response) -> anyhow::Result<()> {
         match r.status() {
             s if s.is_success() => Ok(()),
-            reqwest::StatusCode::NOT_FOUND => lanusb_core::tr!(bail!("client non trovato"), bail!("client not found")),
-            reqwest::StatusCode::FORBIDDEN => lanusb_core::tr!(bail!("si può fare solo sul server"), bail!("this can only be done on the server")),
+            reqwest::StatusCode::NOT_FOUND => bail!("{}", lanusb_core::tr!("client non trovato", "client not found")),
+            reqwest::StatusCode::FORBIDDEN => bail!("{}", lanusb_core::tr!("si può fare solo sul server", "this can only be done on the server")),
             s => bail!("{s}"),
         }
     }
@@ -985,7 +990,7 @@ impl ApiClient {
         use reqwest::header::{CONNECTION, UPGRADE};
         use tokio_tungstenite::tungstenite::{handshake::client::generate_key, protocol::Role};
         // Nessun limite sulla durata (il flusso resta aperto), solo sull'apertura.
-        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).build()?;
+        let http = reqwest::Client::builder().default_headers(spoken()).connect_timeout(Duration::from_secs(10)).build()?;
         for attempt in 0..2 {
             let mut rb = http
                 .get(self.url(path))
@@ -1027,7 +1032,7 @@ impl ApiClient {
             let body = r.json::<ApiError>().await.ok().map(|e| e.error);
             bail!("{}", body.unwrap_or_else(|| lanusb_core::tr!(format!("il server ha risposto {status}"), format!("the server answered {status}"))));
         }
-        lanusb_core::tr!(bail!("accesso al server non riuscito"), bail!("sign-in to the server failed"))
+        bail!("{}", lanusb_core::tr!("accesso al server non riuscito", "sign-in to the server failed"))
     }
 
     /// Finestra di un programma dal vivo (immagini e comandi).
@@ -1104,7 +1109,7 @@ impl ApiClient {
     pub async fn log_pack_start(&self, client: &str, uploads: bool, send: bool) -> anyhow::Result<String> {
         let r = self.send(self.http.post(self.url("/logs")).json(&serde_json::json!({ "client": client, "uploads": uploads, "send": send }))).await?;
         if matches!(r.status().as_u16(), 404 | 405) {
-            lanusb_core::tr!(anyhow::bail!("il server ha una versione precedente alla 0.4.3: aggiornalo"), anyhow::bail!("the server has a version before 0.4.3: update it"));
+            anyhow::bail!("{}", lanusb_core::tr!("il server ha una versione precedente alla 0.4.3: aggiornalo", "the server has a version before 0.4.3: update it"));
         }
         let v: serde_json::Value = Self::decode(r).await?;
         Ok(v["id"].as_str().unwrap_or_default().to_string())
@@ -1259,7 +1264,7 @@ impl ApiClient {
     /// Appunti condivisi: indirizzo del canale cifrato.
     pub async fn clip_addr(&self) -> anyhow::Result<String> {
         let v: serde_json::Value = Self::decode(self.send(self.http.get(self.url("/clip")).timeout(Duration::from_secs(5))).await?).await?;
-        let port = v["port"].as_u64().context("il server non ha il canale cifrato")?;
+        let port = v["port"].as_u64().context(lanusb_core::tr!("il server non ha il canale cifrato", "the server has no encrypted channel"))?;
         let host = self.host();
         Ok(if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") })
     }
@@ -1434,7 +1439,7 @@ pub async fn run_scan_job(
             JobState::WaitingConfirm => {
                 if !confirm(&job).await {
                     let _ = api.cancel_job(id, client).await;
-                    lanusb_core::tr!(bail!("scansione annullata"), bail!("scan cancelled"));
+                    bail!("{}", lanusb_core::tr!("scansione annullata", "scan cancelled"));
                 }
                 // Se nel frattempo la conferma è scaduta il lavoro è tornato in coda.
                 if let Err(e) = api.confirm_job(id, client).await {
@@ -1442,8 +1447,8 @@ pub async fn run_scan_job(
                 }
             }
             JobState::Done => return Ok(job),
-            JobState::Failed { error } => lanusb_core::tr!(bail!("scansione non riuscita: {error}"), bail!("scan failed: {error}")),
-            JobState::Cancelled => lanusb_core::tr!(bail!("scansione annullata"), bail!("scan cancelled")),
+            JobState::Failed { error } => bail!("{}", lanusb_core::tr!(format!("scansione non riuscita: {error}"), format!("scan failed: {error}"))),
+            JobState::Cancelled => bail!("{}", lanusb_core::tr!("scansione annullata", "scan cancelled")),
             JobState::Queued | JobState::Running => tokio::time::sleep(Duration::from_millis(400)).await,
         }
         job = api.job(id).await?;
@@ -1469,14 +1474,10 @@ pub fn find_device<'a>(devices: &'a [DeviceView], query: &str) -> anyhow::Result
         .collect();
     match matches.as_slice() {
         [one] => Ok(one),
-        [] => Err(lanusb_core::tr!(anyhow!("nessun dispositivo corrisponde a «{query}»"), anyhow!("no device matches «{query}»"))),
-        many => Err(lanusb_core::tr!(anyhow!(
-            "«{query}» corrisponde a più dispositivi: {}",
-            many.iter().map(|d| format!("{} ({})", d.name, d.key)).collect::<Vec<_>>().join(", ")
-        ), anyhow!(
-            "«{query}» matches several devices: {}",
-            many.iter().map(|d| format!("{} ({})", d.name, d.key)).collect::<Vec<_>>().join(", ")
-        ))),
+        [] => Err(anyhow!("{}", lanusb_core::tr!(format!("nessun dispositivo corrisponde a «{query}»"), format!("no device matches «{query}»")))),
+        many => Err(anyhow!("{}", lanusb_core::tr!(format!("«{query}» corrisponde a più dispositivi: {}",
+            many.iter().map(|d| format!("{} ({})", d.name, d.key)).collect::<Vec<_>>().join(", ")), format!("«{query}» matches several devices: {}",
+            many.iter().map(|d| format!("{} ({})", d.name, d.key)).collect::<Vec<_>>().join(", "))))),
     }
 }
 
@@ -1846,7 +1847,7 @@ pub async fn run_use(
             return Ok(end);
         }
         api.release(session).await.ok();
-        lanusb_core::tr!(bail!("collegamento USB/IP a {host} ({busid}) non riuscito"), bail!("USB/IP connection to {host} ({busid}) failed"));
+        bail!("{}", lanusb_core::tr!(format!("collegamento USB/IP a {host} ({busid}) non riuscito"), format!("USB/IP connection to {host} ({busid}) failed")));
     }
 
     // 3. Segni di vita con lo stato di lavoro, fino a fine uso.

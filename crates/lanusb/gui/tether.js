@@ -68,7 +68,7 @@ async function pageTether(main, key, alive) {
   function info() {
     const has = !!cur; ['#tt-star', '#tt-print', '#tt-give', '#tt-save', '#tt-del'].forEach((i) => ($(i).disabled = !has)); const n = shots.filter((s) => stars.has(s.k)).length;
     $('#tt-star').firstChild.textContent = `${has && stars.has(cur.k) ? '★' : '☆'} ${L('Scelta', 'Pick')} `; $('#tt-print').textContent = n ? L(`Stampa le ${n} scelte…`, `Print the ${n} picks…`) : L('Stampa…', 'Print…'); $('#tt-save').textContent = n ? L(`Salva le ${n} scelte`, `Save the ${n} picks`) : L('Salva su questo PC', 'Save to this PC');
-    $('#tt-info').innerHTML = has ? `<b>${esc(cur.show)}</b><span class="meta">${cur.files.length > 1 ? cur.files.map((f) => esc(extOf(f.name).toUpperCase())).join(' + ') + ' · ' : ''}${size(cur.files.reduce((a, f) => a + f.size, 0))} · ${new Date(cur.at).toLocaleTimeString(IT ? 'it-IT' : 'en-GB')}${img.naturalWidth > 700 ? ` · ${img.naturalWidth} × ${img.naturalHeight}` : ''}</span>` : '';
+    $('#tt-info').innerHTML = has ? `<b>${esc(cur.show)}</b><span class="meta">${cur.files.length > 1 ? cur.files.map((f) => esc(extOf(f.name).toUpperCase())).join(' + ') + ' · ' : ''}${size(cur.files.reduce((a, f) => a + f.size, 0))} · ${new Date(cur.at).toLocaleTimeString(LOC)}${img.naturalWidth > 700 ? ` · ${img.naturalWidth} × ${img.naturalHeight}` : ''}</span>` : '';
   }
   let turn = 0;
   async function show(g) {
@@ -90,7 +90,7 @@ async function pageTether(main, key, alive) {
     for (let p = 0; p < a.length; p += 4) { const r = a[p], v = a[p + 1], b = a[p + 2]; H[0][r]++; H[1][v]++; H[2][b]++; const hi = r > 252 && v > 252 && b > 252, lo = r < 3 && v < 3 && b < 3; if (hi) { hot++; a[p] = 255; a[p + 1] = 40; a[p + 2] = 40; } else if (lo) { black++; a[p] = 40; a[p + 1] = 110; a[p + 2] = 255; } a[p + 3] = hi || lo ? 210 : 0; }
     if (o.clip) { cl.width = w; cl.height = h; cl.getContext('2d').putImageData(px, 0, 0); }
     const top = Math.max(...H.map((z) => [...z.slice(4, 252)].sort((m, n) => n - m)[6] || 1)); g.globalCompositeOperation = matchMedia('(prefers-color-scheme: dark)').matches ? 'screen' : 'multiply'; ['#e5484d', '#30a46c', '#3b82f6'].forEach((col, n) => { g.fillStyle = col + 'aa'; g.beginPath(); g.moveTo(0, c.height); for (let z = 0; z < 256; z++) g.lineTo(z / 255 * c.width, c.height - Math.min(1, H[n][z] / top) * c.height * 0.95); g.lineTo(c.width, c.height); g.fill(); }); g.globalCompositeOperation = 'source-over';
-    const pc = (v) => (v / (w * h) * 100).toFixed(v / (w * h) < 0.1 ? 1 : 0).replace('.', IT ? ',' : '.'), warn = hot / (w * h) > 0.02; c.title = L(`Bruciate ${pc(hot)}% · nere ${pc(black)}%`, `Blown ${pc(hot)}% · black ${pc(black)}%`); c.classList.toggle('hot', warn);
+    const pc = (v) => (v / (w * h) * 100).toFixed(v / (w * h) < 0.1 ? 1 : 0).replace('.', DOT), warn = hot / (w * h) > 0.02; c.title = L(`Bruciate ${pc(hot)}% · nere ${pc(black)}%`, `Blown ${pc(hot)}% · black ${pc(black)}%`); c.classList.toggle('hot', warn);
   }
   // Clic: ingrandimento al 100% in quel punto; trascinando ci si sposta.
   let z = null; const zoom = (p) => { z = p; pic.classList.toggle('zoom', !!p); pic.style.transform = p ? `translate(${p.x}px, ${p.y}px) scale(${p.k})` : ''; };
