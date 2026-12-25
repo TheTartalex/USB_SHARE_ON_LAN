@@ -150,6 +150,8 @@ polacco).
 - **Consegna foto**: scegli le foto dal PC, o dalla galleria di una scheda con «A
   un cliente…». Il cliente le guarda, segna con il cuore quelle che vuole e, se
   lo permetti, scarica gli originali; altrimenti vede solo anteprime piccole.
+- **Foto comprese**: per un servizio con un numero di foto («40 comprese, 5 € ognuna in
+  più») il cliente vede quante ne ha scelte e il costo di quelle in più.
 - **Cartello**: un PDF A4 da mettere sul banco, con il QR della pagina e, se vuoi,
   quello per entrare nel Wi‑Fi.
 - **Modifica…**: titolo, formati, prezzi, scritta, permesso di scaricare e foto si
@@ -157,6 +159,40 @@ polacco).
   vede le novità da solo. Gli ordini già mandati tengono il prezzo che avevano.
 - **Foto troppo piccole**: se una foto ha pochissimi punti per il formato scelto, il
   cliente lo legge prima di mandarla e tu la vedi segnata nell'ordine.
+
+### Un tablet del negozio per scegliere le foto
+
+![La scelta delle foto su un iPad](img/tablet-scelta.png)
+
+Dalla 0.4.12. Per cresime, comunioni, matrimoni: dai al cliente un iPad (o un
+tablet Android) del negozio e lui sceglie con calma, senza inquadrare niente.
+
+1. **Una volta sola**: in fondo alla pagina premi **Aggiungi un tablet…** e
+   inquadra il QR con il tablet. Per averlo a tutto schermo, su iPad tocca
+   Condividi → «Aggiungi alla schermata Home». In attesa mostra il nome del
+   negozio; toccando il nome del tablet, in basso, si leggono i passaggi per
+   tenerlo sempre acceso e non far uscire il cliente (Accesso guidato).
+2. **Consegna foto…**: scegli le foto dell'evento. Se vuoi scrivi quante sono
+   **comprese** nel servizio, quanto costa **ognuna in più** e i formati delle
+   stampe extra.
+3. **Manda al tablet…**: il lavoro si apre da solo, con il nome del cliente.
+
+Il cliente guarda ogni foto a tutto schermo e risponde **Sì**, **Forse** o **No**:
+si passa da soli alla prossima. Ingrandisce con due dita o due tocchi, **confronta**
+due foto affiancate con lo stesso ingrandimento, aggiunge **copie** in più formati e
+una **richiesta** sulla singola foto («in bianco e nero»). In basso vede quante ne ha
+scelte e quanto spende. Alla fine rivede tutto, conferma e riceve il numero.
+
+- **Dal PC la vedi crescere**: quante ne ha scelte, quante in forse, il conto. Alla
+  conferma arriva l'avviso.
+- **Più famiglie, lo stesso evento**: ogni invio è una scelta a parte sulle stesse foto.
+- **Non si perde niente**: la scelta si salva sul server a ogni tocco. Se il tablet si
+  spegne riparte da lì; con **Riprendi sul tablet** il cliente finisce un altro giorno.
+- **Torna libero da solo** un minuto dopo la conferma, senza le foto del cliente di
+  prima. Lo liberi tu con **Libera**, o tenendo premuto due secondi il logo in alto.
+- La scritta sopra le foto, se il lavoro ne ha una, si può togliere solo per il tablet.
+- Il tablet deve stare sul Wi‑Fi del negozio: da fuori, e dal Wi‑Fi dei clienti, questa
+  pagina non si apre. Un tablet perso si toglie con **Togli** e non vede più niente.
 
 **Il cartello stampato resta valido.** Il codice di un cartello senza scadenza non
 cambia mai, nemmeno dopo un aggiornamento o un ripristino dal backup. Lo rendono

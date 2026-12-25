@@ -17,6 +17,7 @@
 
 pub mod guests;
 pub mod hotspot;
+pub mod tablets;
 pub mod tls;
 
 use crate::server::{AuthClient, Server};
@@ -485,6 +486,9 @@ const APP_CSS: &str = include_str!("../../portal/portal.css");
 const GUEST: &str = include_str!("../../portal/guest.html");
 const GUEST_JS: &str = include_str!("../../portal/guest.js");
 const GUEST_CSS: &str = include_str!("../../portal/guest.css");
+const TABLET: &str = include_str!("../../portal/tablet.html");
+const TABLET_JS: &str = include_str!("../../portal/tablet.js");
+const TABLET_CSS: &str = include_str!("../../portal/tablet.css");
 const MANIFEST: &str = include_str!("../../portal/manifest.webmanifest");
 const ICON: &str = include_str!("../../portal/icon.svg");
 
@@ -525,11 +529,18 @@ fn guest_pages() -> axum::Router<Arc<Server>> {
         .route("/m/guest.css", get(|| async { page("text/css; charset=utf-8", GUEST_CSS) }))
 }
 
+#[derive(Deserialize)]
+struct LangQuery {
+    /// Scelta a mano, sul tablet del negozio.
+    #[serde(default)]
+    l: String,
+}
+
 /// I testi nella lingua del telefono (`Accept-Language`, vedi `language`).
-async fn lang_js(h: axum::http::HeaderMap) -> axum::response::Response {
+async fn lang_js(h: axum::http::HeaderMap, Query(q): Query<LangQuery>) -> axum::response::Response {
     use axum::response::IntoResponse;
     use lanusb_core::i18n::Lang;
-    let l = h.get(axum::http::header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).map(|v| Lang::accepted(v).unwrap_or(Lang::En)).unwrap_or_else(lanusb_core::i18n::lang);
+    let l = Lang::accepted(&q.l).or_else(|| h.get(axum::http::header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).map(|v| Lang::accepted(v).unwrap_or(Lang::En))).unwrap_or_else(lanusb_core::i18n::lang);
     ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (axum::http::header::CACHE_CONTROL, "no-cache"), (axum::http::header::VARY, "accept-language")], lanusb_core::i18n::script(l, "telefono")).into_response()
 }
 
@@ -547,6 +558,9 @@ pub fn static_routes(enabled: bool) -> axum::Router<Arc<Server>> {
             get(|| async { html(INDEX) }),
         )
         .route("/m/lang.js", get(lang_js))
+        .route("/t/{id}", get(|| async { html(TABLET) }))
+        .route("/m/tablet.js", get(|| async { page("text/javascript; charset=utf-8", TABLET_JS) }))
+        .route("/m/tablet.css", get(|| async { page("text/css; charset=utf-8", TABLET_CSS) }))
         .route("/m/portal.js", get(|| async { page("text/javascript; charset=utf-8", APP_JS) }))
         .route("/m/manifest.webmanifest", get(|| async { page("application/manifest+json", MANIFEST) }))
         .route("/m/doc.js", get(|| async { page("text/javascript; charset=utf-8", DOC_JS) }))
@@ -576,6 +590,7 @@ pub fn api_routes() -> axum::Router<Arc<Server>> {
     use axum::routing::{delete, get, post};
     axum::Router::new()
         .merge(guests::routes())
+        .merge(tablets::routes())
         .route("/api/v1/m/pair", post(pair))
         .route("/api/v1/m/me", get(me))
         .route("/api/v1/m/logout", post(logout))

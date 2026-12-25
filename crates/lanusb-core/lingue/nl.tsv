@@ -686,6 +686,10 @@ delivery not found	bezorging niet gevonden
 only from a paired phone or tablet	alleen vanaf een gekoppelde telefoon of tablet
 managed only from the server window	alleen te beheren vanuit het servervenster
 unknown phone	onbekende telefoon
+this tablet is no longer connected: connect it again from the PC	deze tablet is niet meer gekoppeld: koppel hem opnieuw vanaf de pc
+the shop has closed this job	de winkel heeft deze opdracht gesloten
+too many tablets: remove one	te veel tablets: verwijder er een
+the customer cannot choose on this job: allow it in “Change”	bij deze opdracht kan de klant niet kiezen: sta het toe bij ‘Wijzigen’
 the authority certificate cannot be read	het certificaat van de autoriteit is onleesbaar
 choose who to send it to	kies naar wie je het verzendt
 write the message	schrijf het bericht
@@ -1005,6 +1009,7 @@ the device sends no images (maybe another program uses it) {}	het apparaat verze
 reading from the video: {}	lezen van de video: {}
 the device gives no images: {}	het apparaat geeft geen beelden: {}
 capture interrupted: {}	opname onderbroken: {}
+free\=libero	vrij
 # finestra
 LanUSB does not answer	LanUSB antwoordt niet
 error {}	fout {}
@@ -2549,6 +2554,8 @@ Can mark the photos they want	Kan de gewenste foto’s markeren
 Can download the originals (otherwise only small previews)	Kan de originelen downloaden (anders alleen kleine voorbeelden)
 Text over the previews, such as the shop’s name (optional)	Tekst over de voorbeelden, bijvoorbeeld de naam van de winkel (optioneel)
 With the text the customer can view them full screen; without it they stay small. A screenshot cannot be prevented: that is why the previews also show the title, the customer’s name and the order number.	Met de tekst kan de klant ze schermvullend bekijken; zonder blijven ze klein. Een schermafdruk is niet te voorkomen: daarom tonen de voorbeelden ook de titel, de naam van de klant en het bestelnummer.
+Photos included (empty = no limit)	Inbegrepen foto’s (leeg = vrij)
+Price of each extra photo	Prijs per extra foto
 Formats to choose from, one per line, with the price if you like (optional)	Formaten om uit te kiezen, één per regel, desgewenst met prijs (optioneel)
 Only people who scan the QR code can open it. Everyone sees only their own things.	Alleen wie de QR-code scant kan het openen. Iedereen ziet alleen zijn eigen dingen.
 Create the QR code	QR-code maken
@@ -2594,6 +2601,29 @@ This PC already uses the Wi‑Fi adapter for its own connection, which may slow 
 Turning the network on…	Netwerk aanzetten…
 Customer network off.	Klantennetwerk uit.
 On: print the sign with the two QR codes.	Aan: druk het bordje met de twee QR-codes af.
+Add a tablet	Tablet toevoegen
+An iPad or Android tablet that belongs to the shop, on your Wi‑Fi. Connect it only once: then you send it the job from the PC and the customer chooses the photos.	Een iPad of Android-tablet van de winkel, op je wifi. Je koppelt hem één keer: daarna stuur je vanaf de pc de opdracht en kiest de klant de foto’s.
+Tablet name	Naam van de tablet
+Counter iPad	iPad op de balie
+Text while waiting, such as the shop’s name	Tekst tijdens het wachten, bijvoorbeeld de naam van de winkel
+Continue	Doorgaan
+Point the tablet’s camera at this code and open the page.	Richt de camera van de tablet op deze code en open de pagina.
+On iPad: tap Share, “Add to Home Screen”, and open LanUSB from there. That way it is full screen.	Op de iPad: tik op Deel, ‘Zet op beginscherm’, en open LanUSB daar. Zo vult het het hele scherm.
+To keep customers on the page turn on Guided Access: the steps are on the tablet, at the bottom.	Zet Begeleide toegang aan zodat klanten op de pagina blijven: de stappen staan onderaan op de tablet.
+Waiting for the tablet…	Wachten op de tablet…
+The code opens only this tablet: do not print it or leave it in view.	De code opent alleen deze tablet: druk hem niet af en laat hem niet in het zicht.
+✓ Connected	✓ Gekoppeld
+off or away	uit of buiten bereik
+Send to the tablet	Naar de tablet sturen
+Choice	Keuze
+new, for another customer	nieuw, voor een andere klant
+resume	hervatten
+No name	Geen naam
+Customer’s name (if you enter it, the tablet greets them)	Naam van de klant (dan begroet de tablet hem of haar)
+With the text over the photos	Met de tekst over de foto’s
+That tablet already has a job open: the choice made so far stays saved and can be resumed.	Op die tablet staat al een opdracht open: de keuze tot nu toe blijft bewaard en kan worden hervat.
+Opened on {}	Geopend op {}
+It opens as soon as {} is on	Gaat open zodra {} aanstaat
 Ready to collect	Klaar om op te halen
 Being prepared	In voorbereiding
 Scan the code and send your photos to print	Scan de code en stuur je foto’s om af te drukken
@@ -2608,12 +2638,17 @@ expired	verlopen
 less than an hour	minder dan een uur
 {} more hours	nog {} uur
 {} more days	nog {} dagen
+In the package	In het pakket
+{} chosen of {} included	{} gekozen, {} inbegrepen
 {} photos, {} {}	{} foto’s, {} {}
 Total	Totaal
 Order number	Bestelnummer
-No name	Geen naam
+choosing on {}	kiest op {}
+choice not finished	keuze niet afgerond
 {} files · {}	{} bestanden · {}
 {} chosen	{} gekozen
+, {} maybe	, {} misschien
+Resume on the tablet	Hervatten op de tablet
 The customer’s phone shows it is ready to collect	Op de telefoon van de klant staat dat het klaarligt
 ✓ Ready	✓ Klaar
 One photo has a very low resolution and may print grainy	Eén foto heeft een zeer lage resolutie en kan korrelig afdrukken
@@ -2629,11 +2664,12 @@ Copy link	Link kopiëren
 receives photos	ontvangt foto’s
 for download	om te downloaden
 to look at	om te bekijken
+Send to the tablet…	Naar de tablet sturen…
 Add photos…	Foto’s toevoegen…
 {} photos ready	{} foto’s klaar
 Still empty: add the photos.	Nog leeg: voeg de foto’s toe.
 Nobody yet. Print the sign and put it on the counter, or have this QR code scanned.	Nog niemand. Druk het bordje af en zet het op de balie, of laat deze QR-code scannen.
-The customer has not chosen yet.	De klant heeft nog niet gekozen.
+No choices yet: have the QR code scanned, or send the job to the shop’s tablet.	Nog geen keuzes: laat de QR-code scannen, of stuur de opdracht naar de tablet van de winkel.
 Server address in the QR code	Serveradres in de QR-code
 Create a QR code	Een QR-code maken
 “Receive photos” for a fixed sign on the counter, “Hand over photos” for finished work.	‘Foto’s ontvangen’ voor een vast bordje op de balie, ‘Foto’s overhandigen’ voor afgerond werk.
@@ -2655,6 +2691,12 @@ You can also turn on “Mobile hotspot” yourself in the Windows settings, with
 The page does not open by itself	De pagina opent niet vanzelf
 The second QR code on the sign still works.	De tweede QR-code op het bordje werkt nog wel.
 Turn on…	Aanzetten…
+finished	klaar
+{} of {}	{} van {}
+Shop tablet	Tablet van de winkel
+Prepare the photos with “Hand over photos…”, then press “Send to the tablet…”.	Zet de foto’s klaar met ‘Foto’s overhandigen…’ en klik dan op ‘Naar de tablet sturen…’.
+Hand the customer one of the shop’s iPads or tablets: they choose their photos at ease and the choice arrives here.	Geef de klant een iPad of tablet van de winkel: hij kiest rustig zijn foto’s en de keuze komt hier binnen.
+Add a tablet…	Tablet toevoegen…
 One set of photos to collect with the QR code	Eén fotoserie op te halen met de QR-code
 {} sets of photos to collect with the QR code	{} fotoseries op te halen met de QR-code
 deleted by themselves after one day	worden na één dag vanzelf gewist
@@ -2662,6 +2704,8 @@ Delete now	Nu verwijderen
 Delete the booth photos from the server? People who have not downloaded them yet will no longer be able to.	De foto’s van het fotohokje van de server verwijderen? Wie ze nog niet heeft gedownload, kan dat dan niet meer.
 Delete “{}” with all its photos? The QR code stops working{}.	‘{}’ met alle foto’s verwijderen? De QR-code werkt dan niet meer{}.
  and the printed sign must be thrown away: a new one will have a different code	 en het geprinte bordje kan weg: een nieuw bordje krijgt een andere code
+Close the job open on {}? The choice made so far stays saved.	De opdracht op {} sluiten? De keuze tot nu toe blijft bewaard.
+Remove {}? To use it again it must be connected again.	{} verwijderen? Om hem weer te gebruiken moet je hem opnieuw koppelen.
 Remove “{}” from the customer’s photos?	‘{}’ uit de foto’s van de klant verwijderen?
 Delete what {} sent?	Verwijderen wat {} heeft gestuurd?
 this customer	deze klant
@@ -3195,6 +3239,8 @@ Time\=Ora	Tijd
 of\=su	van
 Watching\=In ascolto	Kijkt mee
 Shared\=Condivisi	Gedeeld
+All\=Tutte	Alle
+free\=libero	vrij
 # telefono
 Black & white	Zwart-wit
 As they are	Zoals ze zijn
@@ -3392,6 +3438,71 @@ Plain connection (HTTP): camera and microphone need HTTPS.	Gewone verbinding (HT
 Add this page to the Home screen from the browser menu to open it like an app.	Zet deze pagina via het browsermenu op het beginscherm om hem als app te openen.
 Remove this phone's access	De toegang van deze telefoon intrekken
 The phone will have to ask for access again. Continue?	De telefoon moet dan opnieuw toegang vragen. Doorgaan?
+Tablet disconnected	Tablet ontkoppeld
+No network: your choices are saved as soon as it is back	Geen netwerk: je keuzes worden bewaard zodra het terug is
+The shop has updated the photos	De winkel heeft de foto’s bijgewerkt
+The shop has updated formats or prices	De winkel heeft formaten of prijzen bijgewerkt
+Your photos will open here in a moment.	Je foto’s openen hier zo meteen.
+Full screen: in Safari tap Share, then “Add to Home Screen”, and open LanUSB from there.	Volledig scherm: tik in Safari op Deel, dan ‘Zet op beginscherm’, en open LanUSB daar.
+Always on: Settings › Display & Brightness › Auto-Lock › Never.	Altijd aan: Instellingen › Beeldscherm en helderheid › Automatisch slot › Nooit.
+Always on: in the display settings choose the longest screen timeout.	Altijd aan: kies bij de scherminstellingen de langste time-out.
+Customers cannot leave this page: Settings › Accessibility › Guided Access. Then open this page and triple-click the side (or Home) button.	Klanten kunnen deze pagina niet verlaten: Instellingen › Toegankelijkheid › Begeleide toegang. Open dan deze pagina en druk drie keer op de zijknop (of thuisknop).
+Customers cannot leave this page: use “App pinning” in the tablet’s security settings.	Klanten kunnen deze pagina niet verlaten: gebruik ‘App vastzetten’ in de beveiligingsinstellingen van de tablet.
+1 photo	1 foto
+Hello {}!	Hallo {}!
+Hello!	Hallo!
+Your package includes <b>{}</b>	In je pakket zitten er <b>{}</b>
+, each extra photo {}	, elke extra foto {}
+<b>Yes</b>, I want it	<b>Ja</b>, die wil ik
+<b>Maybe</b>, I’ll look again later	<b>Misschien</b>, later nog eens kijken
+<b>No</b>, not this one	<b>Nee</b>, deze niet
+Continue where you left off	Verdergaan waar je was
+To see	Te bekijken
+Yes	Ja
+Maybe	Misschien
+No	Nee
+Photo size	Grootte van de foto’s
+Review and confirm	Nakijken en bevestigen
+You have seen them all 🎉	Je hebt ze allemaal gezien 🎉
+Nothing here yet	Hier staat nog niets
+{} of {} chosen	{} van {} gekozen
+1 chosen	1 gekozen
+{} chosen	{} gekozen
+{} of {} seen	{} van {} bekeken
+Close this job?	Deze opdracht sluiten?
+The choice made so far stays saved: it can be resumed from the PC.	De keuze tot nu toe blijft bewaard: je kunt hem vanaf de pc hervatten.
+Continue	Doorgaan
+Copies and requests	Afdrukken en wensen
+A request about this photo	Een wens bij deze foto
+One less	Eén minder
+One more	Eén meer
+What would you like changed? (optional)	Wat wil je anders? (optioneel)
+E.g. in black and white, brighter	Bijv. in zwart-wit, lichter
+Back to the photos	Terug naar de foto’s
+Compare two photos	Twee foto’s vergelijken
+Request	Wens
+That was the last one: now review your choices	Dat was de laatste: bekijk nu je keuzes
+Your choice	Je keuze
+You still have 1 photo marked as maybe.	Je hebt nog 1 foto op ‘misschien’ staan.
+You still have {} photos marked as maybe.	Je hebt nog {} foto’s op ‘misschien’ staan.
+Look at it again	Nog eens bekijken
+Look at them again	Nog eens bekijken
+You can choose 1 more at no extra cost.	Je kunt er nog 1 kiezen zonder bij te betalen.
+You can choose {} more at no extra cost.	Je kunt er nog {} kiezen zonder bij te betalen.
+Photos chosen	Gekozen foto’s
+To add	Bij te betalen
+Total	Totaal
+Your name	Je naam
+Other requests (optional)	Andere wensen (optioneel)
+Confirm the choice	Keuze bevestigen
+Write your name so the shop can find you	Vul je naam in zodat de winkel je kan vinden
+No network: try again in a moment	Geen netwerk: probeer het zo nog eens
+Thank you {}!	Bedankt {}!
+Thank you!	Bedankt!
+Your number	Je nummer
+You can hand the tablet back at the counter.	Je kunt de tablet teruggeven aan de balie.
+I want to change something	Ik wil iets wijzigen
 Type\=Scrivi	Typen
 Shared\=Condivisi	Gedeeld
 Camera\=Camera	Camera
+All\=Tutte	Alle

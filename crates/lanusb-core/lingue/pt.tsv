@@ -699,6 +699,10 @@ delivery not found	entrega não encontrada
 only from a paired phone or tablet	só a partir de um telemóvel ou tablet emparelhado
 managed only from the server window	só se gere na janela do servidor
 unknown phone	telemóvel desconhecido
+this tablet is no longer connected: connect it again from the PC	este tablet já não está ligado: ligue-o de novo a partir do PC
+the shop has closed this job	a loja fechou este trabalho
+too many tablets: remove one	demasiados tablets: remova um
+the customer cannot choose on this job: allow it in “Change”	neste trabalho o cliente não pode escolher: permita-o em «Alterar»
 the authority certificate cannot be read	o certificado da autoridade é ilegível
 choose who to send it to	escolha a quem enviar
 write the message	escreva a mensagem
@@ -1019,6 +1023,7 @@ the device sends no images (maybe another program uses it) {}	o dispositivo não
 reading from the video: {}	leitura do vídeo: {}
 the device gives no images: {}	o dispositivo não dá imagens: {}
 capture interrupted: {}	captura interrompida: {}
+free\=libero	livre
 # finestra
 LanUSB does not answer	O LanUSB não responde
 error {}	erro {}
@@ -2581,6 +2586,8 @@ Can mark the photos they want	Pode marcar as fotos que quer
 Can download the originals (otherwise only small previews)	Pode transferir os originais (senão só pré-visualizações pequenas)
 Text over the previews, such as the shop’s name (optional)	Texto sobre as pré-visualizações, por exemplo o nome da loja (opcional)
 With the text the customer can view them full screen; without it they stay small. A screenshot cannot be prevented: that is why the previews also show the title, the customer’s name and the order number.	Com o texto, o cliente pode vê-las em ecrã inteiro; sem ele ficam pequenas. Não é possível impedir uma captura de ecrã: por isso as pré-visualizações mostram também o título, o nome do cliente e o número do pedido.
+Photos included (empty = no limit)	Fotos incluídas (vazio = livre)
+Price of each extra photo	Preço de cada foto extra
 Formats to choose from, one per line, with the price if you like (optional)	Formatos à escolha, um por linha, com o preço se quiser (opcional)
 Only people who scan the QR code can open it. Everyone sees only their own things.	Só abre quem lê o código QR. Cada um vê apenas o que é seu.
 Create the QR code	Criar o código QR
@@ -2626,6 +2633,29 @@ This PC already uses the Wi‑Fi adapter for its own connection, which may slow 
 Turning the network on…	A ligar a rede…
 Customer network off.	Rede dos clientes desligada.
 On: print the sign with the two QR codes.	Ligada: imprima o cartaz com os dois códigos QR.
+Add a tablet	Adicionar um tablet
+An iPad or Android tablet that belongs to the shop, on your Wi‑Fi. Connect it only once: then you send it the job from the PC and the customer chooses the photos.	Um iPad ou tablet Android da loja, no seu Wi‑Fi. Liga-se uma só vez: depois envia-lhe o trabalho a partir do PC e o cliente escolhe as fotos.
+Tablet name	Nome do tablet
+Counter iPad	iPad do balcão
+Text while waiting, such as the shop’s name	Texto em espera, por exemplo o nome da loja
+Continue	Continuar
+Point the tablet’s camera at this code and open the page.	Aponte a câmara do tablet para este código e abra a página.
+On iPad: tap Share, “Add to Home Screen”, and open LanUSB from there. That way it is full screen.	No iPad: toque em Partilhar, «Adicionar ao ecrã principal», e abra o LanUSB a partir daí. Assim fica em ecrã inteiro.
+To keep customers on the page turn on Guided Access: the steps are on the tablet, at the bottom.	Para o cliente não sair da página, ative o Acesso guiado: os passos estão no tablet, em baixo.
+Waiting for the tablet…	À espera do tablet…
+The code opens only this tablet: do not print it or leave it in view.	O código abre só este tablet: não o imprima nem o deixe à vista.
+✓ Connected	✓ Ligado
+off or away	desligado ou longe
+Send to the tablet	Enviar para o tablet
+Choice	Escolha
+new, for another customer	nova, para outro cliente
+resume	retomar
+No name	Sem nome
+Customer’s name (if you enter it, the tablet greets them)	Nome do cliente (se o escrever, o tablet cumprimenta-o)
+With the text over the photos	Com o texto sobre as fotos
+That tablet already has a job open: the choice made so far stays saved and can be resumed.	Esse tablet já tem um trabalho aberto: a escolha feita até agora fica guardada e pode ser retomada.
+Opened on {}	Aberto em {}
+It opens as soon as {} is on	Abre assim que {} estiver ligado
 Ready to collect	Prontos a levantar
 Being prepared	Em preparação
 Scan the code and send your photos to print	Leia o código e envie as suas fotos para imprimir
@@ -2640,11 +2670,16 @@ expired	expirado
 less than an hour	menos de uma hora
 {} more hours	mais {} horas
 {} more days	mais {} dias
+In the package	No serviço
+{} chosen of {} included	{} escolhidas de {} incluídas
 {} photos, {} {}	{} fotos, {} {}
 Order number	Número do pedido
-No name	Sem nome
+choosing on {}	a escolher em {}
+choice not finished	escolha por terminar
 {} files · {}	{} ficheiros · {}
 {} chosen	{} escolhidas
+, {} maybe	, {} talvez
+Resume on the tablet	Retomar no tablet
 The customer’s phone shows it is ready to collect	No telemóvel do cliente aparece que já pode levantar
 ✓ Ready	✓ Pronto
 One photo has a very low resolution and may print grainy	Uma foto tem resolução muito baixa e pode ficar granulada na impressão
@@ -2660,11 +2695,12 @@ Copy link	Copiar ligação
 receives photos	recebe fotos
 for download	para transferir
 to look at	para ver
+Send to the tablet…	Enviar para o tablet…
 Add photos…	Adicionar fotos…
 {} photos ready	{} fotos prontas
 Still empty: add the photos.	Ainda vazio: adicione as fotos.
 Nobody yet. Print the sign and put it on the counter, or have this QR code scanned.	Ainda ninguém. Imprima o cartaz e ponha-o no balcão, ou peça para lerem este código QR.
-The customer has not chosen yet.	O cliente ainda não escolheu.
+No choices yet: have the QR code scanned, or send the job to the shop’s tablet.	Ainda sem escolhas: peça para ler o código QR, ou envie o trabalho para o tablet da loja.
 Server address in the QR code	Endereço do servidor no código QR
 Create a QR code	Criar um código QR
 “Receive photos” for a fixed sign on the counter, “Hand over photos” for finished work.	«Receber fotos» para um cartaz fixo no balcão, «Entregar fotos» para um trabalho terminado.
@@ -2686,6 +2722,12 @@ You can also turn on “Mobile hotspot” yourself in the Windows settings, with
 The page does not open by itself	A página não abre sozinha
 The second QR code on the sign still works.	O segundo código QR do cartaz funciona na mesma.
 Turn on…	Ligar…
+finished	terminou
+{} of {}	{} de {}
+Shop tablet	Tablet da loja
+Prepare the photos with “Hand over photos…”, then press “Send to the tablet…”.	Prepare as fotos com «Entregar fotos…» e depois prima «Enviar para o tablet…».
+Hand the customer one of the shop’s iPads or tablets: they choose their photos at ease and the choice arrives here.	Dê ao cliente um iPad ou tablet da loja: escolhe as fotos com calma e a escolha chega aqui.
+Add a tablet…	Adicionar um tablet…
 One set of photos to collect with the QR code	Uma série de fotos para obter com o código QR
 {} sets of photos to collect with the QR code	{} séries de fotos para obter com o código QR
 deleted by themselves after one day	apagam-se sozinhas ao fim de um dia
@@ -2693,6 +2735,8 @@ Delete now	Eliminar já
 Delete the booth photos from the server? People who have not downloaded them yet will no longer be able to.	Eliminar do servidor as fotos da cabine? Quem ainda não as transferiu deixa de o poder fazer.
 Delete “{}” with all its photos? The QR code stops working{}.	Eliminar «{}» com todas as fotos? O código QR deixa de funcionar{}.
  and the printed sign must be thrown away: a new one will have a different code	 e o cartaz impresso é para deitar fora: um novo terá outro código
+Close the job open on {}? The choice made so far stays saved.	Fechar o trabalho aberto em {}? A escolha feita até agora fica guardada.
+Remove {}? To use it again it must be connected again.	Remover {}? Para o usar de novo terá de ser ligado outra vez.
 Remove “{}” from the customer’s photos?	Remover «{}» das fotos do cliente?
 Delete what {} sent?	Eliminar o que {} enviou?
 this customer	este cliente
@@ -3232,6 +3276,8 @@ Time\=Ora	Hora
 of\=su	de
 Watching\=In ascolto	À escuta
 Shared\=Condivisi	Partilhados
+All\=Tutte	Todas
+free\=libero	livre
 # telefono
 Document	Documento
 Black & white	Preto e branco
@@ -3437,6 +3483,70 @@ Plain connection (HTTP): camera and microphone need HTTPS.	Ligação simples (HT
 Add this page to the Home screen from the browser menu to open it like an app.	Adicione esta página ao ecrã principal no menu do navegador para a abrir como uma app.
 Remove this phone's access	Retirar o acesso a este telemóvel
 The phone will have to ask for access again. Continue?	O telemóvel terá de voltar a pedir acesso. Continuar?
+Tablet disconnected	Tablet desligado
+No network: your choices are saved as soon as it is back	Sem rede: as escolhas guardam-se assim que voltar
+The shop has updated the photos	A loja atualizou as fotos
+The shop has updated formats or prices	A loja atualizou formatos ou preços
+Your photos will open here in a moment.	As suas fotos abrem-se aqui dentro de momentos.
+Full screen: in Safari tap Share, then “Add to Home Screen”, and open LanUSB from there.	Ecrã inteiro: no Safari toque em Partilhar, depois «Adicionar ao ecrã principal», e abra o LanUSB a partir daí.
+Always on: Settings › Display & Brightness › Auto-Lock › Never.	Sempre ligado: Definições › Ecrã e brilho › Bloqueio automático › Nunca.
+Always on: in the display settings choose the longest screen timeout.	Sempre ligado: nas definições do ecrã escolha o tempo limite mais longo.
+Customers cannot leave this page: Settings › Accessibility › Guided Access. Then open this page and triple-click the side (or Home) button.	O cliente não sai desta página: Definições › Acessibilidade › Acesso guiado. Depois abra esta página e prima três vezes o botão lateral (ou principal).
+Customers cannot leave this page: use “App pinning” in the tablet’s security settings.	O cliente não sai desta página: use «Fixar aplicações» nas definições de segurança do tablet.
+1 photo	1 foto
+Hello {}!	Olá, {}!
+Hello!	Olá!
+Your package includes <b>{}</b>	O seu serviço inclui <b>{}</b>
+, each extra photo {}	, cada foto extra {}
+<b>Yes</b>, I want it	<b>Sim</b>, quero esta
+<b>Maybe</b>, I’ll look again later	<b>Talvez</b>, vejo depois
+<b>No</b>, not this one	<b>Não</b>, esta não
+Continue where you left off	Retomar de onde parou
+To see	Por ver
+Yes	Sim
+Maybe	Talvez
+No	Não
+Photo size	Tamanho das fotos
+Review and confirm	Rever e confirmar
+You have seen them all 🎉	Já as viu todas 🎉
+Nothing here yet	Ainda não há nada aqui
+{} of {} chosen	{} de {} escolhidas
+1 chosen	1 escolhida
+{} chosen	{} escolhidas
+{} of {} seen	{} vistas de {}
+Close this job?	Fechar este trabalho?
+The choice made so far stays saved: it can be resumed from the PC.	A escolha feita até agora fica guardada: pode ser retomada a partir do PC.
+Continue	Continuar
+Copies and requests	Cópias e pedidos
+A request about this photo	Um pedido sobre esta foto
+One less	Menos uma
+One more	Mais uma
+What would you like changed? (optional)	O que gostaria de mudar? (opcional)
+E.g. in black and white, brighter	Ex.: a preto e branco, mais clara
+Back to the photos	Voltar às fotos
+Compare two photos	Comparar duas fotos
+Request	Pedido
+That was the last one: now review your choices	Era a última: agora reveja as suas escolhas
+Your choice	A sua escolha
+You still have 1 photo marked as maybe.	Ainda tem 1 foto em «talvez».
+You still have {} photos marked as maybe.	Ainda tem {} fotos em «talvez».
+Look at it again	Ver de novo
+Look at them again	Ver de novo
+You can choose 1 more at no extra cost.	Pode escolher mais 1 sem pagar mais.
+You can choose {} more at no extra cost.	Pode escolher mais {} sem pagar mais.
+Photos chosen	Fotos escolhidas
+To add	A acrescentar
+Your name	O seu nome
+Other requests (optional)	Outros pedidos (opcional)
+Confirm the choice	Confirmar a escolha
+Write your name so the shop can find you	Escreva o seu nome para a loja o encontrar
+No network: try again in a moment	Sem rede: tente de novo dentro de momentos
+Thank you {}!	Obrigado, {}!
+Thank you!	Obrigado!
+Your number	O seu número
+You can hand the tablet back at the counter.	Pode devolver o tablet ao balcão.
+I want to change something	Quero mudar uma coisa
 Type\=Scrivi	Escrever
 Shared\=Condivisi	Partilhados
 Camera\=Camera	Câmara
+All\=Tutte	Todas

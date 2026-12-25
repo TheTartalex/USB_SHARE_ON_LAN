@@ -135,6 +135,39 @@ pub async fn serve_with(path: std::path::PathBuf, level: u8, mark: Option<std::p
     }
 }
 
+/// Come [`make`], tenendo il risultato in `dir`. Si rifà se la foto o la
+/// scritta `mark` sono più nuove.
+pub fn cached(path: &Path, level: u8, mark: Option<&Path>, dir: &Path) -> Option<Vec<u8>> {
+    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let at = dir.join(format!("{}.{level}{}.jpg", path.file_name()?.to_string_lossy(), if mark.is_some() { "m" } else { "" }));
+    let source = time(path)?.max(mark.and_then(time).unwrap_or(std::time::UNIX_EPOCH));
+    if time(&at).is_some_and(|t| t >= source) {
+        if let Ok(b) = std::fs::read(&at) {
+            return Some(b);
+        }
+    }
+    let j = make(path, if level == 3 { Want::Screen } else { Want::Sharp })?;
+    let j = match mark {
+        None => j,
+        Some(m) => Mark::open(&std::fs::read(m).ok()?)?.over(&j)?,
+    };
+    // Senza spazio si va avanti lo stesso, solo più piano.
+    let _ = std::fs::create_dir_all(dir).and_then(|()| lanusb_core::fsutil::write_atomic(&at, &j));
+    Some(j)
+}
+
+/// [`cached`] come risposta.
+pub async fn serve_cached(path: std::path::PathBuf, level: u8, mark: Option<std::path::PathBuf>, dir: std::path::PathBuf) -> axum::response::Response {
+    use axum::http::{header, StatusCode};
+    use axum::response::IntoResponse;
+    static TURN: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+    let _turn = TURN.acquire().await;
+    match tokio::task::spawn_blocking(move || cached(&path, level, mark.as_deref(), &dir)).await {
+        Ok(Some(j)) => ([(header::CONTENT_TYPE, "image/jpeg")], j).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 /// Filigrana: un riquadro trasparente ripetuto su tutta la foto. Il disegno è
 /// pensato per una foto di `SCREEN` pixel di lato e si riduce con lei.
 pub struct Mark {
@@ -259,28 +292,61 @@ fn shrink(jpg: &[u8], to: usize) -> Option<Vec<u8>> {
     encode(&px, usize::from(i.width), usize::from(i.height), ch, to)
 }
 
-/// Riduce facendo la media dei pixel e comprime.
+/// Quali pixel di partenza coprono ognuno dei `t` di arrivo, e quanto pesano
+/// (in 4096-esimi): anche una riduzione piccola resta liscia.
+fn cover(n: usize, t: usize) -> Vec<(usize, Vec<u32>)> {
+    let k = n as f64 / t as f64;
+    (0..t)
+        .map(|i| {
+            let (a, b) = (i as f64 * k, ((i + 1) as f64 * k).min(n as f64));
+            let (first, last) = ((a as usize).min(n - 1), (b.ceil() as usize).clamp(1, n));
+            let last = last.max(first + 1);
+            let mut w: Vec<u32> = (first..last).map(|p| ((b.min((p + 1) as f64) - a.max(p as f64)).max(0.0) / k * 4096.0).round() as u32).collect();
+            // Gli arrotondamenti al pixel più pesante: la somma è sempre 4096.
+            let rest = 4096 - i64::from(w.iter().sum::<u32>());
+            if let Some(m) = w.iter_mut().max() {
+                *m = (i64::from(*m) + rest).max(0) as u32;
+            }
+            (first, w)
+        })
+        .collect()
+}
+
+/// Riduce facendo la media pesata dei pixel e comprime.
 fn encode(px: &[u8], w: usize, h: usize, ch: usize, to: usize) -> Option<Vec<u8>> {
     if w == 0 || h == 0 || px.len() < w * h * ch {
         return None;
     }
     let k = (to as f64 / w.max(h) as f64).min(1.0);
     let (tw, th) = (((w as f64 * k).round() as usize).max(1), ((h as f64 * k).round() as usize).max(1));
+    let (cols, rows) = (cover(w, tw), cover(h, th));
+    // Una riga di partenza alla volta, già ridotta in larghezza.
+    let row = |y: usize| -> Vec<u32> {
+        let line = &px[y * w * ch..(y + 1) * w * ch];
+        cols.iter()
+            .flat_map(|(x, ww)| (0..3).map(move |c| (x, ww, if ch == 1 { 0 } else { c })))
+            .map(|(x, ww, c)| ww.iter().enumerate().map(|(i, m)| m * u32::from(line[(x + i) * ch + c])).sum::<u32>() >> 4)
+            .collect()
+    };
     let mut out = Vec::with_capacity(tw * th * 3);
-    for y in 0..th {
-        let (y0, y1) = (y * h / th, ((y + 1) * h / th).max(y * h / th + 1));
-        for x in 0..tw {
-            let (x0, x1) = (x * w / tw, ((x + 1) * w / tw).max(x * w / tw + 1));
-            let n = ((y1 - y0) * (x1 - x0)) as u32;
-            for c in 0..3 {
-                let c = if ch == 1 { 0 } else { c };
-                let sum: u32 = (y0..y1).flat_map(|yy| (x0..x1).map(move |xx| (yy * w + xx) * ch + c)).map(|i| u32::from(px[i])).sum();
-                out.push((sum / n) as u8);
+    let mut last: Option<(usize, Vec<u32>)> = None;
+    for (y, ww) in &rows {
+        let mut sum = vec![0u64; tw * 3];
+        for (i, m) in ww.iter().enumerate() {
+            // La riga a cavallo serve anche a quella dopo.
+            let r = match last.take() {
+                Some((n, r)) if n == y + i => r,
+                _ => row(y + i),
+            };
+            for (a, b) in sum.iter_mut().zip(&r) {
+                *a += u64::from(*m) * u64::from(*b);
             }
+            last = Some((y + i, r));
         }
+        out.extend(sum.iter().map(|v| ((v + (1 << 19)) >> 20).min(255) as u8));
     }
     let mut jpg = Vec::new();
-    jpeg_encoder::Encoder::new(&mut jpg, 82).encode(&out, tw as u16, th as u16, jpeg_encoder::ColorType::Rgb).ok()?;
+    jpeg_encoder::Encoder::new(&mut jpg, if to > SIDE { 90 } else { 82 }).encode(&out, tw as u16, th as u16, jpeg_encoder::ColorType::Rgb).ok()?;
     Some(jpg)
 }
 
@@ -435,7 +501,21 @@ impl<B: Bytes> Tiff<B> {
 mod tests {
     use super::*;
 
-    fn photo(w: u16, h: u16, dark: bool) -> Vec<u8> {
+    #[test]
+    fn a_small_reduction_stays_smooth() {
+        for (n, t) in [(2400, 2048), (3000, 2048), (7, 7), (5, 1), (4000, 480)] {
+            let c = cover(n, t);
+            assert!(c.len() == t && c.iter().all(|(x, w)| x + w.len() <= n && w.iter().sum::<u32>() == 4096), "{n} {t}");
+        }
+        // Righe chiare e scure alternate: tutte grigie uguali, non a strisce.
+        let (w, h) = (3000, 40);
+        let px: Vec<u8> = (0..w * h).map(|i| if i % w % 2 == 0 { 100 } else { 156 }).collect();
+        let j = encode(&px, w, h, 1, 1500).unwrap();
+        let b = jpeg_decoder::Decoder::new(&j[..]).decode().unwrap();
+        assert!(b.iter().all(|v| (126..=130).contains(v)));
+    }
+
+        fn photo(w: u16, h: u16, dark: bool) -> Vec<u8> {
         let px: Vec<u8> = (0..usize::from(w) * usize::from(h)).flat_map(|i| [if dark { 10 } else { (i % 251) as u8 }, (i / 7 % 256) as u8, 90]).collect();
         let mut v = Vec::new();
         jpeg_encoder::Encoder::new(&mut v, 80).encode(&px, w, h, jpeg_encoder::ColorType::Rgb).unwrap();

@@ -90,6 +90,12 @@ pub struct Link {
     /// Indirizzo scritto nell'ultimo cartello stampato.
     #[serde(default)]
     pub printed: String,
+    /// Foto comprese nel servizio (0: senza numero).
+    #[serde(default)]
+    pub quota: u32,
+    /// Centesimi per ogni foto in più.
+    #[serde(default)]
+    pub extra: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -113,7 +119,7 @@ pub struct Line {
 }
 
 /// Solo righe possibili: foto che ci sono, formati del negozio.
-fn order(lines: Vec<Line>, have: &[Item], formats: &[Format]) -> Vec<Line> {
+pub(super) fn order(lines: Vec<Line>, have: &[Item], formats: &[Format]) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     for l in lines {
         let Some(f) = formats.iter().find(|f| f.name == l.format) else { continue };
@@ -122,6 +128,11 @@ fn order(lines: Vec<Line>, have: &[Item], formats: &[Format]) -> Vec<Line> {
         }
     }
     out
+}
+
+/// Le richieste foto per foto («togli il riflesso»), solo per quelle che ci sono.
+pub(super) fn notes(n: BTreeMap<String, String>, have: &[Item]) -> BTreeMap<String, String> {
+    n.into_iter().filter(|(f, _)| have.iter().any(|h| h.name == *f)).map(|(f, t)| (f, short(&t, 300))).filter(|(_, t)| !t.is_empty()).collect()
 }
 
 /// Le righe nuove valgono per le loro foto, le altre restano.
@@ -155,6 +166,26 @@ pub struct Visitor {
     /// Il negozio ha finito: sul telefono compare «pronte».
     #[serde(default)]
     pub ready: bool,
+    /// Dal tablet: le foto in forse e quelle scartate.
+    #[serde(default)]
+    pub maybe: Vec<String>,
+    #[serde(default)]
+    pub no: Vec<String>,
+    /// Richieste su una foto sola.
+    #[serde(default)]
+    pub notes: BTreeMap<String, String>,
+    /// Foto oltre quelle comprese, e il loro prezzo quando ha confermato.
+    #[serde(default)]
+    pub extra: u32,
+    #[serde(default)]
+    pub extra_price: Option<u32>,
+}
+
+impl Visitor {
+    pub(super) fn price_extra(&mut self, l: &Link) {
+        self.extra = if l.quota == 0 { 0 } else { (self.picks.len() as u32).saturating_sub(l.quota) };
+        self.extra_price = l.extra.filter(|_| self.extra > 0);
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -187,6 +218,7 @@ pub struct Guests {
     nonce: String,
     /// Ultima prova: `None` non ancora fatta, altrimenti il motivo (vuoto = va).
     reach: Mutex<Option<String>>,
+    pub tablets: super::tablets::Tablets,
 }
 
 fn now() -> u64 {
@@ -197,11 +229,11 @@ fn is_hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn short(s: &str, max: usize) -> String {
+pub(super) fn short(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control() || *c == '\n').take(max).collect::<String>().trim().to_string()
 }
 
-fn items(dir: &FsPath) -> Vec<Item> {
+pub(super) fn items(dir: &FsPath) -> Vec<Item> {
     let mut v: Vec<Item> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -219,7 +251,7 @@ fn items(dir: &FsPath) -> Vec<Item> {
 impl Guests {
     pub fn new(data_dir: &FsPath) -> Self {
         let signs: Signs = std::fs::read(data_dir.join(SIGNS)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let g = Self { root: data_dir.join(DIR), turn: Mutex::default(), signs: Mutex::new(signs), nonce: random_hex(16), reach: Mutex::default() };
+        let g = Self { root: data_dir.join(DIR), turn: Mutex::default(), signs: Mutex::new(signs), nonce: random_hex(16), reach: Mutex::default(), tablets: super::tablets::Tablets::new(data_dir) };
         // Dopo un ripristino su un altro PC i cartelli ci sono solo qui.
         let missing: Vec<Link> = lock(&g.signs).links.iter().filter(|l| is_hex(&l.id, 32) && g.get(&l.id).is_none()).cloned().collect();
         for l in &missing {
@@ -317,7 +349,7 @@ impl Guests {
         serde_json::json!({ "on": s.on, "address": s.address, "ok": s.ok, "error": *lock(&self.reach), "port": OUTSIDE_PORT })
     }
 
-    fn dir(&self, id: &str) -> Option<PathBuf> {
+    pub(super) fn dir(&self, id: &str) -> Option<PathBuf> {
         is_hex(id, 32).then(|| self.root.join(id))
     }
 
@@ -338,7 +370,7 @@ impl Guests {
     }
 
     /// Un collegamento che il cliente può ancora aprire.
-    fn open(&self, id: &str) -> Option<Link> {
+    pub(super) fn open(&self, id: &str) -> Option<Link> {
         self.get(id).filter(|l| l.expires.is_none_or(|e| e > now()))
     }
 
@@ -368,13 +400,14 @@ impl Guests {
         let _g = lock(&self.turn);
         let fixed = self.get(id).is_some_and(|l| l.expires.is_none());
         let ok = self.dir(id).is_some_and(|d| std::fs::remove_dir_all(d).is_ok());
+        self.tablets.forget(id, None);
         if fixed {
             self.keep_signs();
         }
         ok
     }
 
-    fn visitor(&self, id: &str, who: &str) -> Option<Visitor> {
+    pub(super) fn visitor(&self, id: &str, who: &str) -> Option<Visitor> {
         if !is_hex(who, 16) {
             return None;
         }
@@ -395,7 +428,7 @@ impl Guests {
 
     /// Aggiorna (o crea) la scheda di un cliente. `None`: troppi clienti o
     /// nome non valido.
-    fn note(&self, id: &str, who: &str, f: impl FnOnce(&mut Visitor)) -> Option<Visitor> {
+    pub(super) fn note(&self, id: &str, who: &str, f: impl FnOnce(&mut Visitor)) -> Option<Visitor> {
         if !is_hex(who, 16) {
             return None;
         }
@@ -455,11 +488,12 @@ impl Guests {
         let _g = lock(&self.turn);
         let (Some(d), true) = (self.dir(id), is_hex(who, 16)) else { return false };
         let _ = std::fs::remove_dir_all(d.join("in").join(who));
+        self.tablets.forget(id, Some(who));
         std::fs::remove_file(d.join("in").join(format!("{who}.json"))).is_ok()
     }
 
     /// Cartella dei file preparati, o di un cliente.
-    fn folder(&self, id: &str, who: &str) -> Option<PathBuf> {
+    pub(super) fn folder(&self, id: &str, who: &str) -> Option<PathBuf> {
         let d = self.dir(id)?;
         match who {
             "" => Some(d.join("files")),
@@ -700,7 +734,7 @@ async fn printed(State(s): State<Arc<Server>>, Path(id): Path<String>, Json(b): 
     }
 }
 
-fn gone() -> ApiErr {
+pub(super) fn gone() -> ApiErr {
     fail(StatusCode::NOT_FOUND, tr!("questo collegamento è scaduto o è stato tolto", "this link has expired or was removed"))
 }
 
@@ -724,7 +758,7 @@ async fn c_info(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInf
     let l = enter(&s, &id, a, None)?;
     let files = if l.kind == Kind::Give { items(&s.guests().folder(&id, "").ok_or_else(gone)?) } else { vec![] };
     Ok(Json(serde_json::json!({
-        "kind": l.kind, "title": l.title, "server": s.name(), "expires": l.expires, "download": l.download, "choose": l.choose, "mark": l.mark,
+        "kind": l.kind, "title": l.title, "server": s.name(), "expires": l.expires, "quota": l.quota, "extra": l.extra, "download": l.download, "choose": l.choose, "mark": l.mark,
         "rev": l.rev, "keep_days": l.keep_days, "formats": l.formats, "currency": l.currency, "files": files, "max_chunk": MAX_CHUNK, "max_file": MAX_FILE, "types": TYPES,
     })))
 }
@@ -843,19 +877,21 @@ async fn c_del(State(s): State<Arc<Server>>, Path((id, who, name)): Path<(String
 }
 
 #[derive(Deserialize)]
-struct Done {
-    name: String,
+pub(super) struct Done {
+    pub name: String,
     #[serde(default)]
-    note: String,
+    pub note: String,
     #[serde(default)]
-    picks: Vec<String>,
+    pub picks: Vec<String>,
     #[serde(default)]
-    order: Vec<Line>,
+    pub order: Vec<Line>,
     #[serde(default)]
-    low: Vec<String>,
+    pub notes: BTreeMap<String, String>,
+    #[serde(default)]
+    pub low: Vec<String>,
     /// Versione della pagina che il cliente aveva davanti.
     #[serde(default)]
-    rev: Option<u32>,
+    pub rev: Option<u32>,
 }
 
 /// A che punto è l'ordine di questo cliente.
@@ -868,10 +904,16 @@ async fn c_state(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, St
 async fn c_done(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>, ConnectInfo(a): ConnectInfo<SocketAddr>, h: HeaderMap, Json(b): Json<Done>) -> Result<Json<serde_json::Value>, ApiErr> {
     own_page(&h)?;
     let l = enter(&s, &id, a, None)?;
+    finish(&s, l, &who, b).map(Json)
+}
+
+/// «Ho finito»: l'ordine è completo, il negozio riceve l'avviso.
+pub(super) fn finish(s: &Server, l: Link, who: &str, b: Done) -> Result<serde_json::Value, ApiErr> {
+    let id = l.id.clone();
     if b.rev.is_some_and(|r| r != l.rev) {
         return Err(fail(StatusCode::CONFLICT, tr!("il negozio ha appena cambiato formati o prezzi: controlla l'ordine e rimandalo", "the shop has just changed formats or prices: check the order and send it again")));
     }
-    let have = items(&s.guests().folder(&id, if l.kind == Kind::Give { "" } else { &who }).ok_or_else(gone)?);
+    let have = items(&s.guests().folder(&id, if l.kind == Kind::Give { "" } else { who }).ok_or_else(gone)?);
     let picks: Vec<String> = if l.kind == Kind::Give && l.choose { b.picks.into_iter().filter(|p| have.iter().any(|f| f.name == *p)).collect() } else { vec![] };
     let n = if l.kind == Kind::Give { picks.len() } else { have.len() };
     if n == 0 {
@@ -882,11 +924,12 @@ async fn c_done(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, Str
     if l.kind == Kind::Give {
         order.retain(|o| picks.contains(&o.file));
     }
+    let notes = notes(b.notes, &have);
     let name = short(&b.name, 60);
-    let number = s.guests().number(s.guests().visitor(&id, &who).map_or(0, |v| v.number), now());
+    let number = s.guests().number(s.guests().visitor(&id, who).map_or(0, |v| v.number), now());
     let v = s
         .guests()
-        .note(&id, &who, |v| {
+        .note(&id, who, |v| {
             v.name = name.clone();
             let note = short(&b.note, 1000);
             if l.kind == Kind::Take {
@@ -900,6 +943,7 @@ async fn c_done(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, Str
             } else {
                 v.order = order;
                 v.note = note;
+                v.notes = notes;
             }
             v.done = true;
             v.ready = false;
@@ -907,11 +951,12 @@ async fn c_done(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, Str
             v.low.retain(|n| !low.contains(n) && have.iter().any(|f| f.name == *n));
             v.low.extend(low);
             v.picks = picks;
+            v.price_extra(&l);
         })
         .ok_or_else(|| fail(StatusCode::BAD_REQUEST, "who"))?;
     tracing::info!("clienti: «{}», {n} foto", l.title);
     s.events().push("", &l.title, crate::events::EventKind::Guest { client: l.by, name: v.name, count: n as u32, chosen: l.kind == Kind::Give });
-    Ok(Json(serde_json::json!({ "number": v.number })))
+    Ok(serde_json::json!({ "number": v.number }))
 }
 
 // ------------------------------------------------------------ dai PC
@@ -945,6 +990,10 @@ struct NewLink {
     /// In modifica: la scadenza resta quella di prima.
     #[serde(default)]
     keep_time: bool,
+    #[serde(default)]
+    quota: u32,
+    #[serde(default)]
+    extra: Option<u32>,
 }
 
 async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
@@ -961,7 +1010,7 @@ async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
                     .into_iter()
                     .map(|v| {
                         let f = if l.kind == Kind::Take { items(&g.folder(&l.id, &v.id).unwrap_or_default()) } else { vec![] };
-                        serde_json::json!({ "id": v.id, "name": v.name, "note": v.note, "at": v.at, "done": v.done, "number": v.number, "ready": v.ready, "picks": v.picks, "low": v.low, "order": v.order, "files": f })
+                        serde_json::json!({ "id": v.id, "name": v.name, "note": v.note, "at": v.at, "done": v.done, "number": v.number, "ready": v.ready, "picks": v.picks, "low": v.low, "order": v.order, "maybe": v.maybe.len(), "notes": v.notes, "extra": v.extra, "extra_price": v.extra_price, "files": f })
                     })
                     .collect();
                 serde_json::json!({ "link": l, "files": files, "visitors": who })
@@ -970,7 +1019,7 @@ async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
     })
     .await
     .unwrap_or_default();
-    Json(serde_json::json!({ "enabled": s.portal_enabled(), "bases": super::lan_urls(&s).into_iter().filter(|u| !s.hotspot().is_mine(u)).collect::<Vec<_>>(), "links": links, "outside": s.guests().outside_view(), "hotspot": s.hotspot().view(s.portal_http_port()) }))
+    Json(serde_json::json!({ "enabled": s.portal_enabled(), "bases": super::lan_urls(&s).into_iter().filter(|u| !s.hotspot().is_mine(u)).collect::<Vec<_>>(), "links": links, "tablets": s.guests().tablets.view(), "outside": s.guests().outside_view(), "hotspot": s.hotspot().view(s.portal_http_port()) }))
 }
 
 async fn create(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Json(b): Json<NewLink>) -> Result<Json<Link>, ApiErr> {
@@ -1030,6 +1079,8 @@ fn link_of(b: NewLink, by: Option<String>) -> Result<(Link, Option<Vec<u8>>), Ap
         mark_text: if b.download { String::new() } else { short(&b.mark_text.replace('\n', " "), 40) },
         rev: 0,
         printed: String::new(),
+        quota: if b.kind == Kind::Give { b.quota.min(10_000) } else { 0 },
+        extra: b.extra.filter(|e| b.kind == Kind::Give && b.quota > 0 && *e > 0),
     };
     Ok((l, mark))
 }
@@ -1096,7 +1147,7 @@ mod tests {
     use super::*;
 
     fn link(kind: Kind, expires: Option<u64>) -> Link {
-        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], currency: String::new(), booth: false, mark: false, mark_text: String::new(), rev: 0, printed: String::new() }
+        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], currency: String::new(), booth: false, mark: false, mark_text: String::new(), rev: 0, printed: String::new(), quota: 0, extra: None }
     }
 
     #[test]
@@ -1223,6 +1274,19 @@ mod tests {
         let mut o = o;
         add_order(&mut o, vec![l("b.jpg", "10×15", 1), l("c.jpg", "10×15", 1)]);
         assert_eq!(o, [l("a.jpg", "10×15", 2), l("b.jpg", "10×15", 1), l("c.jpg", "10×15", 1)]);
+    }
+
+    #[test]
+    fn photos_beyond_the_package_are_counted() {
+        let mut v = Visitor { picks: vec!["a".into(), "b".into(), "c".into()], ..Default::default() };
+        let l = |quota, extra| Link { quota, extra, ..link(Kind::Give, None) };
+        for (q, e, want) in [(0, Some(500), (0, None)), (3, Some(500), (0, None)), (1, Some(500), (2, Some(500))), (2, None, (1, None))] {
+            v.price_extra(&l(q, e));
+            assert_eq!((v.extra, v.extra_price), want);
+        }
+        let have = [Item { name: "a".into(), size: 1 }];
+        let n = notes([("a".to_string(), " più chiara ".to_string()), ("x".into(), "no".into())].into(), &have);
+        assert_eq!(n, [("a".to_string(), "più chiara".to_string())].into());
     }
 
     #[test]
