@@ -342,7 +342,7 @@ pub fn parse_camera_list(stderr: &str) -> Vec<String> {
     let mut in_video_section = false;
     for line in stderr.lines() {
         // DirectShow: [dshow @ 0x..] "HD Webcam" (video)
-        if line.contains("(video)") {
+        if line.contains("(video)") || line.contains("(audio, video)") || line.contains("(video, audio)") {
             if let Some(name) = line.split('"').nth(1) {
                 out.push(name.to_string());
             }
@@ -366,6 +366,12 @@ pub fn parse_camera_list(stderr: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Dispositivi DirectShow che ffmpeg nomina senza riuscire a dire cosa sono:
+/// succede con le webcam a cui il programma non può accedere.
+pub fn parse_unknown_list(stderr: &str) -> Vec<String> {
+    stderr.lines().filter(|l| l.contains("(none)")).filter_map(|l| l.split('"').nth(1)).map(String::from).collect()
 }
 
 /// La videocamera che corrisponde meglio al nome del dispositivo USB.
@@ -456,17 +462,58 @@ pub fn camera_source(description: &str, busid: &str, camera_id: Option<&str>, mo
         Capture { source: Source::Ffmpeg { exe: exe.clone(), args: capture_args(format, input, passthrough, chosen.as_ref()) }, modes, chosen }
     };
     if cfg!(windows) {
-        let name = match camera_id {
-            Some(c) => c.to_string(),
+        let me = |cams: &[String]| match camera_id {
+            Some(c) => (c.starts_with('@') || cams.iter().any(|x| x == c)).then(|| c.to_string()),
+            None => pick_camera(cams, description),
+        };
+        let options = |name: &str, run: &dyn Fn(&[&str]) -> String| abr::parse_dshow_options(&run(&["-hide_banner", "-list_options", "true", "-f", "dshow", "-i", &format!("video={name}")]));
+        let direct = |a: &[&str]| ffmpeg_stderr(&exe, a);
+        const LIST: [&str; 6] = ["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i"];
+        let args = [&LIST[..], &["dummy"]].concat();
+        let said = direct(&args);
+        let cams = parse_camera_list(&said);
+        tracing::info!("videocamere viste da ffmpeg (dshow): {cams:?}");
+        let found = me(&cams).map(|n| (options(&n, &direct), n));
+        // Il servizio non la vede, o la vede ma non la può leggere: si passa
+        // dalla sessione dell'utente collegato (vedi `usersession`).
+        if found.as_ref().is_none_or(|(modes, _)| modes.is_empty()) {
+            let user = |a: &[&str]| crate::usersession::wrap(&exe, &a.iter().map(|x| x.to_string()).collect::<Vec<_>>()).map(|(e, a)| ffmpeg_stderr(&e, &a.iter().map(String::as_str).collect::<Vec<_>>()));
+            if let Some(theirs) = user(&args) {
+                let cams = parse_camera_list(&theirs);
+                tracing::info!("videocamere viste dalla sessione dell'utente: {cams:?}");
+                if let Some(name) = me(&cams) {
+                    let modes = options(&name, &|a| user(a).unwrap_or_default());
+                    if found.is_none() || !modes.is_empty() {
+                        tracing::info!("webcam «{description}»: videocamera DirectShow «{name}», dalla sessione dell'utente");
+                        let mut c = capture("dshow", &format!("video={name}"), modes);
+                        if let Source::Ffmpeg { exe: e, args: a } = &mut c.source {
+                            if let Some((we, wa)) = crate::usersession::wrap(e, a) {
+                                (*e, *a) = (we, wa);
+                            }
+                        }
+                        return Ok(c);
+                    }
+                } else if found.is_none() {
+                    tracing::warn!("nessuna webcam nemmeno dalla sessione dell'utente; ffmpeg dice: {}", theirs.trim());
+                }
+            } else if found.is_none() {
+                tracing::warn!("webcam: nessun utente collegato a questo PC da cui provare");
+            }
+        }
+        let (modes, name) = match found {
+            Some(f) => f,
             None => {
-                let cams = list("dshow", "dummy");
-                pick_camera(&cams, description).ok_or_else(|| no_match(&cams))?
+                tracing::warn!("webcam «{description}» non trovata; ffmpeg dice: {}", said.trim());
+                // Il nome c'è ma non si sa cos'è: tanto vale provarla.
+                match pick_camera(&parse_unknown_list(&said), description).filter(|n| camera_id.is_none_or(|c| c == n)) {
+                    Some(n) => (Vec::new(), n),
+                    None if camera_id.is_some() && !cams.is_empty() => return Err(no_match(&cams)),
+                    None => return Err(no_match(&cams) + &windows_cameras()),
+                }
             }
         };
         tracing::info!("webcam «{description}»: videocamera DirectShow «{name}»");
-        let input = format!("video={name}");
-        let modes = abr::parse_dshow_options(&ffmpeg_stderr(&exe, &["-hide_banner", "-list_options", "true", "-f", "dshow", "-i", &input]));
-        Ok(capture("dshow", &input, modes))
+        Ok(capture("dshow", &format!("video={name}"), modes))
     } else if cfg!(target_os = "macos") {
         let cams = list("avfoundation", "");
         let name = match camera_id {
@@ -484,6 +531,24 @@ pub fn camera_source(description: &str, busid: &str, camera_id: Option<&str>, mo
         let modes = abr::parse_v4l2_formats(&ffmpeg_stderr(&exe, &["-hide_banner", "-f", "v4l2", "-list_formats", "all", "-i", &input]));
         Ok(capture("v4l2", &input, modes))
     }
+}
+
+/// Cosa dice Windows delle sue videocamere, in coda all'errore: distingue la
+/// privacy da una webcam spenta o ancora presa dal collegamento USB.
+fn windows_cameras() -> String {
+    const PS: &str = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-PnpDevice -PresentOnly -Class Camera,Image -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.FriendlyName)|$($_.Status)|$($_.Problem)\" }";
+    let Some(o) = run_quiet(Path::new("powershell.exe"), &["-NoProfile", "-NonInteractive", "-Command", PS], None, Duration::from_secs(12)) else { return String::new() };
+    let l: Vec<Vec<String>> = lanusb_core::text::decode(&o.stdout).lines().map(|x| x.trim().split('|').map(String::from).collect::<Vec<_>>()).filter(|v| v.len() == 3 && !v[0].is_empty()).collect();
+    tracing::warn!("videocamere per Windows: {l:?}");
+    if l.is_empty() {
+        return lanusb_core::tr!(
+            ". Neanche Windows ha una videocamera attiva: se la webcam era in USB fisico staccala e riattaccala, o riavvia il PC se è incorporata; poi guarda in Gestione dispositivi",
+            ". Windows has no active camera either: if the webcam was in physical USB unplug it and plug it back in, or restart the PC if it is built in; then check Device Manager"
+        )
+        .into();
+    }
+    let l: Vec<String> = l.iter().map(|v| if v[1] == "OK" { format!("{} (OK)", v[0]) } else { format!("{} ({} {})", v[0], v[1], v[2]) }).collect();
+    lanusb_core::tr!(format!(". Windows però vede: {}", l.join(", ")), format!(". Windows does see: {}", l.join(", ")))
 }
 
 /// Argomenti di ffmpeg: si chiede MJPEG alla webcam e lo si copia senza

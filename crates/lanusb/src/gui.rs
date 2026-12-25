@@ -49,6 +49,7 @@ const REPRINT_JS: &str = include_str!("../gui/reprint.js");
 const SERIAL_JS: &str = include_str!("../gui/serial.js");
 const GUESTS_JS: &str = include_str!("../gui/guests.js");
 const DESK_JS: &str = include_str!("../gui/desk.js");
+const CAST_JS: &str = include_str!("../gui/cast.js");
 const GALLERY_JS: &str = include_str!("../gui/gallery.js");
 const SCAN_JS: &str = include_str!("../gui/scan.js");
 const STUDIO_JS: &str = include_str!("../gui/studio.js");
@@ -328,6 +329,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/server/restart", post(restart_local_server))
         .route("/api/open-dir", post(open_dir))
         .route("/api/settings/autostart", post(set_autostart))
+        .route("/api/settings/window", post(set_window))
         .route("/api/settings/theme", post(set_theme))
         .route("/api/use/{key}", post(start_use).delete(stop_use))
         .route("/api/uses/stop-all", post(stop_all_uses))
@@ -342,6 +344,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/clip", get(clip_get).put(clip_put))
         .route("/api/qr", post(qr_many))
         .route("/api/desk", get(desk_get).put(desk_put))
+        .route("/api/cast", get(cast_get).put(cast_put))
         .route("/api/memory", get(memory_get).put(memory_put).layer(axum::extract::DefaultBodyLimit::max(16 << 20)))
         .route("/api/look", get(look_get).put(look_put))
         .route("/api/backup", get(backup_get).post(backup_post))
@@ -368,6 +371,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/tools.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], TOOLS_JS) }))
         .route("/clip.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], CLIP_JS) }))
         .route("/desk.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], DESK_JS) }))
+        .route("/cast.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], CAST_JS) }))
         .route("/kit.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], KIT_JS) }))
         .route("/tether.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], TETHER_JS) }))
         .route("/reprint.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], REPRINT_JS) }))
@@ -648,6 +652,19 @@ async fn qr_many(Json(texts): Json<Vec<String>>) -> Response {
         Some(serde_json::json!({ "n": c.width(), "bits": bits }))
     };
     Json(texts.iter().map(one).collect::<Vec<_>>()).into_response()
+}
+
+/// Programmi di questo PC da guardare dai telefoni.
+async fn cast_get() -> Json<serde_json::Value> {
+    let open = tokio::task::spawn_blocking(crate::cast::open_programs).await.unwrap_or_default();
+    Json(serde_json::json!({ "settings": crate::cast::load(), "state": crate::cast::state(), "open": open, "agent": crate::single::running("agente"), "unsupported": crate::cast::unsupported() }))
+}
+
+async fn cast_put(Json(s): Json<crate::cast::Settings>) -> Response {
+    match crate::cast::save(s) {
+        Ok(()) => Json(crate::cast::load()).into_response(),
+        Err(e) => fail(StatusCode::BAD_REQUEST, &e),
+    }
 }
 
 async fn desk_get() -> Json<serde_json::Value> {
@@ -1169,6 +1186,7 @@ async fn settings() -> Json<serde_json::Value> {
         "role": cfg.role,
         "theme": theme(),
         "autostart": { "client": cfg.starts_client(), "server": cfg.starts_server() },
+        "window": crate::signin::chosen(),
     }))
 }
 
@@ -1220,6 +1238,19 @@ async fn set_theme(Json(r): Json<ThemeReq>) -> Response {
 }
 
 #[derive(Deserialize)]
+struct WindowReq {
+    on: bool,
+}
+
+/// «Apri la finestra di LanUSB all'accesso», per questo utente.
+async fn set_window(Json(r): Json<WindowReq>) -> Response {
+    match crate::signin::choose(r.on) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+#[derive(Deserialize)]
 struct AutostartReq {
     client: bool,
     server: bool,
@@ -1229,8 +1260,14 @@ async fn set_autostart(State(g): State<Arc<Gui>>, Json(r): Json<AutostartReq>) -
     let mode = crate::config::AutoStart::from_flags(r.client, r.server);
     let arg = serde_json::to_value(mode).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
     let exe = g.exe.clone();
+    let since = std::time::SystemTime::now() - Duration::from_secs(1);
     match tokio::task::spawn_blocking(move || run_as_admin(&exe, &["system", "autostart", &arg])).await {
-        Ok(Ok(())) => settings().await.into_response(),
+        Ok(Ok(())) => {
+            // Salvato, ma qualche pezzo del ruolo nuovo può non essere andato.
+            let mut s = settings().await.0;
+            s["problems"] = serde_json::json!(crate::doctor::fix_errors_since(since));
+            Json(s).into_response()
+        }
         Ok(Err(e)) => fail(StatusCode::FORBIDDEN, e),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
@@ -1297,11 +1334,12 @@ fn run_as_admin(exe: &std::path::Path, args: &[&str]) -> Result<(), String> {
             q(&exe.to_string_lossy()),
             list
         );
+        let since = std::time::SystemTime::now() - Duration::from_secs(1);
         let st = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).creation_flags(0x0800_0000).status().map_err(|e| e.to_string())?;
         return match st.code() {
             Some(0) => Ok(()),
             Some(1223) => Err(denied()),
-            c => Err(format!("{} ({c:?})", lanusb_core::tr!("operazione non riuscita", "operation failed"))),
+            c => Err(crate::doctor::fix_errors_since(since).unwrap_or_else(|| format!("{} ({})", lanusb_core::tr!("operazione non riuscita", "operation failed"), c.unwrap_or(-1)))),
         };
     }
     #[cfg(target_os = "macos")]

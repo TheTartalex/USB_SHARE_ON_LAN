@@ -182,3 +182,49 @@ async fn compressed_chunked_resumable_transfers() {
 fn urlencode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
+
+/// Dall'indirizzo pubblico si apre la pagina dei clienti e nient'altro, e un
+/// tunnel puntato per sbaglio sulla porta dei PC non trova nessuno che si fida.
+#[tokio::test(flavor = "multi_thread")]
+async fn from_outside_only_the_customer_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_api, addr, _) = start(dir.path()).await;
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let base = format!("http://{addr}/api/v1");
+    let link: serde_json::Value = http.post(format!("{base}/guests")).json(&serde_json::json!({ "kind": "take", "title": "Prova" })).send().await.unwrap().json().await.unwrap();
+    let id = link["id"].as_str().unwrap().to_string();
+    let bad = http.post(format!("{base}/guests/outside")).json(&serde_json::json!({ "on": true, "address": "http://192.0.2.2" })).send().await.unwrap();
+    assert_eq!(bad.status(), 400);
+    let v: serde_json::Value = http.post(format!("{base}/guests/outside")).json(&serde_json::json!({ "on": true, "address": "clienti.example.invalid" })).send().await.unwrap().json().await.unwrap();
+    // Nessuno risponde a quell'indirizzo: acceso, ma non va ancora nei QR.
+    assert!(v["on"] == true && v["ok"] == false && !v["error"].as_str().unwrap().is_empty(), "{v}");
+    let out = format!("http://127.0.0.1:{}", v["port"]);
+    for (path, want) in [
+        (format!("/c/{id}"), 200),
+        ("/m/guest.js".into(), 200),
+        (format!("/api/v1/c/{id}"), 200),
+        ("/api/v1/c/0123456789abcdef0123456789abcdef".into(), 404),
+        ("/api/v1/hello".into(), 404),
+        ("/api/v1/devices".into(), 404),
+        ("/api/v1/guests".into(), 404),
+        ("/api/v1/admin".into(), 404),
+        ("/api/v1/pair".into(), 404),
+        ("/m/".into(), 404),
+        ("/".into(), 404),
+    ] {
+        assert_eq!(http.get(format!("{out}{path}")).send().await.unwrap().status(), want, "{path}");
+    }
+    let up = |n: usize| http.put(format!("{out}/api/v1/c/{id}/up/0123456789abcdef/a.jpg?offset=0&total={n}")).header("x-lanusb", "1").body(noise(n)).send();
+    assert_eq!(up(10 << 20).await.unwrap().status(), 413);
+    // Con meno di 10 GB liberi da fuori non si accetta niente.
+    let room = lanusb::storage::space(dir.path()).is_none_or(|x| x.1 >= 10 << 30);
+    assert_eq!(up(1 << 20).await.unwrap().status(), if room { 200 } else { 507 });
+    // La porta dei PC, raggiunta da un tunnel.
+    for (path, want) in [("/devices".to_string(), 401), ("/admin".into(), 401), (format!("/c/{id}"), 403)] {
+        assert_eq!(http.get(format!("{base}{path}")).header("x-forwarded-for", "203.0.113.9").send().await.unwrap().status(), want, "{path}");
+        assert_eq!(http.get(format!("{base}{path}")).header("cf-connecting-ip", "203.0.113.9").send().await.unwrap().status(), want, "{path}");
+    }
+    // Spento: chi ha la pagina aperta non passa più.
+    http.post(format!("{base}/guests/outside")).json(&serde_json::json!({ "on": false, "address": "" })).send().await.unwrap();
+    assert!(http.get(format!("{out}/api/v1/c/{id}")).send().await.is_err_and(|e| e.is_connect()) || http.get(format!("{out}/api/v1/c/{id}")).send().await.map_or(true, |r| r.status() == 404));
+}

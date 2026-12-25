@@ -69,6 +69,9 @@ input[type=text] { width: 100%; min-height: 46px; padding: 0 12px; border-radius
 
 .viewer { position: relative; background: #000; border-radius: var(--radius); overflow: hidden; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; }
 .viewer img, .viewer video, .viewer canvas { width: 100%; height: 100%; object-fit: contain; }
+.viewer.win { aspect-ratio: 4 / 3; } .viewer img { transform-origin: center; -webkit-user-select: none; user-select: none; }
+.viewer .out { display: none; position: absolute; top: max(10px, env(safe-area-inset-top)); right: 10px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(0,0,0,.55); color: #fff; font-size: 18px; }
+.viewer.big { position: fixed; inset: 0; z-index: 40; border-radius: 0; aspect-ratio: auto; } .viewer.big .out { display: block; } .viewer:fullscreen .out { display: block; } .viewer:-webkit-full-screen .out { display: block; } .viewer:fullscreen { border-radius: 0; aspect-ratio: auto; }
 .viewer .over { position: absolute; left: 8px; bottom: 8px; color: #fff; background: rgba(0,0,0,.55); padding: 3px 8px; border-radius: 6px; font-size: 13px; }
 .meter { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
 .meter > i { display: block; height: 100%; width: 0; background: var(--ok); }
@@ -119,3 +122,13 @@ body.dk { overscroll-behavior: none; } .pad { height: min(46vh, 420px); border: 
 .list .grp { padding: 14px 0 4px; font-weight: 650; border-bottom: 0; }
 .st { font-size: 14px; } .st::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #9aa3ad; }
 .st.good::before { background: #2ea05a; } .st.warn::before { background: #e8960c; } .st.bad::before { background: #d13438; }
+
+/* Conferme e domande */
+dialog.askb { width: min(440px, 92vw); border: 1px solid var(--line); border-radius: 14px; padding: 0; background: var(--panel); color: var(--text); box-shadow: 0 18px 60px rgba(0,0,0,.32); animation: askb-in .2s cubic-bezier(.2,.9,.3,1.1) both; } dialog.askb::backdrop { background: rgba(0,0,0,.38); animation: askb-dim .2s both; }
+dialog.askb form { display: flex; flex-direction: column; gap: 12px; padding: 22px 24px 18px; margin: 0; } dialog.askb h3 { margin: 0; font-size: 18px; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere; } dialog.askb p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+dialog.askb input { width: 100%; } dialog.askb .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; } dialog.askb .actions .btn { min-width: 104px; justify-content: center; } .btn.askb-bad, .btn.askb-bad:hover { background: #C42B1C; border-color: #C42B1C; color: #fff; }
+@keyframes askb-in { from { opacity: 0; transform: translateY(10px) scale(.97); } } @keyframes askb-dim { from { opacity: 0; } } @media (prefers-reduced-motion: reduce) { dialog.askb, dialog.askb::backdrop { animation: none; } }
+.scan.shot video { object-fit: contain; } .shotb { position: absolute; left: 0; right: 0; bottom: calc(22px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; } .scan .shotb .btn { position: static; transform: none; }
+.shutter { width: 74px; height: 74px; border-radius: 50%; border: 5px solid #fff; background: #fff; background-clip: content-box; padding: 5px; box-shadow: 0 0 0 1px #0006; } .shutter:active { transform: scale(.92); } .shutter:disabled { opacity: .5; } .shoth summary { cursor: pointer; margin-top: 8px; } .shoth a { overflow-wrap: anywhere; }
+.viewer .noimg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 14px; text-align: center; background: #111d; color: #fff; } .viewer .noimg p { margin: 0; font-size: 14px; opacity: .85; }
+.askb h3 { text-transform: none; letter-spacing: 0; color: var(--text, inherit); font-size: 18px; line-height: 1.35; }

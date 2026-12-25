@@ -16,6 +16,7 @@
 //!   7346 (vedi [`tls`]).
 
 pub mod guests;
+pub mod hotspot;
 pub mod tls;
 
 use crate::server::{AuthClient, Server};
@@ -285,6 +286,11 @@ impl Portal {
         self.find(h).map(|r| self.view(&r))
     }
 
+    /// È l'identificativo dato da [`Self::check`] a un telefono autorizzato, non quello di un PC.
+    pub fn is_phone(&self, id: &str) -> bool {
+        id.strip_prefix("m:").is_some_and(|id| lock(&self.phones).iter().any(|r| r.id == id && r.status == Status::Approved))
+    }
+
     /// Telefono approvato (e non scaduto) di queste intestazioni.
     pub fn check(&self, h: &HeaderMap, ip: IpAddr) -> Option<AuthClient> {
         let (id, tok) = cookie(h)?;
@@ -482,13 +488,9 @@ const GUEST_CSS: &str = include_str!("../../portal/guest.css");
 const MANIFEST: &str = include_str!("../../portal/manifest.webmanifest");
 const ICON: &str = include_str!("../../portal/icon.svg");
 
-/// Pagine aperte a tutti (la pagina stessa chiede poi l'accesso).
-pub fn static_routes(enabled: bool) -> axum::Router<Arc<Server>> {
-    use axum::routing::get;
-    if !enabled {
-        return axum::Router::new();
-    }
-    fn page(ct: &'static str, body: &'static str) -> Response {
+mod files {
+    use axum::response::{IntoResponse, Response};
+    pub fn page(ct: &'static str, body: &'static str) -> Response {
         (
             [
                 (axum::http::header::CONTENT_TYPE, ct),
@@ -500,7 +502,7 @@ pub fn static_routes(enabled: bool) -> axum::Router<Arc<Server>> {
         )
             .into_response()
     }
-    fn html(body: &'static str) -> Response {
+    pub fn html(body: &'static str) -> Response {
         let mut r = page("text/html; charset=utf-8", body);
         r.headers_mut().insert(axum::http::header::X_FRAME_OPTIONS, axum::http::HeaderValue::from_static("DENY"));
         r.headers_mut().insert(
@@ -509,21 +511,36 @@ pub fn static_routes(enabled: bool) -> axum::Router<Arc<Server>> {
         );
         r
     }
+}
+
+/// La pagina di un cliente: il codice nell'indirizzo lo legge lei.
+fn guest_pages() -> axum::Router<Arc<Server>> {
+    use axum::routing::get;
+    use files::{html, page};
     axum::Router::new()
+        .route("/c/{id}", get(|| async { html(GUEST) }))
+        .route("/m/portal.css", get(|| async { page("text/css; charset=utf-8", APP_CSS) }))
+        .route("/m/icon.svg", get(|| async { page("image/svg+xml", ICON) }))
+        .route("/m/guest.js", get(|| async { page("text/javascript; charset=utf-8", GUEST_JS) }))
+        .route("/m/guest.css", get(|| async { page("text/css; charset=utf-8", GUEST_CSS) }))
+}
+
+/// Pagine aperte a tutti (la pagina stessa chiede poi l'accesso).
+pub fn static_routes(enabled: bool) -> axum::Router<Arc<Server>> {
+    use axum::routing::get;
+    use files::{html, page};
+    if !enabled {
+        return axum::Router::new();
+    }
+    guest_pages()
         .route("/m", get(|| async { axum::response::Redirect::permanent("/m/") }))
         .route(
             "/m/",
             get(|| async { html(INDEX) }),
         )
         .route("/m/portal.js", get(|| async { page("text/javascript; charset=utf-8", APP_JS) }))
-        .route("/m/portal.css", get(|| async { page("text/css; charset=utf-8", APP_CSS) }))
         .route("/m/manifest.webmanifest", get(|| async { page("application/manifest+json", MANIFEST) }))
-        .route("/m/icon.svg", get(|| async { page("image/svg+xml", ICON) }))
         .route("/m/doc.js", get(|| async { page("text/javascript; charset=utf-8", DOC_JS) }))
-        .route("/m/guest.js", get(|| async { page("text/javascript; charset=utf-8", GUEST_JS) }))
-        .route("/m/guest.css", get(|| async { page("text/css; charset=utf-8", GUEST_CSS) }))
-        // Pagina di un cliente: il codice nell'indirizzo lo legge lei.
-        .route("/c/{id}", get(|| async { html(GUEST) }))
         .route("/m/ca.crt", get(ca_cert))
 }
 
@@ -1050,7 +1067,14 @@ fn admin(who: &Option<axum::Extension<AuthClient>>, addr: SocketAddr) -> Result<
 
 fn lan_ips() -> Vec<String> {
     let all = tls::lan_ips();
-    let ips: Vec<String> = all.iter().filter(|ip| local_ip(**ip)).map(|ip| ip.to_string()).collect();
+    let mut ips: Vec<String> = all.iter().filter(|ip| local_ip(**ip)).map(|ip| ip.to_string()).collect();
+    if ips.len() > 1 {
+        // Prima la rete vera (quella che porta fuori), poi VPN e macchine
+        // virtuali: da lì i telefoni non arrivano. Non parte nessun pacchetto.
+        let real: Vec<String> = crate::lan::cards().into_iter().map(|c| c.ip).collect();
+        let way = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|u| u.connect("192.0.2.1:9").and_then(|()| u.local_addr())).map(|a| a.ip().to_string()).unwrap_or_default();
+        ips.sort_by_key(|ip| (!real.contains(ip), *ip != way));
+    }
     if ips.is_empty() {
         return all.iter().map(|ip| ip.to_string()).collect();
     }

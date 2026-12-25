@@ -370,6 +370,10 @@ pub trait Gate: Send + Sync + 'static {
     fn clip(&self, _proof: &ClientProof, _hash: &[u8], _peer: IpAddr) -> Result<(Arc<crate::clip::hub::Hub>, String, String), String> {
         Err("appunti condivisi non disponibili".into())
     }
+    /// Programmi da guardare dai telefoni: come [`Gate::clip`].
+    fn cast(&self, _proof: &ClientProof, _hash: &[u8], _peer: IpAddr) -> Result<(Arc<crate::cast::Hub>, String, String), String> {
+        Err("trasmissione dei programmi non disponibile".into())
+    }
     /// Mouse e tastiera per più PC: come [`Gate::clip`].
     fn desk(&self, _proof: &ClientProof, _hash: &[u8], _peer: IpAddr) -> Result<(Arc<crate::desk::hub::Hub>, String, String), String> {
         Err("mouse condiviso non disponibile".into())
@@ -388,6 +392,9 @@ pub async fn serve(gate: Arc<dyn Gate>, listener: TcpListener) {
                 continue;
             }
         };
+        if crate::portal::hotspot::stranger(peer.ip()) {
+            continue;
+        }
         let Ok(permit) = pending.clone().try_acquire_owned() else {
             tracing::debug!("tunnel USB/IP: troppi accordi in corso, chiudo la connessione da {peer}");
             continue;
@@ -395,7 +402,12 @@ pub async fn serve(gate: Arc<dyn Gate>, listener: TcpListener) {
         let gate = gate.clone();
         tokio::spawn(async move {
             if let Err(e) = handle(gate, stream, peer, permit).await {
-                tracing::info!("tunnel USB/IP da {peer}: {e}");
+                // Dallo stesso PC è la Diagnostica che prova la porta.
+                if peer.ip().is_loopback() {
+                    tracing::debug!("tunnel USB/IP da {peer}: {e}");
+                } else {
+                    tracing::info!("tunnel USB/IP da {peer}: {e}");
+                }
             }
         });
     }
@@ -416,6 +428,18 @@ async fn handle(gate: Arc<dyn Gate>, stream: TcpStream, peer: SocketAddr, permit
     let proof: ClientProof = tokio::time::timeout(HANDSHAKE_TIMEOUT, ch.recv_json()).await.map_err(|_| anyhow!("tempo scaduto"))??;
     if proof.busid == crate::desk::BUSID || proof.busid.starts_with(crate::desk::BUSID_LOCAL) {
         let (hub, id, name) = match gate.desk(&proof, &ch.hash, peer.ip()) {
+            Ok(x) => x,
+            Err(e) => {
+                let _ = ch.send_json(&Verdict { ok: false, error: Some(e.clone()) }).await;
+                bail!("rifiutato: {e}");
+            }
+        };
+        ch.send_json(&Verdict { ok: true, error: None }).await?;
+        drop(permit);
+        return hub.serve(ch, id, name).await;
+    }
+    if proof.busid == crate::cast::BUSID || proof.busid.starts_with(crate::cast::BUSID_LOCAL) {
+        let (hub, id, name) = match gate.cast(&proof, &ch.hash, peer.ip()) {
             Ok(x) => x,
             Err(e) => {
                 let _ = ch.send_json(&Verdict { ok: false, error: Some(e.clone()) }).await;

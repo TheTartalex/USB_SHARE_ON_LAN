@@ -445,7 +445,8 @@ function paletteItems() {
   out.push({ icon: '🎮', name: L('Prova un controller', 'Test a controller'), more: L('gamepad joystick levette vibrazione deriva', 'gamepad joystick sticks rumble drift'), hint: L('Strumento', 'Tool'), run: padDialog });
   out.push({ icon: '⌨️', name: L('Console seriale', 'Serial console'), more: L('com arduino esp32 stampante 3d gcode terminale', 'com arduino esp32 3d printer gcode terminal'), hint: L('Strumento', 'Tool'), run: () => serialDialog(null) });
   if (S.current) page('📋', L('Appunti condivisi', 'Shared clipboard'), L('copia incolla sincronizza ctrl+c', 'copy paste sync ctrl+c'), '#/condivisi/appunti');
-  if (S.current) page('🖱️', L('Un mouse e una tastiera per più PC', 'One mouse and keyboard for several PCs'), L('mouse tastiera condivisi kvm bordo schermo comandare', 'shared mouse keyboard kvm screen edge control'), '#/condivisi/mouse');
+  if (S.current) page('📱', L('Programmi sul telefono', 'Programs on the phone'), L('trasmetti finestra schermo guardare tablet osservare', 'cast window screen watch tablet view'), '#/trasmetti');
+  if (S.current) page('🖱️', L('Un mouse e una tastiera per più PC', 'One mouse and keyboard for several PCs'), L('mouse tastiera condivisi kvm bordo schermo comandare', 'shared mouse keyboard kvm screen edge control'), '#/mouse');
   out.push({ icon: '⏏️', name: L('Scollega tutto da questo PC', 'Disconnect everything from this PC'), more: L('rilascia', 'release'), hint: L('Azione', 'Action'), run: () => act(() => call('/api/disconnect-all', { method: 'POST' }), L('Scollegato tutto', 'Everything disconnected')).then(() => route()) });
   return out;
 }
@@ -537,7 +538,7 @@ function hooksBox(box, list, loc) {
       ${list.map((h, i) => `<div class="hook"><label class="sw"><input type="checkbox" role="switch" data-on="${i}"${h.active ? ' checked' : ''} aria-label="${esc(host(h.url))}"><i aria-hidden="true"></i></label><div><b>${esc(host(h.url))}</b><div class="meta">${esc(names(h))}</div></div><button class="btn" type="button" data-edit="${i}">${L('Modifica', 'Edit')}</button><button class="btn" type="button" data-rm="${i}" aria-label="${L('Elimina', 'Delete')}">×</button></div>`).join('')}
       <div class="btns"><button class="btn" type="button" data-new>${L('Aggiungi un avviso…', 'Add an alert…')}</button></div>`;
     box.querySelectorAll('[data-on]').forEach((c) => { c.onchange = () => save(list.map((h, i) => (i === +c.dataset.on ? { ...h, active: c.checked } : h))); });
-    box.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = () => { if (confirm(L('Eliminare questo avviso?', 'Delete this alert?'))) save(list.filter((h, i) => i !== +b.dataset.rm)); }; });
+    box.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = async () => { if ((await sure(L('Eliminare questo avviso?', 'Delete this alert?')))) save(list.filter((h, i) => i !== +b.dataset.rm)); }; });
     box.querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => edit(+b.dataset.edit); });
     box.querySelector('[data-new]').onclick = () => edit(-1);
   }

@@ -11,6 +11,8 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const main = $('#main'), ID = location.pathname.split('/').pop(), API = '/api/v1/c/' + encodeURIComponent(ID);
 let I = null;
+/** Chi rifà la pagina quando il negozio cambia qualcosa. */
+let live = null;
 
 function toast(t) { const b = $('#toast'); b.textContent = t; b.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => b.classList.remove('on'), 4000); }
 
@@ -24,15 +26,36 @@ async function api(path, o = {}) {
   return r.status === 204 ? null : r.json();
 }
 
+/** Il negozio può cambiare formati, prezzi e foto mentre la pagina è aperta. */
+async function sync() {
+  const n = await api('').catch(() => null); if (!n || JSON.stringify(n) === JSON.stringify(I)) return false;
+  I = n; document.title = I.title; $('#gt').textContent = I.title; if (live) live(); return true;
+}
+setInterval(() => { if (I && live && !document.hidden && !$('.view') && !$('.shade') && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) sync(); }, 15000);
+const changed = () => toast(T('Il negozio ha appena cambiato qualcosa: controlla l’ordine e rimandalo.', 'The shop has just changed something: check your order and send it again.', 'Das Geschäft hat gerade etwas geändert: bitte Auftrag prüfen und erneut senden.', 'Le magasin vient de modifier quelque chose : vérifiez la commande et renvoyez-la.', 'La tienda acaba de cambiar algo: revisa el pedido y envíalo otra vez.'));
+
 (async () => {
   try { I = await api(''); } catch (e) {
-    $('#gt').textContent = 'LanUSB'; main.innerHTML = `<div class="fine"><div class="ok">⌛</div><h2>${T('Collegamento non disponibile', 'Link not available', 'Link nicht verfügbar', 'Lien indisponible', 'Enlace no disponible')}</h2><p class="muted">${esc(e.status ? e.message : T('Il telefono è collegato al Wi‑Fi giusto?', 'Is the phone on the right Wi‑Fi?', 'Ist das Telefon im richtigen WLAN?', 'Le téléphone est-il sur le bon Wi‑Fi ?', '¿El teléfono está en el Wi‑Fi correcto?'))}</p></div>`; return;
+    $('#gt').textContent = 'LanUSB'; main.innerHTML = `<div class="fine"><div class="ok">⌛</div><h2>${T('Collegamento non disponibile', 'Link not available', 'Link nicht verfügbar', 'Lien indisponible', 'Enlace no disponible')}</h2><p class="muted">${esc(e.status ? e.message : location.protocol === 'https:' ? T('Controlla la connessione e riprova.', 'Check your connection and try again.', 'Bitte Verbindung prüfen und erneut versuchen.', 'Vérifiez la connexion et réessayez.', 'Comprueba la conexión y vuelve a intentarlo.') : T('Il telefono è collegato al Wi‑Fi giusto?', 'Is the phone on the right Wi‑Fi?', 'Ist das Telefon im richtigen WLAN?', 'Le téléphone est-il sur le bon Wi‑Fi ?', '¿El teléfono está en el Wi‑Fi correcto?'))}</p></div>`; return;
   }
   document.title = I.title; $('#gt').textContent = I.title; $('#gs').textContent = I.server;
+  shopWifi();
   // Chi riapre la pagina ritrova il suo ordine.
   const o = await api('/done/' + who).catch(() => ({}));
   if (o.done) end(o.name, o.number); else if (I.kind === 'take') take(); else give();
 })();
+
+/** Sul Wi‑Fi dei clienti: la finestrina che il telefono apre da solo a volte
+    non dà le foto, e senza internet il telefono cambierebbe rete. */
+function shopWifi() {
+  if (!/[?&]wifi\b/.test(location.search)) return;
+  const free = () => fetch('/api/v1/c-free', { method: 'POST', headers: { 'x-lanusb': '1' } }).catch(() => {});
+  const ua = navigator.userAgent, mini = /; wv\)/.test(ua) || (/iPhone|iPad|iPod/.test(ua) && !/Safari\//.test(ua));
+  if (!mini) { free(); return; }
+  const b = document.createElement('details'), at = `http://${location.host}`; b.className = 'lowr shop'; main.before(b);
+  b.innerHTML = `<summary>${T('Le foto non si aprono da qui?', 'Photos do not open from here?', 'Fotos öffnen sich hier nicht?', 'Les photos ne s’ouvrent pas ici ?', '¿Las fotos no se abren aquí?')}</summary><p>${T('Tocca il pulsante, apri il browser del telefono e inquadra il secondo QR del cartello, oppure scrivi:', 'Tap the button, open your phone’s browser and scan the second QR code on the sign, or type:', 'Tippen Sie auf die Taste, öffnen Sie den Browser und scannen Sie den zweiten QR-Code auf dem Schild, oder geben Sie ein:', 'Touchez le bouton, ouvrez le navigateur du téléphone et scannez le deuxième QR code de l’affiche, ou écrivez :', 'Toca el botón, abre el navegador del teléfono y escanea el segundo QR del cartel, o escribe:')} <b>${esc(at)}</b></p><button class="btn block" type="button">${T('Continua nel browser', 'Continue in the browser', 'Im Browser fortfahren', 'Continuer dans le navigateur', 'Continuar en el navegador')}</button>`;
+  b.querySelector('button').onclick = async (e) => { e.target.disabled = true; await free(); e.target.textContent = T('Fatto: ora apri il browser', 'Done: now open the browser', 'Fertig: jetzt den Browser öffnen', 'C’est fait : ouvrez le navigateur', 'Listo: abre el navegador'); };
+}
 
 const who2 = () => `<label class="f">${T('Il tuo nome', 'Your name', 'Ihr Name', 'Votre nom', 'Tu nombre')}<input type="text" id="nm" maxlength="60" autocomplete="name" value="${esc(store.get('nm'))}"></label>`;
 const note = (ph) => `<label class="f">${T('Richieste (facoltativo)', 'Requests (optional)', 'Wünsche (optional)', 'Demandes (facultatif)', 'Peticiones (opcional)')}<textarea id="nt" rows="2" maxlength="1000" placeholder="${esc(ph)}"></textarea></label>`;
@@ -42,39 +65,55 @@ const note = (ph) => `<label class="f">${T('Richieste (facoltativo)', 'Requests 
 const money = (c) => `${(c / 100).toLocaleString(LANGS[LN], { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${I.currency || '€'}`;
 /** Formato e copie: una scelta per tutte, e quella diversa di qualche foto. */
 function ordering(paint) {
-  const F = I.formats, all = { f: F.length ? F[0].name : '', n: 1 }, by = new Map();
+  let F = I.formats, draw = paint; const all = { f: F.length ? F[0].name : '', n: 1 }, by = new Map();
   const opts = (v) => F.map((x) => `<option ${x.name === v ? 'selected' : ''} value="${esc(x.name)}">${esc(x.name)}${x.price ? ` · ${money(x.price)}` : ''}</option>`).join('');
   const box = (c) => `<div class="fc"><label class="f">${T('Formato', 'Size', 'Format', 'Format', 'Formato')}<select>${opts(c.f)}</select></label><div class="f">${T('Copie', 'Copies', 'Abzüge', 'Tirages', 'Copias')}<div class="stp"><button type="button" data-n="-1" aria-label="−">−</button><b aria-live="polite">${c.n}</b><button type="button" data-n="1" aria-label="+">+</button></div></div></div>`;
   const wire = (r, c, ch) => { r.querySelector('select').onchange = (e) => { c.f = e.target.value; ch(); }; r.querySelectorAll('[data-n]').forEach((b) => (b.onclick = () => { c.n = Math.max(1, Math.min(99, c.n + +b.dataset.n)); r.querySelector('.stp b').textContent = c.n; ch(); })); };
   return {
-    on: F.length > 0, of: (k) => by.get(k) || all, drop: (k) => by.delete(k),
-    html: F.length ? `<div class="card" id="fa"><b>${T('Per tutte le foto', 'For all photos', 'Für alle Fotos', 'Pour toutes les photos', 'Para todas las fotos')}</b>${box(all)}<p class="small muted" id="tot"></p></div>` : '',
-    wire() { if (F.length) wire($('#fa'), all, paint); },
+    get on() { return F.length > 0; }, use(p) { draw = p; },
+    /** Formati cambiati dal negozio: resta scelto quello che c'è ancora. */
+    renew() { F = I.formats; const has = (f) => F.some((x) => x.name === f); if (!has(all.f)) all.f = F.length ? F[0].name : ''; by.forEach((c, k) => { if (!has(c.f)) by.delete(k); }); },
+    of: (k) => by.get(k) || all, drop: (k) => by.delete(k),
+    html: '<div id="fbox"></div>',
+    wire() { $('#fbox').innerHTML = F.length ? `<div class="card" id="fa"><b>${T('Per tutte le foto', 'For all photos', 'Für alle Fotos', 'Pour toutes les photos', 'Para todas las fotos')}</b>${box(all)}<p class="small muted" id="tot"></p></div>` : ''; if (F.length) wire($('#fa'), all, () => draw()); },
     total(keys) { if (!F.length) return; const n = keys.reduce((a, k) => a + this.of(k).n, 0), c = keys.reduce((a, k) => a + this.of(k).n * ((F.find((x) => x.name === this.of(k).f) || {}).price || 0), 0); $('#tot').textContent = `${n} ${n === 1 ? T('stampa', 'print', 'Abzug', 'tirage', 'copia') : T('stampe', 'prints', 'Abzüge', 'tirages', 'copias')}${c ? ` · ${money(c)} ${T('da pagare al banco', 'to pay at the counter', 'am Tresen zu zahlen', 'à régler au comptoir', 'a pagar en el mostrador')}` : ''}`; },
     tag(k) { const c = this.of(k); return `${c.f} ×${c.n}`; },
     /** Una foto con formato o copie sue. */
     edit(k, src) {
       const c = { ...this.of(k) }, w = document.createElement('div'); w.className = 'shade'; w.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="row">${src ? `<img src="${src}" alt="">` : ''}<b class="grow">${T('Solo questa foto', 'Only this photo', 'Nur dieses Foto', 'Seulement cette photo', 'Solo esta foto')}</b></div>${box(c)}<button class="btn primary block">OK</button></div>`; document.body.append(w);
-      wire(w, c, () => {}); w.querySelector('.btn').onclick = () => { by.set(k, c); w.remove(); paint(); }; w.onclick = (e) => { if (e.target === w) w.remove(); }; w.querySelector('.btn').focus();
+      wire(w, c, () => {}); w.querySelector('.btn').onclick = () => { by.set(k, c); w.remove(); draw(); }; w.onclick = (e) => { if (e.target === w) w.remove(); }; w.querySelector('.btn').focus();
     },
   };
 }
 
 // ------------------------------------------------------------- manda foto
 
+/** Lati di un formato in centimetri, dal nome («10×15», «13x18 lucida»). */
+const sides = (f) => { const m = /(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d+)?)/i.exec(f || ''); if (!m) return null; const s = [m[1], m[2]].map((v) => parseFloat(v.replace(',', '.'))).sort((a, b) => a - b); return s[0] >= 2 && s[1] <= 200 ? s : null; };
+/** Una foto da pochi punti si vedrebbe sgranata: '' se va bene, altrimenti fin dove arriva. */
+function tooSmall(px, format) {
+  if (!px) return ''; const [a, b] = [Math.min(...px), Math.max(...px)], s = sides(format), dpi = Math.min(a / (s || [10])[0], b / (s || [0, 15])[1]) * 2.54;
+  if (dpi >= (s ? 100 : 120)) return ''; const cm = (v) => Math.max(1, Math.floor(v / 150 * 2.54)); return `${cm(a)}×${cm(b)} cm`;
+}
+
 const fmt = (b) => (b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB');
 
+// Con sole immagini in `accept` il telefono apre la galleria: basta un PDF o
+// un video nell'elenco e Android apre le cartelle dei file. Quindi due pulsanti.
 function take() {
   const list = []; let busy = false, lock = null; const ord = ordering(() => paint());
-  main.innerHTML = `<label class="pickbox"><span class="big">📷</span><b>${T('Scegli le foto', 'Choose photos', 'Fotos auswählen', 'Choisir les photos', 'Elige las fotos')}</b><span class="small muted">${T('Anche tante insieme, e PDF', 'Many at once, and PDFs too', 'Auch viele auf einmal, auch PDF', 'Plusieurs à la fois, et des PDF', 'Muchas a la vez, y también PDF')}</span><input type="file" id="fl" multiple accept="${/iP(hone|ad|od)|Macintosh/.test(navigator.userAgent) ? 'image/jpeg,image/png' : 'image/*'},application/pdf,video/mp4,video/quicktime"></label>
-    <div class="gg" id="gg"></div><p class="small muted center" id="st"></p>${ord.html}<div class="card">${who2()}${note(T('Es. 10×15, 2 copie di ognuna, lucide', 'E.g. 4×6 in, 2 copies each, glossy', 'Z. B. 10×15, je 2 Abzüge, glänzend', 'Ex. 10×15, 2 tirages de chaque, brillant', 'Ej. 10×15, 2 copias de cada una, brillo'))}</div>
+  main.innerHTML = `<label class="pickbox"><span class="big">📷</span><b>${T('Scegli le foto', 'Choose photos', 'Fotos auswählen', 'Choisir les photos', 'Elige las fotos')}</b><span class="small muted">${T('Dalla galleria, anche tante insieme', 'From your gallery, many at once', 'Aus der Galerie, auch viele auf einmal', 'Depuis la galerie, plusieurs à la fois', 'De la galería, muchas a la vez')}</span><input type="file" id="fl" multiple accept="${/iP(hone|ad|od)|Macintosh/.test(navigator.userAgent) ? 'image/jpeg,image/png' : 'image/*'}"></label>
+    <label class="btn block docs">📄 ${T('PDF, video o altri file', 'PDFs, videos or other files', 'PDFs, Videos oder andere Dateien', 'PDF, vidéos ou autres fichiers', 'PDF, vídeos u otros archivos')}<input type="file" id="fd" multiple accept="${I.types.map((x) => '.' + x).join(',')},application/pdf,video/mp4,video/quicktime"></label>
+    <div class="gg" id="gg"></div><p class="small muted center" id="st"></p><p class="lowr" id="lw" role="status" hidden></p>${ord.html}<div class="card">${who2()}${note(T('Es. 10×15, 2 copie di ognuna, lucide', 'E.g. 4×6 in, 2 copies each, glossy', 'Z. B. 10×15, je 2 Abzüge, glänzend', 'Ex. 10×15, 2 tirages de chaque, brillant', 'Ej. 10×15, 2 copias de cada una, brillo'))}</div>
     <p class="small muted center">${T(`Le tue foto restano in negozio e si cancellano dopo ${I.keep_days} giorni.`, `Your photos stay in the shop and are deleted after ${I.keep_days} days.`, `Ihre Fotos bleiben im Geschäft und werden nach ${I.keep_days} Tagen gelöscht.`, `Vos photos restent au magasin et sont effacées après ${I.keep_days} jours.`, `Tus fotos se quedan en la tienda y se borran a los ${I.keep_days} días.`)}</p>
     <div class="cbar"><button class="btn primary" id="go" disabled></button></div>`;
   const good = () => list.filter((x) => x.done && !x.gone), wait = () => list.filter((x) => !x.done && !x.bad && !x.gone);
   const paint = () => {
     const g = good().length, w = wait().length, b = $('#go'); if (!b) return;
     b.disabled = !g || w > 0; b.textContent = w ? T(`Invio… ne restano ${w}`, `Sending… ${w} left`, `Senden… noch ${w}`, `Envoi… reste ${w}`, `Enviando… quedan ${w}`) : g ? T(`Ho finito (${g})`, `I'm done (${g})`, `Fertig (${g})`, `J'ai fini (${g})`, `He terminado (${g})`) : T('Prima scegli le foto', 'Choose photos first', 'Zuerst Fotos wählen', "D'abord, choisissez les photos", 'Primero elige las fotos');
-    if (ord.on) { list.forEach((x) => { const t = x.el.querySelector('.tag'); if (t) t.textContent = ord.tag(x); }); ord.total(good()); }
+    list.forEach((x) => { x.el.querySelector('.tag').textContent = ord.on ? ord.tag(x) : ''; }); ord.total(good());
+    const low = list.filter((x) => { if (x.gone) return false; const l = tooSmall(x.px, ord.on ? ord.of(x).f : ''); x.low = l; x.el.classList.toggle('low', !!l); x.el.title = l; return l; }), lw = $('#lw'); lw.hidden = !low.length;
+    if (low.length) lw.innerHTML = `<b>⚠ ${low.length === 1 ? T('Una foto ha una risoluzione molto bassa', 'One photo has a very low resolution', 'Ein Foto hat eine sehr niedrige Auflösung', 'Une photo a une résolution très faible', 'Una foto tiene una resolución muy baja') : T(`${low.length} foto hanno una risoluzione molto bassa`, `${low.length} photos have a very low resolution`, `${low.length} Fotos haben eine sehr niedrige Auflösung`, `${low.length} photos ont une résolution très faible`, `${low.length} fotos tienen una resolución muy baja`)}</b><br>${low.length === 1 ? T(`Stampata verrebbe sgranata: va bene fino a circa ${low[0].low}. `, `It would look grainy in print: fine up to about ${low[0].low}. `, `Gedruckt wäre es unscharf: gut bis etwa ${low[0].low}. `, `Le tirage serait pixellisé : correct jusqu’à ${low[0].low} environ. `, `Impresa se vería pixelada: bien hasta unos ${low[0].low}. `) : T('Stampate verrebbero sgranate. ', 'They would look grainy in print. ', 'Gedruckt wären sie unscharf. ', 'Les tirages seraient pixellisés. ', 'Impresas se verían pixeladas. ')}${T('Se hai l’originale (non quello ricevuto in chat), manda quello.', 'If you have the original (not the one received in a chat), send that one.', 'Wenn Sie das Original haben (nicht das aus dem Chat), senden Sie bitte dieses.', 'Si vous avez l’original (pas celui reçu par messagerie), envoyez-le.', 'Si tienes el original (no el recibido por chat), envía ese.')}`;
     $('#st').textContent = g ? `${g} ✓ · ${fmt(good().reduce((a, x) => a + x.f.size, 0))}` : '';
   };
   /** Un pezzo, con l'avanzamento. */
@@ -116,15 +155,15 @@ function take() {
     const u = URL.createObjectURL(f);
     try { const im = new Image(); im.src = u; await im.decode(); const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; if (c.width * c.height > 16.7e6) return f; c.getContext('2d').drawImage(im, 0, 0); const b = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.95)); return b && b.size > 20000 ? new File([b], f.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : f; } catch (_) { return f; } finally { URL.revokeObjectURL(u); }
   };
-  $('#fl').onchange = async (e) => {
+  $('#fl').onchange = $('#fd').onchange = async (e) => {
     const got = [...e.target.files]; e.target.value = '';
     for (const one of got) {
       const f = await plain(one);
       const name = f.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '').slice(-120) || 'foto.jpg', ext = (name.split('.').pop() || '').toLowerCase();
       if (!I.types.includes(ext) || f.size > I.max_file || !f.size) { toast(`${f.name}: ${T('non si può mandare', 'cannot be sent', 'kann nicht gesendet werden', "ne peut pas être envoyé", 'no se puede enviar')}`); continue; }
-      const el = document.createElement('div'); el.className = 'gp up'; el.innerHTML = `<span class="nm">${esc(f.name)}</span><i class="pb"></i><button class="x" aria-label="${T('Togli', 'Remove', 'Entfernen', 'Retirer', 'Quitar')}">✕</button>${ord.on ? '<span class="tag"></span>' : ''}`;
+      const el = document.createElement('div'); el.className = 'gp up'; el.innerHTML = `<span class="nm">${esc(f.name)}</span><i class="pb"></i><button class="x" aria-label="${T('Togli', 'Remove', 'Entfernen', 'Retirer', 'Quitar')}">✕</button><span class="tag"></span>`;
       const x = { f, name, el }; list.push(x); $('#gg').append(el);
-      if (/^image\//.test(f.type)) { const im = new Image(), u = URL.createObjectURL(f); im.onload = () => { el.prepend(im); }; im.onerror = () => URL.revokeObjectURL(u); im.src = u; im.alt = ''; }
+      if (/^image\//.test(f.type)) { const im = new Image(), u = URL.createObjectURL(f); im.onload = () => { el.prepend(im); x.px = [im.naturalWidth, im.naturalHeight]; paint(); }; im.onerror = () => URL.revokeObjectURL(u); im.src = u; im.alt = ''; }
       el.querySelector('.x').onclick = (ev) => { ev.stopPropagation(); const sent = x.done; x.gone = true; if (x.req) x.req.abort(); el.remove(); paint(); if (sent || x.req) api(`/up/${who}/${encodeURIComponent(x.name)}`, { method: 'DELETE' }).catch(() => {}); };
       el.onclick = () => { if (x.bad) { x.bad = false; el.classList.remove('bad'); el.classList.add('up'); paint(); work(); } else if (ord.on) ord.edit(x, el.querySelector('img') && el.querySelector('img').src); };
       paint(); work();
@@ -133,38 +172,54 @@ function take() {
   $('#go').onclick = async () => {
     const n = $('#nm').value.trim(); if (!n) { $('#nm').focus(); return toast(T('Scrivi il tuo nome: serve al banco per trovarti', 'Write your name so the shop can find you', 'Bitte Namen angeben, damit wir Sie finden', 'Écrivez votre nom pour vous retrouver', 'Escribe tu nombre para encontrarte')); }
     store.set('nm', n); $('#go').disabled = true;
-    let o; try { o = await api('/done/' + who, { method: 'POST', json: { name: n, note: $('#nt').value, order: ord.on ? good().map((x) => ({ file: x.name, format: ord.of(x).f, copies: ord.of(x).n })) : [] } }); } catch (e) { toast(e.message); return paint(); }
+    let o; try { o = await api('/done/' + who, { method: 'POST', json: { name: n, note: $('#nt').value, order: ord.on ? good().map((x) => ({ file: x.name, format: ord.of(x).f, copies: ord.of(x).n })) : [], low: good().filter((x) => x.low).map((x) => x.name), rev: I.rev } }); } catch (e) { if (e.status === 409 && await sync()) return changed(); toast(e.message); return paint(); }
     end(n, o.number);
   };
-  ord.wire(); paint();
+  ord.wire(); paint(); live = () => { ord.renew(); ord.wire(); paint(); };
 }
 
 function end(n, number) {
+  live = null; if (number) store.set('no', number);
   $('#toast').classList.remove('on');
   const title = I.kind === 'take' ? T('Foto arrivate', 'Photos received', 'Fotos angekommen', 'Photos reçues', 'Fotos recibidas') : T('Scelta mandata', 'Choice sent', 'Auswahl gesendet', 'Choix envoyé', 'Selección enviada');
   scrollTo(0, 0);
   main.innerHTML = `<div class="fine"><div class="ok">✓</div><h2>${title}</h2>${number ? `<div class="num"><span>${T('Ordine', 'Order', 'Auftrag', 'Commande', 'Pedido')}</span><b>${number}</b></div>` : ''}<p>${T('Grazie', 'Thank you', 'Danke', 'Merci', 'Gracias')}, <b>${esc(n)}</b>. ${T('Tieni aperta questa pagina: ti dice quando è pronto.', 'Keep this page open: it tells you when it is ready.', 'Lassen Sie diese Seite offen: Sie sagt Ihnen, wann alles fertig ist.', 'Gardez cette page ouverte : elle vous dira quand ce sera prêt.', 'Deja esta página abierta: te avisará cuando esté listo.')}</p></div>
-    <div class="stack"><button class="btn block primary" id="more">${I.kind === 'take' ? T('Aggiungi altre foto', 'Add more photos', 'Weitere Fotos hinzufügen', "Ajouter d'autres photos", 'Añadir más fotos') : T('Torna alle foto', 'Back to the photos', 'Zurück zu den Fotos', 'Retour aux photos', 'Volver a las fotos')}</button><button class="btn block" id="nuovo">${T('Un altro cliente', 'Another customer', 'Anderer Kunde', 'Un autre client', 'Otro cliente')}</button></div>`;
+    <div class="stack"><button class="btn block primary" id="more">${I.kind === 'take' ? T('Aggiungi altre foto', 'Add more photos', 'Weitere Fotos hinzufügen', "Ajouter d'autres photos", 'Añadir más fotos') : T('Torna alle foto', 'Back to the photos', 'Zurück zu den Fotos', 'Retour aux photos', 'Volver a las fotos')}</button></div>`;
   // Il negozio preme «Pronto».
   const box = $('.fine'), watch = async () => { if (!box.isConnected) return; const o = await api('/done/' + who).catch(() => null); if (o && o.ready && box.isConnected) { box.classList.add('rdy'); box.querySelector('.ok').textContent = '🎉'; box.querySelector('h2').textContent = T('È tutto pronto!', 'All ready!', 'Alles fertig!', 'Tout est prêt !', '¡Todo listo!'); box.querySelector('p').textContent = T('Passa al banco a ritirare.', 'Come to the counter to collect.', 'Bitte am Tresen abholen.', 'Venez retirer au comptoir.', 'Pasa por el mostrador a recogerlo.'); document.title = '🎉 ' + I.title; if (navigator.vibrate) navigator.vibrate([200, 100, 200]); return; } setTimeout(watch, 6000); };
   watch(); document.onvisibilitychange = () => { if (!document.hidden && !box.classList.contains('rdy') && box.isConnected) watch(); };
-  $('#more').onclick = () => (I.kind === 'take' ? take() : give());
-  $('#nuovo').onclick = () => { who = newId(); store.set('id', who); store.set('nm', ''); store.set('sel', ''); if (I.kind === 'take') take(); else give(); };
+  $('#more').onclick = async () => { await sync(); if (I.kind === 'take') take(); else give(); };
 }
 
 // --------------------------------------------------------- guarda e scegli
 
-function give() {
+/** Senza permesso di scaricare: uno screenshot non si può impedire, ma ci si
+ *  legge sopra di chi è, e la foto si sfoca quando si esce dalla pagina. */
+function shield() {
+  const on = !I.download; document.body.classList.toggle('safe', on); if (!on) return;
+  const no = store.get('no'), t = [I.title, store.get('nm'), no && `n. ${no}`].filter(Boolean).join(' · ').slice(0, 60), w = 90 + t.length * 8;
+  const s = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="110"><g font-family="system-ui,sans-serif" font-size="13" font-weight="600" text-anchor="middle" fill="#fff" fill-opacity=".5" stroke="#000" stroke-opacity=".25" stroke-width=".6"><text transform="translate(${w / 2} 58) rotate(-20)">${esc(t)}</text></g></svg>`;
+  document.documentElement.style.setProperty('--wm', `url("data:image/svg+xml,${encodeURIComponent(s).replace(/'/g, '%27')}")`);
+}
+const away = (on) => document.body.classList.toggle('away', on);
+document.addEventListener('visibilitychange', () => away(document.hidden)); addEventListener('pagehide', () => away(true)); addEventListener('pageshow', () => away(false));
+addEventListener('blur', () => { if (!/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) away(true); }); addEventListener('focus', () => away(false)); addEventListener('pointerdown', () => away(false), true);
+document.addEventListener('contextmenu', (e) => { if (document.body.classList.contains('safe') && e.target.closest('.gp, .view')) e.preventDefault(); });
+
+function give(was) {
   let sel; try { sel = new Set(JSON.parse(store.get('sel') || '[]')); } catch (_) { sel = new Set(); }
-  const ord = I.choose ? ordering(() => paint()) : { on: false, html: '' }, f = I.files, src = (n, big) => `${API}/file/${encodeURIComponent(n)}?${big && I.download && /\.(jpe?g|png|webp|gif|avif)$/i.test(n) ? 'inline=1' : big && I.mark ? 'thumb=3' : 'thumb=1'}`;
+  const ord = was || ordering(() => paint()), f = I.files, src = (n, big) => `${API}/file/${encodeURIComponent(n)}?r=${I.rev || 0}&${big && I.download && /\.(jpe?g|png|webp|gif|avif)$/i.test(n) ? 'inline=1' : big && I.mark ? 'thumb=3' : 'thumb=1'}`;
+  const kept = [$('#nm'), $('#nt')].map((x) => (x && was ? x.value : null)); shield(); if (was) { ord.use(() => paint()); ord.renew(); }
   main.innerHTML = `${f.length ? '' : `<div class="fine"><h2>${T('Ancora nessuna foto', 'No photos yet', 'Noch keine Fotos', 'Pas encore de photos', 'Todavía no hay fotos')}</h2></div>`}${I.choose && f.length ? `<p class="note">${T('Tocca il cuore sulle foto che vuoi, poi manda la scelta.', 'Tap the heart on the photos you want, then send your choice.', 'Tippen Sie auf das Herz der gewünschten Fotos und senden Sie die Auswahl.', 'Touchez le cœur des photos voulues, puis envoyez votre choix.', 'Toca el corazón de las fotos que quieras y envía la selección.')}</p>` : ''}
     ${I.download && f.length ? `<p><a class="btn block" id="all" href="${API}/zip" download>⬇ ${T('Scarica tutte', 'Download all', 'Alle herunterladen', 'Tout télécharger', 'Descargar todas')} (${f.length} · ${fmt(f.reduce((a, x) => a + x.size, 0))})</a></p>` : ''}
-    <div class="gg">${f.map((x, i) => `<div class="cellg"><button class="gp" data-i="${i}" aria-label="${esc(x.name)}"><img loading="lazy" src="${esc(src(x.name))}" alt=""><span class="nm">${esc(x.name)}</span></button>${I.choose ? `<button class="h ${sel.has(x.name) ? 'on' : ''}" data-h="${i}" aria-pressed="${sel.has(x.name)}" aria-label="${T('Scegli', 'Choose', 'Wählen', 'Choisir', 'Elegir')} ${esc(x.name)}">♥</button>${ord.on ? `<span class="tag" data-t="${i}" hidden></span>` : ''}` : ''}</div>`).join('')}</div>
+    ${!I.download && f.length ? `<p class="small muted center">🔒 ${T('Anteprime protette: le foto pulite te le dà il negozio.', 'Protected previews: the shop gives you the clean photos.', 'Geschützte Vorschau: die sauberen Fotos bekommen Sie im Geschäft.', 'Aperçus protégés : le magasin vous remet les photos nettes.', 'Vistas previas protegidas: la tienda te da las fotos limpias.')}</p>` : ''}
+    <div class="gg">${f.map((x, i) => `<div class="cellg"><button class="gp" data-i="${i}" aria-label="${esc(x.name)}"><img loading="lazy" src="${esc(src(x.name))}" alt=""><span class="nm">${esc(x.name)}</span></button>${I.choose ? `<button class="h ${sel.has(x.name) ? 'on' : ''}" data-h="${i}" aria-pressed="${sel.has(x.name)}" aria-label="${T('Scegli', 'Choose', 'Wählen', 'Choisir', 'Elegir')} ${esc(x.name)}">♥</button><span class="tag" data-t="${i}" hidden></span>` : ''}</div>`).join('')}</div>
     ${I.choose ? `<div class="gap"></div>${ord.html}<div class="card">${who2()}${note(T('Es. la seconda in bianco e nero', 'E.g. the second one in black and white', 'Z. B. das zweite in Schwarzweiß', 'Ex. la deuxième en noir et blanc', 'Ej. la segunda en blanco y negro'))}</div><div class="cbar"><button class="btn primary" id="go"></button></div>` : ''}`;
-  main.querySelectorAll('.gp > img').forEach((im) => (im.onerror = () => im.remove()));
+  main.querySelectorAll('.gp > img').forEach((im) => (im.onerror = () => im.remove())); kept.forEach((v, i) => { const x = [$('#nm'), $('#nt')][i]; if (x && v !== null) x.value = v; });
+  if ($('#nm')) $('#nm').onchange = (e) => { store.set('nm', e.target.value.trim()); shield(); };
   const paint = () => {
     store.set('sel', JSON.stringify([...sel])); main.querySelectorAll('[data-h]').forEach((b) => { const on = sel.has(f[b.dataset.h].name); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
-    const b = $('#go'), n = f.filter((x) => sel.has(x.name)).length; if (ord.on) { main.querySelectorAll('[data-t]').forEach((t) => { const k = f[t.dataset.t].name; t.hidden = !sel.has(k); t.textContent = ord.tag(k); }); ord.total(f.filter((x) => sel.has(x.name)).map((x) => x.name)); const vf = $('#vf'); if (vf && vf.dataset.k) vf.textContent = ord.tag(vf.dataset.k); } if (b) { b.disabled = !n; b.textContent = n ? T(`Manda la scelta (${n})`, `Send choice (${n})`, `Auswahl senden (${n})`, `Envoyer le choix (${n})`, `Enviar selección (${n})`) : T('Scegli almeno una foto', 'Choose at least one photo', 'Mindestens ein Foto wählen', 'Choisissez au moins une photo', 'Elige al menos una foto'); }
+    const b = $('#go'), n = f.filter((x) => sel.has(x.name)).length; { main.querySelectorAll('[data-t]').forEach((t) => { const k = f[t.dataset.t].name; t.hidden = !ord.on || !sel.has(k); t.textContent = ord.tag(k); }); ord.total(f.filter((x) => sel.has(x.name)).map((x) => x.name)); const vf = $('#vf'); if (vf && vf.dataset.k) vf.textContent = ord.tag(vf.dataset.k); } if (b) { b.disabled = !n; b.textContent = n ? T(`Manda la scelta (${n})`, `Send choice (${n})`, `Auswahl senden (${n})`, `Envoyer le choix (${n})`, `Enviar selección (${n})`) : T('Scegli almeno una foto', 'Choose at least one photo', 'Mindestens ein Foto wählen', 'Choisissez au moins une photo', 'Elige al menos una foto'); }
   };
   const flip = (n) => { if (sel.has(n)) sel.delete(n); else sel.add(n); if (navigator.vibrate) navigator.vibrate(15); paint(); };
   main.querySelectorAll('[data-h]').forEach((b) => (b.onclick = () => flip(f[b.dataset.h].name)));
@@ -183,8 +238,9 @@ function give() {
   if ($('#go')) $('#go').onclick = async () => {
     const n = $('#nm').value.trim(); if (!n) { $('#nm').focus(); return toast(T('Scrivi il tuo nome', 'Write your name', 'Bitte Namen angeben', 'Écrivez votre nom', 'Escribe tu nombre')); }
     store.set('nm', n); $('#go').disabled = true;
-    let o; try { o = await api('/done/' + who, { method: 'POST', json: { name: n, note: $('#nt').value, picks: f.filter((x) => sel.has(x.name)).map((x) => x.name), order: ord.on ? f.filter((x) => sel.has(x.name)).map((x) => ({ file: x.name, format: ord.of(x.name).f, copies: ord.of(x.name).n })) : [] } }); } catch (e) { toast(e.message); return paint(); }
+    let o; try { o = await api('/done/' + who, { method: 'POST', json: { name: n, note: $('#nt').value, picks: f.filter((x) => sel.has(x.name)).map((x) => x.name), order: ord.on ? f.filter((x) => sel.has(x.name)).map((x) => ({ file: x.name, format: ord.of(x.name).f, copies: ord.of(x.name).n })) : [], rev: I.rev } }); } catch (e) { if (e.status === 409 && await sync()) return changed(); toast(e.message); return paint(); }
     end(n, o.number);
   };
-  if (I.choose) { if (ord.on && f.length) ord.wire(); paint(); }
+  if (I.choose) { if (f.length) ord.wire(); paint(); }
+  live = () => give(ord);
 }

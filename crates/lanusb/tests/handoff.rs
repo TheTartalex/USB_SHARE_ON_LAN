@@ -323,3 +323,46 @@ async fn queue_paused_for_a_loan_resumes_after_a_server_restart() {
     assert!(!has(q), "ripresa da sola");
     assert!(has("Ufficio"), "le code fermate da altri non si toccano");
 }
+
+/// Client che non riesce a collegare: ogni tentativo dura e poi fallisce.
+#[derive(Default)]
+struct BusyClient(MockClient);
+impl lanusb_core::backend::client::ClientBackend for BusyClient {
+    fn attach(&self, _: &str, _: u16, _: &str) -> lanusb_core::backend::Result<lanusb_core::backend::client::ImportedPort> {
+        std::thread::sleep(Duration::from_millis(1500));
+        Err(lanusb_core::backend::BackendError::Failed { cmd: "usbip attach".into(), code: Some(1), stderr: "error: Device busy (already exported).".into() })
+    }
+    fn detach(&self, port: u32) -> lanusb_core::backend::Result<()> {
+        self.0.detach(port)
+    }
+    fn ports(&self) -> lanusb_core::backend::Result<Vec<lanusb_core::backend::client::ImportedPort>> {
+        self.0.ports()
+    }
+}
+
+/// «Rilascia» mentre si sta ancora collegando: il server torna libero
+/// subito, senza aspettare la fine dei tentativi.
+#[tokio::test(flavor = "multi_thread")]
+async fn release_while_connecting_frees_the_device_at_once() {
+    let (api, _stop, _dir) = start_server().await;
+    let dev = client::find_device(&api.devices().await.unwrap(), "DS620").unwrap().clone();
+    let key = dev.key.0.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let (a, ev) = (api.clone(), events.clone());
+    let using = tokio::spawn(async move {
+        client::run_use(&a, &dev, &fast_opts("BANCO-1"), Arc::new(BusyClient::default()), ProbeSet::default(), move |e| ev.lock().unwrap().push(e), async move {
+            let _ = rx.await;
+        })
+        .await
+    });
+    // A metà del secondo tentativo.
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    tx.send(()).unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let holder = api.devices().await.unwrap().into_iter().find(|d| d.key.0 == key).unwrap().state.holder;
+    assert!(holder.is_none(), "ancora occupato: {holder:?}");
+    assert_eq!(tokio::time::timeout(Duration::from_secs(4), using).await.unwrap().unwrap().unwrap(), UseEnd::Released);
+    let retry = events.lock().unwrap().iter().any(|e| matches!(e, UseEvent::AttachRetry { error, .. } if error.contains("server") && !error.contains("busy (already")));
+    assert!(retry, "il motivo va spiegato: {:?}", events.lock().unwrap());
+}

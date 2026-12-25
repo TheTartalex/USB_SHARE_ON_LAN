@@ -184,7 +184,12 @@ impl Bluetooth {
             Err(e) => {
                 let mut err = lock(&self.receive_error);
                 if err.as_deref() != Some(e.as_str()) {
-                    tracing::warn!("Bluetooth: ricezione non disponibile: {e}");
+                    // 10050: radio spenta o scheda assente, non un guasto.
+                    if e.contains("10050") {
+                        tracing::info!("Bluetooth spento su questo PC: la ricezione parte quando si accende");
+                    } else {
+                        tracing::warn!("Bluetooth: ricezione non disponibile: {e}");
+                    }
                 }
                 *err = Some(e);
             }

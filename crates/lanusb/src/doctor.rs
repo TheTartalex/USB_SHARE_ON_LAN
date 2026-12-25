@@ -184,6 +184,22 @@ fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
+fn fix_errors_file() -> PathBuf {
+    crate::net::Connector::system().data_dir.join("riparazione.txt")
+}
+
+/// Motivi delle riparazioni non riuscite, per l'interfaccia che le ha chieste.
+pub fn save_fix_errors(errors: &[String]) {
+    let _ = std::fs::write(fix_errors_file(), errors.join("\n"));
+}
+
+/// I motivi scritti dopo `since`, se ce ne sono.
+pub fn fix_errors_since(since: std::time::SystemTime) -> Option<String> {
+    let f = fix_errors_file();
+    let fresh = std::fs::metadata(&f).ok()?.modified().ok()? >= since;
+    fresh.then(|| std::fs::read_to_string(&f).ok()).flatten().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
 /// Esegue una riparazione. Restituisce cosa è stato fatto.
 pub fn apply_fix(id: &str) -> Result<String, String> {
     use lanusb_core::system_changes::{self as sc, Journal, RealSys};

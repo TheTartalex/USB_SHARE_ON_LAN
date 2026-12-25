@@ -130,17 +130,10 @@ pub fn remove_all(places: &Places) -> Vec<String> {
 
 /// Messaggio a chi ha fatto doppio clic sull'icona (non c'è un terminale).
 pub fn notify_user(title: &str, text: &str) {
-    let q = lanusb_core::text::ps_escape;
-    let _ = if cfg!(windows) {
-        std::process::Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                &format!("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('{}', '{}') | Out-Null", q(text), q(title)),
-            ])
-            .status()
-    } else if cfg!(target_os = "macos") {
+    #[cfg(windows)]
+    crate::popup::show(title, text, "OK", None);
+    #[cfg(not(windows))]
+    let _ = if cfg!(target_os = "macos") {
         let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
         std::process::Command::new("osascript").args(["-e", &format!("display dialog \"{}\" with title \"{}\" buttons {{\"OK\"}}", esc(text), esc(title))]).status()
     } else {
@@ -150,34 +143,20 @@ pub fn notify_user(title: &str, text: &str) {
 
 /// Domanda Sì/No all'utente (aggiornamento in modalità "chiedi").
 pub fn ask_user(title: &str, text: &str) -> bool {
-    ask(title, text, "Aggiorna", lanusb_core::tr!("Più tardi", "Later")).unwrap_or(false)
+    ask(title, text, lanusb_core::tr!("Aggiorna", "Update"), lanusb_core::tr!("Più tardi", "Later")).unwrap_or(false)
 }
 
 /// Domanda Sì/No all'utente. `None` se la finestra non si può mostrare
 /// (nessuna sessione grafica) o è stata chiusa senza rispondere.
 pub fn ask(title: &str, text: &str, yes: &str, no: &str) -> Option<bool> {
-    let q = lanusb_core::text::ps_escape;
-    if cfg!(windows) {
-        // MessageBox Sì/No: i pulsanti sono quelli di Windows.
-        let o = std::process::Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                &format!(
-                    "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('{}', '{}', 'YesNo', 'Question')",
-                    q(&text.replace("\\n", "`n")),
-                    q(title)
-                ),
-            ])
-            .output()
-            .ok()?;
-        return match lanusb_core::text::decode(&o.stdout).trim() {
-            "Yes" => Some(true),
-            "No" => Some(false),
-            _ => None,
-        };
-    }
+    #[cfg(windows)]
+    return crate::popup::show(title, text, yes, Some(no));
+    #[cfg(not(windows))]
+    ask_with_desktop(title, text, yes, no)
+}
+
+#[cfg(not(windows))]
+fn ask_with_desktop(title: &str, text: &str, yes: &str, no: &str) -> Option<bool> {
     if cfg!(target_os = "macos") {
         let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
         let o = std::process::Command::new("osascript")

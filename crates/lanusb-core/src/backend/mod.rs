@@ -98,6 +98,12 @@ pub fn run_limited(program: &str, args: &[&str], secs: u64) -> Result<String> {
 /// Come [`run_limited`], con variabili d'ambiente in più (per passare
 /// valori qualsiasi a uno script senza metterli nella riga di comando).
 pub fn run_limited_env(program: &str, args: &[&str], env: &[(&str, String)], secs: u64) -> Result<String> {
+    run_limited_codes(program, args, env, secs, &[])
+}
+
+/// Come [`run_limited_env`], ma i codici di uscita in `fine` non sono errori
+/// (pnputil: 259 «già aggiornato», 3010 «serve un riavvio»).
+pub fn run_limited_codes(program: &str, args: &[&str], env: &[(&str, String)], secs: u64, fine: &[i32]) -> Result<String> {
     use std::io::Read;
     use std::process::Stdio;
     let cmd = format!("{program} {}", args.join(" "));
@@ -142,11 +148,42 @@ pub fn run_limited_env(program: &str, args: &[&str], env: &[(&str, String)], sec
         std::thread::sleep(std::time::Duration::from_millis(200));
     };
     let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
-    log_cmd(&cmd, start.elapsed(), status.code(), &err);
+    if let Some(c) = status.code().filter(|c| fine.contains(c)) {
+        tracing::info!("comando ({} ms, codice {c}: va bene così): {cmd}", start.elapsed().as_millis());
+        return Ok(out);
+    }
+    let why = failure_text(&out, &err);
+    log_cmd(&cmd, start.elapsed(), status.code(), &why);
     if !status.success() {
-        return Err(BackendError::Failed { cmd, code: status.code(), stderr: err.trim().to_string() });
+        return Err(BackendError::Failed { cmd, code: status.code(), stderr: why });
     }
     Ok(out)
+}
+
+/// Perché un comando è fallito: lo standard error o, se è vuoto (pnputil
+/// scrive tutto sullo standard output), le ultime righe dell'uscita.
+fn failure_text(out: &str, err: &str) -> String {
+    if !err.trim().is_empty() {
+        return err.trim().to_string();
+    }
+    let lines: Vec<&str> = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    lines[lines.len().saturating_sub(4)..].join(" · ")
+}
+
+/// Scollegare qualcosa che non è già più collegato: non è un guasto (il
+/// cavo è stato tolto, o l'altro PC ha staccato per primo).
+fn already_detached(cmd: &str, stderr: &str) -> bool {
+    let (c, e) = (cmd.to_ascii_lowercase(), stderr.to_lowercase());
+    (c.contains("detach --busid") && e.contains("no device with busid"))
+        || (c.contains("detach -p") && ["non connesso", "not connected", "non è connesso"].iter().any(|k| e.contains(k)))
+}
+
+/// Il risultato di uno scollegamento: già scollegato vale come riuscito.
+pub fn detached(r: Result<String>) -> Result<()> {
+    match r {
+        Err(BackendError::Failed { cmd, stderr, .. }) if already_detached(&cmd, &stderr) => Ok(()),
+        r => r.map(drop),
+    }
 }
 
 /// Comandi verso i dispositivi e il sistema, nel log: quelli che cambiano
@@ -155,6 +192,10 @@ pub fn log_cmd(cmd: &str, took: std::time::Duration, code: Option<i32>, stderr: 
     let short: String = if cmd.chars().count() > 400 { cmd.chars().take(400).chain("…".chars()).collect() } else { cmd.to_string() };
     let short = short.replace(['\r', '\n'], " ");
     let ms = took.as_millis();
+    if code != Some(0) && already_detached(cmd, stderr) {
+        tracing::info!("già scollegato ({ms} ms): {short}");
+        return;
+    }
     if code != Some(0) {
         let e: String = stderr.trim().chars().take(600).collect();
         tracing::warn!("comando non riuscito ({}, {ms} ms): {short} · {e}", code.map_or("interrotto".to_string(), |c| format!("codice {c}")));
@@ -200,6 +241,29 @@ pub fn run(program: &str, args: &[&str]) -> Result<String> {
 #[cfg(test)]
 mod ps_tests {
     use super::{ps_args, PS_UTF8};
+
+    #[test]
+    fn failures_say_why_and_harmless_ones_are_fine() {
+        use super::{already_detached, detached, failure_text, BackendError};
+        assert_eq!(failure_text("a\n\nb\n", " no \n"), "no");
+        assert_eq!(failure_text("1\n2\n\n3\n4\n5\n", ""), "2 · 3 · 4 · 5");
+        assert_eq!(failure_text("", ""), "");
+        assert!(already_detached("usbipd detach --busid 3-5", "usbipd: error: There is no device with busid '3-5'."));
+        assert!(already_detached(r"C:\Program Files\USBip\usbip.exe detach -p 1", "error: Dispositivo non connesso."));
+        assert!(!already_detached("usbipd bind --busid 3-5", "usbipd: error: There is no device with busid '3-5'."));
+        let e = |s: &str| Err(BackendError::Failed { cmd: "usbip detach -p 1".into(), code: Some(1), stderr: s.into() });
+        assert!(detached(e("error: The device is not connected.")).is_ok());
+        assert!(detached(e("error: access denied")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn some_exit_codes_are_fine() {
+        use super::run_limited_codes;
+        let sh = |c: &str, fine: &[i32]| run_limited_codes("sh", &["-c", c], &[], 10, fine);
+        assert_eq!(sh("echo fatto; exit 3", &[3]).unwrap().trim(), "fatto");
+        assert!(sh("echo perche; exit 4", &[3]).unwrap_err().to_string().contains("perche"));
+    }
 
     #[test]
     fn utf8_prefix_only_on_powershell_script() {

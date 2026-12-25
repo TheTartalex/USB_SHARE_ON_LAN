@@ -180,13 +180,19 @@ fn xml(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
+/// Il simbolo di LanUSB accanto al testo, se è installato con il programma.
+fn logo() -> String {
+    let Some(p) = std::env::current_exe().ok().map(|e| e.with_file_name("lanusb.png")).filter(|p| cfg!(windows) && p.is_file()) else { return String::new() };
+    format!("<image placement=\"appLogoOverride\" src=\"file:///{}\"/>", xml(&p.to_string_lossy().replace('\\', "/").replace(' ', "%20")))
+}
+
 /// Contenuto della notifica di Windows (formato ToastGeneric).
 pub fn toast_xml(note: &Note, with_actions: bool) -> String {
     let mut s = String::from("<toast");
     if with_actions {
         s.push_str(&format!(" activationType=\"protocol\" launch=\"{}\"", xml(&url("open", &[("page", "dispositivi")]))));
     }
-    s.push_str(&format!("><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual>", xml(&note.title), xml(&note.body)));
+    s.push_str(&format!("><visual><binding template=\"ToastGeneric\">{}<text>{}</text><text>{}</text></binding></visual>", logo(), xml(&note.title), xml(&note.body)));
     if with_actions && !note.actions.is_empty() {
         s.push_str("<actions>");
         for a in note.actions.iter().take(5) {

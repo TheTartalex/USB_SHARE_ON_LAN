@@ -51,6 +51,16 @@ impl AutoStart {
     }
 }
 
+/// Ruolo che serve per avviare `a` su un PC installato con `role`: si allarga
+/// (il server diventa anche client, e viceversa), non si restringe mai.
+pub fn widened(role: &Role, a: AutoStart) -> Role {
+    match (role.client() || a.client(), role.server() || a.server()) {
+        (true, true) => Role::Both,
+        (false, true) => Role::Server,
+        _ => Role::Client,
+    }
+}
+
 /// Cartella dei dati di sistema (impostazioni dei dispositivi, registro
 /// delle modifiche, aggiornamenti scaricati).
 pub fn data_dir() -> PathBuf {
@@ -109,6 +119,15 @@ impl InstallConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choosing_the_other_side_widens_the_role() {
+        assert_eq!(widened(&Role::Server, AutoStart::Both), Role::Both);
+        assert_eq!(widened(&Role::Client, AutoStart::Server), Role::Both);
+        assert_eq!(widened(&Role::Server, AutoStart::Server), Role::Server);
+        assert_eq!(widened(&Role::Client, AutoStart::None), Role::Client);
+        assert_eq!(widened(&Role::Both, AutoStart::Client), Role::Both, "non si toglie mai niente");
+    }
 
     #[test]
     fn autostart_follows_role_unless_chosen() {

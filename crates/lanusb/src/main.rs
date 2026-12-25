@@ -1223,6 +1223,8 @@ async fn ctrl_c() {
 /// Il programma gira in un thread con una pila ampia: su Windows quella
 /// del thread server è di 1 MB e i comandi più ricchi la superano.
 pub fn main() -> anyhow::Result<()> {
+    lanusb::usersession::run_if_asked();
+    lanusb::apradio::run_if_asked();
     const STACK: usize = 16 << 20;
     std::thread::Builder::new()
         .name("lanusb-main".into())
@@ -1336,6 +1338,21 @@ async fn run() -> anyhow::Result<()> {
             let connector = lanusb::net::Connector::system();
             tracing::info!("identificativo di questo PC: {}", lanusb_core::identity::Identity::load_or_create(&connector.data_dir)?.id());
             lanusb_core::identity::KnownServers::share_with_users(&connector.data_dir);
+            // Ruolo cambiato dalle Impostazioni: questo processo si chiude e
+            // il supervisore lo riapre con quello nuovo.
+            if cfg.role.is_some() {
+                let was = cfg.role.clone();
+                tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        let now = lanusb::config::InstallConfig::load().role;
+                        if now.is_some() && now != was {
+                            tracing::info!("ruolo cambiato: il servizio riparte come {now:?}");
+                            std::process::exit(0);
+                        }
+                    }
+                });
+            }
             if role.server() {
                 // Anche postazione: abbinamenti e indirizzi dei principali.
                 let keep = role.client().then(|| tokio::spawn(async move { connector.maintain(std::future::pending::<()>()).await }));
@@ -2370,6 +2387,7 @@ async fn run() -> anyhow::Result<()> {
                     lanusb_core::tr!(println!("Niente da riparare."), println!("Nothing to repair."));
                 }
                 let mut failed = 0;
+                let mut errors: Vec<String> = Vec::new();
                 for id in ids {
                     let label = doctor::fix_info(&id).map(|f| f.label).unwrap_or_else(|| id.clone());
                     match tokio::task::spawn_blocking({
@@ -2378,9 +2396,14 @@ async fn run() -> anyhow::Result<()> {
                     })
                     .await?
                     {
-                        Ok(_) => println!("✓ {label} ({id})"),
+                        Ok(done) => {
+                            tracing::info!("riparazione {id}: {done}");
+                            println!("✓ {label} ({id})");
+                        }
                         Err(e) => {
                             failed += 1;
+                            tracing::warn!("riparazione {id} non riuscita: {e}");
+                            errors.push(e.clone());
                             println!("✗ {label} ({id}): {e}");
                         }
                     }
@@ -2392,7 +2415,12 @@ async fn run() -> anyhow::Result<()> {
                     );
                 }
                 if json {
-                    // Dall'interfaccia: solo l'esito.
+                    // Dall'interfaccia: solo l'esito. Il motivo passa da un
+                    // file: chi ha i permessi di amministratore non può
+                    // scrivere sull'uscita di chi l'ha chiamato.
+                    if doctor::is_admin() {
+                        doctor::save_fix_errors(&errors);
+                    }
                     std::process::exit(if failed > 0 { 1 } else { 0 });
                 }
                 println!();
@@ -2621,7 +2649,14 @@ async fn run_agent() -> anyhow::Result<()> {
             let r = rt.block_on(async { tokio::time::timeout(Duration::from_millis(600), ask).await });
             r.ok().and_then(Result::ok).map(|d| lanusb::tray::lines(&d, &me)).unwrap_or_default()
         });
-        lanusb::tray::spawn(if launcher.exists() { launcher } else { exe.clone() }, devices);
+        let launcher = if launcher.exists() { launcher } else { exe.clone() };
+        lanusb::tray::spawn(launcher.clone(), devices);
+        if cfg.role.is_some() && lanusb::signin::due() {
+            tracing::info!("accesso: apro la finestra di LanUSB");
+            if let Err(e) = std::process::Command::new(&launcher).arg("gui").spawn() {
+                tracing::warn!("finestra all'accesso non aperta: {e}");
+            }
+        }
     }
     let places = default_places(platform);
 
@@ -2636,6 +2671,7 @@ async fn run_agent() -> anyhow::Result<()> {
         tokio::spawn(lanusb::ingest::run(name.clone()));
         // Mouse e tastiera per più PC (se acceso).
         tokio::spawn(lanusb::desk::run());
+        tokio::spawn(lanusb::cast::run());
         // Copie di sicurezza delle cartelle di questo PC sui dischi del server.
         tokio::spawn(lanusb::backup::run(name.clone()));
         // API locale per Home Assistant, script e il server MCP.
@@ -2725,13 +2761,13 @@ async fn run_agent() -> anyhow::Result<()> {
                             }
                             asked.insert(c.id.clone(), std::time::Instant::now());
                             let text = lanusb_core::tr!(format!(
-                                "Il client «{}» chiede di collegarsi a questo PC.\n\nIdentificativo: {}\nIndirizzo: {}\nCodice di abbinamento: {}\n\nAccettarlo? Il codice deve essere lo stesso mostrato sul client.\n(No = rifiutato: non potrà usare i dispositivi)",
+                                "Il client «{}» chiede di collegarsi a questo PC.\n\nIdentificativo: {}\nIndirizzo: {}\nCodice di abbinamento: {}\n\nAccettarlo? Il codice deve essere lo stesso mostrato sul client.\n(Se rifiuti non potrà usare i dispositivi)",
                                 c.name, c.id, c.last_ip, c.code
                             ), format!(
-                                "The client «{}» asks to connect to this PC.\n\nID: {}\nAddress: {}\nPairing code: {}\n\nAccept it? The code must be the same as the one shown on the client.\n(No = refused: it will not be able to use the devices)",
+                                "The client «{}» asks to connect to this PC.\n\nID: {}\nAddress: {}\nPairing code: {}\n\nAccept it? The code must be the same as the one shown on the client.\n(If you refuse, it will not be able to use the devices)",
                                 c.name, c.id, c.last_ip, c.code
                             ));
-                            let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask(lanusb_core::tr!("LanUSB · nuovo client", "LanUSB · new client"), &text, "Accetta", "Rifiuta")).await.ok().flatten();
+                            let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask(lanusb_core::tr!("LanUSB · nuovo client", "LanUSB · new client"), &text, lanusb_core::tr!("Accetta", "Accept"), lanusb_core::tr!("Rifiuta", "Refuse"))).await.ok().flatten();
                             let r = match answer {
                                 Some(true) => api.approve_client(&c.id).await.map(|_| ()),
                                 Some(false) => api.reject_client(&c.id).await,
@@ -2758,7 +2794,7 @@ async fn run_agent() -> anyhow::Result<()> {
                             ), format!(
                                 "The phone or tablet «{name}» asks to use the LanUSB page.\n\nModel: {agent}\nAddress: {ip}\nCode: {code}\n\nAccept it? The code must be the same as the one shown on the phone.\n(For time-limited guest access use the Clients page.)"
                             ));
-                            let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask(lanusb_core::tr!("LanUSB · nuovo telefono", "LanUSB · new phone"), &text, "Accetta", "Rifiuta")).await.ok().flatten();
+                            let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask(lanusb_core::tr!("LanUSB · nuovo telefono", "LanUSB · new phone"), &text, lanusb_core::tr!("Accetta", "Accept"), lanusb_core::tr!("Rifiuta", "Refuse"))).await.ok().flatten();
                             let r = match answer {
                                 Some(true) => api.approve_phone(&id).await,
                                 Some(false) => api.reject_phone(&id).await,
@@ -2785,6 +2821,15 @@ async fn run_agent() -> anyhow::Result<()> {
             // Impostazioni cambiate: si riparte con quelle nuove (il sistema
             // rilancia l'agente).
             tracing::info!("impostazioni cambiate: riavvio dell'agente");
+            // Su Windows l'attività pianificata non lo rilancia dopo una
+            // chiusura normale: si riapre da sé, liberato il posto.
+            #[cfg(windows)]
+            {
+                drop(_single);
+                if let Err(e) = std::process::Command::new(&exe).arg("agent").spawn() {
+                    tracing::warn!("agente non riavviato: {e}");
+                }
+            }
             return Ok(());
         }
         // Icone dai principali abbinati (per identificativo: restano giuste
@@ -2816,6 +2861,12 @@ async fn run_agent() -> anyhow::Result<()> {
         }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+            // Impostazioni cambiate: subito, non al prossimo giro.
+            _ = async {
+                while lanusb::config::InstallConfig::load() == cfg {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                }
+            } => {}
             _ = ctrl_c() => return Ok(()),
         }
     }
@@ -2882,6 +2933,26 @@ async fn watch_events() {
     }
 }
 
+/// Prepara il sistema per il ruolo (firewall, programmi necessari, avvio).
+fn configure_system(
+    role: Role,
+    keep_awake: bool,
+    vpn_networks: Vec<String>,
+    install_dir: Option<PathBuf>,
+    journal: &mut lanusb_core::system_changes::Journal,
+) -> anyhow::Result<Vec<String>> {
+    use lanusb_core::system_changes::{self as sc, RealSys};
+    let net = lanusb::server_admin::ServerSettings::system().net_ports();
+    Ok(if cfg!(windows) {
+        let dir = install_dir.or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))).context(lanusb_core::tr!("cartella dell'installazione", "installation folder"))?;
+        sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake, vpn_networks, net }, journal)
+    } else if cfg!(target_os = "linux") {
+        sc::linux_setup(&RealSys, &role, &net, journal)
+    } else {
+        vec![lanusb_core::tr!("macOS: servizi installati dal pacchetto", "macOS: services installed by the package").into()]
+    })
+}
+
 async fn system_command(action: SystemAction) -> anyhow::Result<()> {
     use lanusb_core::system_changes::{self as sc, Journal, RealSys};
     let data = default_data_dir();
@@ -2908,14 +2979,7 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
             let cfg = lanusb::config::InstallConfig { role: Some(role.clone()), servers, keep_awake, vpn_networks: vpn_networks.clone(), autostart };
             cfg.save().context(lanusb_core::tr!("configurazione non salvata (serve l'amministratore)", "configuration not saved (administrator rights needed)"))?;
             let mut journal = Journal::load(&data);
-            let log = if cfg!(windows) {
-                let dir = install_dir.or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from))).context(lanusb_core::tr!("cartella dell'installazione", "installation folder"))?;
-                sc::windows_setup(&RealSys, &sc::WinInstall { dir, role, keep_awake, vpn_networks, net: lanusb::server_admin::ServerSettings::system().net_ports() }, &mut journal)
-            } else if cfg!(target_os = "linux") {
-                sc::linux_setup(&RealSys, &role, &lanusb::server_admin::ServerSettings::system().net_ports(), &mut journal)
-            } else {
-                vec![lanusb_core::tr!("macOS: servizi installati dal pacchetto", "macOS: services installed by the package").into()]
-            };
+            let log = configure_system(role, keep_awake, vpn_networks, install_dir, &mut journal)?;
             log.iter().for_each(|l| lanusb::logfile::print_line(l));
         }
         SystemAction::ApplyUpdate { package, stay } => {
@@ -2951,7 +3015,35 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
                     AutoStartArg::Server => AutoStart::Server,
                     AutoStartArg::Both => AutoStart::Both,
                 });
-                cfg.save().context(lanusb_core::tr!("impostazione non salvata (serve l'amministratore)", "setting not saved (administrator rights needed)"))?;
+                // Parte che su questo PC non c'è ancora (server che diventa
+                // anche client, o il contrario): si prepara adesso. Fino alla
+                // 0.4.6 bisognava reinstallare LanUSB.
+                let wider = cfg.role.as_ref().map(|r| (r.clone(), lanusb::config::widened(r, cfg.autostart())));
+                let not_saved = || lanusb_core::tr!("impostazione non salvata (serve l'amministratore)", "setting not saved (administrator rights needed)");
+                let mut failed: Vec<String> = Vec::new();
+                match wider {
+                    Some((old, new)) if old != new => {
+                        // Prova di scrittura prima di toccare il sistema.
+                        cfg.save().context(not_saved())?;
+                        tracing::info!("ruolo di questo PC: da {old:?} a {new:?}");
+                        // Su Linux il servizio si riavvia qui dentro e deve
+                        // già leggere il ruolo nuovo; altrove riparte da solo
+                        // quando lo vede, a programmi già installati.
+                        cfg.role = Some(new.clone());
+                        if cfg!(target_os = "linux") {
+                            cfg.save().context(not_saved())?;
+                        }
+                        let mut journal = Journal::load(&data);
+                        let log = configure_system(new, cfg.keep_awake, cfg.vpn_networks.clone(), None, &mut journal)?;
+                        log.iter().for_each(|l| lanusb::logfile::print_line(l));
+                        failed = log.iter().filter_map(|l| l.strip_prefix('✗')).map(|l| l.trim().to_string()).collect();
+                        cfg.save().context(not_saved())?;
+                    }
+                    _ => cfg.save().context(not_saved())?,
+                }
+                if lanusb::doctor::is_admin() {
+                    lanusb::doctor::save_fix_errors(&failed);
+                }
             }
             let on = |b: bool| if b { lanusb_core::tr!("sì", "yes") } else { lanusb_core::tr!("no", "no") };
             println!("{}: {}", lanusb_core::tr!("Client all'accesso", "Client at sign-in"), on(cfg.starts_client()));
@@ -3153,6 +3245,23 @@ impl UseNotifier {
             UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::IdleAlone) => show_now(Note {
                 title: tr!(format!("{d} è stato scollegato da questo PC"), format!("{d} was detached from this PC")),
                 body: tr!("Era fermo da tempo. Per usarlo ancora apri LanUSB e premi «Usa in USB fisico».", "It had been idle for a long time. To use it again open LanUSB and press «Use as physical USB».").into(),
+                actions: vec![],
+            }),
+            // Tolto senza che nessun altro l'abbia preso: fino alla 0.4.5
+            // si leggeva «è passato a un altro client» anche qui.
+            UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::DeviceRemoved) => show_now(Note {
+                title: tr!(format!("{d} non è più collegato al server"), format!("{d} is no longer connected to the server")),
+                body: tr!("Spento, riavviato o senza cavo. Quando torna lo riprendi da LanUSB.", "Switched off, restarted or unplugged. When it comes back you can take it again from LanUSB.").into(),
+                actions: vec![],
+            }),
+            UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::HeartbeatLost) => show_now(Note {
+                title: tr!(format!("{d}: collegamento perso"), format!("{d}: connection lost")),
+                body: tr!("Per qualche secondo il server non ha più sentito questo PC. Puoi riprenderlo da LanUSB.", "For a few seconds the server could not hear this PC. You can take it again from LanUSB.").into(),
+                actions: vec![],
+            }),
+            UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::ModeChanged) => show_now(Note {
+                title: tr!(format!("{d} è stato scollegato da questo PC"), format!("{d} was detached from this PC")),
+                body: tr!("Sul server è cambiato il modo in cui è condiviso.", "The way it is shared was changed on the server.").into(),
                 actions: vec![],
             }),
             UseEnd::Revoked(r) => show_now(Note {

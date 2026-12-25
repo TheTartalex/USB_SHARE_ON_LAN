@@ -655,6 +655,26 @@ pub fn icon_for_platform(png: &[u8], platform: Platform) -> Option<Vec<u8>> {
     }
 }
 
+/// Il desktop dell'utente, dove l'ha messo Windows.
+#[cfg(windows)]
+fn windows_desktop() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath};
+    let mut p: windows_sys::core::PWSTR = std::ptr::null_mut();
+    // SAFETY: `p` è una stringa terminata da zero, allocata da Windows solo
+    // se la chiamata riesce; si libera sempre, come chiede la funzione.
+    unsafe {
+        let ok = SHGetKnownFolderPath(&FOLDERID_Desktop, 0, std::ptr::null_mut(), &mut p) == 0;
+        let out = (ok && !p.is_null()).then(|| {
+            let n = (0..).take_while(|&i| *p.add(i) != 0).count();
+            PathBuf::from(std::ffi::OsString::from_wide(std::slice::from_raw_parts(p, n)))
+        });
+        CoTaskMemFree(p as _);
+        out.filter(|d| !d.as_os_str().is_empty())
+    }
+}
+
 /// Cartelle predefinite dell'utente corrente.
 pub fn default_places(platform: Platform) -> Option<Places> {
     // Vuote o relative (XDG: da ignorare) valgono come assenti.
@@ -664,10 +684,13 @@ pub fn default_places(platform: Platform) -> Option<Places> {
             let appdata = env("APPDATA")?;
             let local = env("LOCALAPPDATA").unwrap_or_else(|| appdata.clone());
             // Il desktop può essere spostato (OneDrive): lo chiediamo a Windows.
-            let desktop = crate::backend::run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetFolderPath('Desktop')"])
-                .ok()
-                .map(|s| PathBuf::from(s.trim()))
-                .filter(|p| !p.as_os_str().is_empty())
+            // Direttamente: con PowerShell, all'accesso, ci volevano anche
+            // dieci secondi.
+            #[cfg(windows)]
+            let desktop = windows_desktop();
+            #[cfg(not(windows))]
+            let desktop: Option<PathBuf> = None;
+            let desktop = desktop
                 .or_else(|| env("USERPROFILE").map(|u| u.join("Desktop")));
             Some(Places {
                 menu_dir: appdata.join(r"Microsoft\Windows\Start Menu\Programs\LanUSB"),

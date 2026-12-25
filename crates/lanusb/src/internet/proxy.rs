@@ -53,7 +53,7 @@ async fn serve_with(listener: TcpListener, allowed: Allowed, stats: Arc<Stats>, 
                 continue;
             }
         };
-        if !allowed(peer.ip()) {
+        if crate::portal::hotspot::stranger(peer.ip()) || !allowed(peer.ip()) {
             tracing::debug!("proxy: rifiutato {peer} (non abbinato)");
             let mut s = sock;
             let _ = s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;

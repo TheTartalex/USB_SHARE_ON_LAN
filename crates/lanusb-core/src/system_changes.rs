@@ -29,6 +29,11 @@ pub trait Sys {
     fn run_limited(&self, program: &str, args: &[&str], _secs: u64) -> Result<String> {
         self.run(program, args)
     }
+
+    /// Come `run_limited`, con codici di uscita che non sono errori.
+    fn run_codes(&self, program: &str, args: &[&str], secs: u64, _fine: &[i32]) -> Result<String> {
+        self.run_limited(program, args, secs)
+    }
 }
 
 pub struct RealSys;
@@ -39,6 +44,9 @@ impl Sys for RealSys {
     }
     fn run_limited(&self, program: &str, args: &[&str], secs: u64) -> Result<String> {
         crate::backend::run_limited(program, args, secs)
+    }
+    fn run_codes(&self, program: &str, args: &[&str], secs: u64, fine: &[i32]) -> Result<String> {
+        crate::backend::run_limited_codes(program, args, &[], secs, fine)
     }
 }
 
@@ -1011,7 +1019,10 @@ pub fn install_virtual_display(sys: &dyn Sys, journal: &mut Journal, inf: &Path,
         sys.run_limited(&nefcon.to_string_lossy(), &["--create-device-node", "--hardware-id", HWID, "--class-name", "Display", "--class-guid", "4d36e968-e325-11ce-bfc1-08002be10318"], 180)?;
         journal.record(Change::DeviceNode { hardware_id: HWID.into() });
     }
-    let out = sys.run_limited("pnputil", &["/add-driver", &inf.to_string_lossy(), "/install"], 180)?;
+    // 259: il driver c'è già ed è aggiornato (chi ripete «Installa»); 3010 e
+    // 1641: fatto, serve un riavvio. Fino alla 0.4.5 il 259 passava per un
+    // errore e ci si fermava qui, senza mai dire a Windows di usare lo schermo.
+    let out = sys.run_codes("pnputil", &["/add-driver", &inf.to_string_lossy(), "/install"], 180, &[259, 3010, 1641])?;
     if let Some(name) = parse_published_name(&out) {
         journal.record(Change::DriverPackage { published_name: name });
     }
@@ -1089,7 +1100,24 @@ fn shell_package_version() -> String {
     format!("{}.0", v.join("."))
 }
 
+/// Numero di build di Windows, dal registro: avviare PowerShell per saperlo
+/// costava mezzo secondo a ogni avvio dell'agente.
+#[cfg(windows)]
+fn windows_build() -> Option<u32> {
+    winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        .and_then(|k| k.get_value::<String, _>("CurrentBuildNumber"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 fn windows_11(sys: &dyn Sys) -> bool {
+    #[cfg(all(windows, not(test)))]
+    if let Some(b) = windows_build() {
+        return b >= 22000;
+    }
     sys.powershell("[Environment]::OSVersion.Version.Build").ok().and_then(|o| o.trim().parse::<u32>().ok()).is_some_and(|b| b >= 22000)
 }
 

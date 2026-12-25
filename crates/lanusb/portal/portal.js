@@ -191,8 +191,8 @@ function tabFiles() {
         <p>${T('Manda file al server: li vedono tutte le postazioni e i telefoni autorizzati.', 'Send files to the server: every authorised PC and phone sees them.')}</p>
         <div class="row">
           <label class="btn primary grow">⬆️ ${T('Scegli file', 'Choose files')}<input type="file" id="pick" multiple hidden></label>
-          <label class="btn">📸<input type="file" id="shot" accept="image/*,video/*" capture="environment" hidden></label>
-        </div>
+          ${shotButton('📸', '')}
+        </div>${shotHelp()}
       </div>
       <div id="uploads"></div>
     </div>
@@ -202,7 +202,7 @@ function tabFiles() {
     e.target.value = '';
   };
   $('#pick').onchange = onPick;
-  $('#shot').onchange = onPick;
+  wireShot($('#drop'), (f) => upload([f]));
   const drop = $('#drop');
   drop.ondragover = (e) => e.preventDefault();
   drop.ondrop = (e) => {
@@ -243,7 +243,7 @@ async function loadFiles() {
   ul.querySelectorAll('img.th').forEach((i) => (i.onerror = () => i.remove()));
   ul.querySelectorAll('[data-del]').forEach((b) => {
     b.onclick = async () => {
-      if (!confirm(T('Eliminare «', 'Delete “') + b.dataset.del + T('» per tutti?', '” for everyone?'))) return;
+      if (!(await sure(T('Eliminare «', 'Delete “') + b.dataset.del + T('» per tutti?', '” for everyone?')))) return;
       try {
         await api(fileUrl(b.dataset.del), { method: 'DELETE' });
         loadFiles();
@@ -488,7 +488,7 @@ function drawPrint(printers) {
   $('#prn').onchange = (e) => (o.key = e.target.value); $('#cm').onclick = () => n(-1); $('#cp').onclick = () => n(1);
   const paint = () => $('#pw').querySelectorAll('button').forEach((b) => b.classList.toggle('sel', (b.dataset.v === '1') === o.whole));
   $('#pw').querySelectorAll('button').forEach((b) => { b.onclick = () => { o.whole = b.dataset.v === '1'; paint(); }; }); paint();
-  $('#pph').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length && confirm(T(`Stampare ${f.length === 1 ? 'una foto' : f.length + ' foto'}${o.copies > 1 ? `, ${o.copies} copie ciascuna` : ''}?`, `Print ${f.length === 1 ? 'one photo' : f.length + ' photos'}${o.copies > 1 ? `, ${o.copies} copies each` : ''}?`))) printPhotos(f, { ...o }); };
+  $('#pph').onchange = async (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length && (await sure(T(`Stampare ${f.length === 1 ? 'una foto' : f.length + ' foto'}${o.copies > 1 ? `, ${o.copies} copie ciascuna` : ''}?`, `Print ${f.length === 1 ? 'one photo' : f.length + ' photos'}${o.copies > 1 ? `, ${o.copies} copies each` : ''}?`)))) printPhotos(f, { ...o }); };
 }
 
 /** JPEG e PNG vanno come sono; gli altri (HEIC, WebP) si convertono qui. */
@@ -518,10 +518,61 @@ async function printPhotos(files, o) {
   }
 }
 
+/** Una conferma con la grafica di LanUSB: la prima frase fa da titolo. */
+function sure(text, o = {}) { return askBox(text, o).then((v) => v !== null); }
+/** Chiede un testo; `null` se si annulla. */
+function typed(text, value = '', o = {}) { return askBox(text, { ...o, value: value == null ? '' : String(value) }); }
+function askBox(text, { value, ok } = {}) {
+  const t = String(text).trim(), m = /^([^\n]*?[?:])\s*([\s\S]*)$/.exec(t), head = m ? m[1].replace(/:$/, '') : t, rest = m ? m[2] : '', first = head.split(/\s/)[0];
+  const VERB = { Eliminare: 'Elimina', Rimuovere: 'Rimuovi', Togliere: 'Togli', Dimenticare: 'Dimentica', Scollegare: 'Scollega', Collegare: 'Collega', Riavviare: 'Riavvia', Aggiornare: 'Aggiorna', Ripristinare: 'Ripristina', Prendere: 'Prendi', Stampare: 'Stampa', Annullare: 'Conferma', Delete: 'Delete', Remove: 'Remove', Forget: 'Forget', Disconnect: 'Disconnect', Connect: 'Connect', Restart: 'Restart', Update: 'Update', Restore: 'Restore', Take: 'Take', Print: 'Print' };
+  const bad = /^(Eliminare|Rimuovere|Togliere|Dimenticare|Delete|Remove|Forget)$/.test(first), field = value !== undefined;
+  const d = document.createElement('dialog'); d.className = 'askb'; d.setAttribute('aria-labelledby', 'askb-t');
+  d.innerHTML = `<form method="dialog"><h3 id="askb-t">${esc(head)}</h3>${rest ? `<p>${esc(rest).replace(/\n+/g, '<br>')}</p>` : ''}${field ? `<input type="${/password/i.test(head) ? 'password' : 'text'}" name="v" autocomplete="off" aria-labelledby="askb-t">` : ''}<div class="actions"><button class="btn" value="">${T('Annulla', 'Cancel')}</button><button class="btn ${bad ? 'askb-bad' : 'primary'}" value="ok">${esc(ok || (!field && VERB[first]) || (field ? 'OK' : T('Conferma', 'Confirm')))}</button></div></form>`;
+  document.body.append(d); const i = d.querySelector('input'), [no, yes] = d.querySelectorAll('button'), was = document.activeElement;
+  if (i) { i.value = value; i.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); yes.click(); } }; }
+  // I tasti qui dentro non devono comandare la pagina sotto.
+  d.addEventListener('keydown', (e) => e.stopPropagation());
+  return new Promise((done) => {
+    d.onclose = () => { d.remove(); if (was && was.focus && was.isConnected) was.focus({ preventScroll: true }); done(d.returnValue === 'ok' ? (i ? i.value : '') : null); };
+    d.showModal(); if (i) { i.focus(); i.select(); } else (bad ? no : yes).focus();
+  });
+}
+
+/** Una foto con la fotocamera: `null` se si chiude. In HTTPS la apre la pagina,
+ *  a colpo sicuro; in HTTP i browser non lo permettono e si passa dal telefono. */
+async function camShot() {
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 4096 }, height: { ideal: 3072 } } }); } catch (e) {
+    tellMedia(e); return null;
+  }
+  const w = document.createElement('div'); w.className = 'scan shot'; w.innerHTML = `<video playsinline muted autoplay></video><div class="shotb"><button class="btn">${T('Chiudi', 'Close')}</button><button class="shutter" aria-label="${T('Scatta', 'Take the photo')}"></button><span></span></div>`; document.body.append(w);
+  const v = w.querySelector('video'), [no, go] = w.querySelectorAll('button'), track = stream.getVideoTracks()[0]; v.srcObject = stream;
+  return new Promise((done) => {
+    let out = null; const end = () => { removeEventListener('popstate', end); stream.getTracks().forEach((t) => t.stop()); w.remove(); done(out); };
+    // Il tasto «indietro» del telefono chiude la fotocamera, non la pagina.
+    history.pushState(1, ''); addEventListener('popstate', end); no.onclick = () => history.back();
+    go.onclick = async () => {
+      go.disabled = true; let b = null;
+      // La foto vera, a piena risoluzione, dove il browser la sa fare.
+      if (window.ImageCapture) b = await Promise.race([new ImageCapture(track).takePhoto().catch(() => null), new Promise((ok) => setTimeout(ok, 6000, null))]);
+      if (!b && v.videoWidth) { const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); b = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.94)); }
+      if (!b) { go.disabled = false; return; }
+      if (navigator.vibrate) navigator.vibrate(40); const t = new Date(), z = (x) => String(x).padStart(2, '0');
+      out = new File([b], `${T('Foto', 'Photo')} ${t.getFullYear()}-${z(t.getMonth() + 1)}-${z(t.getDate())} ${z(t.getHours())}.${z(t.getMinutes())}.${z(t.getSeconds())}.jpg`, { type: b.type || 'image/jpeg' }); history.back();
+    };
+  });
+}
+const canShoot = () => isSecureContext && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+/** Pulsante «scatta»: `use(file)` con la foto. */
+const shotButton = (text, cls) => (canShoot() ? `<button class="btn ${cls}" type="button" data-shot>${text}</button>` : `<label class="btn ${cls}">${text}<input type="file" accept="image/*" capture="environment" hidden data-shot></label>`);
+function wireShot(host, use) { const b = host.querySelector('[data-shot]'); if (!b) return; if (b.tagName === 'INPUT') b.onchange = () => { const f = b.files[0]; b.value = ''; if (f) use(f); }; else b.onclick = async () => { const f = await camShot(); if (f) use(f); }; }
+/** In HTTP decide il browser: se apre i file, ecco cosa fare. */
+const shotHelp = () => (canShoot() || !/Android/.test(navigator.userAgent) ? '' : `<details class="small muted shoth"><summary>${T('Si aprono i file e non la fotocamera?', 'Files open instead of the camera?')}</summary><p>${T('Il browser non ha il permesso di usarla. Nel telefono: Impostazioni › App › il tuo browser (per esempio Chrome) › Autorizzazioni › Fotocamera › Consenti. Poi riprova.', 'The browser is not allowed to use it. On the phone: Settings › Apps › your browser (for example Chrome) › Permissions › Camera › Allow. Then try again.')}</p>${httpsUrl() ? `<p>${T('Oppure usa la pagina sicura, dove la fotocamera si apre sempre:', 'Or use the secure page, where the camera always opens:')} <a href="${esc(httpsUrl())}">${esc(httpsUrl())}</a></p>` : ''}</details>`);
+
 /** Codici a barre e QR con la fotocamera. `each`: uno dopo l'altro. */
 async function readCode(each) {
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } }); } catch (e) { return toast(e.message); }
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } }); } catch (e) { return tellMedia(e); }
   const many = typeof each === 'function';
   const w = document.createElement('div'); w.className = 'scan'; w.innerHTML = `<video playsinline muted autoplay></video><div class="aim"></div><div class="got" aria-live="polite"></div><button class="btn">${many ? T('Fine', 'Done') : T('Chiudi', 'Close')}</button>`; document.body.append(w);
   const v = w.querySelector('video'); v.srcObject = stream; let on = true, last = '', at = 0, n = 0;
@@ -556,7 +607,7 @@ const KEY = { esc: 1, tab: 15, back: 14, enter: 28, ctrl: 29, shift: 42, alt: 56
 function deskPcs(pcs) {
   const box = $('#dkto'); if (!box) return;
   const d = state.desk; if (!pcs.includes(d.to)) d.to = pcs.includes(localStorage.getItem('lanusb-desk')) ? localStorage.getItem('lanusb-desk') : pcs[0] || '';
-  const html = pcs.map((p) => `<button data-to="${esc(p)}" class="${p === d.to ? 'sel' : ''}" aria-pressed="${p === d.to}">${esc(p)}</button>`).join('') || `<span class="muted small">${T('Nessun PC si lascia comandare da questo telefono: su un PC apri LanUSB → Condivisi → «Un mouse e una tastiera per più PC» e scegli questo telefono.', 'No PC can be controlled from this phone: on a PC open LanUSB → Shared → “One mouse and keyboard for several PCs” and choose this phone.')}</span>`;
+  const html = pcs.map((p) => `<button data-to="${esc(p)}" class="${p === d.to ? 'sel' : ''}" aria-pressed="${p === d.to}">${esc(p)}</button>`).join('') || `<span class="muted small">${T('Nessun PC si lascia comandare da questo telefono: su un PC apri LanUSB → Strumenti → «Un mouse e una tastiera per più PC» e scegli questo telefono.', 'No PC can be controlled from this phone: on a PC open LanUSB → Tools → “One mouse and keyboard for several PCs” and choose this phone.')}</span>`;
   if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; box.querySelectorAll('[data-to]').forEach((b) => (b.onclick = () => { d.to = b.dataset.to; localStorage.setItem('lanusb-desk', d.to); deskPcs(pcs); })); }
 }
 
@@ -621,11 +672,28 @@ function tabDesk() {
 
 // ---------------------------------------------------------- guarda
 
+/** Perché fotocamera o microfono non partono, e cosa fare. */
+function whyNoMedia(e, mic) {
+  const what = mic ? T('il microfono', 'the microphone') : T('la fotocamera', 'the camera');
+  if (e.name === 'NotAllowedError') {
+    const app = /iPhone|iPad|Macintosh/.test(navigator.userAgent) ? T(`Impostazioni › Safari › ${mic ? 'Microfono' : 'Fotocamera'} › Consenti`, `Settings › Safari › ${mic ? 'Microphone' : 'Camera'} › Allow`) : T(`Impostazioni › App › il tuo browser (per esempio Chrome) › Autorizzazioni › ${mic ? 'Microfono' : 'Fotocamera'} › Consenti`, `Settings › Apps › your browser (for example Chrome) › Permissions › ${mic ? 'Microphone' : 'Camera'} › Allow`);
+    return T(`Il telefono non permette al browser di usare ${what}`, `The phone does not let the browser use ${what}`) + `|1. ${app}|2. ${T('Tocca il simbolo a sinistra dell’indirizzo della pagina › Autorizzazioni › Consenti', 'Tap the symbol to the left of the page address › Permissions › Allow')}|3. ${T('Ricarica la pagina e riprova', 'Reload the page and try again')}`;
+  }
+  if (e.name === 'NotReadableError') return T(`Un’altra app sta usando ${what}`, `Another app is using ${what}`) + `|${T('Chiudila e riprova', 'Close it and try again')}`;
+  if (e.name === 'NotFoundError') return T(`Il browser non trova ${what}`, `The browser cannot find ${what}`);
+  return `${T('Non parte', 'Cannot start')}: ${e.message}`;
+}
+/** Un avviso che resta finché non lo si chiude: qui servono dei passaggi. */
+function tellMedia(e, mic) {
+  const [head, ...rest] = whyNoMedia(e, mic).split('|'), d = document.createElement('dialog'); d.className = 'askb';
+  d.innerHTML = `<form method="dialog"><h3>${esc(head)}</h3>${rest.map((r) => `<p>${esc(r)}</p>`).join('')}<div class="actions"><button class="btn primary">OK</button></div></form>`; document.body.append(d); d.onclose = () => d.remove(); d.showModal();
+}
+
 function stopViewing() {
   const v = state.viewing;
   if (!v) return;
   state.viewing = null;
-  if (v.img) v.img.src = '';
+  if (v.img) { v.img.onload = v.img.onerror = null; v.img.removeAttribute('src'); }
   if (v.abort) v.abort.abort();
   if (v.ctx) v.ctx.close().catch(() => {});
 }
@@ -645,6 +713,7 @@ async function tabWatch() {
   const st = s.studio ? `<div class="card"><h3>${T('Foto in studio', 'Studio photos')}</h3><ul class="list"><li><span class="ic">📸</span><div class="grow name">${esc(s.studio)}</div><button class="btn small primary" id="gostudio">${T('Guarda e scegli', 'Look and choose')}</button></li></ul></div>` : '';
   $('#srcs').innerHTML = `${st}
     <div class="card"><h3>${T('Video', 'Video')}</h3><ul class="list">${s.video.map((x) => item(x, 'video')).join('') || none}</ul></div>
+    ${(s.windows || []).length ? `<div class="card"><h3>${T('Programmi', 'Programs')}</h3><p class="muted small">${T('Solo da guardare: da qui non si toccano.', 'Only to watch: they cannot be touched from here.')}</p><ul class="list">${s.windows.map((x) => `<li><span class="ic">🖥️</span><div class="grow"><div class="name">${esc(x.name)}</div><div class="muted small">${esc(x.pc)}${x.min ? T(' · ridotto a icona', ' · minimized') : ''}</div></div><button class="btn small primary" data-video="${esc(x.key)}" data-name="${esc(x.name)}">${T('Guarda', 'Watch')}</button></li>`).join('')}</ul></div>` : ''}
     <div class="card"><h3>${T('Audio', 'Audio')}</h3><ul class="list">${s.audio.map((x) => item(x, 'audio')).join('') || none}</ul></div>`;
   if (st) $('#gostudio').onclick = watchStudio;
   main.querySelectorAll('[data-video]').forEach((b) => (b.onclick = () => watchVideo(b.dataset.video, b.dataset.name)));
@@ -734,26 +803,73 @@ function watchStudio() {
   })();
 }
 
+/** Due dita (o due tocchi) per ingrandire, un dito per spostarsi. */
+function zoomable(box, img) {
+  let z = 1, x = 0, y = 0, tap = 0, from = null; const p = new Map();
+  const put = () => { const w = box.clientWidth * (z - 1) / 2, h = box.clientHeight * (z - 1) / 2; x = Math.max(-w, Math.min(w, x)); y = Math.max(-h, Math.min(h, y)); img.style.transform = z > 1 ? `translate(${x}px,${y}px) scale(${z})` : ''; box.style.touchAction = z > 1 ? 'none' : 'pan-y'; };
+  const at = () => { const a = [...p.values()], n = a.length, r = box.getBoundingClientRect(); return { cx: a.reduce((s, q) => s + q.x, 0) / n - r.left - r.width / 2, cy: a.reduce((s, q) => s + q.y, 0) / n - r.top - r.height / 2, d: n > 1 ? Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) : 0 }; };
+  const start = () => { from = p.size ? { ...at(), z, x, y } : null; };
+  const zoom = (nz, cx, cy, f) => { nz = Math.max(1, Math.min(6, nz)); x = cx - (f.cx - f.x) * nz / f.z; y = cy - (f.cy - f.y) * nz / f.z; z = nz; put(); };
+  box.onpointerdown = (e) => { if (e.target.closest('button')) return; p.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (z > 1 || p.size > 1) box.setPointerCapture(e.pointerId); start(); if (p.size === 1) { from.t = Date.now(); from.px = e.clientX; from.py = e.clientY; } };
+  box.onpointermove = (e) => { if (!p.has(e.pointerId) || !from) return; p.set(e.pointerId, { x: e.clientX, y: e.clientY }); const n = at(); if (p.size > 1 && from.d) zoom(from.z * n.d / from.d, n.cx, n.cy, from); else if (z > 1) zoom(z, n.cx, n.cy, from); };
+  const end = (e) => {
+    const f = from; if (!p.delete(e.pointerId)) return; start();
+    if (e.type !== 'pointerup' || p.size || !f || !f.t || Math.hypot(e.clientX - f.px, e.clientY - f.py) > 12 || Date.now() - f.t > 300) return;
+    if (Date.now() - tap < 350) { tap = 0; if (z > 1) { z = 1; x = y = 0; put(); } else zoom(2.5, f.cx, f.cy, { cx: f.cx, cy: f.cy, x: 0, y: 0, z: 1 }); } else tap = Date.now();
+  };
+  box.onpointerup = box.onpointercancel = end;
+  put();
+}
+
 function watchVideo(key, name) {
   stopViewing();
   const pl = $('#player');
   const base = '/api/v1/devices/' + encodeURIComponent(key);
   pl.innerHTML = `<div class="card stack">
-    <div class="viewer"><img alt=""><span class="over">${esc(name)}</span></div>
+    <div class="viewer${key.startsWith('cast:') ? ' win' : ''}"><img alt="" draggable="false"><span class="over">${esc(name)}</span><button class="out" aria-label="${T('Esci da schermo intero', 'Leave full screen')}">✕</button></div>
     <div class="row"><button class="btn grow" id="snap">📸 ${T('Foto', 'Photo')}</button><button class="btn grow" id="full">⛶ ${T('Schermo intero', 'Full screen')}</button><button class="btn danger" id="stop">■</button></div></div>`;
   const img = pl.querySelector('img');
-  img.onerror = () => toast(T('Video non disponibile', 'Video unavailable'));
-  img.src = `${base}/video?adaptive=0&fps=20&t=${Date.now()}`;
-  state.viewing = { img };
+  zoomable(pl.querySelector('.viewer'), img);
+  const v = (state.viewing = { img }), on = () => state.viewing === v, nap = (ms) => new Promise((k) => setTimeout(k, ms));
+  let tries = 0, seen = 0, dog = 0;
+  // Un'immagine che non si apre non dice perché: lo si chiede al server.
+  const still = async () => {
+    try { const r = await fetch(`${base}/snapshot?t=${Date.now()}`, { headers: { 'x-lanusb': '1' } }); return r.ok ? { pic: await r.blob() } : { why: (await r.json().catch(() => ({}))).error || r.statusText }; } catch (_) { return { why: T('il server non risponde', 'the server does not answer') }; }
+  };
+  const tell = (why) => {
+    const box = pl.querySelector('.viewer'), b = document.createElement('div'); b.className = 'noimg'; box.querySelectorAll('.noimg').forEach((x) => x.remove()); box.append(b);
+    b.innerHTML = `<b>${T('Il video non arriva', 'No video')}</b><p>${esc(why)}</p><button class="btn">${T('Riprova', 'Try again')}</button>`; b.querySelector('button').onclick = () => { b.remove(); tries = 0; go(); };
+  };
+  // Il telefono non apre il flusso: le immagini una alla volta, da sole.
+  const oneByOne = async (first) => {
+    let r = { pic: first }, old = ''; img.onload = img.onerror = null;
+    while (on()) {
+      if (r.why) { if (old) URL.revokeObjectURL(old); tell(r.why); return; }
+      const u = URL.createObjectURL(r.pic), t = performance.now(); img.src = u; await img.decode().catch(() => {}); if (old) URL.revokeObjectURL(old); old = u;
+      if (document.hidden) await nap(500); r = await still(); await nap(Math.max(0, 70 - (performance.now() - t)));
+    }
+    if (old) URL.revokeObjectURL(old);
+  };
+  const broken = async () => {
+    clearTimeout(dog); if (!on()) return; img.onerror = null; img.removeAttribute('src');
+    if (seen && Date.now() - seen > 20000) tries = 0;
+    const r = await still(); if (!on()) return;
+    if (r.why) return tell(r.why);
+    if (seen && ++tries < 3) { await nap(600); if (on()) go(); } else oneByOne(r.pic);
+  };
+  const go = () => { img.onload = () => { seen = seen || Date.now(); clearTimeout(dog); }; img.onerror = broken; dog = setTimeout(() => { if (on() && !img.naturalWidth) broken(); }, 12000); img.src = `${base}/video?adaptive=0&fps=20&t=${Date.now()}`; };
+  go();
   $('#stop').onclick = () => {
     stopViewing();
     pl.innerHTML = '';
   };
   $('#snap').onclick = () => window.open(`${base}/snapshot?t=${Date.now()}`, '_blank', 'noopener');
   $('#full').onclick = () => {
-    const v = pl.querySelector('.viewer');
-    (v.requestFullscreen || v.webkitRequestFullscreen || (() => {})).call(v);
+    // iPhone non mette a schermo intero una pagina: la si allarga noi.
+    const v = pl.querySelector('.viewer'), f = v.requestFullscreen || v.webkitRequestFullscreen;
+    if (f) Promise.resolve(f.call(v)).catch(() => v.classList.add('big')); else v.classList.add('big');
   };
+  pl.querySelector('.out').onclick = () => { pl.querySelector('.viewer').classList.remove('big'); const x = document.exitFullscreen || document.webkitExitFullscreen; if (x && (document.fullscreenElement || document.webkitFullscreenElement)) x.call(document); };
   pl.scrollIntoView({ behavior: 'smooth' });
 }
 
@@ -910,7 +1026,7 @@ async function startCam() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: o.facing, width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: 30, max: 30 } }, audio: false });
   } catch (e) {
-    toast(T('Fotocamera non disponibile: ', 'Camera unavailable: ') + e.message);
+    tellMedia(e);
     return;
   }
   const video = document.createElement('video');
@@ -981,7 +1097,7 @@ async function startMic() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }, video: false });
   } catch (e) {
-    toast(T('Microfono non disponibile: ', 'Microphone unavailable: ') + e.message);
+    tellMedia(e, true);
     return;
   }
   const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -1056,7 +1172,7 @@ function tabMe() {
       <button class="btn danger block" id="out">${T('Togli l\'accesso a questo telefono', 'Remove this phone\'s access')}</button>
     </div>`;
   $('#out').onclick = async () => {
-    if (!confirm(T('Il telefono dovrà chiedere di nuovo l\'accesso. Continuare?', 'The phone will have to ask for access again. Continue?'))) return;
+    if (!(await sure(T('Il telefono dovrà chiedere di nuovo l\'accesso. Continuare?', 'The phone will have to ask for access again. Continue?')))) return;
     await stopCam();
     await stopMic();
     try {

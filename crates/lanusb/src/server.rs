@@ -195,6 +195,9 @@ pub struct Server {
     /// Programmi aperti per una sola volta («Stampa immagini» di una foto),
     /// per numero, con il client che li ha chiesti.
     adhoc_apps: Mutex<HashMap<String, RemoteAppConfig>>,
+    /// Programmi senza icona (programma e quando si è cercata): i client la
+    /// chiedono ogni minuto e cercarla costa mezzo secondo di processore.
+    no_icon: Mutex<HashMap<String, std::time::Instant>>,
     /// Trasmissioni da avviare nell'agente della sessione utente.
     streams: Mutex<std::collections::VecDeque<StreamRequest>>,
     stream_ready: tokio::sync::Notify,
@@ -207,6 +210,8 @@ pub struct Server {
     /// Appunti condivisi tra i PC.
     clip: Arc<crate::clip::hub::Hub>,
     desk: Arc<crate::desk::hub::Hub>,
+    /// Programmi dei PC da guardare dai telefoni.
+    cast: Arc<crate::cast::Hub>,
     /// Porte seriali aperte in AutoShare.
     serial: crate::serialmon::Ports,
     tether: crate::tether::Tether,
@@ -232,6 +237,8 @@ pub struct Server {
     /// Pagina per telefoni e tablet (dalla 0.4).
     portal: Arc<crate::portal::Portal>,
     guests: crate::portal::guests::Guests,
+    /// La rete Wi‑Fi dei clienti.
+    hotspot: crate::portal::hotspot::Hotspot,
     /// Registrazioni delle webcam sul disco del server.
     recordings: Arc<crate::record::Recordings>,
     /// Regolazioni delle webcam scelte (luminosità, contrasto...).
@@ -310,6 +317,7 @@ impl Server {
             images: Arc::new(crate::device_image::DeviceImages::new(&cfg.data_dir)),
             remote: crate::remote::RemoteHubs::default(),
             adhoc_apps: Mutex::new(HashMap::new()),
+            no_icon: Mutex::new(HashMap::new()),
             streams: Mutex::new(Default::default()),
             stream_ready: tokio::sync::Notify::new(),
             events: Arc::new(crate::events::EventLog::with_usage(cfg.data_dir.join("uso.json"))),
@@ -336,6 +344,7 @@ impl Server {
             tunnel_port: std::sync::atomic::AtomicU16::new(0),
             clip: Arc::default(),
             desk: Arc::default(),
+            cast: Arc::default(),
             serial: Default::default(),
             queue_probe: Mutex::new(HashMap::new()),
             print_watch: Mutex::new(Default::default()),
@@ -351,6 +360,7 @@ impl Server {
             scanned: Default::default(),
             portal: crate::portal::Portal::new(&cfg.data_dir),
             guests: crate::portal::guests::Guests::new(&cfg.data_dir),
+            hotspot: crate::portal::hotspot::Hotspot::new(&cfg.data_dir),
             logs: crate::logpack::LogPacks::new(&cfg.data_dir),
             post: Arc::new(crate::post::PostOffice::new(&cfg.data_dir)),
             macs: crate::lan::MacBook::open(&cfg.data_dir.join("schede.json")),
@@ -389,6 +399,7 @@ impl Server {
             .route("/api/v1/update/package/{target}", get(update_package))
             .route("/api/v1/update/check", post(update_check))
             .route("/api/v1/update/install", post(update_install))
+            .route("/api/v1/update/back", post(update_back))
             .route("/api/v1/update/settings", axum::routing::put(update_settings))
             .route("/api/v1/devices/{key}/scan", post(submit_scan))
             .route("/api/v1/devices/{key}/print", post(submit_print).layer(axum::extract::DefaultBodyLimit::max(crate::jobs::MAX_PRINT_BYTES)))
@@ -499,6 +510,7 @@ impl Server {
         // caricamenti compressi (zstd o gzip) accettati in entrata (dalla 0.3.9).
         let r = if self.settings.services.compression { r.layer(crate::transfer::compression_layer()) } else { r };
         r.layer(tower_http::decompression::RequestDecompressionLayer::new())
+            .layer(axum::middleware::from_fn_with_state(self.clone(), crate::portal::hotspot::fence))
             .layer(axum::middleware::from_fn(crate::guard::layer))
             .with_state(self.clone())
     }
@@ -1189,7 +1201,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "motion", "guests", "serial", "reprint", "tether", "disktest", "groups"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "cast", "motion", "guests", "serial", "reprint", "tether", "disktest", "groups"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -1530,7 +1542,15 @@ impl Server {
         if !self.cfg.gather_facts {
             return None;
         }
-        let png = apphost::icon_png(&app.exe)?;
+        let missing = || self.no_icon.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if missing().get(&app.exe).is_some_and(|t| t.elapsed() < Duration::from_secs(6 * 3600)) {
+            return None;
+        }
+        let Some(png) = apphost::icon_png(&app.exe) else {
+            tracing::info!("nessuna icona per «{}» ({}): non si cerca più per 6 ore", app.name, app.exe);
+            missing().insert(app.exe.clone(), std::time::Instant::now());
+            return None;
+        };
         let _ = std::fs::create_dir_all(cache.parent()?);
         let _ = std::fs::write(&cache, &png);
         Some(png)
@@ -1894,6 +1914,22 @@ async fn update_install(State(s): State<Arc<Server>>, ConnectInfo(addr): Connect
     let Some(u) = s.updater.clone() else { return no_updater() };
     match u.install_now() {
         Ok(()) => Ok(Json(u.status())),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")),
+    }
+}
+
+/// Da una versione di prova all'ultima ufficiale, dopo un backup completo.
+async fn update_back(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> ApiResult<serde_json::Value> {
+    loopback_only(&addr)?;
+    let Some(u) = s.updater.clone() else { return no_updater() };
+    let parts: Vec<String> = crate::server_admin::PARTS.iter().map(|(p, _)| p.to_string()).collect();
+    let (dir, manifest) = (s.cfg.data_dir.clone(), s.backup_manifest(&parts));
+    let saved = tokio::task::spawn_blocking(move || crate::server_admin::save_backup(&dir, manifest)).await.ok().flatten();
+    let Some(saved) = saved else {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, lanusb_core::tr!("il backup delle impostazioni non è riuscito: non cambio versione", "the settings backup failed: not changing version"));
+    };
+    match u.go_back() {
+        Ok(v) => Ok(Json(serde_json::json!({ "version": v, "backup": saved }))),
         Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")),
     }
 }
@@ -3447,6 +3483,11 @@ impl Server {
     /// Si aggancia al flusso della webcam `key` (AutoShare, postazione ammessa).
     fn watch_camera(&self, key: &str, client: Option<&str>) -> Result<crate::video::Viewer, (StatusCode, Json<ApiError>)> {
         let fail = |c: StatusCode, m: String| (c, Json(ApiError { error: m }));
+        // Finestra di un programma (chi chiede l'ha controllato `watch_blocking`).
+        if crate::cast::is_key(key) {
+            let feed = self.cast.feed(key).map_err(|e| fail(StatusCode::NOT_FOUND, e))?;
+            return self.video.watch(&format!("cam:{key}"), || Ok(crate::video::Source::External(feed))).map_err(|e| fail(StatusCode::SERVICE_UNAVAILABLE, e));
+        }
         // Fotocamera di un telefono (pagina web).
         if crate::portal::Portal::is_live_key(key) {
             let feed = self.portal.video_feed(key).ok_or_else(|| fail(StatusCode::NOT_FOUND, lanusb_core::tr!("il telefono non sta mandando la fotocamera", "the phone is not sending its camera").into()))?;
@@ -3791,7 +3832,11 @@ async fn camera_preview(State(s): State<Arc<Server>>, who: Option<axum::Extensio
 }
 
 /// La ricerca della videocamera lancia ffmpeg: fuori dal thread delle richieste.
-async fn watch_blocking(s: &Arc<Server>, key: &str, client: Option<String>) -> Result<crate::video::Viewer, (StatusCode, Json<ApiError>)> {
+async fn watch_blocking(s: &Arc<Server>, key: &str, who: &Option<axum::Extension<AuthClient>>, client: Option<String>) -> Result<crate::video::Viewer, (StatusCode, Json<ApiError>)> {
+    // Le finestre dei programmi sono solo per i telefoni autorizzati.
+    if crate::cast::is_key(key) && !who.as_ref().is_some_and(|w| s.portal.is_phone(&w.0.id)) {
+        return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("i programmi si guardano solo dai telefoni autorizzati", "programs can only be watched from authorised phones")));
+    }
     let (s, key) = (s.clone(), key.to_string());
     tokio::task::spawn_blocking(move || s.watch_camera(&key, client.as_deref()))
         .await
@@ -3803,7 +3848,7 @@ async fn video_stream(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectIn
     // Dallo stesso PC (127.0.0.1 col nome del server): niente rete da
     // risparmiare, si manda l'originale senza ricodificare.
     let same_pc = addr.ip().is_loopback() && client.as_deref().is_none_or(|c| c.eq_ignore_ascii_case(&s.cfg.name));
-    let viewer = match watch_blocking(&s, &key, client.clone()).await {
+    let viewer = match watch_blocking(&s, &key, &who, client.clone()).await {
         Ok(v) => v,
         Err(e) => return e.into_response(),
     };
@@ -4077,7 +4122,7 @@ async fn recording_start(State(s): State<Arc<Server>>, who: Option<axum::Extensi
     let Some(exe) = crate::video::find_ffmpeg() else {
         return api_err(StatusCode::SERVICE_UNAVAILABLE, lanusb_core::tr!("ffmpeg manca sul server", "ffmpeg is missing on the server")).into_response();
     };
-    let viewer = match watch_blocking(&s, &key, client.clone()).await {
+    let viewer = match watch_blocking(&s, &key, &who, client.clone()).await {
         Ok(v) => v,
         Err(e) => return e.into_response(),
     };
@@ -4148,7 +4193,7 @@ fn mjpeg_response(viewer: crate::video::Viewer, fps: Option<u32>) -> axum::respo
 
 async fn video_snapshot(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthClient>>, Path(key): Path<String>, Query(q): Query<VideoQuery>) -> axum::response::Response {
     let client = requester(&who, q.client.as_deref());
-    let mut viewer = match watch_blocking(&s, &key, client.clone()).await {
+    let mut viewer = match watch_blocking(&s, &key, &who, client.clone()).await {
         Ok(v) => v,
         Err(e) => return e.into_response(),
     };
@@ -4181,7 +4226,13 @@ async fn require_auth(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let path = req.uri().path();
-    if PUBLIC_PATHS.contains(&path) || crate::portal::guests::public_path(path) || (s.cfg.trust_loopback && addr.ip().is_loopback() && !from_browser(req.headers())) {
+    // Un tunnel o un proxy su questo PC fa sembrare vicino chi è lontano: da
+    // lì niente fiducia, e la pagina dei clienti ha la sua porta.
+    let relayed = addr.ip().is_loopback() && crate::portal::guests::forwarded(req.headers());
+    if relayed && crate::portal::guests::public_path(path) {
+        return (StatusCode::FORBIDDEN, Json(ApiError { error: format!("http://127.0.0.1:{}", crate::portal::guests::OUTSIDE_PORT) })).into_response();
+    }
+    if PUBLIC_PATHS.contains(&path) || crate::portal::guests::public_path(path) || (s.cfg.trust_loopback && addr.ip().is_loopback() && !relayed && !from_browser(req.headers())) {
         return next.run(req).await;
     }
     // Telefono o tablet della pagina web: solo i suoi percorsi.
@@ -4235,6 +4286,10 @@ impl Server {
 
     pub fn guests(&self) -> &crate::portal::guests::Guests {
         &self.guests
+    }
+
+    pub fn hotspot(&self) -> &crate::portal::hotspot::Hotspot {
+        &self.hotspot
     }
 
     pub fn portal_enabled(&self) -> bool {
@@ -4292,7 +4347,7 @@ impl Server {
                 audio.push(item);
             }
         }
-        serde_json::json!({ "video": video, "audio": audio, "server": self.cfg.name })
+        serde_json::json!({ "video": video, "audio": audio, "windows": self.cast.sources(), "server": self.cfg.name })
     }
 
     fn escl_entries(&self) -> Vec<EsclDevice> {
@@ -4782,6 +4837,7 @@ async fn remove_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
     }
     s.clip.kick(&id);
     s.desk.kick(&id);
+    s.cast.kick(&id);
     tracing::info!("client {id} dimenticato");
     StatusCode::NO_CONTENT
 }
@@ -4803,6 +4859,7 @@ async fn rename_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectI
     // Si ricollega con il nome nuovo.
     s.clip.kick(&id);
     s.desk.kick(&id);
+    s.cast.kick(&id);
     StatusCode::NO_CONTENT
 }
 
@@ -4890,6 +4947,17 @@ impl crate::tunnel::Gate for TunnelGate {
         Ok((s.desk.clone(), p.id.clone(), self.approved(p, hash)?))
     }
 
+    fn cast(&self, p: &crate::tunnel::ClientProof, hash: &[u8], peer: IpAddr) -> Result<(Arc<crate::cast::Hub>, String, String), String> {
+        let s = &self.0;
+        if let Some(n) = p.busid.strip_prefix(crate::cast::BUSID_LOCAL) {
+            if !peer.is_loopback() || n.is_empty() || n.len() > 64 {
+                return Err("solo da questo PC".into());
+            }
+            return Ok((s.cast.clone(), String::new(), n.into()));
+        }
+        Ok((s.cast.clone(), p.id.clone(), self.approved(p, hash)?))
+    }
+
     fn admit(&self, p: &crate::tunnel::ClientProof, hash: &[u8], peer: IpAddr) -> Result<crate::tunnel::Admission, String> {
         let s = &self.0;
         // Chi è: postazione approvata, firma con la chiave dell'abbinamento.
@@ -4957,6 +5025,8 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
         None => None,
     };
     let hooks_task = crate::hooks::spawn(server.clone(), stop.clone());
+    let guests_task = crate::portal::guests::outside(server.clone());
+    let hotspot_task = crate::portal::hotspot::spawn(server.clone());
     let rec_cleaner = server.recordings.spawn_cleaner(stop.clone());
     let escl_task = tokio::spawn(crate::escl::announce(server.clone(), listener.local_addr()?.port(), stop.clone()));
     if server.cfg.gather_facts {
@@ -4974,6 +5044,8 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     let res = axum::serve(crate::net::quick(listener), app).with_graceful_shutdown(shutdown).await;
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     escl_task.abort();
+    guests_task.abort();
+    hotspot_task.abort();
     if let Some(t) = portal_task {
         t.abort();
     }
@@ -5207,7 +5279,7 @@ impl Server {
         if usb {
             return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("questa postazione non è ammessa per la scheda Wi‑Fi del server", "this workstation is not allowed for the server's Wi‑Fi adapter")));
         }
-        Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il server non condivide la sua connessione: metti la scheda Wi‑Fi in condivisione o attiva «Condividi la connessione del server» sul server", "the server does not share its connection: share the Wi‑Fi adapter or turn on «Share the server's connection» on the server")))
+        Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il server non condivide la sua connessione: metti la scheda Wi‑Fi in condivisione o attiva «Condividi internet con i client» sul server, in Strumenti → Internet", "the server does not share its connection: share the Wi‑Fi adapter or turn on «Share internet with clients» on the server, in Tools → Internet")))
     }
 
     fn known_client_ip(&self, ip: IpAddr) -> bool {

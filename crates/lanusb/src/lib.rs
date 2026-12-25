@@ -1,7 +1,9 @@
 //! LanUSB: servizio server/client e riga di comando.
 
+pub mod apradio;
 pub mod audio;
 pub mod automation;
+pub mod cast;
 pub mod client;
 pub mod clip;
 pub mod config;
@@ -25,6 +27,7 @@ pub mod printmenu;
 pub mod printq;
 pub mod notify;
 pub mod obs;
+pub mod popup;
 pub mod portal;
 pub mod post;
 pub mod usage;
@@ -59,6 +62,7 @@ pub mod tellfree;
 pub mod tether;
 pub mod server;
 pub mod server_admin;
+pub mod signin;
 pub mod single;
 pub mod client_shortcuts;
 pub mod shortcuts_sync;
@@ -69,5 +73,6 @@ pub mod updater;
 pub mod storage;
 pub mod supervise;
 pub mod stream;
+pub mod usersession;
 pub mod vcam;
 pub mod video;

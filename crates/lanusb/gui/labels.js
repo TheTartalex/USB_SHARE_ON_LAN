@@ -172,7 +172,7 @@ async function pageLabels(main, arg, alive) {
   async function check() { await needQr(list); if (c.code) for (let i = 0; i < pg.length; i++) { const { err } = render(pg[i], +c.dpi); if (err) { page = i; await show(); throw new Error(err); } if (i % 20 === 19) await new Promise((ok) => setTimeout(ok)); } }
   async function work(btn, f) { if (busy) return; busy = true; const t = btn.textContent; btn.disabled = true; try { await f((x) => { btn.textContent = x; }); } catch (e) { toast(e.message, true); } busy = false; if (!alive()) return; btn.textContent = t; show(); }
   $('#la-go').onclick = (e) => work(e.target, async (say) => {
-    await check(); const tot = pg.length; if (tot > 60 && !confirm(L(`Sono ${num0(tot)} stampe separate: vanno in coda una dopo l'altra. Procedere?`, `That is ${num0(tot)} separate prints, queued one after the other. Go ahead?`))) return;
+    await check(); const tot = pg.length; if (tot > 60 && !(await sure(L(`Sono ${num0(tot)} stampe separate: vanno in coda una dopo l'altra. Procedere?`, `That is ${num0(tot)} separate prints, queued one after the other. Go ahead?`)))) return;
     for (let i = 0; i < tot; i++) {
       if (!alive()) return; say(`${i + 1} / ${tot}…`); const b = await blobOf(render(pg[i], +c.dpi).cv, 'image/png');
       await srv(`/devices/${enc(c.printer)}/print?client=${enc(S.me.name)}&name=${enc(`${L('etichette', 'labels')}-${i + 1}.png`)}&settings=${enc(JSON.stringify({ copies: pg[i].k, media: c.media || null, fit: 'fit' }))}`, { method: 'POST', body: b, headers: { 'content-type': 'application/octet-stream' } }).catch((x) => { throw new Error(x.message + (i ? L(` (le prime ${i} sono già in coda)`, ` (the first ${i} are already queued)`) : '')); });

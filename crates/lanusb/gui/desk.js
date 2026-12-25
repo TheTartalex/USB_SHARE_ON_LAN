@@ -1,6 +1,12 @@
 // LanUSB · un mouse e una tastiera per più PC.
 'use strict';
 
+async function pageDesk(main, _arg, alive) {
+  if (!(await ensureConnected())) return needServer(main);
+  main.innerHTML = `<div class="head"><div><h1>${L('Un mouse e una tastiera per più PC', 'One mouse and keyboard for several PCs')}</h1><p class="sub">${L('Il puntatore passa da un PC all’altro oltrepassando il bordo dello schermo.', 'The pointer moves from one PC to the next by crossing the screen edge.')}</p></div><div class="actions"><a class="btn" href="#/strumenti">${L('Strumenti', 'Tools')}</a></div></div><div id="dk2"></div>`;
+  await deskBox($('#dk2'), alive); if (alive() && !$('#dk2').innerHTML.trim()) $('#dk2').innerHTML = `<div class="empty">${L('Il server va aggiornato per questa funzione.', 'The server needs an update for this.')}</div>`;
+}
+
 async function deskBox(box, alive) {
   if (!(await features()).includes('desk')) { box.innerHTML = ''; return; }
   const first = await call('/api/desk', { fresh: true });
@@ -8,7 +14,7 @@ async function deskBox(box, alive) {
   const SIDES = [['up', L('sopra', 'above')], ['left', L('a sinistra', 'left')], ['right', L('a destra', 'right')], ['down', L('sotto', 'below')]];
   const eq = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
   const allowed = (n) => st.allow.some((a) => eq(a, n));
-  box.innerHTML = `<section class="card desk"><div class="clip-h"><h2>${L('Un mouse e una tastiera per più PC', 'One mouse and keyboard for several PCs')}</h2>${swHtml('desk-on', st.on, L('Mouse e tastiera per più PC', 'Mouse and keyboard for several PCs'))}</div>
+  box.innerHTML = `<section class="card desk"><div class="clip-h"><h2>${L('Su questo PC', 'On this PC')}</h2>${swHtml('desk-on', st.on, L('Mouse e tastiera per più PC', 'Mouse and keyboard for several PCs'))}</div>
     <p class="meta">${L('Porti il puntatore oltre il bordo dello schermo e continui sul PC accanto, con la stessa tastiera. Insieme agli appunti condivisi copi di qua e incolli di là.', 'Move the pointer past the edge of the screen and go on working on the PC next to it, with the same keyboard. Together with the shared clipboard you copy here and paste there.')}</p>
     ${first.unsupported ? `<div class="notice">${esc(first.unsupported)}</div>` : ''}
     <div id="dk2-more" class="fold"><div>
