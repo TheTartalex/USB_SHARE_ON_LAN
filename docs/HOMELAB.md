@@ -74,12 +74,15 @@ lanusb automation
 # Token: 3f9c…
 ```
 
+- **Dalla 0.4.13 l'API parte solo se la usi**: la accende il primo `lanusb automation`,
+  o il server MCP, entro pochi secondi. `lanusb automation --off` la spegne. Dove
+  c'era già resta accesa per un mese; se in quel mese qualcuno la chiama, resta.
 - Il token si crea da solo al primo avvio. Sta in `automation.json` nella
   cartella utente di LanUSB: `%LOCALAPPDATA%\LanUSB` su Windows,
   `~/.local/state/lanusb` su Linux, `~/Library/Application Support/LanUSB`
   su macOS. Il file è leggibile solo da te.
 - Per default l'API risponde **solo da questo PC**. Per Home Assistant su
-  un'altra macchina: `lanusb automation --lan on`, poi riavvia l'agente.
+  un'altra macchina: `lanusb automation --lan on`.
 - Nuovo token: `lanusb automation --new-token`.
 - Se la porta 7344 è occupata usa la prima libera fino a 7363.
   `lanusb automation` mostra quella effettiva.

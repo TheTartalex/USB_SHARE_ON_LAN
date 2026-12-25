@@ -438,7 +438,8 @@ print drivers for DNP, Epson, Canon and others	sterowników drukarek DNP, Epson,
 missing: free drivers to print from this server with DNP (DS40, DS80, DS620, DS820, RX1, QW410), Epson SL-D700 and many more	brakuje: wolne sterowniki do drukowania z tego serwera na DNP (DS40, DS80, DS620, DS820, RX1, QW410), Epson SL-D700 i wielu innych
 missing: remote apps in Hidden mode stay visible (Mirror)	brakuje: aplikacje zdalne w trybie Ukryty pozostają widoczne (Lustro)
 Virtual screen	Wirtualny ekran
-present: Hidden mode available	obecny: tryb Ukryty dostępny
+switched off in the Server page: remote apps in Hidden mode stay visible	wyłączony na stronie Serwer: programy zdalne w trybie Ukryty pozostają widoczne
+ready: it only appears while a Hidden program is open	gotowy: pojawia się tylko, gdy otwarty jest ukryty program
 using devices as physical USB	używania urządzeń jako fizyczne USB
 installed with LanUSB (usbip-win2, signed)	instalowany z LanUSB (usbip-win2, podpisany)
 kernel module not loaded (loaded at first use)	moduł jądra niezaładowany (ładuje się przy pierwszym użyciu)
@@ -633,6 +634,8 @@ LanUSB log package\n\nServer: {} · LanUSB {} · {}\nCreated: {} by {}\n\nLogs c
   {} · last seen {}\n	  {} · ostatnio widziany {}\n
 \nIt contains PC names, local network addresses and print job names:\ndo not publish it. User names in paths, e-mails and tokens have been removed.\n	\nZawiera nazwy komputerów, adresy sieci lokalnej i nazwy wydruków:\nnie publikuj go. Nazwy użytkowników w ścieżkach, e-maile i tokeny zostały usunięte.\n
 scan	skanowanie
+Saved. It applies within a few seconds, if LanUSB is running.	Zapisano. Zacznie działać w ciągu kilku sekund, jeśli LanUSB jest uruchomiony.
+Automation API turned off. To turn it on again: lanusb automation	API automatyzacji wyłączone. Aby włączyć ponownie: lanusb automation
 Accept	Akceptuj
 Refuse	Odrzuć
 unsupported system	system nieobsługiwany
@@ -661,6 +664,14 @@ For OBS: "Browser source" http://127.0.0.1:{}/ · "Media source" http://127.0.0.
 Audio for OBS and VLC: "Media source" http://127.0.0.1:{}/audio.wav	Dźwięk dla OBS i VLC: „Źródło multimediów” http://127.0.0.1:{}/audio.wav
 this device has no audio	to urządzenie nie ma dźwięku
 photo too large for JPEG: use TIFF or PNG	zdjęcie za duże dla JPEG: użyj TIFF lub PNG
+this Excel file cannot be read: save it again as .xlsx	nie można odczytać tego pliku Excel: zapisz go ponownie jako .xlsx
+this is an old Excel file (.xls) or is password protected: open it and save it as .xlsx	to stary plik Excel (.xls) lub jest chroniony hasłem: otwórz go i zapisz jako .xlsx
+Price list	Cennik
+no formats with a price were found in the file: it needs two columns, format and price	w pliku nie znaleziono formatów z ceną: potrzebne są dwie kolumny, format i cena
+Price	Cena
+Photos included	Zdjęcia w cenie
+Each extra photo	Każde dodatkowe zdjęcie
+Any other	Dowolny inny
 port {} on this PC is in use: {}	port {} na tym komputerze jest zajęty: {}
 the address does not answer: is the tunnel running?	adres nie odpowiada: czy tunel działa?
 the address answers ({}) but it is not this server: the tunnel must lead to http://127.0.0.1:{}	adres odpowiada ({}), ale to nie ten serwer: tunel musi prowadzić do http://127.0.0.1:{}
@@ -676,6 +687,7 @@ there are no photos yet	nie ma jeszcze zdjęć
 invalid watermark	nieprawidłowy znak wodny
 Photos	Zdjęcia
 invalid name	nieprawidłowa nazwa
+as the customer wants them	tak jak chce klient
 port 80 on this PC is in use ({})	port 80 na tym komputerze jest zajęty ({})
 port 53 on this PC is in use ({})	port 53 na tym komputerze jest zajęty ({})
 first create a sign with “Receive photos”: it is the page customers will see	najpierw utwórz tabliczkę przez „Odbierz zdjęcia”: tę stronę zobaczą klienci
@@ -696,6 +708,40 @@ delivery not found	nie znaleziono dostawy
 only from a paired phone or tablet	tylko ze sparowanego telefonu lub tabletu
 managed only from the server window	zarządza się tym tylko z okna serwera
 unknown phone	nieznany telefon
+write the name of the price list and at least one format	wpisz nazwę cennika i co najmniej jeden format
+too many price lists: delete one	za dużo cenników: usuń jeden
+Digital file	Plik cyfrowy
+Confirmation	Bierzmowanie
+price-lists.xlsx	cenniki.xlsx
+this price list no longer exists	ten cennik już nie istnieje
+order number	numer zamówienia
+Order summary	Podsumowanie zamówienia
+Customer	Klient
+Phone	Telefon
+Address	Adres
+together	razem
+Photos chosen	Wybrane zdjęcia
+Extra photos: {}	Dodatkowe zdjęcia: {}
+Together: {} × {}	Razem: {} × {}
+To add	Dopłata
+Total	Razem
+Notes	Uwagi
+File numbers	Numery plików
+Customer’s signature	Podpis klienta
+Shop copy	Egzemplarz dla sklepu
+Customer copy	Egzemplarz dla klienta
+order reminder, not a tax document	przypomnienie zamówienia, nie jest dokumentem podatkowym
+page {} of {}	strona {} z {}
+Order	Zamówienie
+choose the printer for the summary first	najpierw wybierz drukarkę do podsumowania
+black and white	czarno-białe
+portrait crop	kadr pionowy
+landscape crop	kadr poziomy
+this tablet is no longer connected: connect it again from the PC	ten tablet nie jest już połączony: połącz go ponownie z komputera
+the shop has closed this job	sklep zamknął to zlecenie
+the order has already been confirmed	zamówienie zostało już potwierdzone
+too many tablets: remove one	za dużo tabletów: usuń jeden
+the customer cannot choose on this job: allow it in “Change”	w tym zleceniu klient nie może wybierać: zezwól na to w „Zmień”
 the authority certificate cannot be read	nie można odczytać certyfikatu urzędu
 choose who to send it to	wybierz, do kogo wysłać
 write the message	napisz wiadomość
@@ -733,6 +779,9 @@ window streaming is not available on macOS yet	przesyłanie okien nie jest jeszc
 the program does not open on the server: {}	program nie otwiera się na serwerze: {}
 the program was closed on the server	program został zamknięty na serwerze
 the program did not open any window on the server	program nie otworzył żadnego okna na serwerze
+Picture back on the monitor	Obraz wrócił na monitor
+Windows was only using the virtual screen of LanUSB, which nobody can see.	Windows używał tylko wirtualnego ekranu LanUSB, którego nikt nie widzi.
+virtual screen switched off in the server settings: the program is visible on its screen (Mirror)	wirtualny ekran wyłączony w ustawieniach serwera: program widać na jego ekranie (Lustro)
 virtual screen not installed on the server: the program stays visible on its screen (Mirror). Install it with “lanusb system virtual-display”.	wirtualny ekran nie jest zainstalowany na serwerze: program pozostaje widoczny na jego ekranie (Lustro). Zainstaluj go przez „lanusb system virtual-display”.
 window capture failed	przechwycenie okna nie powiodło się
 JPEG encoding: {}	kodowanie JPEG: {}
@@ -900,7 +949,9 @@ this workstation is not allowed for the server's Wi‑Fi adapter	to stanowisko n
 the server does not share its connection: share the Wi‑Fi adapter or turn on “Share internet with clients” on the server, in Tools → Internet	serwer nie udostępnia połączenia: udostępnij kartę Wi‑Fi lub włącz „Udostępnij internet stanowiskom” na serwerze, w Narzędzia → Internet
 can only be changed on the server	można zmienić tylko na serwerze
 invalid VPN network: {}	nieprawidłowa sieć VPN: {}
+Virtual screen: Windows did not accept the change ({})	Wirtualny ekran: Windows nie przyjął zmiany ({})
 choose what to save	wybierz, co zapisać
+this server cannot be stopped from here	tego serwera nie można stąd zatrzymać
 this server is not the system service: close and restart it by hand	ten serwer nie jest usługą systemową: zamknij go i uruchom ponownie ręcznie
 ports go from 1024 to 65535	porty mają zakres od 1024 do 65535
 each TCP port must differ from the others (and from 3240)	każdy port TCP musi być inny niż pozostałe (i niż 3240)
@@ -941,12 +992,18 @@ you are #{} in the queue	jesteś nr {} w kolejce
 in use by {}	w użyciu przez {}
 working	pracuje
 free	wolne
+Close LanUSB and stop the server?\n\nClients will no longer be able to use the devices of this PC. It starts again when you open LanUSB or at the next power on.	Zamknąć LanUSB i zatrzymać serwer?\n\nStanowiska nie będą już mogły używać urządzeń tego komputera. Uruchomi się ponownie po otwarciu LanUSB lub przy następnym włączeniu.
+Close and stop	Zamknij i zatrzymaj
+The server did not stop: {}	Serwer się nie zatrzymał: {}
 LanUSB · USB devices over the network	LanUSB · urządzenia USB przez sieć
 Disconnect all	Odłącz wszystko
 Open LanUSB	Otwórz LanUSB
 Shared clipboard	Wspólny schowek
 Diagnostics	Diagnostyka
 Settings	Ustawienia
+Close LanUSB (the server stays on)	Zamknij LanUSB (serwer działa dalej)
+Close LanUSB	Zamknij LanUSB
+Close LanUSB and stop the server	Zamknij LanUSB i zatrzymaj serwer
 USB/IP request not allowed in the tunnel (0x{})	żądanie USB/IP niedozwolone w tunelu (0x{})
 device {} is not assigned to this client	urządzenie {} nie jest przydzielone do tego stanowiska
 invalid bus id	nieprawidłowy identyfikator magistrali
@@ -1005,7 +1062,9 @@ the device sends no images (maybe another program uses it) {}	urządzenie nie wy
 reading from the video: {}	odczyt wideo: {}
 the device gives no images: {}	urządzenie nie daje obrazów: {}
 capture interrupted: {}	przechwytywanie przerwane: {}
+free\=libero	wolny
 # finestra
+LanUSB does not answer	LanUSB nie odpowiada
 error {}	błąd {}
 Printer	Drukarka
 Scanner	Skaner
@@ -1232,6 +1291,9 @@ the PC name.	nazwa komputera.
 use a clear one if you have several servers, for example “Lab”.	wybierz czytelną, jeśli masz kilka serwerów, np. „Pracownia”.
 The addresses of this PC on the network.	Adresy tego komputera w sieci.
 clients find it with “Search the network”. If that fails, type one of these on the client.	stanowiska znajdą go przez „Szukaj w sieci”. Jeśli się nie uda, wpisz jeden z nich na stanowisku.
+A screen nobody sees, where programs opened in “Hidden” mode run. It only appears while needed.	Ekran, którego nikt nie widzi: działają na nim programy otwarte w trybie „Ukryty”. Pojawia się tylko wtedy, gdy jest potrzebny.
+hidden programs do not disturb who works at the server.	ukryte programy nie przeszkadzają osobie pracującej przy serwerze.
+Windows no longer sees it: use this if it causes trouble with the mouse or monitors. Hidden programs are visible on the server screen.	Windows już go nie widzi: użyj tego, jeśli sprawia kłopoty z myszą lub monitorami. Ukryte programy są widoczne na ekranie serwera.
 Where the device settings can be changed from.	Skąd można zmieniać ustawienia urządzeń.
 also from approved clients, which can create the log package too.	także z zatwierdzonych stanowisk, które mogą też utworzyć pakiet dzienników.
 only from this PC.	tylko z tego komputera.
@@ -1924,6 +1986,7 @@ Restart now	Uruchom ponownie teraz
 Network addresses	Adresy sieciowe
 clients connected	połączonych stanowisk
 Clients can change the device settings	Stanowiska mogą zmieniać ustawienia urządzeń
+Virtual screen for hidden programs	Wirtualny ekran dla ukrytych programów
 What it offers to the clients	Co oferuje stanowiskom
 Phones and tablets	Telefony i tablety
 Disks as network drives	Dyski jako dyski sieciowe
@@ -2150,6 +2213,11 @@ Only warnings and errors	Tylko ostrzeżenia i błędy
 Search…	Szukaj…
 No entries.	Brak wpisów.
 diagnostic package	pakiet diagnostyczny
+LanUSB has been closed	LanUSB został zamknięty
+LanUSB closed or is being updated	LanUSB zamknął się lub jest aktualizowany
+As soon as it starts again this window reconnects by itself.	Gdy znów się uruchomi, to okno połączy się samo.
+Open it again from its icon: this window reconnects by itself.	Otwórz go ponownie z ikony: to okno połączy się samo.
+Open LanUSB again	Otwórz LanUSB ponownie
 2 × 6 in strips, 3 photos	Paski 5 × 15, 3 zdjęcia
 2 × 6 in strips, 4 photos	Paski 5 × 15, 4 zdjęcia
 4 photos on one sheet	4 zdjęcia na jednym arkuszu
@@ -2569,6 +2637,14 @@ Can mark the photos they want	Może zaznaczać wybrane zdjęcia
 Can download the originals (otherwise only small previews)	Może pobrać oryginały (inaczej tylko małe podglądy)
 Text over the previews, such as the shop’s name (optional)	Tekst na podglądach, np. nazwa sklepu (opcjonalnie)
 With the text the customer can view them full screen; without it they stay small. A screenshot cannot be prevented: that is why the previews also show the title, the customer’s name and the order number.	Z tekstem klient może oglądać je na pełnym ekranie; bez niego pozostają małe. Zrzutu ekranu nie da się uniemożliwić: dlatego na podglądach widać też tytuł, imię klienta i numer zamówienia.
+Fill in from a price list	Wypełnij z cennika
+choose…	wybierz…
+The customer sees the prices	Klient widzi ceny
+only at the end, before confirming	dopiero na końcu, przed potwierdzeniem
+always, while choosing	zawsze, podczas wybierania
+never: you tell them the total	nigdy: kwotę podajesz Ty
+Photos included (empty = no limit)	Zdjęcia w cenie (puste = dowolnie)
+Price of each extra photo	Cena każdego dodatkowego zdjęcia
 Formats to choose from, one per line, with the price if you like (optional)	Formaty do wyboru, po jednym w wierszu, z ceną, jeśli chcesz (opcjonalnie)
 Only people who scan the QR code can open it. Everyone sees only their own things.	Otworzy ją tylko ten, kto zeskanuje kod QR. Każdy widzi tylko swoje rzeczy.
 Create the QR code	Utwórz kod QR
@@ -2614,12 +2690,90 @@ This PC already uses the Wi‑Fi adapter for its own connection, which may slow 
 Turning the network on…	Włączanie sieci…
 Customer network off.	Sieć dla klientów wyłączona.
 On: print the sign with the two QR codes.	Włączona: wydrukuj tabliczkę z dwoma kodami QR.
+Add a tablet	Dodaj tablet
+An iPad or Android tablet that belongs to the shop, on your Wi‑Fi. Connect it only once: then you send it the job from the PC and the customer chooses the photos.	iPad lub tablet z Androidem należący do sklepu, w twojej sieci Wi‑Fi. Łączysz go tylko raz: potem wysyłasz mu zlecenie z komputera, a klient wybiera zdjęcia.
+Tablet name	Nazwa tabletu
+Counter iPad	iPad na ladzie
+Text while waiting, such as the shop’s name	Napis podczas oczekiwania, na przykład nazwa sklepu
+Continue	Dalej
+Point the tablet’s camera at this code and open the page.	Skieruj aparat tabletu na ten kod i otwórz stronę.
+On iPad: tap Share, “Add to Home Screen”, and open LanUSB from there. That way it is full screen.	Na iPadzie: stuknij Udostępnij, „Do ekranu początkowego”, i otwórz LanUSB stamtąd. Wtedy zajmuje cały ekran.
+To keep customers on the page turn on Guided Access: the steps are on the tablet, at the bottom.	Aby klient nie wyszedł ze strony, włącz Dostęp nadzorowany: instrukcja jest na tablecie, na dole.
+Waiting for the tablet…	Czekam na tablet…
+The code opens only this tablet: do not print it or leave it in view.	Kod otwiera tylko ten tablet: nie drukuj go i nie zostawiaj na widoku.
+✓ Connected	✓ Połączony
+off or away	wyłączony lub poza zasięgiem
+Send to the tablet	Wyślij na tablet
+Choice	Wybór
+new, for another customer	nowy, dla innego klienta
+resume	wznów
+No name	Bez imienia
+More than one person? Tick a tablet for each: they work together on the same order.	Kilka osób? Zaznacz tablet dla każdej: pracują razem nad tym samym zamówieniem.
+With the text over the photos	Z napisem na zdjęciach
+A tablet you chose already has another job open: the choice made so far stays saved and can be resumed.	Na wybranym tablecie jest już otwarte inne zlecenie: dotychczasowy wybór pozostaje zapisany i można do niego wrócić.
+Opened on {} tablets	Otwarto na tabletach: {}
+Opened on {}	Otwarto na: {}
+It opens as soon as {} is on	Otworzy się, gdy tylko {} się włączy
+Full name	Imię i nazwisko
+Price list	Cennik
+the one of the job	ten ze zlecenia
+The customer can fill in at the end what you leave empty.	To, co zostawisz puste, klient może uzupełnić na końcu.
+Customer details	Dane klienta
+Any other	Dowolny inny
+Cheaper together	Razem taniej
+For example the print and the file of the same photo. A format called “file” or “digital” counts only once per photo and is not printed.	Na przykład odbitka i plik tego samego zdjęcia. Format o nazwie „plik” lub „cyfrowy” liczy się tylko raz na zdjęcie i nie jest drukowany.
+Add two products…	Dodaj dwa produkty…
+Choose the two products.	Wybierz dwa produkty.
+Enter the amount.	Wpisz kwotę.
+One of the two formats has no price.	Jeden z dwóch formatów nie ma ceny.
+{}: {} more instead of {}	{}: dopłata {} zamiast {}
+This is not cheaper: it is not applied.	Tak nie jest taniej: nie zostanie zastosowane.
+Together {} instead of {}	Razem {} zamiast {}
+First product	Pierwszy produkt
+Second product	Drugi produkt
+How it is priced	Sposób liczenia
+together cost	razem kosztują
+discount of	rabat
+the second costs	drugi kosztuje
+Amount	Stopień
+Change the price list	Zmień cennik
+New price list	Nowy cennik
+E.g. Confirmations 2027	Np. Bierzmowania 2027
+Formats, one per line, with the price	Formaty, po jednym w wierszu, z ceną
+Price lists found in the file	Cenniki znalezione w pliku
+updates the existing one	aktualizuje istniejący
+{} photos included	zdjęcia w cenie: {}
+{} each extra photo	{} za każde dodatkowe zdjęcie
+{} formats	formaty: {}
+1 combination	1 zestaw
+{} combinations	Zestawy: {}
+Price lists	Cenniki
+Choose one when you prepare a job, or assign one to a single customer. Anyone who already has a price list keeps those prices even if you change it later.	Wybierz cennik podczas przygotowywania zlecenia albo przypisz go jednemu klientowi. Kto ma już cennik, zachowuje te ceny, nawet jeśli później go zmienisz.
+No price lists yet.	Nie ma jeszcze cenników.
+New…	Nowy…
+Load from Excel…	Wczytaj z Excela…
+Save to Excel	Zapisz w Excelu
+Download an Excel example	Pobierz przykład w Excelu
+In the file: one sheet per price list, the format in one column and the price in another. A combination is a row “15×20 + Digital file” with the price of the two together. Both .xlsx and .csv work.	W pliku: jeden arkusz na cennik, format w jednej kolumnie, a cena w drugiej. Zestaw to wiersz „15×20 + Plik cyfrowy” z ceną za oba razem. Działają pliki .xlsx i .csv.
+price-lists.xlsx	cenniki.xlsx
+Delete the price list “{}”?	Usunąć cennik „{}”?
+Order summary	Podsumowanie zamówienia
+A sheet with the numbers of the chosen photos, formats, copies, edits, contacts and total. One copy for you and one for the customer, in their language.	Kartka z numerami wybranych zdjęć, formatami, liczbą odbitek, poprawkami, kontaktem i sumą. Jeden egzemplarz dla Ciebie i jeden dla klienta, w jego języku.
+At the top: shop name, address, phone	U góry: nazwa sklepu, adres, telefon
+At the bottom (optional): opening hours, a thank‑you	Na dole (opcjonalnie): godziny otwarcia, podziękowanie
+Privacy (optional): how you use customers’ details	Prywatność (opcjonalnie): jak używasz danych klientów
+Empty: LanUSB says that the details are used only for the order, stay on this server and are deleted with the order.	Puste: LanUSB informuje, że dane służą tylko do zamówienia, pozostają na tym serwerze i są usuwane razem z zamówieniem.
+Server printer	Drukarka serwera
+none: I print it from the PDF	żadna: wydrukuję z pliku PDF
+Print both copies automatically when the customer confirms	Drukuj automatycznie oba egzemplarze, gdy klient potwierdzi
 Ready to collect	Gotowe do odbioru
 Being prepared	W przygotowaniu
 Scan the code and send your photos to print	Zeskanuj kod i wyślij zdjęcia do druku
 One QR code and the customer sends you photos to print, or looks at theirs and chooses. No app, no memory sticks, no e‑mail.	Jeden kod QR i klient wysyła zdjęcia do druku albo ogląda swoje i wybiera. Bez aplikacji, bez pendrive’ów, bez e‑maili.
 For a monitor at the counter: the numbers being prepared and those to collect, without names	Na monitor przy ladzie: numery w przygotowaniu i do odbioru, bez imion
 Number board	Tablica numerów
+Price lists…	Cenniki…
+Printed summary…	Wydruk podsumowania…
 Hand over photos…	Przekaż zdjęcia…
 Receive photos…	Odbierz zdjęcia…
 The server needs LanUSB 0.4.4.	Serwer potrzebuje LanUSB 0.4.4.
@@ -2628,17 +2782,35 @@ expired	wygasło
 less than an hour	mniej niż godzina
 {} more hours	jeszcze {} godz.
 {} more days	jeszcze {} dni
+In the package	W pakiecie
+{} chosen of {} included	wybrano {}, w cenie {}
+{} extra	dodatkowo {}
 {} photos, {} {}	zdjęcia: {}, {} {}
+Together	Razem
 Total	Razem
 Order number	Numer zamówienia
-No name	Bez imienia
+choosing on {}	wybiera na: {}
+choice not finished	wybór niedokończony
 {} files · {}	pliki: {} · {}
 {} chosen	wybrane: {}
+, {} maybe	, może: {}
+Tablets…	Tablety…
+Resume on the tablet	Wznów na tablecie
 The customer’s phone shows it is ready to collect	Na telefonie klienta pojawi się, że można odebrać
 ✓ Ready	✓ Gotowe
+price list	cennik
+Customer details…	Dane klienta…
+Summary…	Podsumowanie…
 One photo has a very low resolution and may print grainy	Jedno zdjęcie ma bardzo niską rozdzielczość i może wyjść ziarniste
 {} photos have a very low resolution and may print grainy	Zdjęcia o bardzo niskiej rozdzielczości ({}) mogą wyjść ziarniste
 The customer was told.	Klient został powiadomiony.
+cropped to portrait	przycięte pionowo
+cropped to landscape	przycięte poziomo
+in black and white	czarno-białe
+original	oryginał
+1 photo chosen and then removed	1 zdjęcie wybrane, a potem usunięte
+{} photos chosen and then removed	Zdjęcia wybrane, a potem usunięte: {}
+now a maybe	teraz „może”
 The printed sign ({}) works only from your Wi‑Fi: print it again and it will work anywhere.	Wydrukowana tabliczka ({}) działa tylko z Twojego Wi‑Fi: wydrukuj ją ponownie, a będzie działać wszędzie.
 The printed sign no longer works: it leads to {}, but the server’s address has changed. Give the server that address again in the router, or print the sign again.	Wydrukowana tabliczka już nie działa: prowadzi do {}, ale adres serwera się zmienił. Przywróć serwerowi ten adres w routerze albo wydrukuj tabliczkę ponownie.
 The phone page is off on this server.	Strona dla telefonów jest wyłączona na tym serwerze.
@@ -2649,11 +2821,12 @@ Copy link	Kopiuj link
 receives photos	odbiera zdjęcia
 for download	do pobrania
 to look at	do obejrzenia
+Send to the tablet…	Wyślij na tablet…
 Add photos…	Dodaj zdjęcia…
 {} photos ready	gotowe zdjęcia: {}
 Still empty: add the photos.	Jeszcze puste: dodaj zdjęcia.
 Nobody yet. Print the sign and put it on the counter, or have this QR code scanned.	Jeszcze nikt. Wydrukuj tabliczkę i postaw na ladzie albo daj ten kod QR do zeskanowania.
-The customer has not chosen yet.	Klient jeszcze nie wybrał.
+No choices yet: have the QR code scanned, or send the job to the shop’s tablet.	Jeszcze nic nie wybrano: daj do zeskanowania kod QR lub wyślij zlecenie na tablet sklepu.
 Server address in the QR code	Adres serwera w kodzie QR
 Create a QR code	Utwórz kod QR
 “Receive photos” for a fixed sign on the counter, “Hand over photos” for finished work.	„Odbierz zdjęcia” dla stałej tabliczki na ladzie, „Przekaż zdjęcia” dla gotowej pracy.
@@ -2675,6 +2848,12 @@ You can also turn on “Mobile hotspot” yourself in the Windows settings, with
 The page does not open by itself	Strona nie otwiera się sama
 The second QR code on the sign still works.	Drugi kod QR na tabliczce i tak działa.
 Turn on…	Włącz…
+finished	zakończono
+{} of {}	{} z {}
+Shop tablet	Tablet sklepu
+Prepare the photos with “Hand over photos…”, then press “Send to the tablet…”.	Przygotuj zdjęcia przez „Przekaż zdjęcia…”, a potem naciśnij „Wyślij na tablet…”.
+Hand the customer one of the shop’s iPads or tablets: they choose their photos at ease and the choice arrives here.	Daj klientowi iPada lub tablet sklepu: spokojnie wybierze zdjęcia, a wybór trafi tutaj.
+Add a tablet…	Dodaj tablet…
 One set of photos to collect with the QR code	Jedna seria zdjęć do odebrania kodem QR
 {} sets of photos to collect with the QR code	serie zdjęć do odebrania kodem QR: {}
 deleted by themselves after one day	usuną się same po jednym dniu
@@ -2682,7 +2861,15 @@ Delete now	Usuń teraz
 Delete the booth photos from the server? People who have not downloaded them yet will no longer be able to.	Usunąć zdjęcia z fotobudki z serwera? Kto ich jeszcze nie pobrał, nie będzie już mógł.
 Delete “{}” with all its photos? The QR code stops working{}.	Usunąć „{}” ze wszystkimi zdjęciami? Kod QR przestanie działać{}.
  and the printed sign must be thrown away: a new one will have a different code	 i wydrukowaną tabliczkę trzeba wyrzucić: nowa będzie miała inny kod
+Close the job open on {}? The choice made so far stays saved.	Zamknąć zlecenie otwarte na: {}? Dotychczasowy wybór pozostaje zapisany.
+Remove {}? To use it again it must be connected again.	Usunąć: {}? Aby użyć go ponownie, trzeba będzie znów go połączyć.
 Remove “{}” from the customer’s photos?	Usunąć „{}” ze zdjęć klienta?
+both	oba
+for the shop	dla sklepu
+for the customer	dla klienta
+Heading and printer…	Nagłówek i drukarka…
+Open the PDF	Otwórz PDF
+Sent to “{}”	Wysłano do „{}”
 Delete what {} sent?	Usunąć to, co wysłał(a) {}?
 this customer	ten klient
 photos	zdjęcia
@@ -2798,7 +2985,6 @@ Photo not readable	Nie można odczytać zdjęcia
 Compare	Porównanie
 Slider	Suwak
 Transparency	Przezroczystość
-Amount	Stopień
 Pick an earlier photo: it shows over the video, to put everything back in the same position or to see what changed.	Wybierz wcześniejsze zdjęcie: pojawi się na obrazie wideo, by ustawić wszystko tak samo lub zobaczyć zmiany.
 Use the current picture	Użyj bieżącego obrazu
 From a file…	Z pliku…
@@ -3219,6 +3405,8 @@ Time\=Ora	Godzina
 of\=su	z
 Watching\=In ascolto	Nasłuchuje
 Shared\=Condivisi	Udostępnione
+All\=Tutte	Wszystkie
+free\=libero	wolny
 # telefono
 Document	Dokument
 Black & white	Czarno-białe
@@ -3423,6 +3611,105 @@ Plain connection (HTTP): camera and microphone need HTTPS.	Zwykłe połączenie 
 Add this page to the Home screen from the browser menu to open it like an app.	Dodaj tę stronę do ekranu głównego z menu przeglądarki, aby otwierać ją jak aplikację.
 Remove this phone's access	Odbierz dostęp temu telefonowi
 The phone will have to ask for access again. Continue?	Telefon będzie musiał ponownie poprosić o dostęp. Kontynuować?
+Tablet disconnected	Tablet odłączony
+No network: your choices are saved as soon as it is back	Brak sieci: wybór zapisze się, gdy tylko wróci
+The order has been confirmed	Zamówienie zostało potwierdzone
+Another tablet reopened the order	Inny tablet ponownie otworzył zamówienie
+The shop has updated the photos	Sklep zaktualizował zdjęcia
+The shop has updated formats or prices	Sklep zaktualizował formaty lub ceny
+You are now choosing together, on more tablets	Teraz wybieracie razem, na kilku tabletach
+Your photos will open here in a moment.	Twoje zdjęcia otworzą się tu za chwilę.
+Full screen: in Safari tap Share, then “Add to Home Screen”, and open LanUSB from there.	Pełny ekran: w Safari stuknij Udostępnij, potem „Do ekranu początkowego”, i otwórz LanUSB stamtąd.
+Always on: Settings › Display & Brightness › Auto-Lock › Never.	Zawsze włączony: Ustawienia › Ekran i jasność › Autoblokada › Nigdy.
+Always on: in the display settings choose the longest screen timeout.	Zawsze włączony: w ustawieniach ekranu wybierz najdłuższy czas wygaszania.
+Customers cannot leave this page: Settings › Accessibility › Guided Access. Then open this page and triple-click the side (or Home) button.	Klient nie wyjdzie z tej strony: Ustawienia › Dostępność › Dostęp nadzorowany. Potem otwórz tę stronę i naciśnij trzy razy przycisk boczny (lub początkowy).
+Customers cannot leave this page: use “App pinning” in the tablet’s security settings.	Klient nie wyjdzie z tej strony: użyj „Przypinania aplikacji” w ustawieniach zabezpieczeń tabletu.
+1 photo	1 zdjęcie
+Hello {}!	Cześć, {}!
+Hello!	Cześć!
+Your package includes <b>{}</b>	Twój pakiet obejmuje <b>{}</b>
+, each extra photo {}	, każde dodatkowe zdjęcie {}
+, any others are extra	, pozostałe są dodatkowo płatne
+You are choosing together with {}: everyone sees the same choices.	Wybieracie razem z {}: wszyscy widzą te same wybory.
+<b>Yes</b>, I want it	<b>Tak</b>, chcę je
+<b>Maybe</b>, I’ll look again later	<b>Może</b>, wrócę do niego
+<b>No</b>, not this one	<b>Nie</b>, tego nie
+Continue where you left off	Wróć tam, gdzie skończyłeś
+To see	Do obejrzenia
+Yes	Tak
+Maybe	Może
+No	Nie
+Photo size	Wielkość zdjęć
+Review and confirm	Sprawdź i potwierdź
+{} of you	Osób: {}
+You have seen them all 🎉	Wszystkie obejrzane 🎉
+Nothing here yet	Tu jeszcze nic nie ma
+{} of {} chosen	wybrano {} z {}
+1 chosen	wybrano 1
+{} chosen	wybrane: {}
+{} extra	dodatkowo {}
+{} of {} seen	obejrzano {} z {}
+Close this job?	Zamknąć to zlecenie?
+The choice made so far stays saved: it can be resumed from the PC.	Dotychczasowy wybór pozostaje zapisany: można go wznowić z komputera.
+Continue	Dalej
+How many copies?	Ile odbitek?
+One less	Jedno mniej
+One more	Jedno więcej
+Add {}: <b>cheaper together</b>	Dodaj {}: <b>razem taniej</b>
+Add {}: <b>{}</b> instead of {}	Dodaj {}: <b>{}</b> zamiast {}
+Together: {} + {}	Razem: {} + {}
+This photo	To zdjęcie
+A note for us about this photo	Uwaga dla nas do tego zdjęcia
+What would you like?	Czego sobie życzysz?
+E.g. remove the reflection on the glasses, brighter	Np. usunąć odbicie w okularach, jaśniejsze
+Crop	Przytnij
+Move the frame, pull the corners	Przesuń ramkę, pociągnij za rogi
+Landscape	Poziomo
+Portrait	Pionowo
+Back to the photos	Wróć do zdjęć
+Black and white	Czarno-białe
+Compare	Porównanie
+Note	Uwaga
+That was the last one: now review your choices	To było ostatnie: teraz sprawdź swój wybór
+We will print it like this. Tap again to go back to colour.	Tak je wydrukujemy. Dotknij ponownie, aby wrócić do koloru.
+Your choice	Twój wybór
+You still have 1 photo marked as maybe.	Masz jeszcze 1 zdjęcie oznaczone „może”.
+You still have {} photos marked as maybe.	Zdjęcia oznaczone „może”: {}.
+Look at it again	Obejrzyj ponownie
+Look at them again	Obejrzyj ponownie
+You can choose 1 more at no extra cost.	Możesz wybrać jeszcze 1 bez dopłaty.
+You can choose {} more at no extra cost.	Bez dopłaty możesz wybrać jeszcze {}.
+Photos chosen	Wybrane zdjęcia
+Together: {} × {}	Razem: {} × {}
+We will tell you the total at the counter.	Kwotę podamy przy ladzie.
+To add	Dopłata
+Total	Razem
+Notes for us (optional)	Uwagi dla nas (opcjonalnie)
+Write here anything we should know	Wpisz tu wszystko, co powinniśmy wiedzieć
+Your details	Twoje dane
+Full name	Imię i nazwisko
+Address (optional)	Adres (opcjonalnie)
+They stay at the shop, together with this order.	Pozostają w sklepie, razem z tym zamówieniem.
+How we use your details	Jak używamy Twoich danych
+Confirm the choice	Potwierdź wybór
+Write your name so the shop can find you	Wpisz imię, żeby sklep Cię odnalazł
+Check the e‑mail: something is missing	Sprawdź adres e‑mail: czegoś brakuje
+Leave a phone number or an e‑mail so we can let you know. If you would rather not, confirm again.	Zostaw telefon lub e‑mail, abyśmy mogli dać Ci znać. Jeśli wolisz nie, potwierdź jeszcze raz.
+Confirm for everyone?	Potwierdzić za wszystkich?
+{} is choosing on this order too: after you confirm, it closes for everyone.	{} też wybiera w tym zamówieniu: po potwierdzeniu zamknie się ono dla wszystkich.
+Wait	Czekaj
+No network: try again in a moment	Brak sieci: spróbuj ponownie za chwilę
+Your details and your choices, including the photos you remove, are used only for this order. They stay on the computer of {} and are deleted together with the order.	Twoje dane i wybory, także usunięte zdjęcia, służą tylko do tego zamówienia. Pozostają na komputerze {} i są usuwane razem z zamówieniem.
+On {} at the latest.	Najpóźniej {}.
+You can ask the shop to show, correct or delete them earlier.	Możesz poprosić sklep o wgląd, poprawienie lub wcześniejsze usunięcie.
+Thank you {}!	Dziękujemy, {}!
+Thank you!	Dziękujemy!
+Your number	Twój numer
+Your summary is being printed.	Twoje podsumowanie jest drukowane.
+Scan the code to get the summary on your phone	Zeskanuj kod, aby mieć podsumowanie w telefonie
+You can hand the tablet back at the counter.	Możesz oddać tablet przy ladzie.
+I want to change something	Chcę coś zmienić
 Type\=Scrivi	Wpisz
 Shared\=Condivisi	Udostępnione
 Camera\=Camera	Aparat
+All\=Tutte	Wszystkie

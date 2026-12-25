@@ -54,7 +54,7 @@ const LOCAL_IDLE_MS: u64 = 1500;
 /// Un'immagine uguale alla precedente si rimanda solo ogni tanto.
 const KEEPALIVE: Duration = Duration::from_secs(2);
 
-fn dpi() {
+pub(super) fn dpi() {
     // Coordinate e immagini in pixel veri anche con la scala al 125-150 %.
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -65,7 +65,7 @@ fn h(v: isize) -> HWND {
     v as HWND
 }
 
-fn rect_of(hwnd: HWND) -> Option<RECT> {
+pub(super) fn rect_of(hwnd: HWND) -> Option<RECT> {
     let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     (unsafe { GetWindowRect(hwnd, &mut r) } != 0).then_some(r)
 }
@@ -103,7 +103,7 @@ unsafe extern "system" fn enum_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
     1
 }
 
-fn class_of(hwnd: HWND) -> String {
+pub(super) fn class_of(hwnd: HWND) -> String {
     let mut buf = [0u16; 64];
     let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
@@ -190,7 +190,7 @@ fn classify(all: &[isize], sticky_main: isize) -> Vec<Win> {
 
 // ------------------------------------------------------------ schermo virtuale
 
-fn wide_str(buf: &[u16]) -> String {
+pub(super) fn wide_str(buf: &[u16]) -> String {
     let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..n])
 }
@@ -200,7 +200,7 @@ fn wide_z(s: &str) -> Vec<u16> {
 }
 
 /// Monitor collegati al desktop: (nome, rettangolo, è virtuale).
-fn monitors() -> Vec<(String, Rect, bool)> {
+pub(super) fn monitors() -> Vec<(String, Rect, bool)> {
     use windows_sys::Win32::Graphics::Gdi::{EnumDisplayDevicesW, EnumDisplaySettingsW, DEVMODEW, DISPLAY_DEVICEW};
     let mut out = Vec::new();
     // Con due schede video le uscite sono anche più di 16: quella virtuale,
@@ -320,10 +320,7 @@ pub fn attach_virtual_display(extend: bool) -> bool {
         if !wait_virtual_display(3000) {
             // Senza una disposizione estesa già salvata la chiamata sopra può
             // non bastare: lo stesso comando di Win+P la crea.
-            use std::os::windows::process::CommandExt;
-            let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join(r"System32\DisplaySwitch.exe");
-            let r = std::process::Command::new(&exe).arg("/extend").creation_flags(0x0800_0000).spawn().map(drop);
-            tracing::info!("schermo virtuale: DisplaySwitch /extend: {r:?}");
+            let _ = display_switch("/extend");
             wait_virtual_display(5000);
         }
     }
@@ -375,7 +372,10 @@ pub fn is_virtual_display(device_string: &str) -> bool {
 /// [`virtual_monitor_origin`]) e restituisce dove sta.
 fn place_virtual_monitor() -> Option<Rect> {
     use windows_sys::Win32::Graphics::Gdi::{ChangeDisplaySettingsExW, EnumDisplaySettingsW, DEVMODEW};
-    attach_virtual_display(false);
+    if !attach_virtual_display(false) && virtual_monitor_waiting() && monitors().len() == 1 && active_outputs() == 1 {
+        // Con un monitor solo «Estendi» non cambia niente di quello che si vede.
+        attach_virtual_display(true);
+    }
     let mons = monitors();
     let (name, vr, _) = mons.iter().find(|m| m.2)?.clone();
     let real: Vec<Rect> = mons.iter().filter(|m| !m.2).map(|m| m.1).collect();
@@ -402,7 +402,161 @@ fn place_virtual_monitor() -> Option<Rect> {
     Some(vr)
 }
 
-fn to_rect(r: &RECT) -> Rect {
+/// Scrive posizione e, con `size`, dimensioni di uno schermo; vale solo dopo
+/// [`apply_layout`]. Dimensioni zero = fuori dal desktop.
+fn stage(name: &str, at: (i32, i32), size: Option<(u32, u32)>, first: bool) -> i32 {
+    use windows_sys::Win32::Graphics::Gdi::{ChangeDisplaySettingsExW, DEVMODEW};
+    let wname = wide_z(name);
+    // SAFETY: nome terminato da zero, struttura con la sua dimensione.
+    unsafe {
+        let mut dm: DEVMODEW = std::mem::zeroed();
+        dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+        dm.Anonymous1.Anonymous2.dmPosition.x = at.0;
+        dm.Anonymous1.Anonymous2.dmPosition.y = at.1;
+        dm.dmFields = 0x20; // DM_POSITION
+        if let Some((w, h)) = size {
+            (dm.dmPelsWidth, dm.dmPelsHeight) = (w, h);
+            dm.dmFields |= 0x80000 | 0x100000; // DM_PELSWIDTH | DM_PELSHEIGHT
+        }
+        // CDS_UPDATEREGISTRY | CDS_NORESET, e CDS_SET_PRIMARY per il primo.
+        ChangeDisplaySettingsExW(wname.as_ptr(), &dm, std::ptr::null_mut(), 0x1 | 0x1000_0000 | if first { 0x10 } else { 0 }, std::ptr::null())
+    }
+}
+
+fn apply_layout() -> i32 {
+    // SAFETY: i puntatori nulli applicano quello che è stato scritto.
+    unsafe { windows_sys::Win32::Graphics::Gdi::ChangeDisplaySettingsExW(std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), 0, std::ptr::null()) }
+}
+
+/// Toglie lo schermo virtuale dal desktop: il driver resta installato e
+/// [`attach_virtual_display`] lo rimette quando serve.
+pub(super) fn detach_virtual_display() -> bool {
+    let mons = monitors();
+    if !mons.iter().any(|m| !m.2) {
+        return false;
+    }
+    for (name, r, _) in mons.iter().filter(|m| m.2) {
+        let (a, b) = (stage(name, (r.x, r.y), Some((0, 0)), false), apply_layout());
+        tracing::info!("schermo virtuale: tolto dal desktop: risultati {a}, {b}");
+    }
+    !virtual_display_present()
+}
+
+/// Il primo monitor vero torna quello principale (barra e icone).
+pub(super) fn make_real_first() -> bool {
+    let mons = monitors();
+    let (real, virt): (Vec<_>, Vec<_>) = mons.iter().partition(|m| !m.2);
+    let Some(head) = real.first() else { return false };
+    let rects: Vec<Rect> = real.iter().map(|m| m.1).collect();
+    let (moved, origin) = super::screen::shifted(&rects, head.1.x, head.1.y);
+    let mut res: Vec<i32> = real.iter().zip(&moved).enumerate().map(|(i, (m, r))| stage(&m.0, (r.x, r.y), None, i == 0)).collect();
+    res.extend(virt.iter().map(|m| stage(&m.0, origin, None, false)));
+    res.push(apply_layout());
+    tracing::info!("monitor vero di nuovo principale: risultati {res:?}");
+    monitors().iter().any(|m| !m.2 && (m.1.x, m.1.y) == (0, 0))
+}
+
+fn real_shown(ms: u64) -> bool {
+    let until = Instant::now() + Duration::from_millis(ms);
+    loop {
+        if monitors().iter().any(|m| !m.2) {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Si vede solo lo schermo virtuale: rimette l'immagine sul monitor vero.
+pub(super) fn bring_back_real() -> bool {
+    use windows_sys::Win32::Devices::Display::{SetDisplayConfig, SDC_ALLOW_CHANGES, SDC_APPLY, SDC_SAVE_TO_DATABASE, SDC_TOPOLOGY_EXTEND, SDC_USE_SUPPLIED_DISPLAY_CONFIG};
+    // «Estendi» accende tutti i monitor collegati, quindi anche quello vero.
+    // SAFETY: senza elenchi Windows usa la disposizione che ha salvato.
+    let r = unsafe { SetDisplayConfig(0, std::ptr::null(), 0, std::ptr::null(), SDC_APPLY | SDC_TOPOLOGY_EXTEND) };
+    tracing::info!("monitor vero: «Estendi»: risultato {r}");
+    if !real_shown(2500) {
+        // Solo il monitor vero, scelto per nome tra quelli collegati.
+        if let Some(mut p) = outputs(true).into_iter().find(|p| p.targetInfo.targetAvailable != 0 && !virtual_adapter(p.targetInfo.adapterId)) {
+            const INVALID: u32 = 0xffff_ffff; // DISPLAYCONFIG_PATH_MODE_IDX_INVALID
+            p.sourceInfo.Anonymous.modeInfoIdx = INVALID;
+            p.targetInfo.Anonymous.modeInfoIdx = INVALID;
+            p.flags = 1; // DISPLAYCONFIG_PATH_ACTIVE
+            // SAFETY: un percorso valido, nessuna modalità: le sceglie Windows.
+            let r = unsafe { SetDisplayConfig(1, &p, 0, std::ptr::null(), SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE) };
+            tracing::info!("monitor vero: acceso da solo: risultato {r}");
+        }
+        if !real_shown(2500) {
+            let _ = display_switch("/extend");
+            if !real_shown(5000) {
+                return false;
+            }
+        }
+    }
+    make_real_first() || real_shown(0)
+}
+
+/// Lo stesso comando di Win+P.
+fn display_switch(arg: &str) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join(r"System32\DisplaySwitch.exe");
+    let r = std::process::Command::new(&exe).arg(arg).creation_flags(0x0800_0000).spawn().map(drop);
+    tracing::info!("DisplaySwitch {arg}: {r:?}");
+    r
+}
+
+/// Collegamenti tra schede video e monitor (`all`: anche quelli spenti).
+fn outputs(all: bool) -> Vec<windows_sys::Win32::Devices::Display::DISPLAYCONFIG_PATH_INFO> {
+    use windows_sys::Win32::Devices::Display::{GetDisplayConfigBufferSizes, QueryDisplayConfig, QDC_ALL_PATHS, QDC_ONLY_ACTIVE_PATHS};
+    let flags = if all { QDC_ALL_PATHS } else { QDC_ONLY_ACTIVE_PATHS };
+    // Può cambiare tra la domanda e la risposta: si riprova.
+    for _ in 0..3 {
+        let (mut np, mut nm) = (0u32, 0u32);
+        // SAFETY: elenchi grandi quanto Windows ha appena detto.
+        unsafe {
+            if GetDisplayConfigBufferSizes(flags, &mut np, &mut nm) != 0 {
+                return Vec::new();
+            }
+            let mut paths = vec![std::mem::zeroed(); np as usize];
+            let mut modes = vec![std::mem::zeroed(); nm as usize];
+            if QueryDisplayConfig(flags, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), std::ptr::null_mut()) == 0 {
+                paths.truncate(np as usize);
+                return paths;
+            }
+        }
+    }
+    Vec::new()
+}
+
+fn active_outputs() -> usize {
+    outputs(false).len()
+}
+
+/// Scheda video fatta da un programma (creata sotto `ROOT` o `SWD`).
+fn virtual_adapter(id: windows_sys::Win32::Foundation::LUID) -> bool {
+    use windows_sys::Win32::Devices::Display::{DisplayConfigGetDeviceInfo, DISPLAYCONFIG_ADAPTER_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME};
+    // SAFETY: intestazione con tipo e dimensione della struttura.
+    unsafe {
+        let mut n: DISPLAYCONFIG_ADAPTER_NAME = std::mem::zeroed();
+        n.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME;
+        n.header.size = std::mem::size_of::<DISPLAYCONFIG_ADAPTER_NAME>() as u32;
+        n.header.adapterId = id;
+        DisplayConfigGetDeviceInfo(&mut n.header) == 0 && wide_str(&n.adapterDevicePath).to_ascii_uppercase().split('\\').any(|p| p.starts_with("ROOT#") || p.starts_with("SWD#"))
+    }
+}
+
+/// Un monitor vero è collegato, anche se Windows non lo sta usando.
+pub(super) fn real_monitor_waiting() -> bool {
+    outputs(true).iter().any(|p| p.targetInfo.targetAvailable != 0 && !virtual_adapter(p.targetInfo.adapterId))
+}
+
+/// Lo schermo virtuale c'è ed è pronto, anche se fuori dal desktop.
+pub fn virtual_monitor_waiting() -> bool {
+    outputs(true).iter().any(|p| p.targetInfo.targetAvailable != 0 && virtual_adapter(p.targetInfo.adapterId))
+}
+
+pub(super) fn to_rect(r: &RECT) -> Rect {
     Rect { x: r.left, y: r.top, w: (r.right - r.left).max(0) as u32, h: (r.bottom - r.top).max(0) as u32 }
 }
 
@@ -470,7 +624,7 @@ pub fn window_pids() -> Vec<u32> {
 }
 
 /// Finestre che Windows tiene «visibili» ma nascoste (app sospese, altri desktop).
-fn cloaked(hwnd: HWND) -> bool {
+pub(super) fn cloaked(hwnd: HWND) -> bool {
     let mut c = 0u32;
     // SAFETY: scrive un u32 nostro.
     unsafe { windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute(hwnd, windows_sys::Win32::Graphics::Dwm::DWMWA_CLOAKED as u32, (&mut c as *mut u32).cast(), 4) == 0 && c != 0 }
@@ -547,10 +701,14 @@ pub struct WinSurface {
     buttons: usize,
     last_down: Option<(u8, i32, i32, u32)>,
     injected_at: u32,
+    /// Un pulsante del mouse vero è giù per conto di un client.
+    real_down: bool,
     /// Nascosto: schermo virtuale su cui tenere le finestre (None = non c'è:
     /// si resta in Specchio).
     hidden: bool,
     virtual_mon: Option<Rect>,
+    /// Finché c'è, lo schermo virtuale resta nel desktop.
+    _screen: Option<super::screen::InUse>,
     notice: Option<String>,
 }
 
@@ -569,8 +727,10 @@ impl WinSurface {
             buttons: 0,
             last_down: None,
             injected_at: 0,
+            real_down: false,
             hidden: false,
             virtual_mon: None,
+            _screen: None,
             notice: None,
         }
         .with_mode(app.mode)
@@ -579,9 +739,16 @@ impl WinSurface {
     fn with_mode(mut self, mode: RemoteAppMode) -> Self {
         if mode == RemoteAppMode::Hidden {
             dpi();
+            if !crate::server_admin::ServerSettings::system().virtual_screen {
+                self.notice = Some(lanusb_core::tr!("schermo virtuale disattivato nelle impostazioni del server: il programma si vede sul suo schermo (Specchio)", "virtual screen switched off in the server settings: the program is visible on its screen (Mirror)").into());
+                return self;
+            }
+            self._screen = Some(super::screen::in_use());
             self.virtual_mon = place_virtual_monitor();
+            super::screen::guard();
             self.hidden = self.virtual_mon.is_some();
             if !self.hidden {
+                self._screen = None;
                 self.notice = Some(lanusb_core::tr!("schermo virtuale non installato sul server: il programma resta visibile sul suo schermo (Specchio). Si installa con «lanusb system virtual-display».", "virtual screen not installed on the server: the program stays visible on its screen (Mirror). Install it with “lanusb system virtual-display”.").into());
             }
         }
@@ -595,6 +762,7 @@ impl WinSurface {
         let Some(vm) = self.virtual_mon else { return };
         for &w in windows {
             let Some(r) = rect_of(h(w)) else { continue };
+            super::screen::mark(h(w));
             unsafe {
                 let ex = GetWindowLongPtrW(h(w), -20); // GWL_EXSTYLE
                 let owner = GetWindow(h(w), 4); // GW_OWNER
@@ -776,6 +944,16 @@ impl WinSurface {
         unsafe {
             SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32);
             self.injected_at = GetTickCount();
+        }
+        if self.hidden && inputs.iter().any(|i| i.r#type == INPUT_MOUSE) {
+            // SAFETY: il tipo dice quale campo dell'unione è valido.
+            let flags = inputs.iter().filter(|i| i.r#type == INPUT_MOUSE).fold(0, |f, i| f | unsafe { i.Anonymous.mi.dwFlags });
+            match (flags & (0x2 | 0x8 | 0x20) != 0, flags & (0x4 | 0x10 | 0x40) != 0) {
+                (true, _) => self.real_down = true,
+                (_, true) => self.real_down = false,
+                _ => {}
+            }
+            super::screen::injected(self.real_down);
         }
     }
 

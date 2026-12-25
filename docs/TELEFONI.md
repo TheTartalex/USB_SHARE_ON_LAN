@@ -91,6 +91,8 @@ crea una sua autorità di certificazione (10 anni, in `portal/` nella
 cartella dei dati) e un certificato per il nome del PC e i suoi indirizzi di
 rete locale (rifatto da solo se gli indirizzi cambiano). La pagina in HTTPS
 è sulla porta **7346**.
+Dalla 0.4.13 quella porta si apre solo se c'è un telefono collegato, o quando
+qualcuno apre la pagina dei telefoni: prima non c'è niente in ascolto.
 
 Una volta per telefono:
 

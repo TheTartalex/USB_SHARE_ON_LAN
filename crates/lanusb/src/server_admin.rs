@@ -102,6 +102,9 @@ pub struct ServerSettings {
     /// I client abbinati aprono le impostazioni dei dispositivi e creano il
     /// pacchetto dei log (dalla 0.4.3). Vale subito.
     pub clients_manage: bool,
+    /// Schermo virtuale per i programmi nascosti (dalla 0.4.10, Windows).
+    /// Spento: Windows non lo vede più. Vale subito.
+    pub virtual_screen: bool,
     /// Avvisi ad altri programmi (dalla 0.4.4). Valgono subito.
     pub hooks: Vec<crate::hooks::Hook>,
     /// Ultimo backup automatico (data locale).
@@ -121,6 +124,7 @@ impl Default for ServerSettings {
             log_level: "info".into(),
             auto_backup: AutoBackup::Off,
             clients_manage: true,
+            virtual_screen: true,
             hooks: Vec::new(),
             last_backup: None,
         }
@@ -282,7 +286,7 @@ pub fn tailscale_ip() -> Option<String> {
 /// della cartella dei dati che le compongono.
 pub const PARTS: &[(&str, &[&str])] = &[
     ("devices", &["devices.json", "immagini/"]),
-    ("clients", &["clients.json", "servers.json", "portal-devices.json", "portal/", "cartelli.json", "wifi-clienti.json"]),
+    ("clients", &["clients.json", "servers.json", "portal-devices.json", "portal/", "cartelli.json", "tablet.json", "negozio.json", "wifi-clienti.json"]),
     ("identity", &["identity.json"]),
     ("programs", &["programmi.json", "icons/"]),
     ("state", &["rete.json", "jobs/"]),
@@ -352,7 +356,10 @@ pub fn make_backup(data_dir: &Path, parts: &[String], password: Option<&str>, ma
         }
     }
     anyhow::ensure!(payload.len() <= MAX_BACKUP, lanusb_core::tr!("backup troppo grande", "backup too large"));
-    let packed = zstd::bulk::compress(&payload, 3)?;
+    // Con la somma di controllo: un file rovinato si riconosce anche senza password.
+    let mut z = zstd::bulk::Compressor::new(3)?;
+    z.include_checksum(true)?;
+    let packed = z.compress(&payload)?;
     let mut out = MAGIC.to_vec();
     out.push(FORMAT);
     match password.filter(|p| !p.is_empty()) {
@@ -556,6 +563,37 @@ mod tests {
         assert_eq!(std::fs::read(dst.path().join("immagini/x.png")).unwrap(), b"png");
         assert!(!dst.path().join("immagini/vecchia.png").exists());
         assert!(!dst.path().join("clients.json").exists(), "solo le parti scelte");
+    }
+
+    /// Il PC del negozio si rompe: su uno nuovo torna tutto, file per file.
+    #[test]
+    fn a_new_server_gets_everything_back() {
+        let src = tempfile::tempdir().unwrap();
+        // Le impostazioni del server no: su Linux una sta in /etc.
+        let parts = || PARTS.iter().filter(|p| p.0 != "server");
+        let files: Vec<&str> = parts().flat_map(|p| p.1).copied().collect();
+        for f in &files {
+            let p = src.path().join(if let Some(d) = f.strip_suffix('/') { format!("{d}/prova.json") } else { (*f).to_string() });
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, format!("{{\"era\":\"{f}\"}}")).unwrap();
+        }
+        let all: Vec<String> = parts().map(|p| p.0.to_string()).collect();
+        for pw in [None, Some("segreta")] {
+            let b = make_backup(src.path(), &all, pw, manifest()).unwrap();
+            // Rovinato in un punto qualsiasi: si rifiuta, non si ripristina a metà.
+            let dst = tempfile::tempdir().unwrap();
+            for at in [60, b.len() / 2, b.len() - 1] {
+                let mut bad = b.clone();
+                bad[at] ^= 0x55;
+                assert!(restore(dst.path(), &bad, pw).is_err(), "{pw:?} {at}");
+                assert_eq!(std::fs::read_dir(dst.path()).unwrap().count(), 0);
+            }
+            restore(dst.path(), &b, pw).unwrap();
+            for f in &files {
+                let n = if let Some(d) = f.strip_suffix('/') { format!("{d}/prova.json") } else { (*f).to_string() };
+                assert_eq!(std::fs::read(dst.path().join(&n)).unwrap(), std::fs::read(src.path().join(&n)).unwrap(), "{n}");
+            }
+        }
     }
 
     #[test]

@@ -84,7 +84,13 @@ async function fetchApi(path, opts = {}) {
     o.headers['content-type'] = 'application/json';
     delete o.json;
   }
-  const r = await fetch(path, o);
+  let r;
+  try { r = await fetch(path, o); } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    // «Failed to fetch»: il programma dietro la finestra non c'è più.
+    checkAlive();
+    throw new Error(L('LanUSB non risponde', 'LanUSB does not answer'));
+  }
   if (!r.ok) {
     let m = '';
     try { m = (await r.json()).error; } catch (_) { m = r.statusText; }
@@ -528,6 +534,7 @@ const INFO = {
   // --- server
   sname: () => [L('Il nome con cui i client vedono questo server.', 'The name clients see for this server.'), [], L('il nome del PC.', 'the PC name.'), L('mettine uno chiaro se hai più server, per esempio «Laboratorio».', 'use a clear one if you have several servers, for example “Lab”.')],
   addrs: () => [L('Gli indirizzi di questo PC nella rete.', 'The addresses of this PC on the network.'), [], '', L('i client lo trovano da soli con «Cerca in rete». Se non succede, sul client scrivi uno di questi.', 'clients find it with “Search the network”. If that fails, type one of these on the client.')],
+  vscreen: () => [L('Uno schermo che non si vede, dove girano i programmi aperti in modalità «Nascosto». Compare solo mentre serve.', 'A screen nobody sees, where programs opened in “Hidden” mode run. It only appears while needed.'), [[L('Attivo', 'On'), L('i programmi nascosti non disturbano chi lavora al server.', 'hidden programs do not disturb who works at the server.')], [L('Spento', 'Off'), L('Windows non lo vede più: usalo se dà problemi con mouse o monitor. I programmi nascosti si vedono sullo schermo del server.', 'Windows no longer sees it: use this if it causes trouble with the mouse or monitors. Hidden programs are visible on the server screen.')]], L('Attivo.', 'On.')],
   cmanage: () => [L('Da dove si possono cambiare le impostazioni dei dispositivi.', 'Where the device settings can be changed from.'), [[L('Attivo', 'On'), L('anche dai client approvati, che possono pure creare il pacchetto dei log.', 'also from approved clients, which can create the log package too.')], [L('Spento', 'Off'), L('solo da questo PC.', 'only from this PC.')]], L('Attivo.', 'On.'), L('spegnilo se i client li usano persone che non devono cambiare niente.', 'turn it off if the clients are used by people who should not change anything.')],
   phones: () => [L('Una pagina web per telefoni e tablet: file condivisi, webcam, e la fotocamera del telefono usata come webcam.', 'A web page for phones and tablets: shared files, webcams, and the phone camera used as a webcam.'), [[L('Attivo', 'On'), L('solo in rete locale e solo per i telefoni che approvi.', 'local network only, and only for phones you approve.')], [L('Spento', 'Off'), L('i telefoni non si collegano.', 'phones cannot connect.')]], L('Attivo.', 'On.'), L('spegnilo se non usi telefoni.', 'turn it off if you do not use phones.')],
   sescl: () => [L('L’interruttore generale degli scanner di rete senza driver.', 'The main switch for driverless network scanners.'), [[L('Attivo', 'On'), L('compaiono in rete gli scanner in cui l’hai acceso.', 'the scanners where you turned it on appear on the network.')], [L('Spento', 'Off'), L('non ne compare nessuno.', 'none appears.')]], L('Attivo (poi si accende scanner per scanner).', 'On (then you turn it on scanner by scanner).'), L('lascialo acceso.', 'leave it on.')],
@@ -3321,6 +3328,7 @@ async function pageServerAdmin(main, alive) {
         ${(a.addresses || []).length ? setRow(L('Indirizzi in rete', 'Network addresses'), `<span>${a.addresses.map((x) => `<code>${esc(x)}</code>`).join(' ')}</span>`, '', 'addrs') : ''}
         ${setRow(L('Stato', 'Status'), `<span><span class="pill ok">${L('In funzione', 'Running')}</span> <span class="meta">${L('da', 'for')} ${esc(a.uptime)} · ${a.clients} ${L('client collegati', 'clients connected')}</span></span>`)}
         ${setSw(L('I client possono cambiare le impostazioni dei dispositivi', 'Clients can change the device settings'), 'clients_manage', a.clients_manage !== false, 'cmanage')}
+        ${a.virtual_screen == null ? '' : setSw(L('Schermo virtuale per i programmi nascosti', 'Virtual screen for hidden programs'), 'virtual_screen', a.virtual_screen, 'vscreen')}
       </section>
       <section class="set"><h4>${L('Cosa offre ai client', 'What it offers to the clients')}</h4>
         ${setSw(L('Telefoni e tablet', 'Phones and tablets'), 'portal_on', V.portal !== false, 'phones')}
@@ -3404,7 +3412,9 @@ async function pageServerAdmin(main, alive) {
       services: Object.fromEntries(['discovery_on', 'tunnel_on', 'direct_usbip', 'escl', 'webdav', 'compression', 'portal_on'].map((k) => [k.replace(/_on$/, ''), f[k].checked])),
       vpn_networks: f.vpn_networks.value.split(/[\s,;]+/).filter(Boolean),
       upstream: f.upstream.value, upstream_addr: f.upstream_addr.value.trim(), log_days: n('log_days'), log_level: f.log_level.value, auto_backup: f.auto_backup.value, clients_manage: f.clients_manage.checked };
+    if (f.virtual_screen) body.virtual_screen = f.virtual_screen.checked;
     const r = await act(() => loc('/admin', { method: 'PUT', json: body }), L('Impostazioni del server salvate', 'Server settings saved'));
+    if (r && r.warning) toast(r.warning, true);
     if (!r || !r.restart) return;
     if (r.supervised && (await sure(L('Alcune modifiche valgono dopo il riavvio del servizio. Riavviarlo adesso?', 'Some changes apply after the service restarts. Restart it now?')))) return restart(false);
     $('#sa-msg').textContent = L('Le modifiche valgono dal prossimo riavvio del servizio.', 'The changes apply from the next service restart.');
@@ -3994,6 +4004,52 @@ const WIN = Math.random().toString(36).slice(2) + Date.now().toString(36);
 const ping = () => fetch(`/api/ping?w=${WIN}`, { method: 'POST', credentials: 'same-origin' }).catch(() => {});
 setInterval(ping, 5000);
 ping();
+// Collegamento che dura quanto la finestra: dice a LanUSB che è aperta anche
+// quando il browser ne ferma i timer, e alla finestra se LanUSB si chiude.
+let leaving = false, lostBox = null, checking = false;
+function lifeline() {
+  const ws = new WebSocket(`ws://${location.host}/api/window?w=${WIN}`);
+  ws.onmessage = (e) => {
+    if (e.data !== 'close') return;
+    lost(true);
+    window.close();
+  };
+  ws.onclose = () => { if (!leaving && !lostBox) { checkAlive(); setTimeout(() => { if (!lostBox && !leaving) lifeline(); }, 3000); } };
+}
+const isAlive = async () => { try { return (await fetch('/api/alive', { credentials: 'same-origin', cache: 'no-store' })).ok; } catch { return false; } };
+async function checkAlive() {
+  if (checking || lostBox || leaving) return;
+  checking = true;
+  // Tre prove: un attimo di ritardo non è una chiusura.
+  for (let i = 0; i < 3; i++) {
+    if (await isAlive()) { checking = false; return; }
+    await new Promise((r) => setTimeout(r, 700));
+  }
+  checking = false;
+  if (!leaving) lost(false);
+}
+function lost(closed) {
+  if (lostBox) return;
+  const win = /Windows/.test(navigator.userAgent);
+  const b = lostBox = document.createElement('dialog');
+  b.className = 'lost';
+  b.oncancel = (e) => e.preventDefault();
+  b.innerHTML = `<div class="lost-box" role="alertdialog"><h2>${closed ? L('LanUSB è stato chiuso', 'LanUSB has been closed') : L('LanUSB si è chiuso o si sta aggiornando', 'LanUSB closed or is being updated')}</h2>
+    <p>${win ? L('Appena riparte questa finestra si ricollega da sola.', 'As soon as it starts again this window reconnects by itself.') : L('Riaprilo dalla sua icona: questa finestra si ricollega da sola.', 'Open it again from its icon: this window reconnects by itself.')}</p>
+    ${win ? `<div class="actions"><button class="btn p" type="button">${L('Riapri LanUSB', 'Open LanUSB again')}</button></div>` : ''}</div>`;
+  document.body.append(b);
+  b.showModal();
+  let asked = 0;
+  const btn = b.querySelector('button');
+  if (btn) { btn.onclick = () => { asked = Date.now(); btn.disabled = true; btn.textContent = L('Apertura…', 'Opening…'); location.href = 'lanusb://open'; setTimeout(() => { btn.disabled = false; btn.textContent = L('Riapri LanUSB', 'Open LanUSB again'); }, 8000); }; btn.focus(); }
+  const t = setInterval(async () => {
+    if (!(await isAlive())) return;
+    clearInterval(t);
+    // Riaperto con il pulsante: c'è già la finestra nuova.
+    if (asked) window.close();
+    setTimeout(() => location.reload(), asked ? 400 : 0);
+  }, 1500);
+}
 // Foto del dispositivo che non arriva: torna il modellino del tipo.
 document.addEventListener('error', (e) => {
   const t = e.target;
@@ -4002,7 +4058,9 @@ document.addEventListener('error', (e) => {
     t.outerHTML = M3.html({ kind: t.dataset.kind });
   }
 }, true);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) ping(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { ping(); checkAlive(); } });
+lifeline();
+window.addEventListener('pagehide', () => { leaving = true; }, { once: true });
 window.addEventListener('pagehide', () => navigator.sendBeacon(`/api/bye?w=${WIN}`));
 // Sul principale: avviso delle postazioni in attesa in ogni pagina.
 setInterval(async () => {

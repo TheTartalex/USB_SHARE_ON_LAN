@@ -47,6 +47,9 @@ async-compression = { version = "0.4", default-features = false, features = ["to
 flate2 = "1"
 sysinfo.workspace = true
 crc32fast = "1"
+# Registro degli ordini: misura e disegna i caratteri (MIT/Apache-2.0/Zlib).
+fontdue = { version = "0.9", default-features = false, features = ["hashbrown", "simd"] }
+tempfile.workspace = true
 mdns-sd = "0.22.1"
 
 [target.'cfg(unix)'.dependencies]
@@ -101,5 +104,3 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-[dev-dependencies]
-tempfile.workspace = true

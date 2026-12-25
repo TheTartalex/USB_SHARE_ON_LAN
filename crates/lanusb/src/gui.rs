@@ -110,6 +110,8 @@ pub struct Gui {
     /// (cambia dalla pagina «Server»).
     local: Option<Mutex<(u16, ApiClient)>>,
     windows: Mutex<Windows>,
+    /// `true`: LanUSB si chiude, le finestre si chiudono con lui.
+    leaving: tokio::sync::watch::Sender<bool>,
     uses: tokio::sync::Mutex<HashMap<String, UseProc>>,
     /// Principale chiesto all'apertura (`--server`).
     hint: Option<String>,
@@ -157,6 +159,26 @@ pub async fn stop_all_in_running_instance() -> usize {
     }
 }
 
+/// «Chiudi LanUSB»: la finestra aperta (se c'è) rilascia tutto e si chiude.
+pub async fn close_running_instance() {
+    let Ok(t) = std::fs::read_to_string(instance_file()) else { return };
+    let Ok(i) = serde_json::from_str::<Instance>(&t) else { return };
+    let alive = |path: &'static str| {
+        let c = reqwest::Client::new().post(format!("http://127.0.0.1:{}{path}", i.port)).header("x-lanusb-gui", &i.token).timeout(Duration::from_secs(3)).send();
+        async { c.await.is_ok_and(|r| r.status().is_success()) }
+    };
+    if !alive("/api/quit").await {
+        return;
+    }
+    // Il tempo di rilasciare i dispositivi presi da lì.
+    for _ in 0..40 {
+        if !instance_file().exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Instance {
     port: u16,
@@ -186,6 +208,7 @@ pub enum Opened {
 /// l'istanza già avviata se c'è.
 pub async fn run(page: Option<String>, server: Option<String>, open_window: bool, with: Opened) -> anyhow::Result<()> {
     crate::mem::start_trimmer();
+    crate::closed::came_back();
     // «Stampa con LanUSB» dal menu dei file: la pagina di stampa con le foto.
     let (print, what) = match with {
         Opened::Print(f) => (f, "stampa"),
@@ -207,16 +230,21 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
         (None, Some(s)) => Some(format!("dispositivi?server={}", enc(s))),
         _ => page,
     };
+    // Chiusa male (aggiornamento, crash): porta e chiave restano le stesse,
+    // così le finestre rimaste aperte si ricollegano da sole.
+    let mut again: Option<Instance> = None;
     // Già aperta: un'altra finestra sulla stessa istanza.
     if let Ok(t) = std::fs::read_to_string(instance_file()) {
         if let Ok(i) = serde_json::from_str::<Instance>(&t) {
-            let alive = reqwest::Client::new()
+            let answer = reqwest::Client::new()
                 .get(format!("http://127.0.0.1:{}/api/alive", i.port))
                 .header("x-lanusb-gui", &i.token)
                 .timeout(Duration::from_secs(2))
                 .send()
-                .await
-                .is_ok_and(|r| r.status().is_success());
+                .await;
+            // Nessuno su quella porta (non un altro programma che risponde).
+            let free = answer.as_ref().is_err_and(reqwest::Error::is_connect);
+            let alive = answer.is_ok_and(|r| r.status().is_success());
             let staged = match (&print, &print_id) {
                 (Some(f), Some(id)) if alive => reqwest::Client::new()
                     .post(format!("http://127.0.0.1:{}/api/stage", i.port))
@@ -232,12 +260,19 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
                 open_browser_window(&page_url(i.port, &i.token, page.as_deref()));
                 return Ok(());
             }
+            again = free.then_some(i);
         }
     }
 
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let same = match &again {
+        Some(i) => tokio::net::TcpListener::bind(("127.0.0.1", i.port)).await.ok().map(|l| (l, i.token.clone())),
+        None => None,
+    };
+    let (listener, token) = match same {
+        Some(s) => s,
+        None => (tokio::net::TcpListener::bind("127.0.0.1:0").await?, lanusb_core::identity::random_nonce()),
+    };
     let port = listener.local_addr()?.port();
-    let token = lanusb_core::identity::random_nonce();
     let connector = Connector::system();
     let me_id = lanusb_core::identity::Identity::load(&connector.data_dir).map(|i| i.id()).unwrap_or_default();
     let local = connector.local_server.then(|| ApiClient::new("127.0.0.1").ok()).flatten().map(|a| Mutex::new((crate::server_admin::local_control_port(), a)));
@@ -250,6 +285,7 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
         current: tokio::sync::Mutex::new(None),
         local,
         windows: Mutex::new(Windows::default()),
+        leaving: tokio::sync::watch::Sender::new(false),
         uses: tokio::sync::Mutex::new(HashMap::new()),
         hint: server,
         staged: Mutex::new(print_id.zip(print).map(|(id, f)| (id, Staged::new(f))).into_iter().collect()),
@@ -274,9 +310,29 @@ pub async fn run(page: Option<String>, server: Option<String>, open_window: bool
     tokio::task::spawn_blocking(ensure_agent);
     let g2 = gui.clone();
     let quit = async move {
+        let mut leaving = g2.leaving.subscribe();
         loop {
-            tokio::time::sleep(Duration::from_secs(2)).await;
-            let gone = g2.windows.lock().unwrap_or_else(std::sync::PoisonError::into_inner).gone(started);
+            let before = std::time::SystemTime::now();
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                _ = async { let _ = leaving.wait_for(|l| *l).await; } => {
+                    // Le finestre ricevono l'avviso; una richiesta rimasta
+                    // appesa non deve tenere aperto il programma.
+                    tokio::spawn(async {
+                        tokio::time::sleep(Duration::from_secs(12)).await;
+                        std::process::exit(0);
+                    });
+                    break;
+                }
+            }
+            let mut w = g2.windows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Il PC è stato in sospensione: le finestre non hanno potuto
+            // dare segnali, si ricomincia a contare da adesso.
+            if before.elapsed().is_ok_and(|t| t > Duration::from_secs(20)) {
+                w.woke();
+            }
+            let gone = w.gone(started);
+            drop(w);
             if gone {
                 break;
             }
@@ -312,6 +368,8 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/alive", get(|| async { StatusCode::NO_CONTENT }))
         .route("/api/ping", post(ping))
         .route("/api/bye", post(bye))
+        .route("/api/window", get(window_line))
+        .route("/api/quit", post(quit_now))
         .route("/api/state", get(state))
         .route("/api/connect", post(connect))
         .route("/api/discover", get(discover))
@@ -494,6 +552,9 @@ fn is_first(agent: bool, run: Option<&str>, seen: Option<&str>) -> bool {
 #[derive(Default)]
 struct Windows {
     seen: HashMap<String, Instant>,
+    /// Finestre con il loro collegamento aperto: vive di sicuro, anche se il
+    /// browser ne ha fermato i timer (nascosta, ridotta a icona).
+    open: HashMap<String, u32>,
     ever: bool,
     empty_since: Option<Instant>,
 }
@@ -508,9 +569,32 @@ impl Windows {
 
     fn bye(&mut self, id: &str) {
         let id: String = id.chars().take(64).collect();
-        if self.seen.remove(&id).is_some() && self.seen.is_empty() {
+        let was = self.seen.remove(&id).is_some() | self.open.remove(&id).is_some();
+        if was && self.seen.is_empty() && self.open.is_empty() {
             self.empty_since = Some(Instant::now());
         }
+    }
+
+    fn connected(&mut self, id: &str) {
+        let id: String = id.chars().take(64).collect();
+        self.ping(&id);
+        *self.open.entry(id).or_default() += 1;
+    }
+
+    /// Collegamento caduto senza saluto (browser chiuso di colpo): da qui
+    /// valgono i segnali.
+    fn dropped(&mut self, id: &str) {
+        let id: String = id.chars().take(64).collect();
+        let Some(n) = self.open.get_mut(&id) else { return };
+        *n -= 1;
+        if *n == 0 {
+            self.open.remove(&id);
+            self.seen.insert(id, Instant::now());
+        }
+    }
+
+    fn woke(&mut self) {
+        self.seen.values_mut().for_each(|t| *t = Instant::now());
     }
 
     /// Nessuna finestra: chiusa l'ultima (e nessun ricaricamento), nessun
@@ -520,7 +604,7 @@ impl Windows {
         if !self.ever {
             return started.elapsed() >= FIRST_WINDOW;
         }
-        self.seen.is_empty() && self.empty_since.is_none_or(|t| t.elapsed() >= BYE_GRACE)
+        self.open.is_empty() && self.seen.is_empty() && self.empty_since.is_none_or(|t| t.elapsed() >= BYE_GRACE)
     }
 }
 
@@ -532,6 +616,32 @@ struct WindowQuery {
 
 async fn ping(State(g): State<Arc<Gui>>, Query(q): Query<WindowQuery>) -> StatusCode {
     g.windows.lock().unwrap_or_else(std::sync::PoisonError::into_inner).ping(&q.w);
+    StatusCode::NO_CONTENT
+}
+
+/// Collegamento che resta aperto quanto la finestra.
+async fn window_line(State(g): State<Arc<Gui>>, Query(q): Query<WindowQuery>, ws: axum::extract::ws::WebSocketUpgrade) -> Response {
+    ws.on_upgrade(move |mut ws| async move {
+        let lock = || g.windows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        lock().connected(&q.w);
+        let mut leaving = g.leaving.subscribe();
+        loop {
+            tokio::select! {
+                m = ws.recv() => if !matches!(m, Some(Ok(_))) { break },
+                _ = async { let _ = leaving.wait_for(|l| *l).await; } => {
+                    let _ = ws.send(axum::extract::ws::Message::Text("close".into())).await;
+                    let _ = ws.send(axum::extract::ws::Message::Close(None)).await;
+                    break;
+                }
+            }
+        }
+        lock().dropped(&q.w);
+    })
+}
+
+async fn quit_now(State(g): State<Arc<Gui>>) -> StatusCode {
+    tracing::info!("chiusura chiesta dall'icona di LanUSB");
+    g.leaving.send_replace(true);
     StatusCode::NO_CONTENT
 }
 
@@ -567,6 +677,7 @@ async fn state(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
 /// domande (nuovi client, aggiornamenti): se non è partito all'accesso, lo
 /// avvia la finestra.
 pub fn ensure_agent() {
+    crate::closed::came_back();
     if crate::single::running("agente") || crate::config::InstallConfig::load().role.is_none() {
         return;
     }
@@ -2170,6 +2281,26 @@ mod tests {
         assert!(!w.gone(started));
         // Nessun segnale da tutte da troppo: si chiude.
         w.seen.insert("c".into(), Instant::now() - NO_WINDOW);
+        assert!(w.gone(started));
+        // PC tornato dalla sospensione: i segnali vecchi non contano.
+        w.ping("d");
+        w.seen.insert("d".into(), Instant::now() - NO_WINDOW);
+        w.woke();
+        assert!(!w.gone(started));
+        // Timer fermi ma collegamento aperto: la finestra c'è.
+        w.connected("d");
+        w.seen.insert("d".into(), Instant::now() - NO_WINDOW);
+        assert!(!w.gone(started));
+        // Browser caduto senza saluto: si aspetta, poi si chiude.
+        w.dropped("d");
+        assert!(!w.gone(started));
+        w.seen.insert("d".into(), Instant::now() - NO_WINDOW);
+        assert!(w.gone(started));
+        // Chiusa salutando: il collegamento che cade dopo non la riapre.
+        w.connected("e");
+        w.bye("e");
+        w.dropped("e");
+        w.empty_since = Some(Instant::now() - BYE_GRACE);
         assert!(w.gone(started));
     }
 }

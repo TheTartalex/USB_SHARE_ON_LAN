@@ -643,8 +643,8 @@ enum Cmd {
         #[arg(long)]
         server: Option<String>,
     },
-    /// API locale di automazione (Home Assistant, script, MCP): mostra indirizzo
-    /// e token; con --lan on accetta richieste anche dalla rete.
+    /// API locale di automazione (Home Assistant, script, MCP): la accende e
+    /// mostra indirizzo e token; con --lan on accetta richieste anche dalla rete.
     Automation {
         /// Accetta richieste anche da altri PC (on) o solo da questo (off).
         #[arg(long)]
@@ -652,6 +652,9 @@ enum Cmd {
         /// Crea un token nuovo (quello vecchio smette di funzionare).
         #[arg(long)]
         new_token: bool,
+        /// Spegne l'API: nessun server aperto su questo PC.
+        #[arg(long, conflicts_with_all = ["lan", "new_token"])]
+        off: bool,
     },
     /// Server MCP su stdio per assistenti come Claude Desktop (comando: lanusb mcp).
     Mcp,
@@ -1051,9 +1054,10 @@ mod cli_en {
         ("Secondi di inattività senza coda dopo cui si libera (0 = mai)", "Seconds of inactivity with no queue after which it is freed (0 = never)"),
         ("Secondi massimi di attesa per un lavoro in corso", "Maximum seconds of waiting for a job in progress"),
         ("Priorità di un client: NOME=low|normal|high (ripetibile)", "Priority of a client: NAME=low|normal|high (repeatable)"),
-        ("API locale di automazione (Home Assistant, script, MCP): mostra indirizzo e token; con --lan on accetta richieste anche dalla rete", "Local automation API (Home Assistant, scripts, MCP): shows address and token; with --lan on it also accepts requests from the network"),
+        ("API locale di automazione (Home Assistant, script, MCP): la accende e mostra indirizzo e token; con --lan on accetta richieste anche dalla rete", "Local automation API (Home Assistant, scripts, MCP): turns it on and shows address and token; with --lan on it also accepts requests from the network"),
         ("Accetta richieste anche da altri PC (on) o solo da questo (off)", "Accept requests from other PCs too (on) or only from this one (off)"),
         ("Crea un token nuovo (quello vecchio smette di funzionare)", "Creates a new token (the old one stops working)"),
+        ("Spegne l'API: nessun server aperto su questo PC", "Turns the API off: no server is open on this PC"),
         ("Server MCP su stdio per assistenti come Claude Desktop (comando: lanusb mcp)", "MCP server on stdio for assistants such as Claude Desktop (command: lanusb mcp)"),
         ("Con --add: collegalo solo durante lo streaming (Sunshine, Apollo, `lanusb stream on`)", "With --add: connect it only while streaming (Sunshine, Apollo, `lanusb stream on`)"),
         ("Streaming di giochi: i preferiti «solo durante lo streaming» si collegano mentre è attivo. Sunshine e Apollo si riconoscono da soli; per gli altri (Parsec, Steam Remote Play, Playnite) lo si segnala con on e off", "Game streaming: favorites marked \"only while streaming\" connect while it is active. Sunshine and Apollo are recognised automatically; for the others (Parsec, Steam Remote Play, Playnite) signal it with on and off"),
@@ -1294,6 +1298,11 @@ async fn run() -> anyhow::Result<()> {
         "service" if !lanusb::supervise::is_worker() && std::env::var_os("LANUSB_NO_SUPERVISOR").is_none() => "supervisore",
         f => f,
     };
+    // Chiuso dall'utente: l'attività di Windows lo rilancia ogni minuto, ma
+    // resta chiuso (senza riempire i log).
+    if first == "agent" && lanusb::closed::closed() {
+        return Ok(());
+    }
     lanusb::logfile::init(kind, what);
 
     // Pulsante di una notifica di Windows: `lanusbw.exe "lanusb://…"`.
@@ -2473,9 +2482,11 @@ async fn run() -> anyhow::Result<()> {
             }
         }
 
-        Cmd::Automation { lan, new_token } => {
+        Cmd::Automation { lan, new_token, off } => {
             let mut c = lanusb::automation::ensure()?;
             let before = c.clone();
+            // Chi chiede l'indirizzo la vuole usare: da qui in poi è accesa.
+            c.on = Some(!off);
             if let Some(l) = lan {
                 c.lan = l == Toggle::On;
             }
@@ -2484,7 +2495,11 @@ async fn run() -> anyhow::Result<()> {
             }
             if c != before {
                 lanusb::automation::save(&c)?;
-                println!("{}", lanusb_core::tr!("Salvato. Vale dal prossimo avvio dell'agente (esci e rientra in Windows, o riavvia LanUSB).", "Saved. It applies from the next agent start (sign out and in again, or restart LanUSB)."));
+                println!("{}", lanusb_core::tr!("Salvato. Vale entro pochi secondi, se LanUSB è in esecuzione.", "Saved. It applies within a few seconds, if LanUSB is running."));
+            }
+            if off {
+                println!("{}", lanusb_core::tr!("API di automazione spenta. Per riaccenderla: lanusb automation", "Automation API turned off. To turn it on again: lanusb automation"));
+                return Ok(());
             }
             let port = c.port.unwrap_or(lanusb_core::AUTOMATION_PORT);
             let host = if c.lan { lanusb::client::default_client_name() } else { "127.0.0.1".into() };
@@ -2663,11 +2678,8 @@ async fn run_agent() -> anyhow::Result<()> {
         tokio::spawn(lanusb::cast::run());
         // Copie di sicurezza delle cartelle di questo PC sui dischi del server.
         tokio::spawn(lanusb::backup::run(name.clone()));
-        // API locale per Home Assistant, script e il server MCP.
-        match lanusb::automation::serve(launcher, name.clone()).await {
-            Ok(port) => tracing::info!("API di automazione sulla porta {port}"),
-            Err(e) => tracing::warn!("API di automazione non avviata: {e:#}"),
-        }
+        // API locale per Home Assistant, script e il server MCP (se accesa).
+        tokio::spawn(lanusb::automation::run(launcher, name.clone()));
     }
 
     // Scorciatoie scelte nelle Impostazioni da questo utente (di default
@@ -2710,6 +2722,13 @@ async fn run_agent() -> anyhow::Result<()> {
                 }
             }
         });
+    }
+
+    // Lo schermo dei programmi nascosti non deve portarsi via il mouse o
+    // l'immagine di chi lavora a questo PC.
+    #[cfg(windows)]
+    if serve {
+        lanusb::remote::screen::guard();
     }
 
     // Principale: trasmette alle postazioni le finestre dei programmi

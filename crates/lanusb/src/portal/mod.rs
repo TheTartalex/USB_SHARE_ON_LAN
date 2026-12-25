@@ -15,8 +15,14 @@
 //!   come webcam e microfono virtuali di Windows). Serve l'HTTPS della porta
 //!   7346 (vedi [`tls`]).
 
+mod combinati;
+mod excel;
 pub mod guests;
 pub mod hotspot;
+pub mod negozio;
+mod registro;
+mod ritocco;
+pub mod tablets;
 pub mod tls;
 
 use crate::server::{AuthClient, Server};
@@ -32,6 +38,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path as FsPath, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::broadcast;
@@ -112,6 +119,8 @@ pub struct Portal {
     phones: Mutex<Vec<Record>>,
     live: Mutex<BTreeMap<String, Live>>,
     tls: std::sync::OnceLock<Arc<tls::Tls>>,
+    /// HTTPS solo quando serve: si può, qualcuno l'ha chiesto, la sveglia.
+    https: (AtomicBool, AtomicBool, tokio::sync::Notify),
 }
 
 fn now() -> u64 {
@@ -194,11 +203,39 @@ impl Portal {
     pub fn new(data_dir: &FsPath) -> Arc<Self> {
         let path = data_dir.join("portal-devices.json");
         let phones = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Arc::new(Self { path, files: data_dir.join(SHARED_DIR), phones: Mutex::new(phones), live: Mutex::default(), tls: Default::default() })
+        Arc::new(Self { path, files: data_dir.join(SHARED_DIR), phones: Mutex::new(phones), live: Mutex::default(), tls: Default::default(), https: Default::default() })
     }
 
     pub fn files_dir(&self) -> &FsPath {
         &self.files
+    }
+
+    pub fn https_can(&self) {
+        self.https.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn https_failed(&self) {
+        self.https.0.store(false, Ordering::Relaxed);
+    }
+
+    /// Aspetta che ci sia un motivo per aprire l'HTTPS: un telefono già
+    /// collegato, o la pagina dei telefoni aperta da qualcuno.
+    pub async fn https_wanted(&self) {
+        while lock(&self.phones).is_empty() && !self.https.1.load(Ordering::Relaxed) {
+            self.https.2.notified().await;
+        }
+    }
+
+    /// L'HTTPS serve adesso: lo apre, se non c'è, e aspetta un momento.
+    pub async fn https_ready(&self) {
+        self.https.1.store(true, Ordering::Relaxed);
+        self.https.2.notify_one();
+        for _ in 0..150 {
+            if self.tls.get().is_some() || !self.https.0.load(Ordering::Relaxed) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
     }
 
     pub fn set_tls(&self, t: Arc<tls::Tls>) {
@@ -485,6 +522,9 @@ const APP_CSS: &str = include_str!("../../portal/portal.css");
 const GUEST: &str = include_str!("../../portal/guest.html");
 const GUEST_JS: &str = include_str!("../../portal/guest.js");
 const GUEST_CSS: &str = include_str!("../../portal/guest.css");
+const TABLET: &str = include_str!("../../portal/tablet.html");
+const TABLET_JS: &str = include_str!("../../portal/tablet.js");
+const TABLET_CSS: &str = include_str!("../../portal/tablet.css");
 const MANIFEST: &str = include_str!("../../portal/manifest.webmanifest");
 const ICON: &str = include_str!("../../portal/icon.svg");
 
@@ -525,11 +565,18 @@ fn guest_pages() -> axum::Router<Arc<Server>> {
         .route("/m/guest.css", get(|| async { page("text/css; charset=utf-8", GUEST_CSS) }))
 }
 
+#[derive(Deserialize)]
+struct LangQuery {
+    /// Scelta a mano, sul tablet del negozio.
+    #[serde(default)]
+    l: String,
+}
+
 /// I testi nella lingua del telefono (`Accept-Language`, vedi `language`).
-async fn lang_js(h: axum::http::HeaderMap) -> axum::response::Response {
+async fn lang_js(h: axum::http::HeaderMap, Query(q): Query<LangQuery>) -> axum::response::Response {
     use axum::response::IntoResponse;
     use lanusb_core::i18n::Lang;
-    let l = h.get(axum::http::header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).map(|v| Lang::accepted(v).unwrap_or(Lang::En)).unwrap_or_else(lanusb_core::i18n::lang);
+    let l = Lang::accepted(&q.l).or_else(|| h.get(axum::http::header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).map(|v| Lang::accepted(v).unwrap_or(Lang::En))).unwrap_or_else(lanusb_core::i18n::lang);
     ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (axum::http::header::CACHE_CONTROL, "no-cache"), (axum::http::header::VARY, "accept-language")], lanusb_core::i18n::script(l, "telefono")).into_response()
 }
 
@@ -547,6 +594,9 @@ pub fn static_routes(enabled: bool) -> axum::Router<Arc<Server>> {
             get(|| async { html(INDEX) }),
         )
         .route("/m/lang.js", get(lang_js))
+        .route("/t/{id}", get(|| async { html(TABLET) }))
+        .route("/m/tablet.js", get(|| async { page("text/javascript; charset=utf-8", TABLET_JS) }))
+        .route("/m/tablet.css", get(|| async { page("text/css; charset=utf-8", TABLET_CSS) }))
         .route("/m/portal.js", get(|| async { page("text/javascript; charset=utf-8", APP_JS) }))
         .route("/m/manifest.webmanifest", get(|| async { page("application/manifest+json", MANIFEST) }))
         .route("/m/doc.js", get(|| async { page("text/javascript; charset=utf-8", DOC_JS) }))
@@ -554,6 +604,9 @@ pub fn static_routes(enabled: bool) -> axum::Router<Arc<Server>> {
 }
 
 async fn ca_cert(State(s): State<Arc<Server>>) -> Response {
+    if s.portal_enabled() {
+        s.portal().https_ready().await;
+    }
     match s.portal().tls() {
         Some(t) => (
             [
@@ -576,6 +629,8 @@ pub fn api_routes() -> axum::Router<Arc<Server>> {
     use axum::routing::{delete, get, post};
     axum::Router::new()
         .merge(guests::routes())
+        .merge(tablets::routes())
+        .merge(negozio::routes())
         .route("/api/v1/m/pair", post(pair))
         .route("/api/v1/m/me", get(me))
         .route("/api/v1/m/logout", post(logout))
@@ -672,6 +727,7 @@ async fn me(State(s): State<Arc<Server>>, headers: HeaderMap) -> Response {
     if !s.portal_enabled() {
         return disabled().into_response();
     }
+    s.portal().https_ready().await;
     let https = s.portal().tls().map(|_| s.portal_https_port());
     let fp = s.portal().tls().map(|t| t.ca_fingerprint());
     match s.portal().me(&headers) {
@@ -1099,6 +1155,9 @@ async fn admin_info(State(s): State<Arc<Server>>, who: Option<axum::Extension<Au
     admin(&who, addr)?;
     let enabled = s.portal_enabled();
     let port = s.portal_http_port();
+    if enabled {
+        s.portal().https_ready().await;
+    }
     let https = s.portal().tls().map(|_| s.portal_https_port());
     let ips = lan_ips();
     let urls: Vec<String> = ips.iter().map(|ip| format!("http://{ip}:{port}/m/")).collect();

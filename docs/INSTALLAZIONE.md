@@ -109,6 +109,23 @@ senza finestre). Fa, in quest'ordine:
 LanUSB non scrive file di log su disco: i messaggi vanno solo al
 servizio in esecuzione.
 
+### Chiudere LanUSB (dalla 0.4.10)
+
+Tasto destro sull'icona vicino all'orologio:
+
+* **Chiudi LanUSB**: rilascia i dispositivi presi da questo PC e chiude
+  finestra e icona. Su un server il servizio **resta acceso** e i client
+  continuano a lavorare.
+* **Chiudi LanUSB e ferma il server** (solo sui server): ferma anche il
+  servizio, dopo una conferma. I client non possono più usare i dispositivi
+  di questo PC.
+
+Resta chiuso finché non riapri LanUSB, rientri in Windows o riaccendi il PC.
+
+**Se la finestra resta aperta senza il programma** (aggiornamento, chiusura
+improvvisa), al posto di «Failed to fetch» compare un avviso con «Riapri
+LanUSB»; appena il programma riparte la finestra si ricollega da sola.
+
 ## Debian 13
 
 ```sh

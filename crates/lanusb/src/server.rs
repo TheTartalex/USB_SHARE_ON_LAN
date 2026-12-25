@@ -483,6 +483,7 @@ impl Server {
             .route("/api/v1/admin/restore", post(admin_restore).layer(axum::extract::DefaultBodyLimit::max(crate::server_admin::MAX_BACKUP)))
             .route("/api/v1/admin/hook-test", post(admin_hook_test))
             .route("/api/v1/admin/restart", post(admin_restart))
+            .route("/api/v1/admin/stop", post(admin_stop))
             .route("/api/v1/admin/logs", get(log_dest_get).put(log_dest_put))
             // Pacchetto dei log di tutti i PC.
             .route("/api/v1/logs", get(log_status).post(log_start))
@@ -570,6 +571,14 @@ impl Server {
 
     pub fn data_dir(&self) -> &std::path::Path {
         &self.cfg.data_dir
+    }
+
+    pub fn spooler(&self) -> Arc<dyn PrintSpooler> {
+        self.cfg.spooler.clone()
+    }
+
+    pub fn print_sink(&self) -> &dyn lanusb_core::autoshare::print::PrintSink {
+        &*self.cfg.print_sink
     }
 
     /// Rilegge i dispositivi dal backend e allinea lo stato.
@@ -1202,7 +1211,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "cast", "motion", "guests", "serial", "reprint", "tether", "disktest", "groups"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "cast", "motion", "guests", "serial", "reprint", "tether", "disktest", "groups", "tablets", "shop"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -4230,10 +4239,10 @@ async fn require_auth(
     // Un tunnel o un proxy su questo PC fa sembrare vicino chi è lontano: da
     // lì niente fiducia, e la pagina dei clienti ha la sua porta.
     let relayed = addr.ip().is_loopback() && crate::portal::guests::forwarded(req.headers());
-    if relayed && crate::portal::guests::public_path(path) {
+    if relayed && (crate::portal::guests::public_path(path) || crate::portal::tablets::public_path(path)) {
         return (StatusCode::FORBIDDEN, Json(ApiError { error: format!("http://127.0.0.1:{}", crate::portal::guests::OUTSIDE_PORT) })).into_response();
     }
-    if PUBLIC_PATHS.contains(&path) || crate::portal::guests::public_path(path) || (s.cfg.trust_loopback && addr.ip().is_loopback() && !relayed && !from_browser(req.headers())) {
+    if PUBLIC_PATHS.contains(&path) || crate::portal::guests::public_path(path) || crate::portal::tablets::public_path(path) || (s.cfg.trust_loopback && addr.ip().is_loopback() && !relayed && !from_browser(req.headers())) {
         return next.run(req).await;
     }
     // Telefono o tablet della pagina web: solo i suoi percorsi.
@@ -5037,7 +5046,13 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     // Pagina per telefoni e tablet in HTTPS (fotocamera e microfono del
     // browser). Con i dispositivi finti solo se chiesta (prove).
     let portal_task = if server.settings.services.portal && (server.cfg.gather_facts || std::env::var_os("LANUSB_PORTAL_HTTPS").is_some()) {
-        server.clone().serve_portal_https(listener.local_addr()?.ip()).await
+        // Parte se c'è un telefono collegato, o quando qualcuno apre la pagina.
+        server.portal.https_can();
+        let (s, ip) = (server.clone(), listener.local_addr()?.ip());
+        Some(tokio::spawn(async move {
+            s.portal.https_wanted().await;
+            s.serve_portal_https(ip).await;
+        }))
     } else {
         None
     };
@@ -5069,39 +5084,37 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
 
 impl Server {
     /// HTTPS della pagina per telefoni sulla porta delle impostazioni.
-    async fn serve_portal_https(self: Arc<Self>, ip: IpAddr) -> Option<tokio::task::JoinHandle<()>> {
+    async fn serve_portal_https(self: Arc<Self>, ip: IpAddr) {
         use axum::serve::ListenerExt;
         let (dir, name) = (self.cfg.data_dir.clone(), self.cfg.name.clone());
         let tls = match tokio::task::spawn_blocking(move || crate::portal::tls::Tls::load_or_create(&dir, &name)).await {
             Ok(Ok(t)) => t,
             Ok(Err(e)) => {
                 tracing::warn!("pagina telefoni: HTTPS non attivo: {e}");
-                return None;
+                return self.portal.https_failed();
             }
-            Err(_) => return None,
+            Err(_) => return self.portal.https_failed(),
         };
-        self.portal.set_tls(tls.clone());
         let addr = SocketAddr::new(ip, self.settings.ports.portal);
         let first = tokio::net::TcpListener::bind(addr).await;
+        self.portal.set_tls(tls.clone());
         let app = self.router().into_make_service_with_connect_info::<SocketAddr>();
-        Some(tokio::spawn(async move {
-            let tcp = match first {
-                // Un server che si sta ancora chiudendo: tra poco la lascia.
-                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                    tracing::warn!("pagina telefoni: porta {addr} occupata, si riprova");
-                    crate::net::bind_when_free(addr).await
-                }
-                r => r,
-            };
-            let l = match tcp.map_err(anyhow::Error::from).and_then(|t| crate::portal::tls::TlsListener::new(t, tls)) {
-                Ok(l) => l,
-                Err(e) => return tracing::warn!("pagina telefoni: HTTPS non attivo (porta {addr}): {e}"),
-            };
-            tracing::info!("pagina telefoni e tablet: https://{addr}/m/");
-            if let Err(e) = axum::serve(l.tap_io(|_| {}), app).await {
-                tracing::warn!("pagina telefoni: HTTPS fermo: {e}");
+        let tcp = match first {
+            // Un server che si sta ancora chiudendo: tra poco la lascia.
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                tracing::warn!("pagina telefoni: porta {addr} occupata, si riprova");
+                crate::net::bind_when_free(addr).await
             }
-        }))
+            r => r,
+        };
+        let l = match tcp.map_err(anyhow::Error::from).and_then(|t| crate::portal::tls::TlsListener::new(t, tls)) {
+            Ok(l) => l,
+            Err(e) => return tracing::warn!("pagina telefoni: HTTPS non attivo (porta {addr}): {e}"),
+        };
+        tracing::info!("pagina telefoni e tablet: https://{addr}/m/");
+        if let Err(e) = axum::serve(l.tap_io(|_| {}), app).await {
+            tracing::warn!("pagina telefoni: HTTPS fermo: {e}");
+        }
     }
 }
 
@@ -5497,6 +5510,7 @@ async fn admin_get(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<
         "supervised": crate::supervise::is_worker(),
         "restart_pending": st.needs_restart(&s.settings),
         "clients_manage": st.clients_manage,
+        "virtual_screen": cfg!(windows).then_some(st.virtual_screen),
         "hooks": st.hooks,
         "ports": { "control": st.ports.control, "tunnel": st.ports.tunnel, "internet": st.ports.internet, "discovery": st.ports.discovery, "portal": st.ports.portal, "usbip": lanusb_core::USBIP_PORT },
         "listen": st.listen,
@@ -5560,7 +5574,16 @@ async fn admin_put(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<
         });
     }
     tracing::info!("impostazioni del server salvate");
-    Ok(Json(serde_json::json!({ "restart": new.needs_restart(&s.settings), "supervised": crate::supervise::is_worker() })))
+    // Schermo virtuale: il servizio ha i permessi per spegnere il dispositivo.
+    // Se non riesce, l'agente lo toglie comunque dal desktop.
+    let mut warning = None;
+    if cfg!(windows) && new.virtual_screen != old.virtual_screen {
+        let on = new.virtual_screen;
+        let r = tokio::task::spawn_blocking(move || lanusb_core::system_changes::set_virtual_display(&lanusb_core::system_changes::RealSys, on).map_err(|e| e.to_string())).await.unwrap_or_else(|e| Err(e.to_string()));
+        tracing::info!("schermo virtuale {}: {r:?}", if on { "riattivato" } else { "disattivato" });
+        warning = r.err().map(|e| lanusb_core::tr!(format!("Schermo virtuale: Windows non ha accettato il cambio ({e})"), format!("Virtual screen: Windows did not accept the change ({e})")));
+    }
+    Ok(Json(serde_json::json!({ "restart": new.needs_restart(&s.settings), "supervised": crate::supervise::is_worker(), "warning": warning })))
 }
 
 /// Prova di un avviso prima di salvarlo.
@@ -5621,6 +5644,22 @@ fn schedule_restart() -> bool {
         std::process::exit(0);
     });
     true
+}
+
+/// «Ferma il server» dall'icona: il supervisore non lo riapre. Riparte
+/// aprendo LanUSB o alla prossima accensione.
+async fn admin_stop(ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>) -> Result<Json<serde_json::Value>, ApiErr> {
+    admin_only(&addr, &who)?;
+    // systemd e launchd lo riaprirebbero comunque: lì si usa il loro comando.
+    if !crate::supervise::is_worker() || !cfg!(windows) {
+        return Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("questo server non si può fermare da qui", "this server cannot be stopped from here")));
+    }
+    tracing::info!("arresto del servizio chiesto dall'icona di LanUSB");
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        std::process::exit(crate::supervise::STOP_CODE);
+    });
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 async fn admin_restart(ConnectInfo(addr): ConnectInfo<SocketAddr>, who: Option<axum::Extension<AuthClient>>) -> Result<Json<serde_json::Value>, ApiErr> {

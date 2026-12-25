@@ -517,6 +517,22 @@ pub fn local_now() -> String {
 /// Giorno locale di un istante (secondi dal 1970): "2026-12-24", con l'ora
 /// legale di quel giorno.
 pub fn local_day(secs: u64) -> String {
+    let mut t = local_time(secs);
+    t.truncate(10);
+    t
+}
+
+/// Data e ora per chi legge: «25/12/2026 16:40», in inglese «2026-12-25 16:40».
+pub fn local_minute(secs: u64) -> String {
+    let t = local_time(secs);
+    match (lanusb_core::i18n::lang(), t.get(..4), t.get(5..7), t.get(8..10), t.get(10..)) {
+        (lanusb_core::i18n::Lang::En, ..) => t,
+        (_, Some(y), Some(m), Some(d), Some(h)) => format!("{d}/{m}/{y}{h}"),
+        _ => t,
+    }
+}
+
+fn local_time(secs: u64) -> String {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
@@ -529,7 +545,7 @@ pub fn local_day(secs: u64) -> String {
             let (mut utc, mut loc): (SYSTEMTIME, SYSTEMTIME) = (std::mem::zeroed(), std::mem::zeroed());
             if FileTimeToSystemTime(&f, &mut utc) != 0 && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut loc) != 0 { loc } else { utc }
         };
-        format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay)
+        format!("{:04}-{:02}-{:02} {:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute)
     }
     #[cfg(unix)]
     {
@@ -540,7 +556,7 @@ pub fn local_day(secs: u64) -> String {
             libc::localtime_r(&secs, &mut tm);
             tm
         };
-        format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
+        format!("{:04}-{:02}-{:02} {:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min)
     }
 }
 
