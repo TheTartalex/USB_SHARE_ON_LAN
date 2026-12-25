@@ -1,0 +1,232 @@
+1236|Tippen Sie auf die Programme, die gezeigt werden sollen.|Touchez les programmes à montrer.|Toca los programas que quieras mostrar.|Toque nos programas a mostrar.|Tik op de programma’s die je wilt tonen.|Dotknij programów do pokazania.
+1237|Bereit: Zugelassene Handys und Tablets können sie sehen.|Prêt : les téléphones et tablettes autorisés peuvent les voir.|Listo: los móviles y tabletas autorizados pueden verlos.|Pronto: os telemóveis e tablets autorizados podem vê-los.|Klaar: toegestane telefoons en tablets kunnen ze zien.|Gotowe: widzą je dopuszczone telefony i tablety.
+1238|Bild · {}|Image · {}|Imagen · {}|Imagem · {}|Afbeelding · {}|Obraz · {}
+1239|1 Datei|1 fichier|1 archivo|1 ficheiro|1 bestand|1 plik
+1240|{} Elemente|{} éléments|{} elementos|{} elementos|{} items|elementy: {}
+1241|Zu groß zum Teilen{}|Trop grand pour être partagé{}|Demasiado grande para compartirlo{}|Demasiado grande para partilhar{}|Te groot om te delen{}|Za duże, by udostępnić{}
+1242|Gemeinsame Zwischenablage|Presse-papiers partagé|Portapapeles compartido|Área de transferência partilhada|Gedeeld klembord|Wspólny schowek
+1243|Auf einem PC kopieren und sofort auf dem anderen einfügen: Text, Bilder, Dateien und Ordner. Auf jedem beteiligten PC einschalten; die Übertragung ist verschlüsselt und der Server speichert nichts.|Copiez sur un PC et collez aussitôt sur l’autre : texte, images, fichiers et dossiers. À activer sur chaque PC qui participe ; le transfert est chiffré et le serveur ne garde rien.|Copia en un PC y pega en el otro, al momento: texto, imágenes, archivos y carpetas. Actívalo en cada PC que participe; la transferencia va cifrada y el servidor no guarda nada.|Copie num PC e cole no outro, de imediato: texto, imagens, ficheiros e pastas. Ligue-a em cada PC que participa; a transferência é cifrada e o servidor não guarda nada.|Kopieer op de ene pc en plak meteen op de andere: tekst, afbeeldingen, bestanden en mappen. Zet het aan op elke pc die meedoet; de overdracht is versleuteld en de server bewaart niets.|Kopiuj na jednym komputerze i od razu wklejaj na drugim: tekst, obrazy, pliki i foldery. Włącz na każdym uczestniczącym komputerze; przesyłanie jest szyfrowane, a serwer niczego nie zapisuje.
+1244|Mit wem|Avec qui|Con quién|Com quem|Met wie|Z kim
+1245|Bilder|Images|Imágenes|Imagens|Afbeeldingen|Obrazy
+1246|Dateien und Ordner|Fichiers et dossiers|Archivos y carpetas|Ficheiros e pastas|Bestanden en mappen|Pliki i foldery
+1247|bis zu|jusqu’à|hasta|até|tot|do
+1248|Aus einem Passwortmanager kopierte Passwörter werden nicht gesendet, wenn das Programm sie als privat kennzeichnet (fast alle tun das).|Les mots de passe copiés depuis un gestionnaire ne sont pas envoyés, si le programme les marque comme privés (presque tous le font).|Las contraseñas copiadas de un gestor no se envían si el programa las marca como privadas (casi todos lo hacen).|As palavras-passe copiadas de um gestor não são enviadas, se o programa as marcar como privadas (quase todos o fazem).|Wachtwoorden uit een wachtwoordbeheerder worden niet verzonden als het programma ze als privé markeert (bijna allemaal doen ze dat).|Hasła skopiowane z menedżera haseł nie są wysyłane, jeśli program oznacza je jako prywatne (robią to prawie wszystkie).
+1249|Alle PCs|Tous les PC|Todos los PC|Todos os PC|Alle pc’s|Wszystkie komputery
+1250|auch später gekoppelte|même ceux associés plus tard|también los vinculados después|também os emparelhados depois|ook die later worden gekoppeld|także sparowane później
+1251|Handy: über seine Seite kopieren|téléphone : copiez depuis sa page|móvil: copia desde su página|telemóvel: copie a partir da página dele|telefoon: kopieer vanaf zijn pagina|telefon: kopiuj z jego strony
+1252|hat sie eingeschaltet|l’a activé|lo tiene activado|tem-na ligada|heeft het aan|ma włączony
+1253|hat sie nicht eingeschaltet|ne l’a pas activé|no lo tiene activado|não a tem ligada|heeft het niet aan|nie ma włączonego
+1254|aus|éteint|apagado|desligado|uit|wyłączony
+1255|Das LanUSB-Symbol neben der Uhr läuft nicht|L’icône LanUSB près de l’horloge n’est pas active|El icono de LanUSB junto al reloj no está activo|O ícone do LanUSB junto ao relógio não está ativo|Het LanUSB-pictogram bij de klok is niet actief|Ikona LanUSB obok zegara nie działa
+1256|Ohne es wird nichts geteilt:|Sans elle, rien n’est partagé :|Sin él no se comparte nada:|Sem ele nada é partilhado:|Zonder dat wordt er niets gedeeld:|Bez niej nic nie jest udostępniane:
+1257|Der verschlüsselte Kanal des Servers ist aus|Le canal chiffré du serveur est désactivé|El canal cifrado del servidor está desactivado|O canal cifrado do servidor está desligado|Het versleutelde kanaal van de server staat uit|Szyfrowany kanał serwera jest wyłączony
+1258|in den Servereinstellungen unter „Verschlüsseltes physisches USB“ wieder einschalten|réactivez-le dans les paramètres du serveur, sous « USB physique chiffré »|vuelve a activarlo en los ajustes del servidor, en «USB físico cifrado»|volte a ligá-lo nas definições do servidor, em «USB físico cifrado»|zet het weer aan in de serverinstellingen, onder ‘Versleutelde fysieke USB’|włącz go ponownie w ustawieniach serwera, w pozycji „Szyfrowane fizyczne USB”
+1259|Funktioniert auf diesem PC nicht|Ne fonctionne pas sur ce PC|No funciona en este PC|Não funciona neste PC|Werkt niet op deze pc|Nie działa na tym komputerze
+1260|Kopierte Dateien werden übertragen|Transfert des fichiers copiés|Transfiriendo los archivos copiados|A transferir os ficheiros copiados|Gekopieerde bestanden overzetten|Przesyłanie skopiowanych plików
+1261|von {}: einfügen, wann Sie möchten|de {} : collez quand vous voulez|de {}: pega cuando quieras|de {}: cole quando quiser|van {}: plak wanneer je wilt|z {}: wklej, kiedy chcesz
+1262|erhöhen Sie unten die maximale Größe oder nutzen Sie „An einen PC senden“|augmentez la taille maximale ci-dessous, ou utilisez « Envoyer à un PC »|sube el tamaño máximo aquí abajo, o usa «Enviar a un PC»|aumente o tamanho máximo abaixo, ou use «Enviar para um PC»|verhoog hieronder de maximale grootte, of gebruik ‘Naar een pc verzenden’|zwiększ poniżej maksymalny rozmiar albo użyj „Wyślij do komputera”
+1263|hier kopiert, bereit auf {}|copié ici, prêt sur {}|copiado aquí, listo en {}|copiado aqui, pronto em {}|hier gekopieerd, klaar op {}|skopiowano tutaj, gotowe na {}
+1264|hier kopiert: kein anderer PC verbunden|copié ici : aucun autre PC connecté|copiado aquí: ningún otro PC conectado|copiado aqui: nenhum outro PC ligado|hier gekopieerd: geen andere pc verbonden|skopiowano tutaj: brak innego połączonego komputera
+1265|Wartet auf einen anderen PC|En attente d’un autre PC|Esperando a otro PC|À espera de outro PC|Wachten op een andere pc|Oczekiwanie na inny komputer
+1266|zum Testen etwas kopieren|copiez quelque chose pour essayer|copia algo para probar|copie algo para experimentar|kopieer iets om het te proberen|skopiuj coś na próbę
+1267|auch auf dem anderen PC einschalten: LanUSB → Freigegeben|activez-le aussi sur l’autre PC : LanUSB → Partagés|actívalo también en el otro PC: LanUSB → Compartidos|ligue-a também no outro PC: LanUSB → Partilhados|zet het ook aan op de andere pc: LanUSB → Gedeeld|włącz też na drugim komputerze: LanUSB → Udostępnione
+1268|Eine Maus und Tastatur für mehrere PCs|Une souris et un clavier pour plusieurs PC|Un ratón y un teclado para varios PC|Um rato e um teclado para vários PC|Eén muis en toetsenbord voor meerdere pc’s|Jedna mysz i klawiatura do kilku komputerów
+1269|Der Zeiger wechselt über den Bildschirmrand von einem PC zum nächsten.|Le pointeur passe d’un PC à l’autre en franchissant le bord de l’écran.|El puntero pasa de un PC a otro cruzando el borde de la pantalla.|O ponteiro passa de um PC para outro ao atravessar a margem do ecrã.|De aanwijzer gaat via de schermrand van de ene pc naar de andere.|Wskaźnik przechodzi z komputera na komputer przez krawędź ekranu.
+1270|Der Server muss dafür aktualisiert werden.|Le serveur doit être mis à jour pour cela.|Hay que actualizar el servidor para esto.|O servidor precisa de ser atualizado para isto.|De server moet hiervoor worden bijgewerkt.|Wymaga to aktualizacji serwera.
+1271|oben|au-dessus|arriba|em cima|boven|powyżej
+1272|rechts|à droite|derecha|direita|rechts|z prawej
+1273|unten|en dessous|abajo|em baixo|onder|poniżej
+1274|Maus und Tastatur für mehrere PCs|Souris et clavier pour plusieurs PC|Ratón y teclado para varios PC|Rato e teclado para vários PC|Muis en toetsenbord voor meerdere pc’s|Mysz i klawiatura do kilku komputerów
+1275|Bewegen Sie den Zeiger über den Bildschirmrand hinaus und arbeiten Sie auf dem PC daneben mit derselben Tastatur weiter. Mit der gemeinsamen Zwischenablage kopieren Sie hier und fügen dort ein.|Poussez le pointeur au-delà du bord de l’écran et continuez sur le PC d’à côté, avec le même clavier. Avec le presse-papiers partagé, vous copiez ici et collez là-bas.|Lleva el puntero más allá del borde de la pantalla y sigue trabajando en el PC de al lado, con el mismo teclado. Junto con el portapapeles compartido, copias aquí y pegas allí.|Leve o ponteiro para lá da margem do ecrã e continue a trabalhar no PC ao lado, com o mesmo teclado. Com a área de transferência partilhada, copia aqui e cola lá.|Beweeg de aanwijzer voorbij de schermrand en werk verder op de pc ernaast, met hetzelfde toetsenbord. Samen met het gedeelde klembord kopieer je hier en plak je daar.|Przesuń wskaźnik poza krawędź ekranu i pracuj dalej na sąsiednim komputerze, tą samą klawiaturą. Razem ze wspólnym schowkiem kopiujesz tutaj, a wklejasz tam.
+1276|Wer diesen PC steuern darf|Qui peut contrôler ce PC|Quién puede controlar este PC|Quem pode controlar este PC|Wie deze pc mag bedienen|Kto może sterować tym komputerem
+1277|Wählen Sie am PC mit der Maus, wer daneben steht; an den anderen schalten Sie dies ein und tippen oben auf seinen Namen. <b>Strg+Alt+Pos1</b> holt immer alles auf Ihren PC zurück. Wählen Sie ein Handy, erscheint auf dessen Seite „Steuern“: Es wird zu Maus, Tastatur und Codeleser.|Sur le PC qui a la souris, choisissez qui est à côté ; sur les autres, activez ceci et touchez son nom ci-dessus. <b>Ctrl+Alt+Origine</b> ramène toujours tout sur votre PC. Si vous choisissez un téléphone, « Contrôler » apparaît sur sa page : il devient souris, clavier et lecteur de codes.|En el PC que tiene el ratón elige quién está al lado; en los demás activa esto y toca su nombre arriba. <b>Ctrl+Alt+Inicio</b> siempre lo devuelve todo a tu PC. Si eliges un móvil, en su página aparece «Controlar»: se convierte en ratón, teclado y lector de códigos.|No PC que tem o rato escolha quem está ao lado; nos outros ligue isto e toque no nome dele acima. <b>Ctrl+Alt+Home</b> traz sempre tudo de volta ao seu PC. Se escolher um telemóvel, aparece «Controlar» na página dele: torna-se rato, teclado e leitor de códigos.|Kies op de pc met de muis wie ernaast staat; zet dit op de andere aan en tik hierboven op zijn naam. <b>Ctrl+Alt+Home</b> brengt altijd alles terug naar je pc. Kies je een telefoon, dan verschijnt ‘Bedienen’ op zijn pagina: hij wordt muis, toetsenbord en codelezer.|Na komputerze z myszą wybierz, kto stoi obok; na pozostałych włącz tę opcję i dotknij jego nazwy powyżej. <b>Ctrl+Alt+Home</b> zawsze przywraca wszystko na Twój komputer. Jeśli wybierzesz telefon, na jego stronie pojawi się „Steruj”: stanie się myszą, klawiaturą i czytnikiem kodów.
+1278|Sie sind gerade hier|vous y êtes en ce moment|estás aquí ahora|está aqui agora|je bent nu hier|jesteś teraz tutaj
+1279|bereit|prêt|listo|pronto|klaar|gotowy
+1280|nicht bereit|pas prêt|no está listo|não está pronto|niet klaar|niegotowy
+1281|PC|PC|PC|PC|Pc|Komputer
+1282|dient als Maus und Tastatur|sert de souris et de clavier|hace de ratón y teclado|serve de rato e teclado|werkt als muis en toetsenbord|działa jako mysz i klawiatura
+1283|darf ihn steuern|peut le contrôler|puede controlarlo|pode controlá-lo|mag hem bedienen|może nim sterować
+1284|darf nicht|ne peut pas|no puede|não pode|mag niet|nie może
+1285|Noch kein anderer gekoppelter PC.|Aucun autre PC associé pour l’instant.|Todavía no hay otro PC vinculado.|Ainda não há outro PC emparelhado.|Nog geen andere gekoppelde pc.|Nie ma jeszcze innego sparowanego komputera.
+1286|wird gebraucht, damit die Maus zwischen PCs wechselt|elle est nécessaire pour passer la souris d’un PC à l’autre|hace falta para pasar el ratón entre PC|é preciso para passar o rato entre PC|nodig om de muis tussen pc’s te laten wisselen|potrzebna, aby mysz przechodziła między komputerami
+1287|Sie nutzen {}|Vous utilisez {}|Estás usando {}|Está a usar {}|Je gebruikt {}|Używasz: {}
+1288|über den Rand zurück oder Strg+Alt+Pos1|revenez par le bord, ou Ctrl+Alt+Origine|vuelve por el borde, o Ctrl+Alt+Inicio|volte pela margem, ou Ctrl+Alt+Home|ga terug over de rand, of Ctrl+Alt+Home|wróć przez krawędź lub Ctrl+Alt+Home
+1289|{} steuert ihn|{} le contrôle|{} lo está controlando|{} está a controlá-lo|{} bedient hem|steruje nim {}
+1290|schieben Sie den Zeiger gegen den Rand, an dem der andere PC steht|poussez le pointeur contre le bord où se trouve l’autre PC|empuja el puntero contra el borde donde está el otro PC|empurre o ponteiro contra a margem onde está o outro PC|duw de aanwijzer tegen de rand waar de andere pc staat|przesuń wskaźnik do krawędzi, przy której stoi drugi komputer
+1291|Wartet auf den anderen PC|En attente de l’autre PC|Esperando al otro PC|À espera do outro PC|Wachten op de andere pc|Oczekiwanie na drugi komputer
+1292|dies auch dort einschalten und diesem PC die Steuerung erlauben|activez aussi ceci là-bas et autorisez ce PC à le contrôler|actívalo también allí y permite que este PC lo controle|ligue isto também lá e permita que este PC o controle|zet dit daar ook aan en sta deze pc toe hem te bedienen|włącz to także tam i pozwól temu komputerowi nim sterować
+1293|Kann gesteuert werden|Peut être contrôlé|Se puede controlar|Pode ser controlado|Kan worden bediend|Można nim sterować
+1294|von|par|por|por|door|przez
+1295|Wählen Sie, wer neben diesem PC steht|Choisissez qui est à côté de ce PC|Elige quién está al lado de este PC|Escolha quem está ao lado deste PC|Kies wie er naast deze pc staat|Wybierz, kto stoi obok tego komputera
+1296|oder wer ihn steuern darf|ou qui peut le contrôler|o quién puede controlarlo|ou quem o pode controlar|of wie hem mag bedienen|lub kto może nim sterować
+1297|An einen PC senden|Envoyer à un PC|Enviar a un PC|Enviar para um PC|Naar een pc verzenden|Wyślij do komputera
+1298|Dateien, Fotos, Texte und Links: Sie kommen sofort mit einer Benachrichtigung auf dem anderen PC an, unter Downloads → LanUSB. Ist er aus, findet er sie beim Einschalten (innerhalb von 7 Tagen).|Fichiers, photos, textes et liens : ils arrivent aussitôt sur l’autre PC avec une notification, dans Téléchargements → LanUSB. S’il est éteint, il les trouve à son retour (sous 7 jours).|Archivos, fotos, textos y enlaces: llegan al momento al otro PC con una notificación, en Descargas → LanUSB. Si está apagado, los encuentra al encenderse (en un plazo de 7 días).|Ficheiros, fotos, textos e ligações: chegam logo ao outro PC com uma notificação, em Transferências → LanUSB. Se estiver desligado, encontra-os quando voltar (no prazo de 7 dias).|Bestanden, foto’s, teksten en links: ze komen meteen met een melding op de andere pc aan, in Downloads → LanUSB. Staat die uit, dan vindt hij ze als hij weer aangaat (binnen 7 dagen).|Pliki, zdjęcia, teksty i linki: trafiają od razu na drugi komputer z powiadomieniem, do Pobrane → LanUSB. Jeśli jest wyłączony, znajdzie je po włączeniu (w ciągu 7 dni).
+1299|Text oder Link schreiben oder Dateien hierher ziehen|Écrivez un texte ou un lien, ou déposez des fichiers ici|Escribe un texto o un enlace, o suelta archivos aquí|Escreva um texto ou uma ligação, ou largue ficheiros aqui|Schrijf een tekst of link, of sleep bestanden hierheen|Wpisz tekst lub link albo upuść tu pliki
+1300|Text senden|Envoyer le texte|Enviar texto|Enviar texto|Tekst verzenden|Wyślij tekst
+1301|an|allumé|encendido|ligado|aan|włączony
+1302|aus oder ohne LanUSB|éteint ou sans LanUSB|apagado o sin LanUSB|desligado ou sem LanUSB|uit of zonder LanUSB|wyłączony lub bez LanUSB
+1303|Schaltet den PC über das Netzwerk ein (muss in seinem BIOS aktiviert sein)|Allume le PC depuis le réseau (à activer dans son BIOS)|Enciende el PC desde la red (debe estar activado en su BIOS)|Liga o PC pela rede (tem de estar ativado no BIOS dele)|Zet de pc via het netwerk aan (moet in zijn BIOS zijn ingeschakeld)|Włącza komputer przez sieć (trzeba to włączyć w jego BIOS-ie)
+1304|Kein anderer PC mit diesem Server gekoppelt.|Aucun autre PC associé à ce serveur.|Ningún otro PC vinculado a este servidor.|Nenhum outro PC emparelhado com este servidor.|Geen andere pc aan deze server gekoppeld.|Brak innych komputerów sparowanych z tym serwerem.
+1305|Einschaltsignal an {} gesendet|Signal d’allumage envoyé à {}|Señal de encendido enviada a {}|Sinal para ligar enviado a {}|Inschakelsignaal naar {} gestuurd|Wysłano sygnał włączenia do {}
+1306|Empfangen|Reçus|Recibidos|Recebidos|Ontvangen|Odebrane
+1307|von|de|de|de|van|od
+1308|verschoben oder gelöscht|déplacé ou supprimé|movido o eliminado|movido ou eliminado|verplaatst of verwijderd|przeniesiony lub usunięty
+1309|Kopieren|Copier|Copiar|Copiar|Kopiëren|Kopiuj
+1310|Aus der Liste entfernen|Retirer de la liste|Quitar de la lista|Remover da lista|Uit de lijst verwijderen|Usuń z listy
+1311|Aus der Liste entfernen (die Datei bleibt)|Retirer de la liste (le fichier reste)|Quitar de la lista (el archivo se queda)|Remover da lista (o ficheiro fica)|Uit de lijst verwijderen (het bestand blijft)|Usuń z listy (plik zostanie)
+1312|an|à|a|para|naar|do
+1313|wird hochgeladen|en cours d’envoi|subiendo|a carregar|uploaden|przesyłanie
+1314|wartet auf {}|en attente de {}|esperando a {}|à espera de {}|wacht op {}|oczekiwanie na {}
+1315|zugestellt|remis|entregado|entregue|afgeleverd|dostarczono
+1316|Das LanUSB-Symbol neben der Uhr läuft auf diesem PC nicht: Ohne es kommt nichts an.|L’icône LanUSB près de l’horloge n’est pas active sur ce PC : sans elle, rien n’arrive.|El icono de LanUSB junto al reloj no está activo en este PC: sin él no llega nada.|O ícone do LanUSB junto ao relógio não está ativo neste PC: sem ele não chega nada.|Het LanUSB-pictogram bij de klok is op deze pc niet actief: zonder dat komt er niets aan.|Ikona LanUSB obok zegara nie działa na tym komputerze: bez niej nic nie dotrze.
+1317|Kopiert|Copié|Copiado|Copiado|Gekopieerd|Skopiowano
+1318|An {} gesendet|Envoyé à {}|Enviado a {}|Enviado para {}|Naar {} verzonden|Wysłano do {}
+1319|Wählen Sie zuerst, an wen gesendet wird.|Choisissez d’abord à qui l’envoyer.|Elige primero a quién enviarlo.|Escolha primeiro a quem enviar.|Kies eerst naar wie je het verzendt.|Najpierw wybierz, do kogo wysłać.
+1320|deutliche Verzögerung|retard visible|retardo visible|atraso visível|zichtbare vertraging|widoczne opóźnienie
+1321|nutzbar, leichte Verzögerung|utilisables, léger retard|utilizables, con un ligero retardo|utilizáveis, com ligeiro atraso|bruikbaar, lichte vertraging|używalne, lekkie opóźnienie
+1322|als wären sie hier|comme s’ils étaient ici|como si estuvieran aquí|como se estivessem aqui|alsof ze hier zijn|jakby były tutaj
+1323|Webcams und Capture-Karten in AutoShare|Webcams et cartes d’acquisition en AutoShare|Webcams y capturadoras en AutoShare|Webcams e placas de captura em AutoShare|Webcams en capturekaarten in AutoShare|Kamery i karty przechwytujące w AutoShare
+1324|nur niedrige Qualität|basse qualité seulement|solo baja calidad|só baixa qualidade|alleen lage kwaliteit|tylko niska jakość
+1325|flüssig in 1080p|fluides en 1080p|fluidas en 1080p|fluidas em 1080p|vloeiend in 1080p|płynnie w 1080p
+1326|auch in 4K flüssig|fluides même en 4K|fluidas también en 4K|fluidas também em 4K|ook in 4K vloeiend|płynnie także w 4K
+1327|Webcams als physisches USB|Webcams en USB physique|Webcams como USB físico|Webcams como USB físico|Webcams als fysieke USB|Kamery jako fizyczne USB
+1328|besser mit AutoShare|mieux avec AutoShare|mejor con AutoShare|melhor com AutoShare|beter met AutoShare|lepiej z AutoShare
+1329|mit reduzierter Auflösung|en résolution réduite|a resolución reducida|com resolução reduzida|met lagere resolutie|w obniżonej rozdzielczości
+1330|Mikrofone und Audio|Micros et audio|Micrófonos y audio|Microfones e áudio|Microfoons en audio|Mikrofony i dźwięk
+1331|Aussetzer möglich|coupures possibles|posibles cortes|possíveis cortes|mogelijke haperingen|możliwe przerwy
+1332|gut, mit längerem Puffer|bien, avec un tampon plus long|bien, con un búfer más largo|bem, com um buffer maior|goed, met een langere buffer|dobrze, z dłuższym buforem
+1333|keine Aussetzer|aucune coupure|sin cortes|sem cortes|geen haperingen|bez przerw
+1334|Lizenz-Dongles, Controller, COM-Ports|Clés de licence, manettes, ports COM|Llaves de licencia, mandos, puertos COM|Chaves de licença, comandos, portas COM|Licentiesleutels, controllers, COM-poorten|Klucze licencyjne, kontrolery, porty COM
+1335|das Programm kann sie verlieren|le programme peut les perdre|el programa puede perderlos|o programa pode perdê-los|het programma kan ze kwijtraken|program może je utracić
+1336|sie funktionieren, langsamere Antwort|ils fonctionnent, réponse plus lente|funcionan, respuesta más lenta|funcionam, resposta mais lenta|ze werken, tragere reactie|działają, wolniejsza odpowiedź
+1337|sofortige Antwort|réponse immédiate|respuesta inmediata|resposta imediata|directe reactie|natychmiastowa odpowiedź
+1338|Festplatten und Dateien|Disques et fichiers|Discos y archivos|Discos e ficheiros|Schijven en bestanden|Dyski i pliki
+1339|etwa {} MB/s: langsam bei großen Dateien|environ {} Mo/s : lent avec les gros fichiers|unos {} MB/s: lento con archivos grandes|cerca de {} MB/s: lento com ficheiros grandes|ongeveer {} MB/s: traag met grote bestanden|około {} MB/s: wolno przy dużych plikach
+1340|etwa {} MB/s|environ {} Mo/s|unos {} MB/s|cerca de {} MB/s|ongeveer {} MB/s|około {} MB/s
+1341|etwa {} MB/s: wie eine USB-Festplatte|environ {} Mo/s : comme un disque USB|unos {} MB/s: como un disco USB|cerca de {} MB/s: como um disco USB|ongeveer {} MB/s: als een usb-schijf|około {} MB/s: jak dysk USB
+1342|Drucken und Scannen|Impression et numérisation|Impresión y escaneo|Impressão e digitalização|Afdrukken en scannen|Drukowanie i skanowanie
+1343|lange Wartezeiten bei Fotos|longues attentes avec les photos|esperas largas con las fotos|esperas longas com fotos|lang wachten bij foto’s|długie oczekiwanie przy zdjęciach
+1344|sofort|immédiat|inmediato|imediato|direct|natychmiast
+1345|Dieser PC ist im WLAN{}: Mit Kabel sinkt die Verzögerung und bleibt stabil.|Ce PC est en Wi‑Fi{} : avec un câble, la latence baisse et reste stable.|Este PC está en Wi‑Fi{}: con cable, la latencia baja y se mantiene estable.|Este PC está em Wi‑Fi{}: com cabo, a latência baixa e fica estável.|Deze pc zit op wifi{}: met een kabel daalt de vertraging en blijft ze stabiel.|Ten komputer korzysta z Wi‑Fi{}: po podłączeniu kabla opóźnienie spadnie i będzie stałe.
+1346|Der Netzwerkanschluss läuft mit 100 Mbit/s: Ein Cat-5e-Kabel und ein Gigabit-Switch bringen ihn auf 1000.|Le port réseau tourne à 100 Mbit/s : un câble Cat 5e et un switch gigabit le font passer à 1000.|El puerto de red va a 100 Mbit/s: un cable Cat 5e y un switch gigabit lo llevan a 1000.|A porta de rede está a 100 Mbit/s: um cabo Cat 5e e um switch gigabit levam-na a 1000.|De netwerkpoort draait op 100 Mbit/s: een Cat 5e-kabel en een gigabit-switch brengen hem op 1000.|Port sieciowy działa z prędkością 100 Mbit/s: kabel Cat 5e i przełącznik gigabitowy zwiększą ją do 1000.
+1347|Die Karte ist schnell, aber die Daten kommen langsamer an: Grenze kann der Server (Prozessor) oder ein alter Switch sein.|La carte est rapide mais les données arrivent moins vite : la limite peut être le serveur (processeur) ou un vieux switch.|La tarjeta es rápida pero los datos llegan más despacio: el límite puede ser el servidor (procesador) o un switch antiguo.|A placa é rápida mas os dados chegam mais devagar: o limite pode ser o servidor (processador) ou um switch antigo.|De kaart is snel maar de gegevens komen trager aan: de grens kan de server (processor) of een oude switch zijn.|Karta jest szybka, ale dane docierają wolniej: ograniczeniem może być serwer (procesor) lub stary przełącznik.
+1348|{} von {} Paketen verloren: Kabel und Buchsen prüfen oder näher an den Router gehen.|{} paquets perdus sur {} : vérifiez câble et prises, ou rapprochez-vous du routeur.|{} de {} paquetes perdidos: revisa el cable y las tomas, o acércate al router.|{} de {} pacotes perdidos: verifique cabo e tomadas, ou aproxime-se do router.|{} van {} pakketten verloren: controleer kabel en aansluitingen, of ga dichter bij de router zitten.|Utracono {} z {} pakietów: sprawdź kabel i gniazda albo podejdź bliżej routera.
+1349|Die Verzögerung schwankt stark: meist überfülltes WLAN (5-GHz-Band versuchen) oder ein durch andere Downloads belegtes Netz.|La latence varie beaucoup : souvent un Wi‑Fi encombré (essayez la bande 5 GHz) ou un réseau occupé par d’autres téléchargements.|La latencia varía mucho: suele ser un Wi‑Fi saturado (prueba la banda de 5 GHz) o la red ocupada con otras descargas.|A latência varia muito: normalmente é Wi‑Fi congestionado (experimente a banda de 5 GHz) ou a rede ocupada com outras transferências.|De vertraging wisselt sterk: meestal druk wifi (probeer de 5GHz-band) of een netwerk dat bezet is door andere downloads.|Opóźnienie mocno się zmienia: zwykle to zatłoczone Wi‑Fi (spróbuj pasma 5 GHz) lub sieć zajęta innym pobieraniem.
+1350|Netzwerktest|Test du réseau|Prueba de red|Teste da rede|Netwerktest|Test sieci
+1351|Verzögerung|Latence|Latencia|Latência|Vertraging|Opóźnienie
+1352|Vom Server|Depuis le serveur|Desde el servidor|Do servidor|Van de server|Z serwera
+1353|Zum Server|Vers le serveur|Hacia el servidor|Para o servidor|Naar de server|Do serwera
+1354|Wiederholen|Relancer|Repetir|Repetir|Opnieuw uitvoeren|Powtórz
+1355|Der Server braucht für diesen Test LanUSB 0.4.4.|Le serveur a besoin de LanUSB 0.4.4 pour ce test.|El servidor necesita LanUSB 0.4.4 para esta prueba.|O servidor precisa do LanUSB 0.4.4 para este teste.|De server heeft LanUSB 0.4.4 nodig voor deze test.|Serwer potrzebuje LanUSB 0.4.4 do tego testu.
+1356|Der Server antwortet nicht.|Le serveur ne répond pas.|El servidor no responde.|O servidor não responde.|De server antwoordt niet.|Serwer nie odpowiada.
+1357|Netzwerkkabel|Câble réseau|Cable de red|Cabo de rede|Netwerkkabel|Kabel sieciowy
+1358|Schwankung|variation|variación|variação|schommeling|wahania
+1359|95 % innerhalb von|95 % en moins de|95 % en menos de|95% em menos de|95% binnen|95% poniżej
+1360|verloren|perdus|perdidos|perdidos|verloren|utracone
+1361|{} einschalten|Allumer {}|Encender {}|Ligar {}|{} aanzetten|Włącz {}
+1362|Ist der Server aus, wird er über das Netzwerk eingeschaltet (Wake on LAN: einmal in seinem BIOS aktivieren)|Si le serveur est éteint, l’allume depuis le réseau (Wake on LAN : à activer une fois dans son BIOS)|Si el servidor está apagado, lo enciende desde la red (Wake on LAN: actívalo una vez en su BIOS)|Se o servidor estiver desligado, liga-o pela rede (Wake on LAN: ative-o uma vez no BIOS dele)|Als de server uit staat, zet dit hem via het netwerk aan (Wake on LAN: één keer inschakelen in zijn BIOS)|Jeśli serwer jest wyłączony, włącza go przez sieć (Wake on LAN: trzeba raz włączyć w jego BIOS-ie)
+1363|Wird eingeschaltet… (bis zu einigen Minuten)|Allumage… (jusqu’à deux minutes environ)|Encendiendo… (hasta un par de minutos)|A ligar… (até uns dois minutos)|Aanzetten… (tot een paar minuten)|Włączanie… (do kilku minut)
+1364|Erneut einschalten|Réessayer de l’allumer|Intentar encenderlo otra vez|Tentar ligar de novo|Opnieuw proberen aan te zetten|Spróbuj włączyć ponownie
+1365|Der Server ist nicht angegangen. Suchen Sie in seinem BIOS nach „Wake on LAN“ oder „Power on by PCI‑E“ und schalten Sie in Windows den „Schnellstart“ aus.|Le serveur ne s’est pas allumé. Dans son BIOS, cherchez « Wake on LAN » ou « Power on by PCI‑E », et désactivez « Démarrage rapide » dans Windows.|El servidor no se ha encendido. En su BIOS busca «Wake on LAN» o «Power on by PCI‑E», y desactiva «Inicio rápido» en Windows.|O servidor não ligou. No BIOS dele procure «Wake on LAN» ou «Power on by PCI‑E» e desative o «Arranque rápido» no Windows.|De server is niet aangegaan. Zoek in zijn BIOS naar ‘Wake on LAN’ of ‘Power on by PCI‑E’, en zet ‘Snel opstarten’ in Windows uit.|Serwer się nie włączył. W jego BIOS-ie poszukaj „Wake on LAN” lub „Power on by PCI‑E”, a w Windows wyłącz „Szybkie uruchamianie”.
+1366|Zeit als physisches USB|Temps en USB physique|Tiempo en USB físico|Tempo em USB físico|Tijd als fysieke USB|Czas jako fizyczne USB
+1367|Drucke|Impressions|Impresiones|Impressões|Afdrukken|Wydruki
+1368|Scans|Numérisations|Escaneos|Digitalizações|Scans|Skany
+1369|Druckkosten|Coût des impressions|Coste de impresión|Custo das impressões|Afdrukkosten|Koszt wydruków
+1370|Statistik|Statistiques|Estadísticas|Estatísticas|Statistieken|Statystyki
+1371|Wie viel und von wem die Geräte von {} genutzt werden.|Combien, et par qui, les appareils de {} sont utilisés.|Cuánto, y quién, usa los dispositivos de {}.|Quanto, e por quem, são usados os dispositivos de {}.|Hoeveel, en door wie, de apparaten van {} worden gebruikt.|Ile i przez kogo używane są urządzenia {}.
+1372|Kosten der Drucke…|Coût des impressions…|Coste de las impresiones…|Custo das impressões…|Kosten van afdrukken…|Koszt wydruków…
+1373|CSV exportieren|Exporter en CSV|Exportar CSV|Exportar CSV|CSV exporteren|Eksportuj CSV
+1374|7 Tage|7 jours|7 días|7 dias|7 dagen|7 dni
+1375|30 Tage|30 jours|30 días|30 dias|30 dagen|30 dni
+1376|3 Monate|3 mois|3 meses|3 meses|3 maanden|3 miesiące
+1377|1 Jahr|1 an|1 año|1 ano|1 jaar|1 rok
+1378|Der Server braucht LanUSB 0.4.4: Ab dann wird gezählt.|Le serveur a besoin de LanUSB 0.4.4 : il commence à compter à partir de là.|El servidor necesita LanUSB 0.4.4: empieza a contar desde entonces.|O servidor precisa do LanUSB 0.4.4: começa a contar a partir daí.|De server heeft LanUSB 0.4.4 nodig: vanaf dan begint hij te tellen.|Serwer potrzebuje LanUSB 0.4.4: od tej chwili zacznie liczyć.
+1379|In diesem Zeitraum noch nichts: Gezählt wird ab 0.4.4, sobald Geräte genutzt werden.|Rien encore sur cette période : le comptage commence avec la 0.4.4 et se remplit à l’usage des appareils.|Todavía nada en este periodo: el recuento empieza con la 0.4.4 y se llena al usar los dispositivos.|Ainda nada neste período: a contagem começa com a 0.4.4 e vai-se preenchendo com o uso dos dispositivos.|Nog niets in deze periode: het tellen begint met 0.4.4 en vult zich naarmate apparaten worden gebruikt.|W tym okresie jeszcze nic: liczenie zaczyna się od 0.4.4 i przybywa danych wraz z używaniem urządzeń.
+1380|{} weitere|{} autres|Otros {}|Outros {}|{} andere|pozostałe: {}
+1381|Woche ab |semaine du |semana del |semana de |week van |tydzień od 
+1382|Als physisches USB|En USB physique|Como USB físico|Como USB físico|Als fysieke USB|Jako fizyczne USB
+1383|{} Verbindungen|{} connexions|{} conexiones|{} ligações|{} verbindingen|połączenia: {}
+1384|Kosten {}|coût {}|coste {}|custo {}|kosten {}|koszt {}
+1385|mit AutoShare|avec AutoShare|con AutoShare|com AutoShare|met AutoShare|z AutoShare
+1386|Fehlgeschlagene Aufträge|Travaux échoués|Trabajos fallidos|Trabalhos falhados|Mislukte taken|Nieudane zadania
+1387|{} % aller Aufträge|{} % de tous les travaux|{} % de todos los trabajos|{}% de todos os trabalhos|{}% van alle taken|{}% wszystkich zadań
+1388|Alle anzeigen|Tout afficher|Mostrar todo|Mostrar tudo|Alles tonen|Pokaż wszystko
+1389|pro Woche|par semaine|por semana|por semana|per week|na tydzień
+1390|pro Tag|par jour|por día|por dia|per dag|na dzień
+1391|Wer am meisten zählt|Qui compte le plus|Quién más cuenta|Quem mais conta|Wie het meest telt|Kto najwięcej
+1392|PCs|PC|PC|PC|Pc’s|Komputery
+1393|Nichts dieser Art im Zeitraum.|Rien de ce type sur la période.|Nada de este tipo en el periodo.|Nada deste tipo no período.|Niets van deze soort in de periode.|Nic takiego w tym okresie.
+1394|Vollständige Tabelle|Tableau complet|Tabla completa|Tabela completa|Volledige tabel|Pełna tabela
+1395|Verbindungen|Connexions|Conexiones|Ligações|Verbindingen|Połączenia
+1396|Zeit|Temps|Tiempo|Tempo|Tijd|Czas
+1397|Kein Drucker an diesem Server|Aucune imprimante sur ce serveur|Ninguna impresora en este servidor|Nenhuma impressora neste servidor|Geen printer op deze server|Brak drukarki na tym serwerze
+1398|Was ein Druck kostet|Ce que coûte une impression|Cuánto cuesta una impresión|Quanto custa uma impressão|Wat één afdruk kost|Ile kosztuje jeden wydruk
+1399|Papier und Farbband oder Tinte. Leer lassen, um nicht zu zählen. Gilt nur für die Zahlen auf diesem PC.|Papier et ruban, ou encre. Laissez vide pour ne pas compter. Ne sert qu’aux chiffres de ce PC.|Papel y cinta, o tinta. Déjalo vacío para no contarlo. Solo se usa para las cifras de este PC.|Papel e fita, ou tinta. Deixe vazio para não contar. Só é usado para os números deste PC.|Papier en lint, of inkt. Laat leeg om niet mee te tellen. Alleen gebruikt voor de cijfers op deze pc.|Papier i taśma lub tusz. Zostaw puste, by nie liczyć. Dotyczy tylko obliczeń na tym komputerze.
+1400|Ein Preis ist keine Zahl: unverändert gelassen|Un prix n’est pas un nombre : laissé tel quel|Un precio no es un número: se deja como estaba|Um preço não é um número: ficou como estava|Een prijs is geen getal: ongewijzigd gelaten|Jedna z cen nie jest liczbą: pozostawiono bez zmian
+1401|Tag;Gerät;PC;Verbindungen;Sekunden physisches USB;Drucke;Scans;fehlgeschlagen|jour;appareil;pc;connexions;secondes en USB physique;impressions;numérisations;échecs|día;dispositivo;pc;conexiones;segundos en USB físico;impresiones;escaneos;fallidos|dia;dispositivo;pc;ligações;segundos em USB físico;impressões;digitalizações;falhados|dag;apparaat;pc;verbindingen;seconden fysieke USB;afdrukken;scans;mislukt|dzień;urządzenie;komputer;połączenia;sekundy fizycznego USB;wydruki;skany;nieudane
+1402|mit {}|avec {}|con {}|com {}|met {}|z {}
+1403|Streaming|streaming|streaming|streaming|streaming|streaming
+1404|beim Streaming|pendant le streaming|durante el streaming|durante o streaming|tijdens het streamen|podczas streamingu
+1405|solange „{}“ geöffnet ist|tant que « {} » est ouvert|mientras «{}» esté abierto|enquanto «{}» estiver aberto|zolang ‘{}’ open is|gdy otwarty jest „{}”
+1406|immer|toujours|siempre|sempre|altijd|zawsze
+1407|Automatisch verbinden|Connecter automatiquement|Conectar automáticamente|Ligar automaticamente|Automatisch verbinden|Łącz automatycznie
+1408|als physisches USB|en USB physique|como USB físico|como USB físico|als fysieke USB|jako fizyczne USB
+1409|Immer|Toujours|Siempre|Sempre|Altijd|Zawsze
+1410|Bei jeder Anmeldung und erneut, wenn die Verbindung abbricht.|À chaque ouverture de session, et de nouveau en cas de coupure.|En cada inicio de sesión, y de nuevo si se corta.|Em cada início de sessão, e de novo se cair.|Bij elke aanmelding, en opnieuw als de verbinding wegvalt.|Przy każdym logowaniu i ponownie po zerwaniu.
+1411|Wenn ich ein Programm öffne|Quand j’ouvre un programme|Cuando abro un programa|Quando abro um programa|Als ik een programma open|Gdy otwieram program
+1412|Das Gerät kommt, wenn Sie es öffnen, und ist für andere frei, wenn Sie es schließen.|L’appareil arrive quand vous l’ouvrez et redevient libre pour les autres quand vous le fermez.|El dispositivo llega al abrirlo y queda libre para los demás al cerrarlo.|O dispositivo chega quando o abre e fica livre para os outros quando o fecha.|Het apparaat komt als je het opent en is vrij voor anderen als je het sluit.|Urządzenie podłącza się po otwarciu programu, a po zamknięciu jest wolne dla innych.
+1413|Programmname, z. B. lightburn|Nom du programme, ex. lightburn|Nombre del programa, p. ej. lightburn|Nome do programa, p. ex. lightburn|Programmanaam, bijv. lightburn|Nazwa programu, np. lightburn
+1414|Zu bestimmten Zeiten|À certaines heures|En ciertos horarios|A certas horas|Op bepaalde tijden|W określonych godzinach
+1415|Zum Beispiel nur während der Arbeitszeit.|Par exemple seulement aux heures de travail.|Por ejemplo, solo en horario laboral.|Por exemplo, só no horário de trabalho.|Bijvoorbeeld alleen tijdens werktijd.|Na przykład tylko w godzinach pracy.
+1416|Beim Streamen von Spielen|Pendant le streaming de jeux|Durante el streaming de juegos|Durante o streaming de jogos|Tijdens het streamen van games|Podczas streamowania gier
+1417|Mit Sunshine, Apollo oder Parsec: Lenkräder und Controller.|Avec Sunshine, Apollo ou Parsec : volants et manettes.|Con Sunshine, Apollo o Parsec: volantes y mandos.|Com Sunshine, Apollo ou Parsec: volantes e comandos.|Met Sunshine, Apollo of Parsec: sturen en controllers.|Z Sunshine, Apollo lub Parsec: kierownice i kontrolery.
+1418|Nicht mehr automatisch verbinden|Ne plus connecter automatiquement|Dejar de conectar automáticamente|Deixar de ligar automaticamente|Niet meer automatisch verbinden|Nie łącz już automatycznie
+1419|Jetzt geöffnet:|Ouverts en ce moment :|Abiertos ahora:|Abertos agora:|Nu open:|Teraz otwarte:
+1420|{} verbindet sich nicht mehr von selbst|{} ne se connecte plus tout seul|{} ya no se conecta solo|{} já não se liga sozinho|{} verbindt niet meer vanzelf|{} nie łączy się już samoczynnie
+1421|Zeiten und Tage wählen.|Choisissez les heures et les jours.|Elige horario y días.|Escolha horas e dias.|Kies tijden en dagen.|Wybierz godziny i dni.
+1422|{}: verbindet sich {}|{} : se connecte {}|{}: se conecta {}|{}: liga-se {}|{}: verbindt {}|{}: łączy się {}
+1423|Seite|Page|Página|Página|Pagina|Strona
+1424|Drucken mit|Imprimer avec|Imprimir con|Imprimir com|Afdrukken met|Drukuj na
+1425|Scannen mit|Numériser avec|Escanear con|Digitalizar com|Scannen met|Skanuj za pomocą
+1426|Anhören|Écouter|Escuchar|Ouvir|Luisteren naar|Posłuchaj
+1427|Dateien öffnen von|Ouvrir les fichiers de|Abrir los archivos de|Abrir os ficheiros de|Bestanden openen van|Otwórz pliki z
+1428|Sichern auf|Sauvegarder sur|Copia de seguridad en|Cópia de segurança em|Back-up naar|Kopia zapasowa na
+1429|Geschwindigkeit testen von|Tester la vitesse de|Probar la velocidad de|Testar a velocidade de|Snelheid testen van|Sprawdź prędkość
+1430|gefälschter stick kapazität langsam|clé contrefaite capacité lente|memoria falsa capacidad lenta|pen falsa capacidade lenta|nep usb-stick capaciteit traag|fałszywy pendrive pojemność wolny
+1431|Fotos importieren von|Importer les photos de|Importar fotos de|Importar fotos de|Foto’s importeren van|Importuj zdjęcia z
+1432|sd karte kopieren|carte sd copie|tarjeta sd copiar|cartão sd copiar|sd-kaart kopiëren|karta sd kopiowanie
+1433|verbinden|connecter|conectar|ligar conectar|verbinden|połącz podłącz
+1434|abziehen einstecken kabel hängt|débrancher rebrancher câble bloqué|desenchufar enchufar cable atascado|desligar ligar cabo bloqueado|loskoppelen aansluiten kabel vastgelopen|odłącz podłącz kabel zawieszony
+1435|Einstellungen von|Paramètres de|Ajustes de|Definições de|Instellingen van|Ustawienia
+1436|Regieraum: alle Webcams|Régie : toutes les webcams|Sala de control: todas las webcams|Régie: todas as webcams|Regiekamer: alle webcams|Reżyserka: wszystkie kamery
+1437|fotobox streifen party event hochzeit countdown webcam drucken|photomaton bandes fête événement mariage compte à rebours webcam imprimer|fotomatón tiras fiesta evento boda cuenta atrás webcam imprimir|cabine fotos tiras festa evento casamento contagem webcam imprimir|fotohokje stroken feest evenement bruiloft aftellen webcam afdrukken|fotobudka paski impreza wesele odliczanie kamera drukuj
+1438|Kunden mit Handy|Clients avec un téléphone|Clientes con móvil|Clientes com telemóvel|Klanten met een telefoon|Klienci z telefonem
+1439|qr fotos laden empfangen senden übergeben auswählen theke schild|qr photos boutique recevoir envoyer remettre choisir comptoir affiche|qr fotos tienda recibir enviar entregar elegir mostrador cartel|qr fotos loja receber enviar entregar escolher balcão cartaz|qr foto’s winkel ontvangen verzenden overhandigen kiezen balie bordje|qr zdjęcia sklep odbierz wyślij przekaż wybór lada tabliczka
+1440|Etiketten|Étiquettes|Etiquetas|Etiquetas|Etiketten|Etykiety
+1441|barcode qr ean preise regale versand zebra dymo brother csv excel|code-barres qr ean prix rayons expédition zebra dymo brother csv excel|código de barras qr ean precios estantes envíos zebra dymo brother csv excel|código de barras qr ean preços prateleiras envios zebra dymo brother csv excel|barcode qr ean prijzen schappen verzending zebra dymo brother csv excel|kod kreskowy qr ean ceny półki wysyłka zebra dymo brother csv excel
+1442|dateien text link freigegeben|fichiers texte lien partagés|archivos texto enlace compartidos|ficheiros texto ligação partilhados|bestanden tekst link gedeeld|pliki tekst link udostępnione
+1443|nutzung stunden zählung|utilisation heures comptes|uso horas recuentos|uso horas contagens|gebruik uren tellingen|użycie godziny liczniki
+1444|alle funktionen was kann ich tun|toutes les fonctions que puis-je faire|todas las funciones qué puedo hacer|todas as funções o que posso fazer|alle functies wat kan ik doen|wszystkie funkcje co mogę zrobić
+1445|tethering kamera dslr nikon canon|prise de vue connectée appareil photo reflex nikon canon|captura conectada cámara réflex nikon canon|fotografia ligada câmara reflex nikon canon|tethered fotograferen camera dslr nikon canon|fotografowanie z podłączonym aparatem lustrzanka nikon canon
+1446|Erneut drucken|Réimprimer|Reimprimir|Reimprimir|Opnieuw afdrukken|Drukuj ponownie
+1447|nochmal drucken kopien letzte drucke|imprimer encore copies dernières impressions|imprimir otra vez copias últimas impresiones|imprimir de novo cópias últimas impressões|nog eens afdrukken kopieën laatste afdrukken|drukuj jeszcze raz kopie ostatnie wydruki
+1448|drucke protokoll|impressions journal|impresiones registro|impressões registo|afdrukken log|wydruki dziennik
+1449|netzwerk wlan|réseau wifi|red wifi|rede wifi|netwerk wifi|sieć wifi
+1450|koppeln suchen|associer chercher|vincular buscar|emparelhar procurar|koppelen zoeken|sparuj szukaj
+1451|Clients und Handys|Postes et téléphones|Equipos y móviles|Clientes e telemóveis|Clients en telefoons|Stanowiska i telefony
+1452|probleme reparieren protokoll|problèmes réparer journal|problemas reparar registro|problemas reparar registo|problemen repareren log|problemy napraw dziennik
+1453|design sprache start verknüpfungen|thème langue démarrage raccourcis|tema idioma inicio accesos directos|tema idioma arranque atalhos|thema taal opstarten snelkoppelingen|motyw język uruchamianie skróty
+1454|geschwindigkeit verzögerung ping|vitesse latence ping|velocidad latencia ping|velocidade latência ping|snelheid vertraging ping|prędkość opóźnienie ping
+1455|Aktion|Action|Acción|Ação|Actie|Działanie
+1456|Tastatur, Maus und Lesegerät testen|Tester clavier, souris et lecteur|Probar teclado, ratón y lector|Testar teclado, rato e leitor|Toetsenbord, muis en lezer testen|Sprawdź klawiaturę, mysz i czytnik
+1457|tasten hz abtastrate doppelklick barcode scanner|touches hz fréquence double clic code-barres lecteur|teclas hz frecuencia doble clic código de barras lector|teclas hz frequência duplo clique código de barras leitor|toetsen hz pollingfrequentie dubbelklik barcode scanner|klawisze hz częstotliwość dwuklik kod kreskowy skaner
+1458|Werkzeug|Outil|Herramienta|Ferramenta|Hulpmiddel|Narzędzie
+1459|Controller testen|Tester une manette|Probar un mando|Testar um comando|Een controller testen|Sprawdź kontroler
+1460|gamepad joystick sticks vibration drift|manette joystick sticks vibration dérive|mando joystick palancas vibración deriva|comando joystick analógicos vibração desvio|gamepad joystick sticks trillen drift|gamepad joystick drążki wibracje dryf
+1461|com arduino esp32 3d-drucker gcode terminal|com arduino esp32 imprimante 3d gcode terminal|com arduino esp32 impresora 3d gcode terminal|com arduino esp32 impressora 3d gcode terminal|com arduino esp32 3d-printer gcode terminal|com arduino esp32 drukarka 3d gcode terminal
+1462|kopieren einfügen synchronisieren strg+c|copier coller synchroniser ctrl+c|copiar pegar sincronizar ctrl+c|copiar colar sincronizar ctrl+c|kopiëren plakken synchroniseren ctrl+c|kopiuj wklej synchronizuj ctrl+c
+1463|übertragen fenster bildschirm ansehen tablet|diffuser fenêtre écran regarder tablette|transmitir ventana pantalla ver tableta|transmitir janela ecrã ver tablet|casten venster scherm kijken tablet|przesyłaj okno ekran oglądaj tablet
+1464|gemeinsame maus tastatur kvm bildschirmrand steuern|souris clavier partagés kvm bord écran contrôler|ratón teclado compartidos kvm borde pantalla controlar|rato teclado partilhados kvm margem ecrã controlar|gedeelde muis toetsenbord kvm schermrand bedienen|wspólna mysz klawiatura kvm krawędź ekranu sterowanie
+1465|Alles von diesem PC trennen|Tout déconnecter de ce PC|Desconectar todo de este PC|Desligar tudo deste PC|Alles van deze pc loskoppelen|Odłącz wszystko od tego komputera
+1466|freigeben|libérer|liberar|libertar|vrijgeven|zwolnij
+1467|Alles getrennt|Tout est déconnecté|Todo desconectado|Tudo desligado|Alles losgekoppeld|Wszystko odłączone
