@@ -582,7 +582,7 @@ impl WinSurface {
             self.virtual_mon = place_virtual_monitor();
             self.hidden = self.virtual_mon.is_some();
             if !self.hidden {
-                self.notice = Some(lanusb_core::tr!("schermo virtuale non installato sul server: il programma resta visibile sul suo schermo (Specchio). Si installa con «lanusb system virtual-display».", "virtual screen not installed on the server: the program stays visible on its screen (Mirror). Install it with «lanusb system virtual-display».").into());
+                self.notice = Some(lanusb_core::tr!("schermo virtuale non installato sul server: il programma resta visibile sul suo schermo (Specchio). Si installa con «lanusb system virtual-display».", "virtual screen not installed on the server: the program stays visible on its screen (Mirror). Install it with “lanusb system virtual-display”.").into());
             }
         }
         self

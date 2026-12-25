@@ -65,7 +65,7 @@ pub fn profile(p: &serde_json::Value) -> String {
             format!("{}{extra}", s(&a["via"]))
         })
         .collect();
-    let _ = writeln!(o, "{}", lanusb_core::tr!(format!("  Il sistema lo usa tramite: {}", if access.is_empty() { "nulla (manca il driver?)".into() } else { access.join(", ") }), format!("  The system uses it through: {}", if access.is_empty() { "nulla (manca il driver?)".into() } else { access.join(", ") })));
+    let _ = writeln!(o, "{}", lanusb_core::tr!(format!("  Il sistema lo usa tramite: {}", if access.is_empty() { "nulla (manca il driver?)".into() } else { access.join(", ") }), format!("  The system uses it through: {}", if access.is_empty() { "nothing (driver missing?)".into() } else { access.join(", ") })));
     let r = &p["recommendation"];
     let methods: Vec<String> = r["autoshare"].as_array().into_iter().flatten().map(s).collect();
     let _ = writeln!(o, "{}", lanusb_core::tr!(format!("  Consigliato: {} — {}", s(&r["mode_label"]), s(&r["why"])), format!("  Recommended: {} — {}", s(&r["mode_label"]), s(&r["why"]))));
@@ -79,7 +79,7 @@ pub fn profile(p: &serde_json::Value) -> String {
         .filter(|a| a["installed"].as_bool() == Some(true))
         .map(|a| format!("{}{}", s(&a["name"]), a["version"].as_str().map(|v| format!(" {v}")).unwrap_or_default()))
         .collect();
-    let _ = writeln!(o, "{}", lanusb_core::tr!(format!("  Programmi installati sul server: {}", if apps.is_empty() { "nessuno del catalogo".into() } else { apps.join(", ") }), format!("  Programs installed on the server: {}", if apps.is_empty() { "nessuno del catalogo".into() } else { apps.join(", ") })));
+    let _ = writeln!(o, "{}", lanusb_core::tr!(format!("  Programmi installati sul server: {}", if apps.is_empty() { "nessuno del catalogo".into() } else { apps.join(", ") }), format!("  Programs installed on the server: {}", if apps.is_empty() { "none from the catalogue".into() } else { apps.join(", ") })));
     for w in p["warnings"].as_array().into_iter().flatten() {
         let _ = writeln!(o, "  ⚠ {}", s(w));
     }

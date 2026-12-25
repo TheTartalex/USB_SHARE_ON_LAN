@@ -172,7 +172,7 @@ impl ApiClient {
         }
         if let Some((id, key)) = pinned {
             if h.id != id || h.public_key != key {
-                return Err(Unreachable(lanusb_core::tr!(format!("a {} risponde un altro PC ({} «{}»)", self.host_port(), h.id, h.name), format!("another PC answers at {} ({} «{}»)", self.host_port(), h.id, h.name))).into());
+                return Err(Unreachable(lanusb_core::tr!(format!("a {} risponde un altro PC ({} «{}»)", self.host_port(), h.id, h.name), format!("another PC answers at {} ({} “{}”)", self.host_port(), h.id, h.name))).into());
             }
         }
         Ok(h)
@@ -1474,9 +1474,9 @@ pub fn find_device<'a>(devices: &'a [DeviceView], query: &str) -> anyhow::Result
         .collect();
     match matches.as_slice() {
         [one] => Ok(one),
-        [] => Err(anyhow!("{}", lanusb_core::tr!(format!("nessun dispositivo corrisponde a «{query}»"), format!("no device matches «{query}»")))),
+        [] => Err(anyhow!("{}", lanusb_core::tr!(format!("nessun dispositivo corrisponde a «{query}»"), format!("no device matches “{query}”")))),
         many => Err(anyhow!("{}", lanusb_core::tr!(format!("«{query}» corrisponde a più dispositivi: {}",
-            many.iter().map(|d| format!("{} ({})", d.name, d.key)).collect::<Vec<_>>().join(", ")), format!("«{query}» matches several devices: {}",
+            many.iter().map(|d| format!("{} ({})", d.name, d.key)).collect::<Vec<_>>().join(", ")), format!("“{query}” matches several devices: {}",
             many.iter().map(|d| format!("{} ({})", d.name, d.key)).collect::<Vec<_>>().join(", "))))),
     }
 }

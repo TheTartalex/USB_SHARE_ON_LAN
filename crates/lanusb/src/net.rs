@@ -107,7 +107,7 @@ impl Connector {
             }
             None => bail!("{}", lanusb_core::tr!(format!("il PC {addr} («{}», ID {}) non è ancora abbinato a questo client.\nAbbinalo con: lanusb pair {addr}",
                 hello.name,
-                hello.id), format!("the PC {addr} («{}», ID {}) is not paired with this client yet.\nPair it with: lanusb pair {addr}",
+                hello.id), format!("the PC {addr} (“{}”, ID {}) is not paired with this client yet.\nPair it with: lanusb pair {addr}",
                 hello.name,
                 hello.id))),
         }
@@ -125,12 +125,12 @@ impl Connector {
                 // Indirizzo cambiato (DHCP) o PC spento: lo si cerca per ID.
                 let found = self.search().await;
                 let Some(f) = found.iter().find(|f| f.reply.id == k.id && f.reply.public_key == k.public_key) else {
-                    bail!("{}", lanusb_core::tr!(format!("server «{}» ({}) non trovato in rete: è acceso? ({e})", k.name, k.id), format!("server «{}» ({}) not found on the network: is it on? ({e})", k.name, k.id)));
+                    bail!("{}", lanusb_core::tr!(format!("server «{}» ({}) non trovato in rete: è acceso? ({e})", k.name, k.id), format!("server “{}” ({}) not found on the network: is it on? ({e})", k.name, k.id)));
                 };
                 tracing::info!("server «{}» ritrovato a {} (prima {})", k.name, f.address(), k.last_addr);
                 ApiClient::new(&f.address())?.login(me, &k.id, &k.public_key).await?
             }
-            Err(e) => return Err(e.context(lanusb_core::tr!(format!("server «{}»", k.name), format!("server «{}»", k.name)))),
+            Err(e) => return Err(e.context(lanusb_core::tr!(format!("server «{}»", k.name), format!("server “{}”", k.name)))),
         };
         let _ = auth;
         self.remember(k, &api);
@@ -190,7 +190,7 @@ impl Connector {
         let known = self.known();
         if let Some(k) = known.get(&hello.id) {
             if k.public_key != hello.public_key {
-                bail!("{}", lanusb_core::tr!(format!("il PC {addr} dice di essere «{}» ma la sua chiave è diversa da quella abbinata: possibile impostore", k.name), format!("the PC {addr} claims to be «{}» but its key differs from the paired one: possible impostor", k.name)));
+                bail!("{}", lanusb_core::tr!(format!("il PC {addr} dice di essere «{}» ma la sua chiave è diversa da quella abbinata: possibile impostore", k.name), format!("the PC {addr} claims to be “{}” but its key differs from the paired one: possible impostor", k.name)));
             }
         }
         let me = self.identity()?;
@@ -234,9 +234,9 @@ impl Connector {
                     let _ = known.save();
                     return Ok(hello);
                 }
-                ClientStatus::Rejected => bail!("{}", lanusb_core::tr!(format!("il server «{}» ha rifiutato questo client", hello.name), format!("the server «{}» refused this client", hello.name))),
+                ClientStatus::Rejected => bail!("{}", lanusb_core::tr!(format!("il server «{}» ha rifiutato questo client", hello.name), format!("the server “{}” refused this client", hello.name))),
                 ClientStatus::Pending if tokio::time::Instant::now() >= deadline => {
-                    bail!("{}", lanusb_core::tr!(format!("ancora in attesa di approvazione sul server «{}»: la richiesta resta valida, riprova più tardi", hello.name), format!("still waiting for approval on the server «{}»: the request stays valid, try again later", hello.name)))
+                    bail!("{}", lanusb_core::tr!(format!("ancora in attesa di approvazione sul server «{}»: la richiesta resta valida, riprova più tardi", hello.name), format!("still waiting for approval on the server “{}”: the request stays valid, try again later", hello.name)))
                 }
                 ClientStatus::Pending => tokio::time::sleep(Duration::from_secs(2)).await,
             }
@@ -246,7 +246,7 @@ impl Connector {
     /// Dimentica un principale.
     pub fn forget(&self, q: &str) -> anyhow::Result<KnownServer> {
         let mut known = self.known();
-        let k = known.find(q).cloned().with_context(|| lanusb_core::tr!(format!("nessun server abbinato «{q}»"), format!("no paired server «{q}»")))?;
+        let k = known.find(q).cloned().with_context(|| lanusb_core::tr!(format!("nessun server abbinato «{q}»"), format!("no paired server “{q}”")))?;
         known.remove(&k.id);
         known.save()?;
         Ok(k)

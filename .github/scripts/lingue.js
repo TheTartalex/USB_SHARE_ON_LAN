@@ -116,5 +116,40 @@ function collect() {
   for (const f of walk(path.join(ROOT, 'crates')).filter((f) => f.endsWith('.rs') && !f.includes('/target/')).sort()) fromRs(fs.readFileSync(f, 'utf8'), path.relative(path.join(ROOT, 'crates'), f), rs);
   return { js, tel, rs };
 }
+/** Controlla i cataloghi: niente testi mancanti, vecchi o con parti variabili diverse. */
+function check() {
+  const c = collect(), pages = { programma: c.rs, finestra: c.js, telefono: c.tel }, bad = [];
+  const un = (t) => t.replace(/\\(.)/g, (_, x) => ({ n: '\n', t: '\t', '=': '\u0001' })[x] ?? x);
+  // Aiuto e risposte del comando `lanusb` restano in inglese.
+  const english = /\/src\/(main|format|mcp)\.rs:/, words = /\p{L}{2}/u;
+  for (const lang of ['de', 'fr', 'es', 'pt', 'nl', 'pl']) {
+    const have = {}; let page = '';
+    fs.readFileSync(path.join(ROOT, `crates/lanusb-core/lingue/${lang}.tsv`), 'utf8').split('\n').forEach((l, i) => {
+      if (l.startsWith('# ')) { page = l.slice(2); have[page] = new Map(); return; }
+      if (!l) return;
+      const [en, to, more] = l.split('\t').map(un), where = `${lang}.tsv:${i + 1}`;
+      if (!to || more !== undefined) return bad.push(`${where}: riga non valida`);
+      if (have[page].has(en)) bad.push(`${where}: due volte «${en}»`);
+      have[page].set(en, where);
+      const n = en.split('{}').length - 1, used = new Set(); let k = 0;
+      to.replace(/\{(\d*)(?:\|[^}]*)?\}/g, (_, d) => used.add(d ? +d : ++k));
+      if ([...used].some((x) => x > n) || used.size !== n) bad.push(`${where}: parti variabili diverse: ${en}`);
+      const edge = (t) => /^\s*/.exec(t)[0].length + '/' + /\s*$/.exec(t)[0].length;
+      if (edge(en) !== edge(to)) bad.push(`${where}: spazi diversi all'inizio o alla fine: ${en}`);
+    });
+    for (const [name, list] of Object.entries(pages)) {
+      const now = new Set(list.map((x) => x.en));
+      for (const x of list) if (!have[name].has(x.en) && words.test(x.en) && !english.test(x.at)) { x.miss = (x.miss || []).concat(lang); }
+      for (const [en, where] of have[name]) if (!now.has(en.split('\u0001')[0])) bad.push(`${where}: testo che non c'è più: ${en}`);
+    }
+  }
+  // Una parola uguale all'inglese in qualche lingua non si scrive nel catalogo.
+  for (const list of Object.values(pages)) for (const x of list) if (x.miss && x.miss.length === 6) bad.push(`${x.at}: da tradurre: ${JSON.stringify(x.en)}`);
+  for (const x of [...c.js, ...c.tel]) if (x.odd) bad.push(`${x.at}: testo spezzato con + e ?: usare un testo per caso: ${x.en}`);
+  bad.slice(0, 60).forEach((b) => console.error(b));
+  if (bad.length > 60) console.error(`… e altri ${bad.length - 60}`);
+  console.log(bad.length ? `Lingue: ${bad.length} problemi.` : 'Lingue: OK.');
+  process.exit(bad.length ? 1 : 0);
+}
 module.exports = { collect, ROOT, rsSkip, rsLit, jsSkip, jsLit, regexHere, regexEnd };
-if (require.main === module) { const c = collect(); if (process.argv[2] === 'elenco') console.log(JSON.stringify(c)); }
+if (require.main === module) { if (process.argv[2] === 'elenco') console.log(JSON.stringify(collect())); else check(); }

@@ -1989,7 +1989,7 @@ impl Server {
             JobKind::Print => e.kind == DeviceKind::Printer,
         };
         if !ok_kind {
-            return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è {}", e.info.description, if kind == JobKind::Scan { "uno scanner" } else { "una stampante" }), format!("{} is not {}", e.info.description, if kind == JobKind::Scan { "uno scanner" } else { "una stampante" }))));
+            return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!(format!("{} non è {}", e.info.description, if kind == JobKind::Scan { "uno scanner" } else { "una stampante" }), format!("{} is not {}", e.info.description, if kind == JobKind::Scan { "a scanner" } else { "a printer" }))));
         }
         if client.trim().is_empty() {
             return Err(fail(StatusCode::BAD_REQUEST, lanusb_core::tr!("nome client mancante", "client name missing").into()));
@@ -2538,10 +2538,10 @@ async fn print_queue_unblock(State(s): State<Arc<Server>>, who: Option<axum::Ext
         if !deleting.is_empty() {
             match sp.purge_stuck(&queue, &deleting) {
                 Ok(()) => done.push(match deleting.len() {
-                    1 => lanusb_core::tr!("tolto il documento rimasto «in eliminazione» (servizio di stampa riavviato)", "removed the document stuck «deleting» (print service restarted)").to_string(),
-                    n => lanusb_core::tr!(format!("tolti {n} documenti rimasti «in eliminazione» (servizio di stampa riavviato)"), format!("removed {n} documents stuck «deleting» (print service restarted)")),
+                    1 => lanusb_core::tr!("tolto il documento rimasto «in eliminazione» (servizio di stampa riavviato)", "removed the document stuck “deleting” (print service restarted)").to_string(),
+                    n => lanusb_core::tr!(format!("tolti {n} documenti rimasti «in eliminazione» (servizio di stampa riavviato)"), format!("removed {n} documents stuck “deleting” (print service restarted)")),
                 }),
-                Err(e) => done.push(lanusb_core::tr!(format!("lavori «in eliminazione» non tolti: {e}"), format!("jobs «deleting» not removed: {e}"))),
+                Err(e) => done.push(lanusb_core::tr!(format!("lavori «in eliminazione» non tolti: {e}"), format!("jobs “deleting” not removed: {e}"))),
             }
         }
         for j in &jobs {
@@ -2554,8 +2554,8 @@ async fn print_queue_unblock(State(s): State<Arc<Server>>, who: Option<axum::Ext
             };
             match action {
                 Some(a) => match sp.control(&queue, j.id, a) {
-                    Ok(()) => done.push(lanusb_core::tr!(format!("«{}» rimandato in stampa", j.document), format!("«{}» sent to print again", j.document))),
-                    Err(e) => done.push(lanusb_core::tr!(format!("«{}» non rimandato: {e}", j.document), format!("«{}» not sent again: {e}", j.document))),
+                    Ok(()) => done.push(lanusb_core::tr!(format!("«{}» rimandato in stampa", j.document), format!("“{}” sent to print again", j.document))),
+                    Err(e) => done.push(lanusb_core::tr!(format!("«{}» non rimandato: {e}", j.document), format!("“{}” not sent again: {e}", j.document))),
                 },
                 None if p != JobProblem::Deleting => done.push(format!(
                     "«{}»: {} — {}",
@@ -4801,14 +4801,14 @@ async fn list_clients(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectIn
 }
 
 fn find_client(s: &Server, q: &str) -> Result<String, (StatusCode, Json<ApiError>)> {
-    s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner).registry.find(q).map(|c| c.id.clone()).ok_or((StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!(format!("nessun client «{q}»"), format!("no client «{q}»")) })))
+    s.auth.lock().unwrap_or_else(std::sync::PoisonError::into_inner).registry.find(q).map(|c| c.id.clone()).ok_or((StatusCode::NOT_FOUND, Json(ApiError { error: lanusb_core::tr!(format!("nessun client «{q}»"), format!("no client “{q}”")) })))
 }
 
 async fn approve_client(State(s): State<Arc<Server>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Path(q): Path<String>) -> ApiResult<Vec<ClientRecord>> {
     loopback_only(&addr)?;
     match s.approve_client(&q) {
         Some(removed) => Ok(Json(removed)),
-        None => err(StatusCode::NOT_FOUND, lanusb_core::tr!(format!("nessun client «{q}»"), format!("no client «{q}»"))),
+        None => err(StatusCode::NOT_FOUND, lanusb_core::tr!(format!("nessun client «{q}»"), format!("no client “{q}”"))),
     }
 }
 
@@ -5280,7 +5280,7 @@ impl Server {
         if usb {
             return Err(api_err(StatusCode::FORBIDDEN, lanusb_core::tr!("questa postazione non è ammessa per la scheda Wi‑Fi del server", "this workstation is not allowed for the server's Wi‑Fi adapter")));
         }
-        Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il server non condivide la sua connessione: metti la scheda Wi‑Fi in condivisione o attiva «Condividi internet con i client» sul server, in Strumenti → Internet", "the server does not share its connection: share the Wi‑Fi adapter or turn on «Share internet with clients» on the server, in Tools → Internet")))
+        Err(api_err(StatusCode::CONFLICT, lanusb_core::tr!("il server non condivide la sua connessione: metti la scheda Wi‑Fi in condivisione o attiva «Condividi internet con i client» sul server, in Strumenti → Internet", "the server does not share its connection: share the Wi‑Fi adapter or turn on “Share internet with clients” on the server, in Tools → Internet")))
     }
 
     fn known_client_ip(&self, ip: IpAddr) -> bool {

@@ -148,7 +148,7 @@ mod os {
             let msg = format!("{}{}", lanusb_core::text::decode(&out.stdout), lanusb_core::text::decode(&out.stderr));
             anyhow::bail!(lanusb_core::tr!(
                 format!("Windows non ha collegato l'unità {target}: {}. Controlla «Unità di rete (WebDAV)» in Diagnostica.", msg.trim()),
-                format!("Windows did not connect drive {target}: {}. Check «Network drives (WebDAV)» in Diagnostics.", msg.trim())
+                format!("Windows did not connect drive {target}: {}. Check “Network drives (WebDAV)” in Diagnostics.", msg.trim())
             ));
         }
         // Nome mostrato in «Questo PC» al posto di «DavWWWRoot».

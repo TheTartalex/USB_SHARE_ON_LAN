@@ -150,8 +150,25 @@ struct Catalog {
     text: &'static str,
 }
 
+/// `\n`, `\t`, `\\` e `\=`, che divide l'inglese dal testo italiano quando la
+/// stessa parola inglese ha più significati («left»: sinistro o ancora).
 fn unescape(s: &str) -> String {
-    s.replace("\\n", "\n")
+    let mut out = String::with_capacity(s.len());
+    let mut c = s.chars();
+    while let Some(x) = c.next() {
+        if x != '\\' {
+            out.push(x);
+            continue;
+        }
+        match c.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('=') => out.push('\u{1}'),
+            Some(o) => out.push(o),
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 impl Catalog {
@@ -161,7 +178,7 @@ impl Catalog {
         let mut c = Catalog { exact: HashMap::new(), patterns: Vec::new(), text };
         for (en, to) in section(text, "programma") {
             // Un testo su più righe si scrive con \n: la chiave è quella vera.
-            let en: &'static str = if en.contains("\\n") { Box::leak(unescape(en).into_boxed_str()) } else { en };
+            let en: &'static str = if en.contains('\\') { Box::leak(unescape(en).into_boxed_str()) } else { en };
             if en.contains("{}") {
                 let parts: Vec<&str> = en.split("{}").collect();
                 c.patterns.push(Pattern { weight: parts.iter().map(|p| p.len()).sum(), parts, to: unescape(to) });
@@ -376,9 +393,10 @@ mod tests {
         let t = |parts: &str, text: &str, to: &str| fits(&parts.split("{}").collect::<Vec<_>>(), text).map(|v| fill(to, &v));
         assert_eq!(t("{} photo{} sent", "3 photos sent", "{} {2|Foto|Fotos} gesendet").unwrap(), "3 Fotos gesendet");
         assert_eq!(t("{} photo{} sent", "1 photo sent", "{} {2|Foto|Fotos} gesendet").unwrap(), "1 Foto gesendet");
-        assert_eq!(t("cannot open {}: {}", "cannot open C:\\a: b: no", "{2} ({1})").unwrap(), "\\a: b: no (C)");
+        assert_eq!(t("cannot open {}: {}", "cannot open C:\\a: b: no", "{2} ({1})").unwrap(), "b: no (C:\\a)");
         assert_eq!(t("a {} b", "a b", "x"), None);
         assert_eq!(t("{} of {}", "3 of 5", "{} von {}").unwrap(), "3 von 5");
+        assert_eq!(unescape(r"a\nb\\n\tc\=d"), "a\nb\\n\tc\u{1}d");
     }
 
     #[test]

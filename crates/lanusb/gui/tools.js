@@ -178,7 +178,7 @@ async function inputDialog() {
     const b = (e, v) => { const s = pad.querySelector(`[data-m="${e.button}"]`); if (s) s.classList.toggle('on', v); };
     on(pad, 'mousedown', (e) => { e.preventDefault(); b(e, true); const g = e.timeStamp - (clickUp[e.button] || -1e4); if (g < 45) dbl++; if (dbl > 1) $('#in-mmsg').textContent = L(`${dbl} clic ripetuti in meno di 45 ms: il pulsante fa doppio clic da solo.`, `${dbl} clicks repeated within 45 ms: the button double-clicks by itself.`); });
     on(window, 'mouseup', (e) => { b(e, false); clickUp[e.button] = e.timeStamp; if (e.button > 2) e.preventDefault(); });
-    on(pad, 'contextmenu', (e) => e.preventDefault()); on(pad, 'wheel', (e) => { e.preventDefault(); $('#in-mmsg').textContent = L(`Rotella: ${e.deltaY > 0 ? 'giù' : 'su'}`, `Wheel: ${e.deltaY > 0 ? 'down' : 'up'}`); });
+    on(pad, 'contextmenu', (e) => e.preventDefault()); on(pad, 'wheel', (e) => { e.preventDefault(); $('#in-mmsg').textContent = L(`Rotella: ${e.deltaY > 0 ? 'giù' : 'su'}`, `Wheel: ${e.deltaY > 0 ? L('giù', 'down') : L('su', 'up')}`); });
     const draw = () => {
       raf = requestAnimationFrame(draw); const now = performance.now(); while (moves.length && now - moves[0] > 400) moves.shift(); if (moves.length < 12) return;
       const gaps = moves.slice(1).map((x, i) => x - moves[i]).filter((x) => x > 0.05).sort((a, c) => a - c), m = gaps[gaps.length >> 1]; if (!m) return; const hz = Math.round(1000 / m); best = Math.max(best, hz);

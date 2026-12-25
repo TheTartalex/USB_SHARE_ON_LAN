@@ -47,7 +47,7 @@ impl PrintSettings {
     /// quanto indicato dalla postazione.
     pub fn resolve(&self, presets: &BTreeMap<String, PrintSettings>) -> std::result::Result<PrintSettings, String> {
         let Some(name) = &self.preset else { return Ok(self.clone()) };
-        let base = presets.get(name).ok_or_else(|| crate::tr!(format!("preset «{name}» non definito sul server"), format!("preset «{name}» not defined on the server")))?;
+        let base = presets.get(name).ok_or_else(|| crate::tr!(format!("preset «{name}» non definito sul server"), format!("preset “{name}” not defined on the server")))?;
         let mut out = base.clone();
         out.preset = Some(name.clone());
         if self.copies != 1 {

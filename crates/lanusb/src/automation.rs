@@ -270,7 +270,7 @@ struct DevReq {
 
 async fn connect(State(api): State<Arc<Api>>, h: HeaderMap, Json(r): Json<DevReq>) -> Response {
     check!(api, h);
-    let Some(device) = r.device else { return err(StatusCode::BAD_REQUEST, lanusb_core::tr!("manca «device»", "«device» is missing")) };
+    let Some(device) = r.device else { return err(StatusCode::BAD_REQUEST, lanusb_core::tr!("manca «device»", "“device” is missing")) };
     let (server, d) = match resolve(r.server.as_deref(), &device).await {
         Ok(x) => x,
         Err(e) => return err(StatusCode::NOT_FOUND, format!("{e:#}")),
@@ -308,7 +308,7 @@ async fn disconnect(State(api): State<Arc<Api>>, h: HeaderMap, Json(r): Json<Dev
                 }
             }
         } else {
-            return err(StatusCode::BAD_REQUEST, lanusb_core::tr!("indica «device» oppure «all»", "give «device» or «all»"));
+            return err(StatusCode::BAD_REQUEST, lanusb_core::tr!("indica «device» oppure «all»", "give “device” or “all”"));
         }
     }
     if r.all {

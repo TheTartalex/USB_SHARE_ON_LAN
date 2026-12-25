@@ -60,7 +60,7 @@ function labelTable(txt) {
 }
 /** Riempie i segnaposto: {colonna}, {n}, {n:4}, {data}. */
 function labelFill(t, names, row, n) {
-  return t.replace(/\{([^{}]+)\}/g, (m, k) => { const [a, w] = k.trim().toLowerCase().split(':'); if (a === 'n') return String(n).padStart(Math.min(12, +w || 0), '0'); if (a === 'data' || a === 'date') return new Date().toLocaleDateString(LOC); const i = names.indexOf(k.trim().toLowerCase()); return i >= 0 ? row[i] || '' : m; });
+  return t.replace(/\{([^{}]+)\}/g, (m, k) => { const [a, w] = k.trim().toLowerCase().split(':'); if (a === 'n') return String(n).padStart(Math.min(12, +w || 0), '0'); if (['data', 'date', 'datum', 'fecha'].includes(a)) return new Date().toLocaleDateString(LOC); const i = names.indexOf(k.trim().toLowerCase()); return i >= 0 ? row[i] || '' : m; });
 }
 
 async function pageLabels(main, arg, alive) {
@@ -97,7 +97,7 @@ async function pageLabels(main, arg, alive) {
   const dims = () => { const s = sheet(); if (s[0]) return [s[4], s[5]]; if (c.size === 'x') return [+c.w || 62, +c.h || 29]; return c.size.split('x').map(Number); };
   /** Tutte le etichette: { lines, code }. */
   function items() {
-    const out = [], one = (names, row, n) => { let k = c.copies; const q = names.findIndex((x) => ['copie', 'copies', 'qta', 'qtà', 'quantità', 'qty'].includes(x)); if (q >= 0 && row[q] !== undefined && row[q] !== '') k = Math.max(0, Math.min(500, parseInt(row[q], 10) || 0)) * c.copies; const it = { lines: labelFill(c.text, names, row, n).split('\n').map((x) => x.trimEnd()), code: c.code ? labelFill(c.value, names, row, n).trim() : '', k }; if (k) out.push(it); };
+    const out = [], one = (names, row, n) => { let k = c.copies; const q = names.findIndex((x) => ['copie', 'copies', 'kopien', 'copias', 'cópias', 'kopieën', 'kopie', 'qta', 'qtà', 'quantità', 'qty', 'quantity', 'anzahl', 'menge', 'quantité', 'cantidad', 'quantidade', 'aantal', 'ilość'].includes(x)); if (q >= 0 && row[q] !== undefined && row[q] !== '') k = Math.max(0, Math.min(500, parseInt(row[q], 10) || 0)) * c.copies; const it = { lines: labelFill(c.text, names, row, n).split('\n').map((x) => x.trimEnd()), code: c.code ? labelFill(c.value, names, row, n).trim() : '', k }; if (k) out.push(it); };
     if (c.serie === 'count') for (let i = 0; i < Math.min(2000, c.count); i++) one([], [], +c.from + i);
     else { const t = labelTable(c.table); t.rows.slice(0, 5000).forEach((r, i) => one(t.names, r, i + 1)); }
     return out;

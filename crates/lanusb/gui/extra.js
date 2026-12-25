@@ -501,7 +501,7 @@ function lapsePlan() {
     <div class="grid2"><label class="field"><span>${L('Un’immagine ogni', 'One image every')}</span><select id="lp-every">${opts(every, 5)}</select></label>
     <label class="field"><span>${L('Si ferma', 'It stops')}</span><select id="lp-stop">${opts(stop, 0)}</select></label></div>
     <p id="lp-sum"></p>`, L('Comincia', 'Start'), (box) => {
-    const draw = () => { const e = +$('#lp-every', box).value; const m = +$('#lp-stop', box).value || 60; const s = m * 60 / e / 30; $('#lp-sum', box).textContent = L(`${m >= 1440 ? m / 1440 + ' giorni' : m / 60 === 1 ? '1 ora' : m / 60 + ' ore'} di lavoro ${m === 60 ? 'diventa' : 'diventano'} ${s < 60 ? Math.round(s) + ' secondi' : clock(s)} di video.`, `${m >= 1440 ? m / 1440 + ' days' : m / 60 === 1 ? '1 hour' : m / 60 + ' hours'} of work ${m === 60 ? 'becomes' : 'become'} ${s < 60 ? Math.round(s) + ' seconds' : clock(s)} of video.`); out = { every: e, minutes: +$('#lp-stop', box).value }; };
+    const draw = () => { const e = +$('#lp-every', box).value; const m = +$('#lp-stop', box).value || 60; const s = m * 60 / e / 30; $('#lp-sum', box).textContent = L(`${m >= 1440 ? m / 1440 + ' giorni' : m / 60 === 1 ? '1 ora' : m / 60 + ' ore'} di lavoro ${m === 60 ? 'diventa' : 'diventano'} ${s < 60 ? Math.round(s) + ' secondi' : clock(s)} di video.`, `${m >= 1440 ? L(`${m / 1440} giorni`, `${m / 1440} days`) : m / 60 === 1 ? L('1 ora', '1 hour') : L(`${m / 60} ore`, `${m / 60} hours`)} of work ${m === 60 ? L('diventa', 'becomes') : L('diventano', 'become')} ${s < 60 ? L(`${Math.round(s)} secondi`, `${Math.round(s)} seconds`) : clock(s)} of video.`); out = { every: e, minutes: +$('#lp-stop', box).value }; };
     box.oninput = draw; draw();
   }).then((ok) => (ok ? out : null));
 }

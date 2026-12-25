@@ -69,7 +69,7 @@ pub fn audio_source(description: &str, busid: &str, audio_id: Option<&str>, mock
         } else {
             lanusb_core::tr!(
                 format!("nessun ingresso audio corrisponde a «{description}» (trovati: {}): scegline uno nelle impostazioni del dispositivo", inputs.join(", ")),
-                format!("no audio input matches «{description}» (found: {}): pick one in the device settings", inputs.join(", "))
+                format!("no audio input matches “{description}” (found: {}): pick one in the device settings", inputs.join(", "))
             )
         }
     };

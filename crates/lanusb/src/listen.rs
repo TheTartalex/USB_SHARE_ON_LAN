@@ -44,7 +44,7 @@ pub async fn run(api: &ApiClient, key: &str, label: &str, client: &str, target: 
     let mut sink = Sink::open(&target, wanted)?;
     let format = sink.format();
     let mut r = api.audio_request(key, client, &format, true).await?;
-    println!("{}", lanusb_core::tr!(format!("Audio di «{label}» → {} ({} Hz, {} canali). CTRL+C per fermare.", sink.describe(), format.rate, format.channels), format!("Audio of «{label}» → {} ({} Hz, {} channels). CTRL+C to stop.", sink.describe(), format.rate, format.channels)));
+    println!("{}", lanusb_core::tr!(format!("Audio di «{label}» → {} ({} Hz, {} canali). CTRL+C per fermare.", sink.describe(), format.rate, format.channels), format!("Audio of “{label}” → {} ({} Hz, {} channels). CTRL+C to stop.", sink.describe(), format.rate, format.channels)));
     tokio::pin!(stop);
     let mut aligner = Aligner::new(format);
     loop {
@@ -122,7 +122,7 @@ impl Sink {
                         "no virtual audio cable on this PC: install VB-CABLE (free) or the virtual audio driver and try again; then pick its microphone in your program"
                     ));
                 };
-                println!("{}", lanusb_core::tr!(format!("Nei programmi scegli il microfono «{mic}»."), format!("In your programs pick the microphone «{mic}».")));
+                println!("{}", lanusb_core::tr!(format!("Nei programmi scegli il microfono «{mic}»."), format!("In your programs pick the microphone “{mic}”.")));
                 Ok(Sink::Device(win::Player::open(Some(&out), wanted)?))
             }
             #[cfg(unix)]
@@ -299,7 +299,7 @@ fn linux_mic(f: AudioFormat) -> anyhow::Result<Sink> {
         unload_mic(&module, &path);
         anyhow::bail!(lanusb_core::tr!("il microfono virtuale non si apre", "the virtual microphone does not open"));
     };
-    println!("{}", lanusb_core::tr!(format!("Microfono virtuale «{VIRTUAL_MIC}» pronto: sceglilo in Zoom, Teams, Discord, OBS o nelle impostazioni audio."), format!("Virtual microphone «{VIRTUAL_MIC}» ready: pick it in Zoom, Teams, Discord, OBS or in the sound settings.")));
+    println!("{}", lanusb_core::tr!(format!("Microfono virtuale «{VIRTUAL_MIC}» pronto: sceglilo in Zoom, Teams, Discord, OBS o nelle impostazioni audio."), format!("Virtual microphone “{VIRTUAL_MIC}” ready: pick it in Zoom, Teams, Discord, OBS or in the sound settings.")));
     Ok(Sink::Fifo { f: fh, module, path, format: f })
 }
 
@@ -342,7 +342,7 @@ pub mod win {
             let dev = match name {
                 Some(n) => {
                     let n = n.to_lowercase();
-                    host.output_devices()?.find(|d| d.name().map(|x| x.to_lowercase().contains(&n)).unwrap_or(false)).ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!(format!("uscita audio «{n}» non trovata"), format!("audio output «{n}» not found"))))?
+                    host.output_devices()?.find(|d| d.name().map(|x| x.to_lowercase().contains(&n)).unwrap_or(false)).ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!(format!("uscita audio «{n}» non trovata"), format!("audio output “{n}” not found"))))?
                 }
                 None => host.default_output_device().ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!("nessuna uscita audio su questo PC", "no audio output on this PC")))?,
             };

@@ -184,7 +184,7 @@ impl Updater {
     /// ufficiale appena riparte, e intanto i client la seguono.
     pub fn go_back(self: &Arc<Self>) -> anyhow::Result<Version> {
         let mut st = self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let v = st.official.ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!("non c'è una versione ufficiale a cui tornare: premi prima «Controlla ora»", "there is no official version to go back to: press «Check now» first")))?;
+        let v = st.official.ok_or_else(|| anyhow::anyhow!("{}", lanusb_core::tr!("non c'è una versione ufficiale a cui tornare: premi prima «Controlla ora»", "there is no official version to go back to: press “Check now” first")))?;
         if st.installing {
             anyhow::bail!("{}", lanusb_core::tr!("un'installazione è già in corso", "an installation is already running"));
         }

@@ -396,7 +396,7 @@ pub fn profile(dev: &UsbDeviceInfo, facts: &HostFacts, installed: &[CatalogMatch
                     known.and_then(|k| k.sane_backend).map(|b| format!(" (su Debian: backend SANE «{b}»)")).unwrap_or_default()
                 ), format!(
                     "Scanner with a manufacturer protocol: install the driver on the server{}.",
-                    known.and_then(|k| k.sane_backend).map(|b| format!(" (su Debian: backend SANE «{b}»)")).unwrap_or_default()
+                    known.and_then(|k| k.sane_backend).map(|b| format!(" (on Debian: SANE backend “{b}”)")).unwrap_or_default()
                 )));
             }
             (Mode::Physical, vec![], crate::tr!("nessun driver di scansione sul server: USB fisico", "no scanning driver on the server: physical USB").into())

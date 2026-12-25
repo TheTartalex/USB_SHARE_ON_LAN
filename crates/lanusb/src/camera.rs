@@ -173,7 +173,7 @@ async fn run(t: &Target, args: &[&str], limit: Duration) -> Result<Vec<u8>, Stri
 
 fn not_installed(e: std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::NotFound {
-        lanusb_core::tr!("sul server manca gphoto2 (Debian/Ubuntu: «sudo apt install gphoto2»)", "gphoto2 is missing on the server (Debian/Ubuntu: «sudo apt install gphoto2»)").into()
+        lanusb_core::tr!("sul server manca gphoto2 (Debian/Ubuntu: «sudo apt install gphoto2»)", "gphoto2 is missing on the server (Debian/Ubuntu: “sudo apt install gphoto2”)").into()
     } else {
         format!("gphoto2: {e}")
     }
@@ -185,7 +185,7 @@ pub(crate) fn explain(stderr: &str) -> String {
     if s.contains("could not claim") || s.contains("device or resource busy") {
         return lanusb_core::tr!(
             "la fotocamera è occupata da un altro programma del server (sul desktop Linux di solito gvfs: chiudi il file manager o esegui «pkill -f gvfs-gphoto2»)",
-            "the camera is held by another program on the server (on Linux desktops usually gvfs: close the file manager or run «pkill -f gvfs-gphoto2»)"
+            "the camera is held by another program on the server (on Linux desktops usually gvfs: close the file manager or run “pkill -f gvfs-gphoto2”)"
         )
         .into();
     }

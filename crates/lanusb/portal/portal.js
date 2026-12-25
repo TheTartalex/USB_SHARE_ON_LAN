@@ -490,7 +490,7 @@ function drawPrint(printers) {
   $('#prn').onchange = (e) => (o.key = e.target.value); $('#cm').onclick = () => n(-1); $('#cp').onclick = () => n(1);
   const paint = () => $('#pw').querySelectorAll('button').forEach((b) => b.classList.toggle('sel', (b.dataset.v === '1') === o.whole));
   $('#pw').querySelectorAll('button').forEach((b) => { b.onclick = () => { o.whole = b.dataset.v === '1'; paint(); }; }); paint();
-  $('#pph').onchange = async (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length && (await sure(T(`Stampare ${f.length === 1 ? 'una foto' : f.length + ' foto'}${o.copies > 1 ? `, ${o.copies} copie ciascuna` : ''}?`, `Print ${f.length === 1 ? 'one photo' : f.length + ' photos'}${o.copies > 1 ? `, ${o.copies} copies each` : ''}?`)))) printPhotos(f, { ...o }); };
+  $('#pph').onchange = async (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length && (await sure(T(`Stampare ${f.length === 1 ? 'una foto' : f.length + ' foto'}${o.copies > 1 ? `, ${o.copies} copie ciascuna` : ''}?`, `Print ${f.length === 1 ? T('una foto', 'one photo') : T(`${f.length} foto`, `${f.length} photos`)}${o.copies > 1 ? T(`, ${o.copies} copie ciascuna`, `, ${o.copies} copies each`) : ''}?`)))) printPhotos(f, { ...o }); };
 }
 
 /** JPEG e PNG vanno come sono; gli altri (HEIC, WebP) si convertono qui. */
