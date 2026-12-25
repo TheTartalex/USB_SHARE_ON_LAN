@@ -110,6 +110,8 @@ server non si raggiunge mostrano il motivo e riprovano da sole.
   tutti e condivisi solo quando vuoi; e **Avvisami** quando uno occupato si libera.
 - **Clienti con il telefono**: un QR sul banco e mandano le foto da stampare, o
   guardano e scelgono le loro, con il nome del negozio sulle anteprime. Niente app.
+- **iPad del negozio**: mandi le foto della cerimonia al tablet, il cliente dice sì,
+  forse o no, confronta e conferma; tu vedi la scelta e il conto (dalla 0.4.12).
 - **Console seriale** per Arduino, bilance e stampanti 3D, da più PC insieme,
   con il grafico dei valori.
 - **Etichette** con QR e codici a barre, anche in serie da una tabella.

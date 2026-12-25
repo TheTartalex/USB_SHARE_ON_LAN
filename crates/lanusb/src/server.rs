@@ -1202,7 +1202,7 @@ async fn info(State(s): State<Arc<Server>>) -> Json<ServerInfo> {
 
 /// Vedi [`ServerInfo::features`]. Con `manage` i client abbinati aprono le
 /// impostazioni dei dispositivi e creano il pacchetto dei log.
-pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "cast", "motion", "guests", "serial", "reprint", "tether", "disktest", "groups"];
+pub const FEATURES: &[&str] = &["zstd", "range", "chunks", "zip", "patches", "video-adaptive", "scan-split", "print-caps", "feeder-all", "post", "probe", "wake", "usage", "exchange-chunks", "timelapse", "hooks", "clip", "thumb", "restart", "desk", "cast", "motion", "guests", "serial", "reprint", "tether", "disktest", "groups", "tablets"];
 
 async fn devices(State(s): State<Arc<Server>>) -> Json<Vec<DeviceView>> {
     let now = s.now();
@@ -4230,10 +4230,10 @@ async fn require_auth(
     // Un tunnel o un proxy su questo PC fa sembrare vicino chi è lontano: da
     // lì niente fiducia, e la pagina dei clienti ha la sua porta.
     let relayed = addr.ip().is_loopback() && crate::portal::guests::forwarded(req.headers());
-    if relayed && crate::portal::guests::public_path(path) {
+    if relayed && (crate::portal::guests::public_path(path) || crate::portal::tablets::public_path(path)) {
         return (StatusCode::FORBIDDEN, Json(ApiError { error: format!("http://127.0.0.1:{}", crate::portal::guests::OUTSIDE_PORT) })).into_response();
     }
-    if PUBLIC_PATHS.contains(&path) || crate::portal::guests::public_path(path) || (s.cfg.trust_loopback && addr.ip().is_loopback() && !relayed && !from_browser(req.headers())) {
+    if PUBLIC_PATHS.contains(&path) || crate::portal::guests::public_path(path) || crate::portal::tablets::public_path(path) || (s.cfg.trust_loopback && addr.ip().is_loopback() && !relayed && !from_browser(req.headers())) {
         return next.run(req).await;
     }
     // Telefono o tablet della pagina web: solo i suoi percorsi.
