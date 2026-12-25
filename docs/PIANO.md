@@ -113,8 +113,9 @@ Windows 100–300 % e Retina su Mac, testato a 1366×768, 1920×1080,
 2560×1440, 3440×1440, 3840×2160 e 5120×1440.
 
 Stile: Fluent di Windows 11 (angoli arrotondati, materiale Mica, tema
-chiaro/scuro automatico), su Mac stile nativo con barra menu. Italiano e
-inglese.
+chiaro/scuro automatico), su Mac stile nativo con barra menu. Otto
+lingue (italiano, inglese, tedesco, francese, spagnolo, portoghese, olandese,
+polacco).
 
 1. **Prima i mockup** (pagina interattiva da approvare) — poi il codice.
 2. Schermate:
@@ -159,8 +160,9 @@ inglese.
   dalla GUI (nome, tipo, modalità, coda di stampa, client ammessi e
   priorità, tempi, programmi remoti), **cartelle di scambio** file tra
   client e programma remoto, icona nell'area di notifica su Windows
-  (Apri / Diagnostica / Impostazioni). Lingua: italiano se il sistema è in
-  italiano, altrimenti inglese (GUI, CLI, installer, pacchetto Debian).
+  (Apri / Diagnostica / Impostazioni). Lingua del sistema tra
+  le otto disponibili, altrimenti inglese (la riga di comando e il pacchetto
+  Debian: italiano o inglese).
 - Da fare: icona nella barra menu del Mac e in Linux, menu rapido e notifiche
   dall'icona, "Ripara" automatico nella Diagnostica, test di usabilità con
   persone del laboratorio.

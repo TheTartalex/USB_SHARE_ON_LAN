@@ -18,6 +18,7 @@ const srv = http.createServer((req, res) => {
     if (u.pathname === '/api/connect') return json({ name: 'PC-SERVER', addr: '10.0.0.1' });
     if (u.pathname === '/api/float') { floats.push(JSON.parse(body)); return json({ ok: true }); }
     if (u.pathname.startsWith('/api/')) return json({});
+    if (u.pathname === '/lang.js') { res.setHeader('content-type', 'text/javascript'); return res.end(fs.readFileSync(path.join(GUI, '../../lanusb-core/lingue/lingue.js'), 'utf8').replace("'LINGUA'", "'it'")); }
     const f = path.join(GUI, u.pathname === '/' ? 'index.html' : u.pathname);
     if (fs.existsSync(f) && fs.statSync(f).isFile()) {
       res.setHeader('content-type', f.endsWith('.js') ? 'text/javascript' : f.endsWith('.css') ? 'text/css' : 'text/html');

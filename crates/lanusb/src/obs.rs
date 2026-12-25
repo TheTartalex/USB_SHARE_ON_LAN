@@ -92,16 +92,10 @@ pub async fn serve(api: ApiClient, key: &str, client: &str, name: &str, offer: O
         .layer(axum::middleware::from_fn_with_state(st.clone(), only_local))
         .with_state(st);
     if offer.video {
-        lanusb_core::tr!(
-            println!("Per OBS: «Sorgente browser» http://127.0.0.1:{port}/ · «Sorgente multimediale» http://127.0.0.1:{port}/video.mjpeg (CTRL+C per fermare)"),
-            println!("For OBS: \"Browser source\" http://127.0.0.1:{port}/ · \"Media source\" http://127.0.0.1:{port}/video.mjpeg (CTRL+C to stop)")
-        );
+        println!("{}", lanusb_core::tr!(format!("Per OBS: «Sorgente browser» http://127.0.0.1:{port}/ · «Sorgente multimediale» http://127.0.0.1:{port}/video.mjpeg (CTRL+C per fermare)"), format!("For OBS: \"Browser source\" http://127.0.0.1:{port}/ · \"Media source\" http://127.0.0.1:{port}/video.mjpeg (CTRL+C to stop)")));
     }
     if offer.audio {
-        lanusb_core::tr!(
-            println!("Audio per OBS e VLC: «Sorgente multimediale» http://127.0.0.1:{port}/audio.wav"),
-            println!("Audio for OBS and VLC: \"Media source\" http://127.0.0.1:{port}/audio.wav")
-        );
+        println!("{}", lanusb_core::tr!(format!("Audio per OBS e VLC: «Sorgente multimediale» http://127.0.0.1:{port}/audio.wav"), format!("Audio for OBS and VLC: \"Media source\" http://127.0.0.1:{port}/audio.wav")));
     }
     axum::serve(crate::net::quick(listener), app).with_graceful_shutdown(stop).await?;
     Ok(())

@@ -167,7 +167,7 @@ function liveTools({ view, stage, canvas, name, key, msg, full }) {
 
   // ---- foto di questa visione, in fila sotto l'immagine
   const photos = [];
-  const stamp = () => new Date().toLocaleString(IT ? 'it-IT' : 'en-GB').replace(/[/:]/g, '-').replace(',', '');
+  const stamp = () => new Date().toLocaleString(LOC).replace(/[/:]/g, '-').replace(',', '');
   const toBlob = (c, q = 0.93) => new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error(L('foto non riuscita', 'photo failed')))), 'image/jpeg', q));
   // Quello che si vede: ritaglio, rotazione, confronto e note, nei pixel del video.
   function compose() {
@@ -264,7 +264,7 @@ function liveTools({ view, stage, canvas, name, key, msg, full }) {
     const px = Math.hypot(b[0] - a[0], b[1] - a[1]);
     if (!mm) return Math.round(px) + ' px';
     const l = px / v.w * mm;
-    return (l < 1 ? (l * 1000).toFixed(0) + ' µm' : l < 100 ? l.toFixed(2) + ' mm' : (l / 10).toFixed(1) + ' cm').replace('.', IT ? ',' : '.');
+    return (l < 1 ? (l * 1000).toFixed(0) + ' µm' : l < 100 ? l.toFixed(2) + ' mm' : (l / 10).toFixed(1) + ' cm').replace('.', DOT);
   };
   function drawNotes() {
     if (!v.w) return;

@@ -259,13 +259,13 @@ pub struct ClientRegistry {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PairError {
-    #[error("la chiave non corrisponde all'identificativo")]
+    #[error("{}", crate::tr!("la chiave non corrisponde all'identificativo", "the key does not match the identifier"))]
     BadId,
-    #[error("firma non valida")]
+    #[error("{}", crate::tr!("firma non valida", "invalid signature"))]
     BadSignature,
-    #[error("nome del client mancante o troppo lungo")]
+    #[error("{}", crate::tr!("nome del client mancante o troppo lungo", "client name missing or too long"))]
     BadName,
-    #[error("troppi client in attesa: approvare o rifiutare quelli presenti")]
+    #[error("{}", crate::tr!("troppi client in attesa: approvare o rifiutare quelli presenti", "too many clients waiting: approve or refuse the ones in the list"))]
     TooManyPending,
 }
 

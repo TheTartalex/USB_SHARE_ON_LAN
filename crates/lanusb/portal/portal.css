@@ -63,7 +63,7 @@ input[type=text] { width: 100%; min-height: 46px; padding: 0 12px; border-radius
 .list .meta { font-size: 13px; color: var(--muted); }
 .list .acts { display: flex; gap: 6px; flex: none; }
 
-.drop { border: 2px dashed var(--line); border-radius: var(--radius); padding: 18px; text-align: center; }
+.drop p { margin-bottom: 10px; } .drop { border: 2px dashed var(--line); border-radius: var(--radius); padding: 18px; text-align: center; }
 .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 6px; }
 .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 

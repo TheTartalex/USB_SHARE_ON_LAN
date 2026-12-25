@@ -51,7 +51,7 @@ pub fn write_jpegs<W: std::io::Write>(out: &mut W, pages: usize, dpi: u32, mut p
     at[2] = put(out, format!("2 0 obj\n<< /Type /Pages /Count {pages} /Kids [ {kids}] >>\nendobj\n").as_bytes())?;
     for n in 0..pages {
         let jpg = page(n)?;
-        let (w, h, comp) = jpeg_info(&jpg).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "non è un JPEG"))?;
+        let (w, h, comp) = jpeg_info(&jpg).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, crate::tr!("non è un JPEG", "not a JPEG")))?;
         let pt = |px: u32| f64::from(px) * 72.0 / f64::from(dpi.max(1));
         let (pw, ph) = (pt(w), pt(h));
         let (page, img, cont) = (3 + n * 3, 4 + n * 3, 5 + n * 3);

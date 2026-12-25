@@ -88,7 +88,7 @@ fn missing_usbip_win2(why: &str) -> BackendError {
     let why = if why.is_empty() { String::new() } else { format!(" ({why})") };
     BackendError::Unavailable(crate::tr!(
         format!("usbip-win2 non è installato su questo PC{why}: apri Diagnostica e premi «Installa» accanto a usbip-win2, poi riavvia il PC"),
-        format!("usbip-win2 is not installed on this PC{why}: open Diagnostics and press «Install» next to usbip-win2, then restart the PC")
+        format!("usbip-win2 is not installed on this PC{why}: open Diagnostics and press “Install” next to usbip-win2, then restart the PC")
     ))
 }
 

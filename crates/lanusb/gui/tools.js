@@ -18,7 +18,7 @@ async function fileSink(name, type, ext) {
   return { write: (b, position) => { if (position === undefined) parts.push(b); else parts[0] = b; return Promise.resolve(); }, end: async () => { const u = URL.createObjectURL(new Blob(parts, { type })); downloadUrl(u, name); setTimeout(() => URL.revokeObjectURL(u), 60000); return name; } };
 }
 
-const stamp = () => new Date().toLocaleString(IT ? 'it-IT' : 'en-GB').replace(/[/:]/g, '-').replace(',', '');
+const stamp = () => new Date().toLocaleString(LOC).replace(/[/:]/g, '-').replace(',', '');
 const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
 // ---------------------------------------------------------------- audio
@@ -67,7 +67,7 @@ async function audioDialog(d) {
         document.querySelectorAll('#vu .vu-row').forEach((r, c) => {
           const x = peak[c] || 0; peak[c] = x * 0.86; const h = hold[c]; if (h && now - h[1] > 1400) hold[c] = [x, now];
           r.querySelector('i').style.clipPath = `inset(0 ${(100 - pos(x)).toFixed(1)}% 0 0)`; r.querySelector('b').style.left = pos(h ? h[0] : 0) + '%';
-          r.classList.toggle('clip', now - (clip[c] || -9e9) < 1500); r.querySelector('output').textContent = h && h[0] > 0.0005 ? db(h[0]).toFixed(1).replace('.', IT ? ',' : '.') + ' dB' : '−∞';
+          r.classList.toggle('clip', now - (clip[c] || -9e9) < 1500); r.querySelector('output').textContent = h && h[0] > 0.0005 ? db(h[0]).toFixed(1).replace('.', DOT) + ' dB' : '−∞';
         });
         const w = cv.clientWidth, dpr = devicePixelRatio || 1; if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(120 * dpr); }
         g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, 120); p.an.getByteFrequencyData(fq);
@@ -178,7 +178,7 @@ async function inputDialog() {
     const b = (e, v) => { const s = pad.querySelector(`[data-m="${e.button}"]`); if (s) s.classList.toggle('on', v); };
     on(pad, 'mousedown', (e) => { e.preventDefault(); b(e, true); const g = e.timeStamp - (clickUp[e.button] || -1e4); if (g < 45) dbl++; if (dbl > 1) $('#in-mmsg').textContent = L(`${dbl} clic ripetuti in meno di 45 ms: il pulsante fa doppio clic da solo.`, `${dbl} clicks repeated within 45 ms: the button double-clicks by itself.`); });
     on(window, 'mouseup', (e) => { b(e, false); clickUp[e.button] = e.timeStamp; if (e.button > 2) e.preventDefault(); });
-    on(pad, 'contextmenu', (e) => e.preventDefault()); on(pad, 'wheel', (e) => { e.preventDefault(); $('#in-mmsg').textContent = L(`Rotella: ${e.deltaY > 0 ? 'giù' : 'su'}`, `Wheel: ${e.deltaY > 0 ? 'down' : 'up'}`); });
+    on(pad, 'contextmenu', (e) => e.preventDefault()); on(pad, 'wheel', (e) => { e.preventDefault(); $('#in-mmsg').textContent = L(`Rotella: ${e.deltaY > 0 ? 'giù' : 'su'}`, `Wheel: ${e.deltaY > 0 ? L('giù', 'down') : L('su', 'up')}`); });
     const draw = () => {
       raf = requestAnimationFrame(draw); const now = performance.now(); while (moves.length && now - moves[0] > 400) moves.shift(); if (moves.length < 12) return;
       const gaps = moves.slice(1).map((x, i) => x - moves[i]).filter((x) => x > 0.05).sort((a, c) => a - c), m = gaps[gaps.length >> 1]; if (!m) return; const hz = Math.round(1000 / m); best = Math.max(best, hz);

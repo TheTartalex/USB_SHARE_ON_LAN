@@ -94,9 +94,9 @@ pub enum Action {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ArbiterError {
-    #[error("il dispositivo non è condiviso")]
+    #[error("{}", crate::tr!("il dispositivo non è condiviso", "the device is not shared"))]
     Disabled,
-    #[error("il dispositivo è in AutoShare e il prestito in USB fisico non è consentito")]
+    #[error("{}", crate::tr!("il dispositivo è in AutoShare e il prestito in USB fisico non è consentito", "the device is in AutoShare and lending it as physical USB is not allowed"))]
     BorrowNotAllowed,
 }
 

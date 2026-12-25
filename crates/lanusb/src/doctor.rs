@@ -135,7 +135,7 @@ pub fn virtual_display_problem(state: &str) -> String {
     if lanusb_core::system_changes::virtual_display_ok(state) {
         return tr!(
             format!("driver attivo ma Windows non usa lo schermo virtuale (schermi duplicati o «solo schermo del PC»): «Installa» lo aggiunge esteso; {tail}"),
-            format!("driver running but Windows does not use the virtual screen (duplicated displays or «PC screen only»): «Install» adds it extended; {tail}")
+            format!("driver running but Windows does not use the virtual screen (duplicated displays or “PC screen only”): “Install” adds it extended; {tail}")
         );
     }
     let why = match code {
@@ -204,7 +204,7 @@ pub fn fix_errors_since(since: std::time::SystemTime) -> Option<String> {
 pub fn apply_fix(id: &str) -> Result<String, String> {
     use lanusb_core::system_changes::{self as sc, Journal, RealSys};
     if fix_info(id).is_none() {
-        return Err(tr!(format!("riparazione «{id}» non disponibile su questo PC"), format!("repair «{id}» not available on this PC")));
+        return Err(tr!(format!("riparazione «{id}» non disponibile su questo PC"), format!("repair “{id}” not available on this PC")));
     }
     let cfg = InstallConfig::load();
     let data = crate::net::Connector::system().data_dir;
@@ -283,7 +283,7 @@ pub fn apply_fix(id: &str) -> Result<String, String> {
             if crate::remote::win::remote_desktop() {
                 return Err(tr!(
                     "driver installato. Sei collegato con Desktop remoto, che mostra solo i suoi schermi: ripeti «Installa» davanti al PC (o con AnyDesk/RustDesk)",
-                    "driver installed. You are on Remote Desktop, which only shows its own screens: repeat «Install» at the PC itself (or with AnyDesk/RustDesk)"
+                    "driver installed. You are on Remote Desktop, which only shows its own screens: repeat “Install” at the PC itself (or with AnyDesk/RustDesk)"
                 )
                 .into());
             }
@@ -298,7 +298,7 @@ pub fn apply_fix(id: &str) -> Result<String, String> {
                 tracing::warn!("schermo virtuale non usato da Windows; schermi visti: {}", crate::remote::win::describe_displays());
                 return Err(tr!(
                     "driver installato, ma Windows non usa lo schermo virtuale: Impostazioni → Schermo → «Estendi questi schermi»",
-                    "driver installed, but Windows does not use the virtual screen: Settings → Display → «Extend these displays»"
+                    "driver installed, but Windows does not use the virtual screen: Settings → Display → “Extend these displays”"
                 )
                 .into());
             }
@@ -354,7 +354,7 @@ pub fn apply_fix(id: &str) -> Result<String, String> {
                 run("apt-get", &["install", "-y", pkg])
             }
         }
-        other => Err(tr!(format!("riparazione «{other}» non disponibile"), format!("repair «{other}» not available"))),
+        other => Err(tr!(format!("riparazione «{other}» non disponibile"), format!("repair “{other}” not available"))),
     }
 }
 
@@ -506,7 +506,7 @@ pub async fn run_all() -> Vec<Check> {
         }
         .await;
         out.push(match info {
-            Some(i) => check(srv, tr!("Servizio", "Service"), Status::Ok, format!("«{}» · LanUSB {} · {} · {} {}", i.name, i.version, i.backend, tr!("porta", "port"), crate::server_admin::local_control_port()), None),
+            Some(i) => check(srv, tr!("Servizio", "Service"), Status::Ok, format!("{} · LanUSB {} · {} · {} {}", i.name, i.version, i.backend, tr!("porta", "port"), crate::server_admin::local_control_port()), None),
             None => check(
                 srv,
                 tr!("Servizio", "Service"),
@@ -548,7 +548,7 @@ pub async fn run_all() -> Vec<Check> {
                     tr!("Demone USB/IP", "USB/IP daemon"),
                     Status::Warn,
                     tr!("porta 3240 chiusa: i client non possono collegare i dispositivi in USB fisico", "port 3240 closed: clients cannot attach devices as physical USB"),
-                    Some(if cfg!(windows) { tr!("servizio «usbipd» di Windows avviato?", "is the Windows «usbipd» service running?").into() } else { "sudo systemctl restart lanusb-usbipd".into() }),
+                    Some(if cfg!(windows) { tr!("servizio «usbipd» di Windows avviato?", "is the Windows “usbipd” service running?").into() } else { "sudo systemctl restart lanusb-usbipd".into() }),
                 )
                 .fix("usbipd")
             });
@@ -648,9 +648,9 @@ pub async fn run_all() -> Vec<Check> {
         }
         if cfg!(windows) {
             let name = tr!("Unità di rete (WebDAV)", "Network drives (WebDAV)");
-            let why = Some(tr!("serve per «Collega come unità» delle chiavette in AutoShare", "needed for «Connect as drive» of USB drives in AutoShare").into());
+            let why = Some(tr!("serve per «Collega come unità» delle chiavette in AutoShare", "needed for “Connect as drive” of USB drives in AutoShare").into());
             out.push(match webdav_state() {
-                None => check(cli, name, Status::Warn, tr!("servizio WebClient assente (Windows Server: funzionalità «Client WebDAV»)", "WebClient service missing (Windows Server: «WebDAV Redirector» feature)"), why),
+                None => check(cli, name, Status::Warn, tr!("servizio WebClient assente (Windows Server: funzionalità «Client WebDAV»)", "WebClient service missing (Windows Server: “WebDAV Redirector” feature)"), why),
                 Some(w) if w.disabled => check(cli, name, Status::Warn, tr!("servizio WebClient disattivato", "WebClient service disabled"), why).fix("webdav"),
                 Some(w) if w.limit < u32::MAX as u64 => check(cli, name, Status::Warn, tr!(format!("file oltre {} MB non si aprono", w.limit / 1_000_000), format!("files over {} MB do not open", w.limit / 1_000_000)), why).fix("webdav"),
                 Some(_) => check(cli, name, Status::Ok, tr!("pronte (servizio WebClient)", "ready (WebClient service)"), None),
@@ -704,15 +704,15 @@ pub async fn run_all() -> Vec<Check> {
                 });
             }
             out.push(match r {
-                Ok(Ok((addr, _, ms))) => check(cli, &format!("{} «{}»", tr!("Server", "Server"), k.name), if ms > 200 { Status::Warn } else { Status::Ok }, format!("{} {addr} · {ms} ms", tr!("raggiungibile a", "reachable at")), (ms > 200).then(|| tr!("rete lenta: meglio il cavo che il Wi-Fi", "slow network: cable is better than Wi-Fi").into())),
+                Ok(Ok((addr, _, ms))) => check(cli, &tr!(format!("Server «{}»", k.name), format!("Server “{}”", k.name)), if ms > 200 { Status::Warn } else { Status::Ok }, format!("{} {addr} · {ms} ms", tr!("raggiungibile a", "reachable at")), (ms > 200).then(|| tr!("rete lenta: meglio il cavo che il Wi-Fi", "slow network: cable is better than Wi-Fi").into())),
                 Ok(Err(e)) => check(
                     cli,
-                    &format!("{} «{}»", tr!("Server", "Server"), k.name),
+                    &tr!(format!("Server «{}»", k.name), format!("Server “{}”", k.name)),
                     Status::Fail,
                     format!("{e:#}"),
                     Some(tr!("è acceso, con LanUSB avviato, nella stessa rete?", "is it on, with LanUSB running, on the same network?").into()),
                 ),
-                Err(_) => check(cli, &format!("{} «{}»", tr!("Server", "Server"), k.name), Status::Fail, tr!("nessuna risposta in 6 secondi", "no answer within 6 seconds"), None),
+                Err(_) => check(cli, &tr!(format!("Server «{}»", k.name), format!("Server “{}”", k.name)), Status::Fail, tr!("nessuna risposta in 6 secondi", "no answer within 6 seconds"), None),
             });
         }
     }
@@ -754,13 +754,13 @@ pub async fn run_all() -> Vec<Check> {
         ));
         let ports = ps_count(&format!("@(Get-NetFirewallRule -DisplayName '{}' -ErrorAction SilentlyContinue).Count", lanusb_core::system_changes::FIREWALL_RULE_TCP)) > 0 || netsh_has(lanusb_core::system_changes::FIREWALL_RULE_TCP);
         out.push(if profile.is_empty() {
-            check(net, "Firewall", Status::Warn, tr!("regola «LanUSB» assente: i client non trovano questo PC", "«LanUSB» rule missing: clients cannot find this PC"), None).fix("setup")
+            check(net, "Firewall", Status::Warn, tr!("regola «LanUSB» assente: i client non trovano questo PC", "“LanUSB” rule missing: clients cannot find this PC"), None).fix("setup")
         } else if profile != "Any" && public {
             check(
                 net,
                 "Firewall",
                 Status::Warn,
-                tr!("la rete è «pubblica» e la regola di LanUSB vale solo per reti private: ricerca e collegamento bloccati", "the network is «public» and the LanUSB rule only covers private networks: search and connection blocked"),
+                tr!("la rete è «pubblica» e la regola di LanUSB vale solo per reti private: ricerca e collegamento bloccati", "the network is “public” and the LanUSB rule only covers private networks: search and connection blocked"),
                 None,
             )
             .fix("setup")
@@ -769,7 +769,7 @@ pub async fn run_all() -> Vec<Check> {
                 net,
                 "Firewall",
                 Status::Warn,
-                tr!(format!("{blocked} regole del firewall bloccano LanUSB (create da Windows quando si è risposto «Annulla»)"), format!("{blocked} firewall rules block LanUSB (created by Windows when someone answered «Cancel»)")),
+                tr!(format!("{blocked} regole del firewall bloccano LanUSB (create da Windows quando si è risposto «Annulla»)"), format!("{blocked} firewall rules block LanUSB (created by Windows when someone answered “Cancel”)")),
                 None,
             )
             .fix("setup")

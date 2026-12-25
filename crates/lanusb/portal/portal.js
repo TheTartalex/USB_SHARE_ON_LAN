@@ -1,8 +1,10 @@
 // LanUSB: pagina per telefoni e tablet (dalla 0.4). Solo rete locale.
 'use strict';
 
-const IT = (navigator.language || 'it').toLowerCase().startsWith('it');
-const T = (it, en) => (IT ? it : en);
+// La lingua è quella del telefono: /m/lang.js la sceglie il server.
+const IT = LINGUA === 'it';
+const T = (it, en) => (IT ? it : LX(en, it));
+document.documentElement.lang = LINGUA;
 const $ = (s, el = document) => el.querySelector(s);
 const main = $('#main');
 const state = { me: null, tab: 'files', timers: [], viewing: null, sending: { cam: null, mic: null } };
@@ -15,7 +17,7 @@ function size(n) {
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
   let i = 0;
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + ' ' + u[i];
+  return UNIT((i ? n.toFixed(n < 10 ? 1 : 0).replace('.', DOT) : n) + ' ' + u[i]);
 }
 function when(sec) {
   if (!sec) return '';
@@ -155,7 +157,7 @@ function expiredScreen() {
 document.querySelectorAll('#tabs button').forEach((b) => {
   b.onclick = () => showTab(b.dataset.tab);
   const s = b.querySelector('[data-t]');
-  if (!IT) s.textContent = { Condivisi: 'Shared', Guarda: 'Watch', Invia: 'Send', Comanda: 'Control', Camera: 'Camera', Telefono: 'Phone' }[s.dataset.t] || s.textContent;
+  if (!IT) s.textContent = T({ Condivisi: 'Condivisi', Camera: 'Camera' }, { Condivisi: 'Shared', Guarda: 'Watch', Invia: 'Send', Comanda: 'Control', Camera: 'Camera', Telefono: 'Phone' })[s.dataset.t] || s.textContent;
 });
 
 function showTab(tab) {
@@ -488,7 +490,7 @@ function drawPrint(printers) {
   $('#prn').onchange = (e) => (o.key = e.target.value); $('#cm').onclick = () => n(-1); $('#cp').onclick = () => n(1);
   const paint = () => $('#pw').querySelectorAll('button').forEach((b) => b.classList.toggle('sel', (b.dataset.v === '1') === o.whole));
   $('#pw').querySelectorAll('button').forEach((b) => { b.onclick = () => { o.whole = b.dataset.v === '1'; paint(); }; }); paint();
-  $('#pph').onchange = async (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length && (await sure(T(`Stampare ${f.length === 1 ? 'una foto' : f.length + ' foto'}${o.copies > 1 ? `, ${o.copies} copie ciascuna` : ''}?`, `Print ${f.length === 1 ? 'one photo' : f.length + ' photos'}${o.copies > 1 ? `, ${o.copies} copies each` : ''}?`)))) printPhotos(f, { ...o }); };
+  $('#pph').onchange = async (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length && (await sure(T(`Stampare ${f.length === 1 ? 'una foto' : f.length + ' foto'}${o.copies > 1 ? `, ${o.copies} copie ciascuna` : ''}?`, `Print ${f.length === 1 ? T('una foto', 'one photo') : T(`${f.length} foto`, `${f.length} photos`)}${o.copies > 1 ? T(`, ${o.copies} copie ciascuna`, `, ${o.copies} copies each`) : ''}?`)))) printPhotos(f, { ...o }); };
 }
 
 /** JPEG e PNG vanno come sono; gli altri (HEIC, WebP) si convertono qui. */

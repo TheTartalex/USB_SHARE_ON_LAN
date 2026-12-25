@@ -369,7 +369,7 @@ pub fn make_backup(data_dir: &Path, parts: &[String], password: Option<&str>, ma
             rng.fill(&mut nonce).map_err(|_| anyhow::anyhow!("rng"))?;
             let key = derive(pw, &salt, PBKDF2_ROUNDS)?;
             let mut data = packed;
-            key.seal_in_place_append_tag(ring::aead::Nonce::assume_unique_for_key(nonce), ring::aead::Aad::from(MAGIC), &mut data).map_err(|_| anyhow::anyhow!("cifratura non riuscita"))?;
+            key.seal_in_place_append_tag(ring::aead::Nonce::assume_unique_for_key(nonce), ring::aead::Aad::from(MAGIC), &mut data).map_err(|_| anyhow::anyhow!(lanusb_core::tr!("cifratura non riuscita", "encryption failed")))?;
             out.push(1);
             out.extend_from_slice(&salt);
             out.extend_from_slice(&PBKDF2_ROUNDS.to_le_bytes());

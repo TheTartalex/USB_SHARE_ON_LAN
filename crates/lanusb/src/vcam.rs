@@ -130,7 +130,7 @@ pub fn status() -> Result<String, String> {
     {
         let ok = quiet("reg", &["query", FILTER_CLSID]).output().is_ok_and(|o| o.status.success());
         return if ok {
-            Ok(tr!(format!("«{NAME}» disponibile per i programmi di questo PC"), format!("«{NAME}» available to the programs on this PC")))
+            Ok(tr!(format!("«{NAME}» disponibile per i programmi di questo PC"), format!("“{NAME}” available to the programs on this PC")))
         } else {
             Err(tr!("filtro della webcam virtuale non registrato", "virtual webcam filter not registered").into())
         };
@@ -445,7 +445,7 @@ pub mod win {
         fn tell_waiting(&mut self) -> bool {
             if !self.waiting_told {
                 self.waiting_told = true;
-                println!("{}", tr!(format!("In attesa che un programma apra «{}»…", label(self.slot)), format!("Waiting for a program to open «{}»…", label(self.slot))));
+                println!("{}", tr!(format!("In attesa che un programma apra «{}»…", label(self.slot)), format!("Waiting for a program to open “{}”…", label(self.slot))));
             }
             false
         }

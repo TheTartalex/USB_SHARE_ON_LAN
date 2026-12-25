@@ -1,7 +1,7 @@
 // LanUSB: lettore del video delle webcam, usato dalla finestra di LanUSB e
 // dalla pagina per OBS («lanusb webcam … --serve»).
 'use strict';
-const VL = (it, en) => ((document.documentElement.lang || navigator.language || '').toLowerCase().startsWith('it') ? it : en);
+const VL = (it, en) => ((document.documentElement.lang || navigator.language || '').toLowerCase().startsWith('it') ? it : typeof LX === 'function' ? LX(en, it) : en);
 let videoAcceptCache = null;
 
 // Codec che questo PC decodifica nel chip video (WebCodecs).

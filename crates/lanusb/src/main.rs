@@ -1200,7 +1200,7 @@ fn host_backend(choice: BackendChoice) -> anyhow::Result<(Arc<dyn HostBackend>, 
         BackendChoice::Auto if cfg!(windows) => (Arc::new(UsbipdBackend::default()), true),
         BackendChoice::Auto if cfg!(target_os = "linux") => (Arc::new(LinuxHostBackend::default()), false),
         BackendChoice::Auto if cfg!(target_os = "macos") => (Arc::new(MacHostBackend::default()), true),
-        BackendChoice::Auto => lanusb_core::tr!(bail!("su questo sistema LanUSB funziona solo come client (client)"), bail!("on this system LanUSB only works as a client (client)")),
+        BackendChoice::Auto => bail!("{}", lanusb_core::tr!("su questo sistema LanUSB funziona solo come client (client)", "on this system LanUSB only works as a client (client)")),
     })
 }
 
@@ -1223,6 +1223,7 @@ async fn ctrl_c() {
 /// Il programma gira in un thread con una pila ampia: su Windows quella
 /// del thread server è di 1 MB e i comandi più ricchi la superano.
 pub fn main() -> anyhow::Result<()> {
+    lanusb::language::init();
     lanusb::usersession::run_if_asked();
     lanusb::apradio::run_if_asked();
     const STACK: usize = 16 << 20;
@@ -1408,7 +1409,7 @@ async fn run() -> anyhow::Result<()> {
                     for f in &info.files {
                         println!("{:>10}  {}", lanusb::format::size(f.size), f.path);
                     }
-                    lanusb_core::tr!(println!("{} file", info.files.len()), println!("{} files", info.files.len()));
+                    println!("{}", lanusb_core::tr!(format!("{} file", info.files.len()), format!("{} files", info.files.len())));
                 }
                 CameraAction::Get { files, last, new, out } => {
                     let info = api.camera_info(&d.key.0, &name).await?;
@@ -1423,11 +1424,11 @@ async fn run() -> anyhow::Result<()> {
                     let mut seen = std::collections::HashSet::new();
                     pick.retain(|f| seen.insert(f.path.as_str()));
                     if pick.is_empty() && new && files.is_empty() && last.is_none() {
-                        lanusb_core::tr!(println!("Nessuna foto nuova: la cartella le ha già tutte."), println!("No new photos: the folder already has them all."));
+                        println!("{}", lanusb_core::tr!("Nessuna foto nuova: la cartella le ha già tutte.", "No new photos: the folder already has them all."));
                         return Ok(());
                     }
                     if pick.is_empty() {
-                        lanusb_core::tr!(anyhow::bail!("nessuna foto scelta: indica i nomi (vedi «lanusb camera {device} list»), --last N o --new"), anyhow::bail!("no photo chosen: give the names (see «lanusb camera {device} list»), --last N or --new"));
+                        anyhow::bail!("{}", lanusb_core::tr!(format!("nessuna foto scelta: indica i nomi (vedi «lanusb camera {device} list»), --last N o --new"), format!("no photo chosen: give the names (see “lanusb camera {device} list”), --last N or --new")));
                     }
                     std::fs::create_dir_all(&dir)?;
                     for f in pick {
@@ -1440,17 +1441,17 @@ async fn run() -> anyhow::Result<()> {
                     let (bytes, remote) = api.camera_capture(&d.key.0, &name).await?;
                     let path = out.unwrap_or_else(|| PathBuf::from(lanusb::format::safe_file_name(&remote)));
                     std::fs::write(&path, &bytes).with_context(|| lanusb_core::tr!(format!("non riesco a salvare {}", path.display()), format!("cannot save {}", path.display())))?;
-                    lanusb_core::tr!(println!("Foto salvata in {} ({} KB).", path.display(), bytes.len() / 1024), println!("Photo saved to {} ({} KB).", path.display(), bytes.len() / 1024));
+                    println!("{}", lanusb_core::tr!(format!("Foto salvata in {} ({} KB).", path.display(), bytes.len() / 1024), format!("Photo saved to {} ({} KB).", path.display(), bytes.len() / 1024)));
                 }
                 CameraAction::Settings { changes } => {
                     let mut map = std::collections::BTreeMap::new();
                     for c in &changes {
-                        let (k, v) = c.split_once('=').ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!(format!("«{c}»: scrivi nome=valore, per esempio iso=400"), format!("«{c}»: write name=value, for example iso=400"))))?;
+                        let (k, v) = c.split_once('=').ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!(format!("«{c}»: scrivi nome=valore, per esempio iso=400"), format!("“{c}”: write name=value, for example iso=400"))))?;
                         map.insert(k.trim().to_string(), v.trim().to_string());
                     }
                     let list = if map.is_empty() { api.camera_settings(&d.key.0, &name).await? } else { api.camera_set_settings(&d.key.0, &name, &map).await? };
                     if list.is_empty() {
-                        lanusb_core::tr!(println!("La fotocamera non offre impostazioni di scatto."), println!("The camera offers no shooting settings."));
+                        println!("{}", lanusb_core::tr!("La fotocamera non offre impostazioni di scatto.", "The camera offers no shooting settings."));
                     }
                     for st in list {
                         let lock = if st.readonly { lanusb_core::tr!(" (sola lettura)", " (read-only)") } else { "" };
@@ -1495,7 +1496,7 @@ async fn run() -> anyhow::Result<()> {
                 skip_blank,
             };
             if photos && !api.info().await?.features.iter().any(|f| f == "scan-split") {
-                lanusb_core::tr!(bail!("per separare le foto il server va aggiornato a LanUSB 0.4.3"), bail!("to separate the photos the server needs LanUSB 0.4.3"));
+                bail!("{}", lanusb_core::tr!("per separare le foto il server va aggiornato a LanUSB 0.4.3", "to separate the photos the server needs LanUSB 0.4.3"));
             }
             let job = client::run_scan_job(
                 &api,
@@ -1507,7 +1508,7 @@ async fn run() -> anyhow::Result<()> {
                         if ready {
                             return true;
                         }
-                        lanusb_core::tr!(println!("Tocca a te: metti l'originale sullo scanner e premi Invio (oppure scrivi «no» per annullare)."), println!("Your turn: put the original on the scanner and press Enter (or type «no» to cancel)."));
+                        println!("{}", lanusb_core::tr!("Tocca a te: metti l'originale sullo scanner e premi Invio (oppure scrivi «no» per annullare).", "Your turn: put the original on the scanner and press Enter (or type “no” to cancel)."));
                         tokio::task::spawn_blocking(|| {
                             let mut line = String::new();
                             std::io::stdin().read_line(&mut line).is_ok() && !line.trim().eq_ignore_ascii_case("no")
@@ -1517,8 +1518,8 @@ async fn run() -> anyhow::Result<()> {
                     })
                 },
                 |j| match (&j.state, j.position) {
-                    (lanusb_core::autoshare::jobs::JobState::Queued, Some(p)) => lanusb_core::tr!(println!("In coda: posizione {p}."), println!("Queued: position {p}.")),
-                    (lanusb_core::autoshare::jobs::JobState::Running, _) => lanusb_core::tr!(println!("Scansione in corso..."), println!("Scanning...")),
+                    (lanusb_core::autoshare::jobs::JobState::Queued, Some(p)) => println!("{}", lanusb_core::tr!(format!("In coda: posizione {p}."), format!("Queued: position {p}."))),
+                    (lanusb_core::autoshare::jobs::JobState::Running, _) => println!("{}", lanusb_core::tr!("Scansione in corso...", "Scanning...")),
                     _ => {}
                 },
             )
@@ -1538,7 +1539,7 @@ async fn run() -> anyhow::Result<()> {
             let (bytes, remote_name) = api.job_result(job.id, &name).await?;
             let path = out.unwrap_or_else(|| PathBuf::from(format!("{}-{}", lanusb_core::tr!("scansione", "scan"), remote_name)));
             std::fs::write(&path, &bytes).with_context(|| lanusb_core::tr!(format!("non riesco a salvare {}", path.display()), format!("cannot save {}", path.display())))?;
-            lanusb_core::tr!(println!("Scansione salvata in {} ({} KB).", path.display(), bytes.len() / 1024), println!("Scan saved to {} ({} KB).", path.display(), bytes.len() / 1024));
+            println!("{}", lanusb_core::tr!(format!("Scansione salvata in {} ({} KB).", path.display(), bytes.len() / 1024), format!("Scan saved to {} ({} KB).", path.display(), bytes.len() / 1024)));
         }
 
         Cmd::Print { device, file, server, copies, preset, media, fit, options, no_wait, name } => {
@@ -1547,7 +1548,7 @@ async fn run() -> anyhow::Result<()> {
             let data = std::fs::read(&file).with_context(|| lanusb_core::tr!(format!("non riesco a leggere {}", file.display()), format!("cannot read {}", file.display())))?;
             let mut opts = std::collections::BTreeMap::new();
             for o in options {
-                let (k, v) = o.split_once('=').with_context(|| lanusb_core::tr!(format!("opzione «{o}»: serve CHIAVE=VALORE"), format!("option «{o}»: KEY=VALUE needed")))?;
+                let (k, v) = o.split_once('=').with_context(|| lanusb_core::tr!(format!("opzione «{o}»: serve CHIAVE=VALORE"), format!("option “{o}”: KEY=VALUE needed")))?;
                 opts.insert(k.trim().to_string(), v.trim().to_string());
             }
             let settings = PrintSettings { copies, preset, media, fit: Some(if fit { FitMode::Fit } else { FitMode::Fill }), options: opts };
@@ -1556,7 +1557,7 @@ async fn run() -> anyhow::Result<()> {
             let d = client::find_device(&devs, &device)?.clone();
             let fname = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| lanusb_core::tr!("documento", "document").into());
             let mut job = api.print(&d.key.0, &name, &fname, &settings, data).await?;
-            lanusb_core::tr!(println!("Inviato a {}: {}.", d.name, job.title), println!("Sent to {}: {}.", d.name, job.title));
+            println!("{}", lanusb_core::tr!(format!("Inviato a {}: {}.", d.name, job.title), format!("Sent to {}: {}.", d.name, job.title)));
             if !no_wait {
                 use lanusb_core::autoshare::jobs::JobState;
                 let mut last = None;
@@ -1564,8 +1565,8 @@ async fn run() -> anyhow::Result<()> {
                     let label = format!("{:?}{:?}", job.state, job.position);
                     if last.as_ref() != Some(&label) {
                         match (&job.state, job.position) {
-                            (JobState::Queued, Some(p)) => lanusb_core::tr!(println!("In coda: posizione {p}."), println!("Queued: position {p}.")),
-                            (JobState::Running, _) => lanusb_core::tr!(println!("In stampa..."), println!("Printing...")),
+                            (JobState::Queued, Some(p)) => println!("{}", lanusb_core::tr!(format!("In coda: posizione {p}."), format!("Queued: position {p}."))),
+                            (JobState::Running, _) => println!("{}", lanusb_core::tr!("In stampa...", "Printing...")),
                             _ => {}
                         }
                         last = Some(label);
@@ -1575,8 +1576,8 @@ async fn run() -> anyhow::Result<()> {
                             println!("{}", lanusb_core::tr!("Stampato.", "Printed."));
                             break;
                         }
-                        JobState::Failed { error } => lanusb_core::tr!(bail!("stampa non riuscita: {error}"), bail!("print failed: {error}")),
-                        JobState::Cancelled => lanusb_core::tr!(bail!("stampa annullata"), bail!("print cancelled")),
+                        JobState::Failed { error } => bail!("{}", lanusb_core::tr!(format!("stampa non riuscita: {error}"), format!("print failed: {error}"))),
+                        JobState::Cancelled => bail!("{}", lanusb_core::tr!("stampa annullata", "print cancelled")),
                         _ => tokio::time::sleep(Duration::from_millis(700)).await,
                     }
                     job = api.job(job.id).await?;
@@ -1592,7 +1593,7 @@ async fn run() -> anyhow::Result<()> {
             if let Some(path) = snapshot {
                 let jpg = api.snapshot(&d.key.0, &name).await?;
                 std::fs::write(&path, jpg)?;
-                lanusb_core::tr!(println!("Immagine salvata in {}.", path.display()), println!("Image saved to {}.", path.display()));
+                println!("{}", lanusb_core::tr!(format!("Immagine salvata in {}.", path.display()), format!("Image saved to {}.", path.display())));
                 return Ok(());
             }
             if let Some(port) = serve {
@@ -1603,7 +1604,7 @@ async fn run() -> anyhow::Result<()> {
                 return lanusb::obs::serve(api, &d.key.0, &name, &d.name, offer, port, stop).await;
             }
             if record.is_none() && to.is_none() {
-                lanusb_core::tr!(bail!("indica --snapshot FILE, --record FILE, --to virtual oppure --serve (per OBS; per vedere la webcam usa l'interfaccia: lanusb gui)"), bail!("give --snapshot FILE, --record FILE, --to virtual or --serve (for OBS; to watch the webcam use the interface: lanusb gui)"));
+                bail!("{}", lanusb_core::tr!("indica --snapshot FILE, --record FILE, --to virtual oppure --serve (per OBS; per vedere la webcam usa l'interfaccia: lanusb gui)", "give --snapshot FILE, --record FILE, --to virtual or --serve (for OBS; to watch the webcam use the interface: lanusb gui)"));
             }
             let mut file = match &record {
                 Some(p) => Some(std::fs::File::create(p).with_context(|| lanusb_core::tr!(format!("non riesco a creare {}", p.display()), format!("cannot create {}", p.display())))?),
@@ -1612,7 +1613,7 @@ async fn run() -> anyhow::Result<()> {
             let mut sink = match &to {
                 Some(dev) => {
                     let s = lanusb::vcam::open(dev)?;
-                    lanusb_core::tr!(println!("Webcam {} disponibile come «{}» (CTRL+C per fermare).", d.name, s.label()), println!("Webcam {} available as «{}» (CTRL+C to stop).", d.name, s.label()));
+                    println!("{}", lanusb_core::tr!(format!("Webcam {} disponibile come «{}» (CTRL+C per fermare).", d.name, s.label()), format!("Webcam {} available as “{}” (CTRL+C to stop).", d.name, s.label())));
                     Some(s)
                 }
                 None => None,
@@ -1659,7 +1660,7 @@ async fn run() -> anyhow::Result<()> {
                 }
             }
             drop(sink);
-            lanusb_core::tr!(println!("Fermato dopo {frames} immagini."), println!("Stopped after {frames} frames."));
+            println!("{}", lanusb_core::tr!(format!("Fermato dopo {frames} immagini."), format!("Stopped after {frames} frames.")));
         }
 
         Cmd::Audio { device, server, to, serve, rate, channels, name, stop_on_stdin_close } => {
@@ -1668,7 +1669,7 @@ async fn run() -> anyhow::Result<()> {
             let devs = api.devices().await?;
             let d = client::find_device(&devs, &device)?.clone();
             if !d.services.iter().any(|x| x == "audio") {
-                lanusb_core::tr!(bail!("{} non offre audio in rete (è condiviso in AutoShare e ha un ingresso audio?)", d.name), bail!("{} offers no network audio (is it shared with AutoShare and does it have an audio input?)", d.name));
+                bail!("{}", lanusb_core::tr!(format!("{} non offre audio in rete (è condiviso in AutoShare e ha un ingresso audio?)", d.name), format!("{} offers no network audio (is it shared with AutoShare and does it have an audio input?)", d.name)));
             }
             let stop = async move {
                 if stop_on_stdin_close {
@@ -1713,7 +1714,7 @@ async fn run() -> anyhow::Result<()> {
             let join = |dir: &str, name: &str| if dir.trim_matches('/').is_empty() { name.to_string() } else { format!("{}/{name}", dir.trim_end_matches('/')) };
             if eject {
                 api.eject(key, &me).await?;
-                lanusb_core::tr!(println!("✓ {}: si può staccare dal server.", d.name), println!("✓ {}: it can be unplugged from the server.", d.name));
+                println!("{}", lanusb_core::tr!(format!("✓ {}: si può staccare dal server.", d.name), format!("✓ {}: it can be unplugged from the server.", d.name)));
             } else if let Some(p) = get {
                 let file = p.rsplit('/').next().unwrap_or(&p).to_string();
                 let dest = match out {
@@ -1745,15 +1746,12 @@ async fn run() -> anyhow::Result<()> {
                 for (i, vl) in info.volumes.iter().enumerate() {
                     let label = if vl.label.is_empty() { d.name.clone() } else { vl.label.clone() };
                     let mark = if i == v { "▸" } else { " " };
-                    lanusb_core::tr!(
-                        println!("{mark} {} · {label} · {} · {} liberi su {}{}", i + 1, vl.fs, gb(vl.free), gb(vl.total), if info.read_only { " · sola lettura" } else { "" }),
-                        println!("{mark} {} · {label} · {} · {} free of {}{}", i + 1, vl.fs, gb(vl.free), gb(vl.total), if info.read_only { " · read-only" } else { "" })
-                    );
+                    println!("{}", lanusb_core::tr!(format!("{mark} {} · {label} · {} · {} liberi su {}{}", i + 1, vl.fs, gb(vl.free), gb(vl.total), if info.read_only { " · sola lettura" } else { "" }), format!("{mark} {} · {label} · {} · {} free of {}{}", i + 1, vl.fs, gb(vl.free), gb(vl.total), if info.read_only { " · read-only" } else { "" })));
                 }
                 let l = api.files(key, &me, v, &dir).await?;
                 println!("/{}", l.path);
                 if l.entries.is_empty() {
-                    lanusb_core::tr!(println!("  (vuota)"), println!("  (empty)"));
+                    println!("{}", lanusb_core::tr!("  (vuota)", "  (empty)"));
                 }
                 for e in l.entries {
                     if e.dir {
@@ -1771,7 +1769,7 @@ async fn run() -> anyhow::Result<()> {
             let d = client::find_device(&devs, &device)?.clone();
             let jobs = api.jobs(&d.key.0).await?;
             if jobs.is_empty() {
-                lanusb_core::tr!(println!("Nessun lavoro su {}.", d.name), println!("No jobs on {}.", d.name));
+                println!("{}", lanusb_core::tr!(format!("Nessun lavoro su {}.", d.name), format!("No jobs on {}.", d.name)));
             }
             for j in jobs {
                 println!("{}  ·  {}  ·  {}", j.client, j.title, format::job_state(&j));
@@ -1783,7 +1781,7 @@ async fn run() -> anyhow::Result<()> {
             let known = c.known();
             let found = c.search().await;
             if found.is_empty() {
-                lanusb_core::tr!(println!("Nessun server LanUSB trovato in rete."), println!("No LanUSB server found on the network."));
+                println!("{}", lanusb_core::tr!("Nessun server LanUSB trovato in rete.", "No LanUSB server found on the network."));
             }
             for f in &found {
                 let state = match known.get(&f.reply.id) {
@@ -1803,31 +1801,31 @@ async fn run() -> anyhow::Result<()> {
             let me = lanusb_core::identity::Identity::load_or_create(&c.data_dir)?;
             let h = c
                 .pair(server.as_deref(), Duration::from_secs(wait * 60), |h, r| {
-                    lanusb_core::tr!(println!("Server: {} · {}", h.name, h.id), println!("Server: {} · {}", h.name, h.id));
-                    lanusb_core::tr!(println!("Questo client: {} · {}", r.name, me.id()), println!("This client: {} · {}", r.name, me.id()));
-                    lanusb_core::tr!(println!("Codice di abbinamento: {}", r.code), println!("Pairing code: {}", r.code));
+                    println!("{}", lanusb_core::tr!(format!("Server: {} · {}", h.name, h.id), format!("Server: {} · {}", h.name, h.id)));
+                    println!("{}", lanusb_core::tr!(format!("Questo client: {} · {}", r.name, me.id()), format!("This client: {} · {}", r.name, me.id())));
+                    println!("{}", lanusb_core::tr!(format!("Codice di abbinamento: {}", r.code), format!("Pairing code: {}", r.code)));
                     if r.status == lanusb_core::identity::ClientStatus::Pending {
-                        lanusb_core::tr!(println!("\nIn attesa di approvazione sul server (deve mostrare lo stesso codice)..."), println!("\nWaiting for approval on the server (it must show the same code)..."));
+                        println!("{}", lanusb_core::tr!("\nIn attesa di approvazione sul server (deve mostrare lo stesso codice)...", "\nWaiting for approval on the server (it must show the same code)..."));
                     }
                 })
                 .await?;
-            lanusb_core::tr!(println!("Abbinata a «{}». Da ora si ricollega da sola anche se cambia indirizzo.", h.name), println!("Paired with «{}». From now on it reconnects on its own even if the address changes.", h.name));
+            println!("{}", lanusb_core::tr!(format!("Abbinata a «{}». Da ora si ricollega da sola anche se cambia indirizzo.", h.name), format!("Paired with “{}”. From now on it reconnects on its own even if the address changes.", h.name)));
         }
 
         Cmd::Servers => {
             let known = lanusb::net::Connector::system().known();
             if known.servers.is_empty() {
-                lanusb_core::tr!(println!("Nessun server abbinato. Cerca con «lanusb discover», abbina con «lanusb pair <nome>»."), println!("No server paired. Search with «lanusb discover», pair with «lanusb pair <name>»."));
+                println!("{}", lanusb_core::tr!("Nessun server abbinato. Cerca con «lanusb discover», abbina con «lanusb pair <nome>».", "No server paired. Search with “lanusb discover”, pair with “lanusb pair <name>”."));
             }
             for k in &known.servers {
                 let star = if known.last_used.as_deref() == Some(&k.id) { lanusb_core::tr!("  (predefinito)", "  (default)") } else { "" };
-                lanusb_core::tr!(println!("{}  ·  {}  ·  ultimo indirizzo {}{star}", k.name, k.id, k.last_addr), println!("{}  ·  {}  ·  last address {}{star}", k.name, k.id, k.last_addr));
+                println!("{}", lanusb_core::tr!(format!("{}  ·  {}  ·  ultimo indirizzo {}{star}", k.name, k.id, k.last_addr), format!("{}  ·  {}  ·  last address {}{star}", k.name, k.id, k.last_addr)));
             }
         }
 
         Cmd::Forget { server } => {
             let k = lanusb::net::Connector::system().forget(&server)?;
-            lanusb_core::tr!(println!("Server «{}» dimenticato.", k.name), println!("Server «{}» forgotten.", k.name));
+            println!("{}", lanusb_core::tr!(format!("Server «{}» dimenticato.", k.name), format!("Server “{}” forgotten.", k.name)));
         }
 
         Cmd::Send { to, files, text, server } => {
@@ -1836,14 +1834,14 @@ async fn run() -> anyhow::Result<()> {
             let to: Vec<String> = to.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
             if let Some(t) = &text {
                 api.post_send(&me, &to, Err(t), |_, _| {}).await?;
-                lanusb_core::tr!(println!("Mandato a {}.", to.join(", ")), println!("Sent to {}.", to.join(", ")));
+                println!("{}", lanusb_core::tr!(format!("Mandato a {}.", to.join(", ")), format!("Sent to {}.", to.join(", "))));
             }
             if text.is_none() && files.is_empty() {
                 bail!(lanusb_core::tr!("indica i file da mandare o --text", "give the files to send or --text"));
             }
             for f in &files {
                 let p = api.post_send(&me, &to, Ok(f), |_, _| {}).await.with_context(|| f.display().to_string())?;
-                lanusb_core::tr!(println!("«{}» mandato a {}.", p.name, to.join(", ")), println!("«{}» sent to {}.", p.name, to.join(", ")));
+                println!("{}", lanusb_core::tr!(format!("«{}» mandato a {}.", p.name, to.join(", ")), format!("“{}” sent to {}.", p.name, to.join(", "))));
             }
         }
 
@@ -1939,17 +1937,17 @@ async fn run() -> anyhow::Result<()> {
             let all = s.with.iter().any(|w| w == lanusb::clip::ALL);
             let who = if all { lanusb_core::tr!("tutti i PC", "all PCs").to_string() } else { s.with.join(", ") };
             if !s.on {
-                lanusb_core::tr!(println!("Appunti condivisi: spenti."), println!("Shared clipboard: off."));
+                println!("{}", lanusb_core::tr!("Appunti condivisi: spenti.", "Shared clipboard: off."));
             } else {
-                lanusb_core::tr!(println!("Appunti condivisi: accesi, con {who} (file fino a {} MB).", s.max_mb), println!("Shared clipboard: on, with {who} (files up to {} MB).", s.max_mb));
+                println!("{}", lanusb_core::tr!(format!("Appunti condivisi: accesi, con {who} (file fino a {} MB).", s.max_mb), format!("Shared clipboard: on, with {who} (files up to {} MB).", s.max_mb)));
                 let st = lanusb::clip::state();
                 if !lanusb::single::running("agente") {
-                    lanusb_core::tr!(println!("L'agente di LanUSB (icona vicino all'orologio) non è attivo: senza, non passa niente."), println!("The LanUSB agent (icon near the clock) is not running: without it nothing is shared."));
+                    println!("{}", lanusb_core::tr!("L'agente di LanUSB (icona vicino all'orologio) non è attivo: senza, non passa niente.", "The LanUSB agent (icon near the clock) is not running: without it nothing is shared."));
                 } else if what == "status" {
                     if st.who.is_empty() {
-                        lanusb_core::tr!(println!("Nessun altro PC li ha accesi in questo momento."), println!("No other PC has it on right now."));
+                        println!("{}", lanusb_core::tr!("Nessun altro PC li ha accesi in questo momento.", "No other PC has it on right now."));
                     } else {
-                        lanusb_core::tr!(println!("In questo momento con: {}.", st.who.join(", ")), println!("Right now with: {}.", st.who.join(", ")));
+                        println!("{}", lanusb_core::tr!(format!("In questo momento con: {}.", st.who.join(", ")), format!("Right now with: {}.", st.who.join(", "))));
                     }
                     if !st.error.is_empty() {
                         println!("{}", st.error);
@@ -1966,10 +1964,7 @@ async fn run() -> anyhow::Result<()> {
             if json {
                 println!("{}", serde_json::json!({ "ping": p, "down_mbit": down, "up_mbit": up }));
             } else {
-                lanusb_core::tr!(
-                    println!("Ritardo {:.1} ms (95%: {:.1}), variazione {:.1} ms, persi {}/{}\nDal server {down:.0} Mbit/s · al server {up:.0} Mbit/s", p.median, p.p95, p.jitter, p.lost, p.sent),
-                    println!("Latency {:.1} ms (95%: {:.1}), jitter {:.1} ms, lost {}/{}\nFrom the server {down:.0} Mbit/s · to the server {up:.0} Mbit/s", p.median, p.p95, p.jitter, p.lost, p.sent)
-                );
+                println!("{}", lanusb_core::tr!(format!("Ritardo {:.1} ms (95%: {:.1}), variazione {:.1} ms, persi {}/{}\nDal server {down:.0} Mbit/s · al server {up:.0} Mbit/s", p.median, p.p95, p.jitter, p.lost, p.sent), format!("Latency {:.1} ms (95%: {:.1}), jitter {:.1} ms, lost {}/{}\nFrom the server {down:.0} Mbit/s · to the server {up:.0} Mbit/s", p.median, p.p95, p.jitter, p.lost, p.sent)));
             }
         }
 
@@ -1983,14 +1978,14 @@ async fn run() -> anyhow::Result<()> {
                 }
                 None => lanusb::net::Connector::system().connect(None).await?.wake_pc(&name).await?,
             }
-            lanusb_core::tr!(println!("Segnale di accensione mandato a {name}: se è abilitato nel suo BIOS si accende tra poco."), println!("Wake signal sent to {name}: if enabled in its BIOS it will turn on shortly."));
+            println!("{}", lanusb_core::tr!(format!("Segnale di accensione mandato a {name}: se è abilitato nel suo BIOS si accende tra poco."), format!("Wake signal sent to {name}: if enabled in its BIOS it will turn on shortly.")));
         }
 
         Cmd::Logs { action: LogsAction::Pack { server, out, no_send } } => {
             let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
             let name = client::default_client_name();
             let id = api.log_pack_start(&name, true, !no_send).await?;
-            lanusb_core::tr!(println!("Raccolta dei log dai PC accesi…"), println!("Collecting the logs of the PCs that are on…"));
+            println!("{}", lanusb_core::tr!("Raccolta dei log dai PC accesi…", "Collecting the logs of the PCs that are on…"));
             api.log_pack_put(&id, &name, &lanusb::logpack::collect_here(true).await).await?;
             let p = loop {
                 let v = api.log_pack().await?["pack"].take();
@@ -2012,11 +2007,11 @@ async fn run() -> anyhow::Result<()> {
             std::fs::write(&path, api.log_pack_file(&id).await?).with_context(|| lanusb_core::tr!(format!("non riesco a salvare {}", path.display()), format!("cannot save {}", path.display())))?;
             println!("{}", path.display());
             for m in p["missing"].as_array().into_iter().flatten() {
-                lanusb_core::tr!(println!("Non ha risposto: {}", m[0].as_str().unwrap_or("?")), println!("No answer: {}", m[0].as_str().unwrap_or("?")));
+                println!("{}", lanusb_core::tr!(format!("Non ha risposto: {}", m[0].as_str().unwrap_or("?")), format!("No answer: {}", m[0].as_str().unwrap_or("?"))));
             }
             match p["send"].as_str() {
-                Some("sent") => lanusb_core::tr!(println!("Inviato."), println!("Sent.")),
-                Some("failed") => lanusb_core::tr!(println!("Non inviato: {}", p["error"].as_str().unwrap_or("?")), println!("Not sent: {}", p["error"].as_str().unwrap_or("?"))),
+                Some("sent") => println!("{}", lanusb_core::tr!("Inviato.", "Sent.")),
+                Some("failed") => println!("{}", lanusb_core::tr!(format!("Non inviato: {}", p["error"].as_str().unwrap_or("?")), format!("Not sent: {}", p["error"].as_str().unwrap_or("?")))),
                 _ => {}
             }
         }
@@ -2030,18 +2025,18 @@ async fn run() -> anyhow::Result<()> {
             };
             if remove {
                 api.log_dest_set("", "", auto).await?;
-                lanusb_core::tr!(println!("Invio dei log spento, token dimenticato."), println!("Log sending off, token forgotten."));
+                println!("{}", lanusb_core::tr!("Invio dei log spento, token dimenticato.", "Log sending off, token forgotten."));
             } else if let Some(repo) = repo {
-                lanusb_core::tr!(println!("Token di GitHub (Invio = quello già salvato):"), println!("GitHub token (Enter = the saved one):"));
+                println!("{}", lanusb_core::tr!("Token di GitHub (Invio = quello già salvato):", "GitHub token (Enter = the saved one):"));
                 let mut token = String::new();
                 std::io::stdin().read_line(&mut token)?;
                 let v = api.log_dest_set(&repo, token.trim(), auto).await?;
-                lanusb_core::tr!(println!("Provato e salvato: i pacchetti dei log vanno in {}.", v["repo"].as_str().unwrap_or("?")), println!("Tested and saved: the log packages go to {}.", v["repo"].as_str().unwrap_or("?")));
+                println!("{}", lanusb_core::tr!(format!("Provato e salvato: i pacchetti dei log vanno in {}.", v["repo"].as_str().unwrap_or("?")), format!("Tested and saved: the log packages go to {}.", v["repo"].as_str().unwrap_or("?"))));
             } else {
                 let v = api.log_pack().await?;
                 match v["dest"].as_str() {
-                    Some(d) => lanusb_core::tr!(println!("Destinazione: {d} · ultimo invio: {}", v["last_sent"].as_str().unwrap_or("mai")), println!("Destination: {d} · last sent: {}", v["last_sent"].as_str().unwrap_or("never"))),
-                    None => lanusb_core::tr!(println!("Nessuna destinazione impostata."), println!("No destination set.")),
+                    Some(d) => println!("{}", lanusb_core::tr!(format!("Destinazione: {d} · ultimo invio: {}", v["last_sent"].as_str().unwrap_or("mai")), format!("Destination: {d} · last sent: {}", v["last_sent"].as_str().unwrap_or("never")))),
+                    None => println!("{}", lanusb_core::tr!("Nessuna destinazione impostata.", "No destination set.")),
                 }
             }
         }
@@ -2052,29 +2047,29 @@ async fn run() -> anyhow::Result<()> {
                 ClientsAction::List => {
                     let list = api.clients().await.context(lanusb_core::tr!("il servizio LanUSB di questo PC non risponde", "the LanUSB service of this PC does not answer"))?;
                     if list.is_empty() {
-                        lanusb_core::tr!(println!("Nessun client ha chiesto di collegarsi."), println!("No client has asked to connect."));
+                        println!("{}", lanusb_core::tr!("Nessun client ha chiesto di collegarsi.", "No client has asked to connect."));
                     }
                     for c in list {
-                        lanusb_core::tr!(println!("{}  ·  {}  ·  {}  ·  codice {}  ·  ultimo contatto {} da {}", c.name, c.id, c.status.label_it(), c.code, c.last_seen, c.last_ip), println!("{}  ·  {}  ·  {}  ·  code {}  ·  last seen {} from {}", c.name, c.id, c.status.label_it(), c.code, c.last_seen, c.last_ip));
+                        println!("{}", lanusb_core::tr!(format!("{}  ·  {}  ·  {}  ·  codice {}  ·  ultimo contatto {} da {}", c.name, c.id, c.status.label_it(), c.code, c.last_seen, c.last_ip), format!("{}  ·  {}  ·  {}  ·  code {}  ·  last seen {} from {}", c.name, c.id, c.status.label_it(), c.code, c.last_seen, c.last_ip)));
                     }
                 }
                 ClientsAction::Accept { client } => {
                     for r in api.approve_client(&client).await? {
-                        lanusb_core::tr!(println!("Sostituisce il vecchio client con lo stesso nome ({}).", r.id), println!("Replaces the old client with the same name ({}).", r.id));
+                        println!("{}", lanusb_core::tr!(format!("Sostituisce il vecchio client con lo stesso nome ({}).", r.id), format!("Replaces the old client with the same name ({}).", r.id)));
                     }
-                    lanusb_core::tr!(println!("Client approvato."), println!("Client approved."));
+                    println!("{}", lanusb_core::tr!("Client approvato.", "Client approved."));
                 }
                 ClientsAction::Reject { client } => {
                     api.reject_client(&client).await?;
-                    lanusb_core::tr!(println!("Client rifiutato."), println!("Client refused."));
+                    println!("{}", lanusb_core::tr!("Client rifiutato.", "Client refused."));
                 }
                 ClientsAction::Remove { client } => {
                     api.remove_client(&client).await?;
-                    lanusb_core::tr!(println!("Client dimenticato."), println!("Client forgotten."));
+                    println!("{}", lanusb_core::tr!("Client dimenticato.", "Client forgotten."));
                 }
                 ClientsAction::Rename { client, name } => {
                     api.rename_client(&client, &name).await?;
-                    lanusb_core::tr!(println!("Nome cambiato in «{name}»."), println!("Name changed to «{name}»."));
+                    println!("{}", lanusb_core::tr!(format!("Nome cambiato in «{name}»."), format!("Name changed to “{name}”.")));
                 }
             }
         }
@@ -2118,14 +2113,14 @@ async fn run() -> anyhow::Result<()> {
             let api = lanusb::net::Connector::system().connect(server.as_deref()).await?;
             let info = api.info().await?;
             let devs = api.devices().await?;
-            lanusb_core::tr!(println!("Server {} · LanUSB {} · {} · {} dispositivi\n", info.name, info.version, info.backend, devs.len()), println!("Server {} · LanUSB {} · {} · {} devices\n", info.name, info.version, info.backend, devs.len()));
+            println!("{}", lanusb_core::tr!(format!("Server {} · LanUSB {} · {} · {} dispositivi\n", info.name, info.version, info.backend, devs.len()), format!("Server {} · LanUSB {} · {} · {} devices\n", info.name, info.version, info.backend, devs.len())));
             for d in &devs {
                 println!("{}  [{}]", d.name, d.key);
                 let kind = match d.special {
                     Some(sp) => format!("{} · {}", sp.label(), d.usage.label()),
                     None => d.kind.label_it().to_string(),
                 };
-                lanusb_core::tr!(println!("    {} · {} · porta {}", kind, d.mode.label_it(), d.busid), println!("    {} · {} · port {}", kind, d.mode.label_it(), d.busid));
+                println!("{}", lanusb_core::tr!(format!("    {} · {} · porta {}", kind, d.mode.label_it(), d.busid), format!("    {} · {} · port {}", kind, d.mode.label_it(), d.busid)));
                 println!("    {}\n", format::device_status(d));
             }
         }
@@ -2170,7 +2165,7 @@ async fn run() -> anyhow::Result<()> {
             }
             let backend: Arc<dyn ClientBackend> = if mock_client { Arc::new(MockClient::default()) } else { Arc::new(UsbipClient::default()) };
             let opts = UseOptions { client_name: name.unwrap_or_else(client::default_client_name), urgent, ..Default::default() };
-            lanusb_core::tr!(println!("Richiedo {} come «{}»…", d.name, opts.client_name), println!("Requesting {} as «{}»…", d.name, opts.client_name));
+            println!("{}", lanusb_core::tr!(format!("Richiedo {} come «{}»…", d.name, opts.client_name), format!("Requesting {} as “{}”…", d.name, opts.client_name)));
             let stop = async move {
                 if release_on_stdin_close {
                     tokio::select! {
@@ -2195,10 +2190,10 @@ async fn run() -> anyhow::Result<()> {
             }, stop).await?;
             notes.on_end(&end);
             match end {
-                UseEnd::Released => lanusb_core::tr!(println!("{} rilasciato.", d.name), println!("{} released.", d.name)),
-                UseEnd::Revoked(r @ lanusb_core::arbiter::RevokeReason::IdleAlone) => lanusb_core::tr!(println!("{} scollegato da questo PC: {}. Si può ricollegare.", d.name, r.label_it()), println!("{} detached from this PC: {}. You can attach it again.", d.name, r.label_it())),
-                UseEnd::Revoked(r) => lanusb_core::tr!(println!("{} passato ad altri: {}.", d.name, r.label_it()), println!("{} handed over to others: {}.", d.name, r.label_it())),
-                UseEnd::Lost => lanusb_core::tr!(println!("Il server non riconosce più questa sessione (riavviato?)."), println!("The server no longer recognises this session (restarted?).")),
+                UseEnd::Released => println!("{}", lanusb_core::tr!(format!("{} rilasciato.", d.name), format!("{} released.", d.name))),
+                UseEnd::Revoked(r @ lanusb_core::arbiter::RevokeReason::IdleAlone) => println!("{}", lanusb_core::tr!(format!("{} scollegato da questo PC: {}. Si può ricollegare.", d.name, r.label_it()), format!("{} detached from this PC: {}. You can attach it again.", d.name, r.label_it()))),
+                UseEnd::Revoked(r) => println!("{}", lanusb_core::tr!(format!("{} passato ad altri: {}.", d.name, r.label_it()), format!("{} handed over to others: {}.", d.name, r.label_it()))),
+                UseEnd::Lost => println!("{}", lanusb_core::tr!("Il server non riconosce più questa sessione (riavviato?).", "The server no longer recognises this session (restarted?).")),
             }
         }
 
@@ -2287,7 +2282,7 @@ async fn run() -> anyhow::Result<()> {
             }
             if s != before {
                 api.put_settings(&d.key.0, &s).await?;
-                lanusb_core::tr!(println!("Impostazioni di {} salvate.", d.name), println!("Settings of {} saved.", d.name));
+                println!("{}", lanusb_core::tr!(format!("Impostazioni di {} salvate.", d.name), format!("Settings of {} saved.", d.name)));
             }
             println!("{}", serde_json::to_string_pretty(&s)?);
         }
@@ -2302,7 +2297,7 @@ async fn run() -> anyhow::Result<()> {
             let name = name.unwrap_or_else(client::default_client_name);
             let offers = lanusb::net::Connector::system().connect(server.as_deref()).await?.apps(&name).await?;
             if offers.is_empty() {
-                lanusb_core::tr!(println!("Nessun programma offerto a {name}."), println!("No programs offered to {name}."));
+                println!("{}", lanusb_core::tr!(format!("Nessun programma offerto a {name}."), format!("No programs offered to {name}.")));
             }
             for o in offers {
                 println!("{} · {}{}  [{}]", o.name, o.device_name, if o.desktop { lanusb_core::tr!("  (icona sul desktop)", "  (desktop icon)") } else { "" }, o.id);
@@ -2355,16 +2350,16 @@ async fn run() -> anyhow::Result<()> {
             if remove_all {
                 let errors = lanusb::shortcuts_sync::remove_all(&places);
                 errors.iter().for_each(|e| eprintln!("{e}"));
-                lanusb_core::tr!(println!("Icone di LanUSB tolte."), println!("LanUSB icons removed."));
+                println!("{}", lanusb_core::tr!("Icone di LanUSB tolte.", "LanUSB icons removed."));
                 return Ok(());
             }
             let name = name.unwrap_or_else(client::default_client_name);
             let launcher = std::env::current_exe()?;
             loop {
                 let r = lanusb::shortcuts_sync::sync(&servers, &name, &places, platform, &launcher).await;
-                lanusb_core::tr!(println!("Programmi offerti: {} · icone scritte: {} · tolte: {}", r.offered, r.written, r.removed), println!("Programs offered: {} · icons written: {} · removed: {}", r.offered, r.written, r.removed));
+                println!("{}", lanusb_core::tr!(format!("Programmi offerti: {} · icone scritte: {} · tolte: {}", r.offered, r.written, r.removed), format!("Programs offered: {} · icons written: {} · removed: {}", r.offered, r.written, r.removed)));
                 for (s, e) in &r.unreachable {
-                    lanusb_core::tr!(println!("{s} non raggiungibile ({e}): le sue icone restano come sono"), println!("{s} unreachable ({e}): its icons stay as they are"));
+                    println!("{}", lanusb_core::tr!(format!("{s} non raggiungibile ({e}): le sue icone restano come sono"), format!("{s} unreachable ({e}): its icons stay as they are")));
                 }
                 r.errors.iter().for_each(|e| eprintln!("{e}"));
                 let Some(secs) = watch else { break };
@@ -2384,7 +2379,7 @@ async fn run() -> anyhow::Result<()> {
                     which.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
                 };
                 if ids.is_empty() {
-                    lanusb_core::tr!(println!("Niente da riparare."), println!("Nothing to repair."));
+                    println!("{}", lanusb_core::tr!("Niente da riparare.", "Nothing to repair."));
                 }
                 let mut failed = 0;
                 let mut errors: Vec<String> = Vec::new();
@@ -2409,10 +2404,7 @@ async fn run() -> anyhow::Result<()> {
                     }
                 }
                 if failed > 0 && !doctor::is_admin() {
-                    lanusb_core::tr!(
-                        println!("Alcune riparazioni richiedono l'amministratore: riprova {}.", if cfg!(windows) { "da un terminale «Esegui come amministratore»" } else { "con sudo" }),
-                        println!("Some repairs need administrator rights: try again {}.", if cfg!(windows) { "from a terminal opened with «Run as administrator»" } else { "with sudo" })
-                    );
+                    println!("{}", lanusb_core::tr!(format!("Alcune riparazioni richiedono l'amministratore: riprova {}.", if cfg!(windows) { "da un terminale «Esegui come amministratore»" } else { "con sudo" }), format!("Some repairs need administrator rights: try again {}.", if cfg!(windows) { "from a terminal opened with “Run as administrator”" } else { "with sudo" })));
                 }
                 if json {
                     // Dall'interfaccia: solo l'esito. Il motivo passa da un
@@ -2452,7 +2444,7 @@ async fn run() -> anyhow::Result<()> {
         Cmd::PrintWizard { files, clean } => lanusb::printwiz::run(&files, clean)?,
         Cmd::DisconnectAll => {
             let n = lanusb::favorites::disconnect_all().await;
-            lanusb_core::tr!(println!("Scollegati {n} dispositivi; preferiti in pausa fino al prossimo accesso."), println!("Disconnected {n} devices; favorites paused until the next sign-in."));
+            println!("{}", lanusb_core::tr!(format!("Scollegati {n} dispositivi; preferiti in pausa fino al prossimo accesso."), format!("Disconnected {n} devices; favorites paused until the next sign-in.")));
         }
         Cmd::Favorites { add, remove, resume, stream_only, server } => {
             if resume {
@@ -2470,14 +2462,14 @@ async fn run() -> anyhow::Result<()> {
             }
             let favs = lanusb::favorites::load();
             if favs.is_empty() {
-                lanusb_core::tr!(println!("Nessun preferito."), println!("No favorites."));
+                println!("{}", lanusb_core::tr!("Nessun preferito.", "No favorites."));
             }
             for f in favs {
                 let when = if f.when == lanusb::favorites::When::Stream { lanusb_core::tr!(" · solo durante lo streaming", " · only while streaming") } else { "" };
                 println!("{}  ({} @ {}){when}", f.name, f.key, f.server);
             }
             if lanusb::favorites::paused() {
-                lanusb_core::tr!(println!("In pausa dopo «Scollega tutto» (riprendi con --resume)."), println!("Paused after \"Disconnect all\" (resume with --resume)."));
+                println!("{}", lanusb_core::tr!("In pausa dopo «Scollega tutto» (riprendi con --resume).", "Paused after \"Disconnect all\" (resume with --resume)."));
             }
         }
 
@@ -2492,16 +2484,16 @@ async fn run() -> anyhow::Result<()> {
             }
             if c != before {
                 lanusb::automation::save(&c)?;
-                lanusb_core::tr!(println!("Salvato. Vale dal prossimo avvio dell'agente (esci e rientra in Windows, o riavvia LanUSB)."), println!("Saved. It applies from the next agent start (sign out and in again, or restart LanUSB)."));
+                println!("{}", lanusb_core::tr!("Salvato. Vale dal prossimo avvio dell'agente (esci e rientra in Windows, o riavvia LanUSB).", "Saved. It applies from the next agent start (sign out and in again, or restart LanUSB)."));
             }
             let port = c.port.unwrap_or(lanusb_core::AUTOMATION_PORT);
             let host = if c.lan { lanusb::client::default_client_name() } else { "127.0.0.1".into() };
             println!("URL:   http://{host}:{port}/api/v1/status");
             println!("Token: {}", c.token);
             if c.lan {
-                lanusb_core::tr!(println!("Accetta richieste dalla rete: proteggi il token come una password."), println!("Accepts requests from the network: keep the token as safe as a password."));
+                println!("{}", lanusb_core::tr!("Accetta richieste dalla rete: proteggi il token come una password.", "Accepts requests from the network: keep the token as safe as a password."));
             } else {
-                lanusb_core::tr!(println!("Solo da questo PC (per Home Assistant su un altro PC: --lan on)."), println!("Only from this PC (for Home Assistant on another PC: --lan on)."));
+                println!("{}", lanusb_core::tr!("Solo da questo PC (per Home Assistant su un altro PC: --lan on).", "Only from this PC (for Home Assistant on another PC: --lan on)."));
             }
         }
 
@@ -2515,12 +2507,12 @@ async fn run() -> anyhow::Result<()> {
             }
             let st = lanusb::stream::status();
             match (&st.provider, st.active) {
-                (Some(p), true) if st.detected => lanusb_core::tr!(println!("Streaming in corso (rilevato: {p})."), println!("Streaming in progress (detected: {p}).")),
-                (Some(p), true) => lanusb_core::tr!(println!("Streaming in corso (segnalato: {p})."), println!("Streaming in progress (signalled: {p}).")),
-                _ => lanusb_core::tr!(println!("Nessuno streaming in corso."), println!("No streaming in progress.")),
+                (Some(p), true) if st.detected => println!("{}", lanusb_core::tr!(format!("Streaming in corso (rilevato: {p})."), format!("Streaming in progress (detected: {p})."))),
+                (Some(p), true) => println!("{}", lanusb_core::tr!(format!("Streaming in corso (segnalato: {p})."), format!("Streaming in progress (signalled: {p})."))),
+                _ => println!("{}", lanusb_core::tr!("Nessuno streaming in corso.", "No streaming in progress.")),
             }
             if matches!(action, StreamAction::Off) && st.detected {
-                lanusb_core::tr!(println!("Sunshine/Apollo sta ancora trasmettendo: i preferiti dello streaming restano collegati finché la sessione è aperta."), println!("Sunshine/Apollo is still streaming: streaming favorites stay connected while the session is open."));
+                println!("{}", lanusb_core::tr!("Sunshine/Apollo sta ancora trasmettendo: i preferiti dello streaming restano collegati finché la sessione è aperta.", "Sunshine/Apollo is still streaming: streaming favorites stay connected while the session is open."));
             }
         }
 
@@ -2569,10 +2561,7 @@ async fn run_server(bind: &str, name: Option<String>, data_dir: Option<PathBuf>,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
             let addrs = lanusb::discovery::local_addresses_text(port);
             let how = if cfg!(windows) { "Get-ScheduledTask -TaskPath \\LanUSB\\" } else { "systemctl status lanusb" };
-            lanusb_core::tr!(
-                anyhow::bail!("la porta {} è già in uso: il server LanUSB è probabilmente già attivo come servizio (controlla con «{how}»).\nIndirizzi di questo PC per i client: {addrs}", port),
-                anyhow::bail!("port {} is already in use: the LanUSB server is probably already running as a service (check with «{how}»).\nAddresses of this PC for the clients: {addrs}", port)
-            );
+            anyhow::bail!("{}", lanusb_core::tr!(format!("la porta {} è già in uso: il server LanUSB è probabilmente già attivo come servizio (controlla con «{how}»).\nIndirizzi di questo PC per i client: {addrs}", port), format!("port {} is already in use: the LanUSB server is probably already running as a service (check with “{how}”).\nAddresses of this PC for the clients: {addrs}", port)));
         }
         Err(e) => return Err(anyhow::Error::new(e).context(lanusb_core::tr!(format!("porta {bind} non disponibile"), format!("port {bind} not available")))),
     };
@@ -2764,7 +2753,7 @@ async fn run_agent() -> anyhow::Result<()> {
                                 "Il client «{}» chiede di collegarsi a questo PC.\n\nIdentificativo: {}\nIndirizzo: {}\nCodice di abbinamento: {}\n\nAccettarlo? Il codice deve essere lo stesso mostrato sul client.\n(Se rifiuti non potrà usare i dispositivi)",
                                 c.name, c.id, c.last_ip, c.code
                             ), format!(
-                                "The client «{}» asks to connect to this PC.\n\nID: {}\nAddress: {}\nPairing code: {}\n\nAccept it? The code must be the same as the one shown on the client.\n(If you refuse, it will not be able to use the devices)",
+                                "The client “{}” asks to connect to this PC.\n\nID: {}\nAddress: {}\nPairing code: {}\n\nAccept it? The code must be the same as the one shown on the client.\n(If you refuse, it will not be able to use the devices)",
                                 c.name, c.id, c.last_ip, c.code
                             ));
                             let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask(lanusb_core::tr!("LanUSB · nuovo client", "LanUSB · new client"), &text, lanusb_core::tr!("Accetta", "Accept"), lanusb_core::tr!("Rifiuta", "Refuse"))).await.ok().flatten();
@@ -2792,7 +2781,7 @@ async fn run_agent() -> anyhow::Result<()> {
                             let text = lanusb_core::tr!(format!(
                                 "Il telefono o tablet «{name}» chiede di usare la pagina di LanUSB.\n\nModello: {agent}\nIndirizzo: {ip}\nCodice: {code}\n\nAccettarlo? Il codice deve essere lo stesso mostrato sul telefono.\n(Per un accesso da ospite a tempo usa la pagina Client.)"
                             ), format!(
-                                "The phone or tablet «{name}» asks to use the LanUSB page.\n\nModel: {agent}\nAddress: {ip}\nCode: {code}\n\nAccept it? The code must be the same as the one shown on the phone.\n(For time-limited guest access use the Clients page.)"
+                                "The phone or tablet “{name}” asks to use the LanUSB page.\n\nModel: {agent}\nAddress: {ip}\nCode: {code}\n\nAccept it? The code must be the same as the one shown on the phone.\n(For time-limited guest access use the Clients page.)"
                             ));
                             let answer = tokio::task::spawn_blocking(move || lanusb::shortcuts_sync::ask(lanusb_core::tr!("LanUSB · nuovo telefono", "LanUSB · new phone"), &text, lanusb_core::tr!("Accetta", "Accept"), lanusb_core::tr!("Rifiuta", "Refuse"))).await.ok().flatten();
                             let r = match answer {
@@ -2901,6 +2890,8 @@ async fn watch_events() {
                             let wait = if since.is_some() { 25 } else { 0 };
                             match api.events(since.unwrap_or(u64::MAX), wait).await {
                                 Ok(page) => {
+                                    // La lingua può essere cambiata nella finestra.
+                                    lanusb::language::refresh();
                                     if since.is_some() {
                                         for e in &page.events {
                                             if let lanusb::events::EventKind::LogRequest { pack } = &e.kind {
@@ -2959,7 +2950,7 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
     match action {
         SystemAction::Setup { role, servers, keep_awake, vpn_networks, install_dir } => {
             if let Some(bad) = vpn_networks.iter().find(|n| !sc::valid_network(n)) {
-                lanusb_core::tr!(anyhow::bail!("rete VPN non valida: {bad} (es. 10.8.0.0/24)"), anyhow::bail!("invalid VPN network: {bad} (e.g. 10.8.0.0/24)"));
+                anyhow::bail!("{}", lanusb_core::tr!(format!("rete VPN non valida: {bad} (es. 10.8.0.0/24)"), format!("invalid VPN network: {bad} (e.g. 10.8.0.0/24)")));
             }
             let saved = lanusb::config::InstallConfig::load();
             // Senza ruolo (aggiornamento): si rifà la configurazione con il
@@ -2970,7 +2961,7 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
                 Some(RoleArg::Both) => (Role::Both, servers, keep_awake),
                 None => match saved.role.clone() {
                     Some(r) => (r, if servers.is_empty() { saved.servers.clone() } else { servers }, keep_awake || saved.keep_awake),
-                    None => lanusb_core::tr!(anyhow::bail!("nessun ruolo salvato: indica --role"), anyhow::bail!("no saved role: pass --role")),
+                    None => anyhow::bail!("{}", lanusb_core::tr!("nessun ruolo salvato: indica --role", "no saved role: pass --role")),
                 },
             };
             let vpn_networks = if vpn_networks.is_empty() { saved.vpn_networks.clone() } else { vpn_networks };
@@ -2998,7 +2989,7 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
             if purge {
                 purge_everything(&data);
             }
-            lanusb_core::tr!(println!("Sistema riportato allo stato precedente{}.", if failed.is_empty() { "" } else { lanusb_core::tr!(" (con le eccezioni elencate)", " (with the exceptions listed)") }), println!("System restored to its previous state{}.", if failed.is_empty() { "" } else { lanusb_core::tr!(" (con le eccezioni elencate)", " (with the exceptions listed)") }));
+            println!("{}", lanusb_core::tr!(format!("Sistema riportato allo stato precedente{}.", if failed.is_empty() { "" } else { lanusb_core::tr!(" (con le eccezioni elencate)", " (with the exceptions listed)") }), format!("System restored to its previous state{}.", if failed.is_empty() { "" } else { lanusb_core::tr!(" (con le eccezioni elencate)", " (with the exceptions listed)") })));
         }
         SystemAction::Changes => {
             for c in Journal::load(&data).changes {
@@ -3051,13 +3042,13 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
         }
         SystemAction::ServerOnly { mode, no_desktop } => {
             if !cfg!(target_os = "linux") {
-                lanusb_core::tr!(anyhow::bail!("disponibile solo su Debian e Raspberry Pi OS"), anyhow::bail!("available only on Debian and Raspberry Pi OS"));
+                anyhow::bail!("{}", lanusb_core::tr!("disponibile solo su Debian e Raspberry Pi OS", "available only on Debian and Raspberry Pi OS"));
             }
             if mode.is_some() && !std::path::Path::new("/run/systemd/system").exists() {
-                lanusb_core::tr!(anyhow::bail!("il sistema non è avviato con systemd: niente da spegnere"), anyhow::bail!("the system was not started with systemd: nothing to turn off"));
+                anyhow::bail!("{}", lanusb_core::tr!("il sistema non è avviato con systemd: niente da spegnere", "the system was not started with systemd: nothing to turn off"));
             }
             if mode.is_some() && !lanusb::doctor::is_admin() {
-                lanusb_core::tr!(anyhow::bail!("serve l'amministratore: sudo lanusb system server-only …"), anyhow::bail!("administrator rights needed: sudo lanusb system server-only …"));
+                anyhow::bail!("{}", lanusb_core::tr!("serve l'amministratore: sudo lanusb system server-only …", "administrator rights needed: sudo lanusb system server-only …"));
             }
             let mut journal = Journal::load(&data);
             match mode {
@@ -3065,9 +3056,9 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
                     let log = sc::server_only_on(&RealSys, &mut journal, no_desktop);
                     log.iter().for_each(|l| lanusb::logfile::print_line(l));
                     if !journal.changes.iter().any(sc::Change::is_server_only) {
-                        lanusb_core::tr!(println!("Niente da spegnere: i servizi superflui non ci sono o sono già spenti."), println!("Nothing to turn off: the unneeded services are missing or already off."));
+                        println!("{}", lanusb_core::tr!("Niente da spegnere: i servizi superflui non ci sono o sono già spenti.", "Nothing to turn off: the unneeded services are missing or already off."));
                     } else {
-                        lanusb_core::tr!(println!("Solo server attivo. Per tornare come prima: sudo lanusb system server-only off"), println!("Server only is on. To go back: sudo lanusb system server-only off"));
+                        println!("{}", lanusb_core::tr!("Solo server attivo. Per tornare come prima: sudo lanusb system server-only off", "Server only is on. To go back: sudo lanusb system server-only off"));
                     }
                 }
                 Some(OnOffArg::Off) => {
@@ -3075,12 +3066,12 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
                     for (c, e) in &failed {
                         lanusb::logfile::print_line(&format!("✗ {}: {e}", c.describe_it()));
                     }
-                    lanusb_core::tr!(println!("Servizi riaccesi come prima{}.", if failed.is_empty() { "" } else { " (con le eccezioni elencate)" }), println!("Services back as before{}.", if failed.is_empty() { "" } else { " (with the exceptions listed)" }));
+                    println!("{}", lanusb_core::tr!(format!("Servizi riaccesi come prima{}.", if failed.is_empty() { "" } else { " (con le eccezioni elencate)" }), format!("Services back as before{}.", if failed.is_empty() { "" } else { " (with the exceptions listed)" })));
                 }
                 None => {
                     let on: Vec<_> = journal.changes.iter().filter(|c| c.is_server_only()).collect();
                     if on.is_empty() {
-                        lanusb_core::tr!(println!("Solo server: spento (sudo lanusb system server-only on per attivarlo)."), println!("Server only: off (sudo lanusb system server-only on to turn it on)."));
+                        println!("{}", lanusb_core::tr!("Solo server: spento (sudo lanusb system server-only on per attivarlo).", "Server only: off (sudo lanusb system server-only on to turn it on)."));
                     }
                     for c in on {
                         lanusb::logfile::print_line(&c.describe_it());
@@ -3091,7 +3082,7 @@ async fn system_command(action: SystemAction) -> anyhow::Result<()> {
         SystemAction::VirtualDisplay { inf, nefcon } => {
             let mut journal = Journal::load(&data);
             sc::install_virtual_display(&RealSys, &mut journal, &inf, &nefcon)?;
-            lanusb_core::tr!(println!("Schermo virtuale installato."), println!("Virtual screen installed."));
+            println!("{}", lanusb_core::tr!("Schermo virtuale installato.", "Virtual screen installed."));
         }
     }
     Ok(())
@@ -3153,7 +3144,7 @@ async fn open_app(app: &str, server: Option<&str>, client_name: &str, on_server:
     let label = server.unwrap_or("server");
     let api = lanusb::net::Connector::system().connect(server).await.with_context(|| lanusb_core::tr!(format!("il PC {label} non risponde: è acceso e con LanUSB aperto?"), format!("the PC {label} does not answer: is it on with LanUSB running?")))?;
     let offers = api.apps(client_name).await.with_context(|| lanusb_core::tr!(format!("il PC {label} non risponde: è acceso e con LanUSB aperto?"), format!("the PC {label} does not answer: is it on with LanUSB running?")))?;
-    let offer = lanusb_core::shortcuts::find_offer(&offers, app).with_context(|| lanusb_core::tr!(format!("«{app}» non è più offerto a {client_name} dal PC {label}"), format!("«{app}» is no longer offered to {client_name} by the PC {label}")))?;
+    let offer = lanusb_core::shortcuts::find_offer(&offers, app).with_context(|| lanusb_core::tr!(format!("«{app}» non è più offerto a {client_name} dal PC {label}"), format!("“{app}” is no longer offered to {client_name} by the PC {label}")))?;
     if !on_server {
         // La finestra del programma arriva qui, nell'interfaccia di LanUSB.
         return lanusb::gui::run(Some(format!("app/{}", offer.id)), Some(api.host_port()), true, lanusb::gui::Opened::Print(vec![])).await;
@@ -3163,7 +3154,7 @@ async fn open_app(app: &str, server: Option<&str>, client_name: &str, on_server:
         lanusb_core::apphost::LaunchOutcome::Attached { .. } => lanusb_core::tr!("era già aperto", "was already open"),
         lanusb_core::apphost::LaunchOutcome::Started { .. } => lanusb_core::tr!("aperto ora", "opened now"),
     };
-    lanusb_core::tr!(println!("{} · {} sul server: {how}.", offer.name, offer.device_name), println!("{} · {} on the server: {how}.", offer.name, offer.device_name));
+    println!("{}", lanusb_core::tr!(format!("{} · {} sul server: {how}.", offer.name, offer.device_name), format!("{} · {} on the server: {how}.", offer.name, offer.device_name)));
     Ok(())
 }
 
@@ -3244,7 +3235,7 @@ impl UseNotifier {
             UseEnd::Released | UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::Released) => {}
             UseEnd::Revoked(lanusb_core::arbiter::RevokeReason::IdleAlone) => show_now(Note {
                 title: tr!(format!("{d} è stato scollegato da questo PC"), format!("{d} was detached from this PC")),
-                body: tr!("Era fermo da tempo. Per usarlo ancora apri LanUSB e premi «Usa in USB fisico».", "It had been idle for a long time. To use it again open LanUSB and press «Use as physical USB».").into(),
+                body: tr!("Era fermo da tempo. Per usarlo ancora apri LanUSB e premi «Usa in USB fisico».", "It had been idle for a long time. To use it again open LanUSB and press “Use as physical USB”.").into(),
                 actions: vec![],
             }),
             // Tolto senza che nessun altro l'abbia preso: fino alla 0.4.5
@@ -3282,28 +3273,21 @@ fn print_event(e: UseEvent) {
     lanusb::logfile::line(if matches!(e, UseEvent::AttachRetry { .. }) { "WARN" } else { "INFO" }, &format!("uso: {e:?}"));
     match e {
         UseEvent::Waiting { position, holder } => match holder {
-            Some(h) => lanusb_core::tr!(println!("In coda: posizione {position}. Ora lo usa {h}."), println!("Queued: position {position}. {h} is using it now.")),
-            None => lanusb_core::tr!(println!("In coda: posizione {position}."), println!("Queued: position {position}.")),
+            Some(h) => println!("{}", lanusb_core::tr!(format!("In coda: posizione {position}. Ora lo usa {h}."), format!("Queued: position {position}. {h} is using it now."))),
+            None => println!("{}", lanusb_core::tr!(format!("In coda: posizione {position}."), format!("Queued: position {position}."))),
         },
-        UseEvent::Granted => lanusb_core::tr!(println!("Tocca a te."), println!("Your turn.")),
-        UseEvent::Attached { port } => lanusb_core::tr!(println!("Collegato a questo PC (porta virtuale {port}). CTRL+C per rilasciarlo."), println!("Attached to this PC (virtual port {port}). CTRL+C to release it.")),
-        UseEvent::Local => lanusb_core::tr!(println!("Il dispositivo è collegato a questo PC: lo usa Windows direttamente. CTRL+C per rimetterlo in condivisione."), println!("The device is plugged into this PC: Windows uses it directly. CTRL+C to share it again.")),
-        UseEvent::AttachRetry { attempt, error } => lanusb_core::tr!(println!("Collegamento, tentativo {attempt}: {error}"), println!("Connecting, attempt {attempt}: {error}")),
-        UseEvent::HandoffRequested { to, remaining, can_extend, .. } => lanusb_core::tr!(println!(
-            "{to} chiede il dispositivo: passerà a {to} tra {} (o a lavoro finito){}.",
+        UseEvent::Granted => println!("{}", lanusb_core::tr!("Tocca a te.", "Your turn.")),
+        UseEvent::Attached { port } => println!("{}", lanusb::gui::said_attached(&port.to_string())),
+        UseEvent::Local => println!("{}", lanusb::gui::said_local()),
+        UseEvent::AttachRetry { attempt, error } => println!("{}", lanusb_core::tr!(format!("Collegamento, tentativo {attempt}: {error}"), format!("Connecting, attempt {attempt}: {error}"))),
+        UseEvent::HandoffRequested { to, remaining, can_extend, .. } => println!("{}", lanusb_core::tr!(format!("{to} chiede il dispositivo: passerà a {to} tra {} (o a lavoro finito){}.",
             format::dur(remaining),
-            if can_extend { "" } else { ", non prorogabile" }
-        ), println!(
-            "{to} asks for the device: it will pass to them in {} (or when the job is done){}.",
+            if can_extend { "" } else { ", non prorogabile" }), format!("{to} asks for the device: it will pass to them in {} (or when the job is done){}.",
             format::dur(remaining),
-            if can_extend { "" } else { ", cannot be extended" }
-        )),
-        UseEvent::HandoffCleared => lanusb_core::tr!(println!("Richiesta di passaggio ritirata."), println!("Hand-over request withdrawn.")),
+            if can_extend { "" } else { ", cannot be extended" }))),
+        UseEvent::HandoffCleared => println!("{}", lanusb_core::tr!("Richiesta di passaggio ritirata.", "Hand-over request withdrawn.")),
         UseEvent::Flow { .. } => {}
-        UseEvent::SerialPorts { ports } => lanusb_core::tr!(
-            println!("Porta seriale su questo PC: {} (sceglila nel programma: LightBurn, PrusaSlicer, Cura, OctoPrint...).", ports.join(", ")),
-            println!("Serial port on this PC: {} (choose it in your program: LightBurn, PrusaSlicer, Cura, OctoPrint...).", ports.join(", "))
-        ),
+        UseEvent::SerialPorts { ports } => println!("{}", lanusb_core::tr!(format!("Porta seriale su questo PC: {} (sceglila nel programma: LightBurn, PrusaSlicer, Cura, OctoPrint...).", ports.join(", ")), format!("Serial port on this PC: {} (choose it in your program: LightBurn, PrusaSlicer, Cura, OctoPrint...).", ports.join(", ")))),
     }
 }
 

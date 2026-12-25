@@ -85,7 +85,7 @@ function lightbox(list, at, o) {
     const lay = () => { const im = m.querySelector('img.big, img.low'); m.querySelectorAll('img').forEach((k) => (k.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`)); m.classList.toggle('z', zoom > 1); return im; };
     const show = () => {
       const f = list[i]; zoom = 1; x = y = 0;
-      root.querySelector('.lb-n').innerHTML = `<b>${esc(f.name)}</b> <span class="meta">${num(i + 1)} ${L('di', 'of')} ${num(list.length)} · ${size(f.size)} · ${new Date(f.modified * 1000).toLocaleString(IT ? 'it-IT' : 'en-GB')}</span>`;
+      root.querySelector('.lb-n').innerHTML = `<b>${esc(f.name)}</b> <span class="meta">${num(i + 1)} ${L('di', 'of')} ${num(list.length)} · ${size(f.size)} · ${new Date(f.modified * 1000).toLocaleString(LOC)}</span>`;
       const p = root.querySelector('[data-pick]'), on = o.sel.has(f.name); p.textContent = on ? L('✓ Scelta', '✓ Selected') : L('Scegli', 'Select'); p.classList.toggle('p', on);
       const dl = root.querySelector('[data-dl]'); dl.href = o.url(f.name); dl.download = f.name;
       root.querySelector('[data-go="-1"]').disabled = i === 0; root.querySelector('[data-go="1"]').disabled = i === list.length - 1;

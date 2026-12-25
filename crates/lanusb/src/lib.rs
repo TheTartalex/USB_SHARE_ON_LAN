@@ -32,6 +32,7 @@ pub mod portal;
 pub mod post;
 pub mod usage;
 pub mod lan;
+pub mod language;
 pub mod format;
 pub mod gui;
 pub mod backup;

@@ -60,7 +60,7 @@ h2 { margin: 8px 0 0; font-size: 16px; font-weight: 600; }
 .head { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
 .head > div:first-child { flex: 1; min-width: 200px; }
 .sub { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
-.meta { font-size: 12px; color: var(--muted); }
+.meta { font-size: 12px; color: var(--muted); } .meta code { overflow-wrap: anywhere; }
 .meta.warn { color: var(--warn); }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
@@ -660,7 +660,7 @@ kbd { font: 600 10.5px/1 inherit; font-family: inherit; border: 1px solid var(--
 [data-act=when] { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .opt > input { flex: none; align-self: flex-start; margin-top: 3px; } .sub-o .days { margin: 8px 0 0; display: flex; }
 #cam-msg, #cam-stats { margin: 0; } #cam-msg + #cam-stats { margin-top: 2px; }
-.card .btns .btn { padding-inline: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .btns .btn { padding-inline: 8px; padding-block: 1px; white-space: normal; overflow: hidden; line-height: 1.15; text-align: center; text-wrap: balance; }
 #sa-hooks .btns { margin-top: 10px; } .hook { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
 .hk-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
 @media (max-width: 560px) { .hk-kinds { grid-template-columns: 1fr; } }
@@ -761,7 +761,7 @@ dialog.dlg-bk { width: min(700px, 96vw); } .bk { display: grid; gap: 8px; grid-t
 .gb-main > .row, .gb-v > .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .gb-main h2 { margin: 0; font-size: 18px; } .gb-l .grow { flex: 1; }
 .gb-v { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; } .gb-note { margin: 8px 0 0; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 8px 8px 0; white-space: pre-line; }
 .gb-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; } .gb-ph { position: relative; width: 76px; height: 76px; border-radius: 8px; overflow: hidden; background: var(--grey-bg, #8882); display: grid; place-items: center; text-decoration: none; color: var(--muted); font-size: 11px; font-weight: 600; border: 0; } .gb-ph img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform .15s; } .gb-ph:hover img { transform: scale(1.06); } .gb-ph.more { font-size: 15px; cursor: pointer; }
-.gb-hello { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; } .gb-hello > div { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; } .gb-hello span { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-h); font-weight: 700; margin-bottom: 12px; } .gb-hello p { color: var(--muted); margin: 6px 0 0; } .gb-base { max-width: 340px; margin-top: 10px; }
+.gb-hello { margin-bottom: 14px; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; } .gb-hello > div { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; } .gb-hello span { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-h); font-weight: 700; margin-bottom: 12px; } .gb-hello p { color: var(--muted); margin: 6px 0 0; } .gb-base { max-width: 340px; margin-top: 10px; }
 .gb-o { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; } .gb-o > div { display: flex; align-items: center; gap: 12px; padding: 7px 8px 7px 14px; } .gb-o > div + div { border-top: 1px solid var(--line); } .gb-o > div > .meta { flex: 1; } .gb-o .tot { padding: 9px 14px; }
 .gb-w { position: relative; display: block; } .gb-x { position: absolute; top: 3px; right: 3px; width: 24px; height: 24px; border-radius: 50%; border: 0; background: #000a; color: #fff; font-size: 12px; cursor: pointer; opacity: 0; transition: opacity .12s; } .gb-w:hover .gb-x, .gb-x:focus-visible { opacity: 1; } @media (hover: none) { .gb-x { opacity: 1; } }
 .gb-warn { font-size: 13px; padding: 9px 12px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); margin: 8px 0; } .gb-warn.bad { background: var(--bad-bg); color: var(--bad); } .gb-out b { margin-right: 6px; } .gb-bo + .gb-bo { margin-top: 14px; }

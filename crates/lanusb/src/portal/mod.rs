@@ -525,6 +525,14 @@ fn guest_pages() -> axum::Router<Arc<Server>> {
         .route("/m/guest.css", get(|| async { page("text/css; charset=utf-8", GUEST_CSS) }))
 }
 
+/// I testi nella lingua del telefono (`Accept-Language`, vedi `language`).
+async fn lang_js(h: axum::http::HeaderMap) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    use lanusb_core::i18n::Lang;
+    let l = h.get(axum::http::header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).map(|v| Lang::accepted(v).unwrap_or(Lang::En)).unwrap_or_else(lanusb_core::i18n::lang);
+    ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (axum::http::header::CACHE_CONTROL, "no-cache"), (axum::http::header::VARY, "accept-language")], lanusb_core::i18n::script(l, "telefono")).into_response()
+}
+
 /// Pagine aperte a tutti (la pagina stessa chiede poi l'accesso).
 pub fn static_routes(enabled: bool) -> axum::Router<Arc<Server>> {
     use axum::routing::get;
@@ -538,6 +546,7 @@ pub fn static_routes(enabled: bool) -> axum::Router<Arc<Server>> {
             "/m/",
             get(|| async { html(INDEX) }),
         )
+        .route("/m/lang.js", get(lang_js))
         .route("/m/portal.js", get(|| async { page("text/javascript; charset=utf-8", APP_JS) }))
         .route("/m/manifest.webmanifest", get(|| async { page("application/manifest+json", MANIFEST) }))
         .route("/m/doc.js", get(|| async { page("text/javascript; charset=utf-8", DOC_JS) }))

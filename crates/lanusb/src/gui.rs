@@ -331,6 +331,8 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/api/settings/autostart", post(set_autostart))
         .route("/api/settings/window", post(set_window))
         .route("/api/settings/theme", post(set_theme))
+        .route("/api/settings/language", post(set_language))
+        .route("/lang.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], lanusb_core::i18n::script(lanusb_core::i18n::lang(), "finestra")) }))
         .route("/api/use/{key}", post(start_use).delete(stop_use))
         .route("/api/uses/stop-all", post(stop_all_uses))
         .route("/api/disconnect-all", post(disconnect_all))
@@ -441,6 +443,7 @@ async fn index(State(g): State<Arc<Gui>>, headers: HeaderMap, axum::extract::Que
     if !allowed(&g, &headers) {
         return (StatusCode::FORBIDDEN, axum::response::Html(lanusb_core::tr!("<meta charset=utf-8><p style='font-family:sans-serif'>Apri LanUSB dal suo collegamento.</p>", "<meta charset=utf-8><p style='font-family:sans-serif'>Open LanUSB from its shortcut.</p>"))).into_response();
     }
+    crate::language::refresh();
     let html = themed(INDEX, theme()).replace("<html lang=\"it\">", &format!("<html lang=\"{}\"{}>", lanusb_core::i18n::lang().code(), if first_opening() { " data-first=\"1\"" } else { "" }));
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store"), (header::CONTENT_SECURITY_POLICY, CSP)], html).into_response()
 }
@@ -1185,6 +1188,7 @@ async fn settings() -> Json<serde_json::Value> {
         "installed": cfg.role.is_some(),
         "role": cfg.role,
         "theme": theme(),
+        "language": crate::language::chosen(),
         "autostart": { "client": cfg.starts_client(), "server": cfg.starts_server() },
         "window": crate::signin::chosen(),
     }))
@@ -1224,6 +1228,18 @@ fn themed(text: &str, t: Theme) -> String {
 #[derive(Deserialize)]
 struct ThemeReq {
     theme: Theme,
+}
+
+#[derive(Deserialize)]
+struct LanguageReq {
+    language: Option<lanusb_core::i18n::Lang>,
+}
+
+async fn set_language(Json(r): Json<LanguageReq>) -> Response {
+    match crate::language::choose(r.language) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
 }
 
 async fn set_theme(Json(r): Json<ThemeReq>) -> Response {
@@ -1877,10 +1893,19 @@ async fn set_hot_folder(State(g): State<Arc<Gui>>, Json(r): Json<HotReq>) -> Res
     }
 }
 
-/// La riga con cui `lanusb use` dice che il dispositivo è attaccato (vedi
-/// `UseEvent::Attached` e `UseEvent::Local` in `main.rs`).
+/// Le righe con cui `lanusb use` dice che il dispositivo è attaccato: le scrive
+/// lui e le riconosce la finestra che lo ha avviato, nella stessa lingua.
+pub fn said_attached(port: &str) -> String {
+    lanusb_core::tr!(format!("Collegato a questo PC (porta virtuale {port}). CTRL+C per rilasciarlo."), format!("Attached to this PC (virtual port {port}). CTRL+C to release it."))
+}
+
+pub fn said_local() -> &'static str {
+    lanusb_core::tr!("Il dispositivo è collegato a questo PC: lo usa Windows direttamente. CTRL+C per rimetterlo in condivisione.", "The device is plugged into this PC: Windows uses it directly. CTRL+C to share it again.")
+}
+
 fn says_attached(l: &str) -> bool {
-    ["Collegato a questo PC", "Attached to this PC", "Il dispositivo è collegato a questo PC", "The device is plugged into this PC"].iter().any(|p| l.starts_with(p))
+    let port = said_attached("\u{1}");
+    l.starts_with(port.split('\u{1}').next().unwrap_or(&port)) || l == said_local()
 }
 
 async fn list_uses(State(g): State<Arc<Gui>>) -> Json<serde_json::Value> {
@@ -2097,7 +2122,7 @@ pub fn open_browser_window_at(url: &str, size: (u32, u32), pos: Option<(i32, i32
         std::process::Command::new("xdg-open").arg(url).spawn()
     };
     if r.is_err() {
-        lanusb_core::tr!(println!("Apri nel browser: {url}"), println!("Open in the browser: {url}"));
+        println!("{}", lanusb_core::tr!(format!("Apri nel browser: {url}"), format!("Open in the browser: {url}")));
     }
 }
 
