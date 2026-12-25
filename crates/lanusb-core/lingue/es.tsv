@@ -460,6 +460,7 @@ Clock	Reloj
 in step with the server ({} s)	sincronizado con el servidor ({} s)
 {} s off compared to the server	desfasado {} s respecto al servidor
 it can delay automatic hand-overs by a few seconds	puede retrasar unos segundos los traspasos automáticos
+Server “{}”	Servidor «{}»
 reachable at	accesible en
 slow network: cable is better than Wi-Fi	red lenta: mejor el cable que el Wi‑Fi
 is it on, with LanUSB running, on the same network?	¿está encendido, con LanUSB en marcha, en la misma red?
@@ -507,7 +508,9 @@ Your turn on {}	Te toca en {}
 Scan ready on {}	Escaneo listo en {}
 “{}” is ready to download.	«{}» está listo para descargar.
 File sent over Bluetooth	Archivo enviado por Bluetooth
+“{}”	«{}»
 Bluetooth send failed	El envío por Bluetooth ha fallado
+“{}”: {}	«{}»: {}
 Print completed on {}	Impresión terminada en {}
 Movement in front of {}	Movimiento ante {}
 Recording has started by itself on the server.	La grabación ha empezado sola en el servidor.
@@ -3211,6 +3214,7 @@ open\=apri	abrir
 Time\=Ora	Hora
 of\=su	de
 Watching\=In ascolto	Escuchando
+Shared\=Condivisi	Compartidos
 # telefono
 Document	Documento
 Black & white	Blanco y negro

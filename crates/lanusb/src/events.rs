@@ -218,22 +218,22 @@ pub fn notification(e: &Event, server: &str) -> Option<crate::notify::Note> {
         },
         EventKind::JobDone { title, job, scan: false, .. } if job.starts_with("bt-") => Note {
             title: tr!("File inviato via Bluetooth", "File sent over Bluetooth").into(),
-            body: format!("«{title}»"),
+            body: tr!(format!("«{title}»"), format!("“{title}”")),
             actions: vec![],
         },
         EventKind::JobFailed { title, job, error, .. } if job.starts_with("bt-") => Note {
             title: tr!("Invio Bluetooth non riuscito", "Bluetooth send failed").into(),
-            body: format!("«{title}»: {error}"),
+            body: tr!(format!("«{title}»: {error}"), format!("“{title}”: {error}")),
             actions: vec![],
         },
         EventKind::JobDone { title, scan: false, .. } => Note {
             title: tr!(format!("Stampa completata su {d}"), format!("Print completed on {d}")),
-            body: format!("«{title}»"),
+            body: tr!(format!("«{title}»"), format!("“{title}”")),
             actions: vec![],
         },
         EventKind::Guest { name, count, chosen, .. } => Note {
             title: guest_text(name, *count, *chosen),
-            body: format!("«{d}»"),
+            body: tr!(format!("«{d}»"), format!("“{d}”")),
             actions: vec![NoteAction { label: tr!("Apri", "Open").into(), url: crate::notify::url("open", &[("page", "clienti"), ("server", server)]) }],
         },
         EventKind::Motion { .. } => Note {
@@ -248,7 +248,7 @@ pub fn notification(e: &Event, server: &str) -> Option<crate::notify::Note> {
         },
         EventKind::JobFailed { title, error, .. } => Note {
             title: tr!(format!("Lavoro non riuscito su {d}"), format!("Job failed on {d}")),
-            body: format!("«{title}»: {error}"),
+            body: tr!(format!("«{title}»: {error}"), format!("“{title}”: {error}")),
             actions: vec![open_jobs],
         },
         _ => return None,

@@ -2890,6 +2890,8 @@ async fn watch_events() {
                             let wait = if since.is_some() { 25 } else { 0 };
                             match api.events(since.unwrap_or(u64::MAX), wait).await {
                                 Ok(page) => {
+                                    // La lingua può essere cambiata nella finestra.
+                                    lanusb::language::refresh();
                                     if since.is_some() {
                                         for e in &page.events {
                                             if let lanusb::events::EventKind::LogRequest { pack } = &e.kind {

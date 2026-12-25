@@ -243,9 +243,14 @@ Con dispositivi, PC e reti di esempio.
 | **Aggiornamenti** | **Impostazioni e tema** |
 | ![Aggiornamenti](docs/img/pc-aggiornamenti.png) | ![Impostazioni e tema](docs/img/pc-impostazioni.png) |
 
-Lingua: italiano se il sistema è in italiano, inglese per tutte le altre
-lingue (programma, interfaccia, aiuto della riga di comando, installer).
-`LANUSB_LANG=it` o `LANUSB_LANG=en` la forzano.
+Lingue: italiano, inglese, tedesco, francese, spagnolo, portoghese, olandese e
+polacco (finestra, icona vicino all'orologio, notifiche, telefoni, installer).
+Si parte da quella del sistema, inglese se non c'è, e si cambia in
+**Impostazioni → Lingua**. L'aiuto della riga di comando è in italiano e in
+inglese. `LANUSB_LANG=de` (o `it`, `en`, `fr`, `es`, `pt`, `nl`, `pl`) la forza.
+Le traduzioni sono in [`crates/lanusb-core/lingue`](crates/lanusb-core/lingue):
+una riga per testo, inglese, tabulazione, traduzione; le controlla
+`node .github/scripts/lingue.js`.
 
 Avvio automatico: nelle **Impostazioni** dell'interfaccia (o con
 `lanusb system autostart none|client|server|both`) si sceglie se all'avvio

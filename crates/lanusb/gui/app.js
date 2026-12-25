@@ -8,7 +8,7 @@
 const IT = LINGUA === 'it';
 const L = (it, en) => (IT ? it : LX(en, it));
 if (!IT) {
-  document.querySelectorAll('[data-en]').forEach((e) => (e.textContent = LX(e.dataset.en)));
+  document.querySelectorAll('[data-en]').forEach((e) => (e.textContent = LX(e.dataset.en, e.textContent)));
   document.querySelectorAll('[data-en-title]').forEach((e) => (e.title = LX(e.dataset.enTitle)));
   document.querySelectorAll('[data-en-aria]').forEach((e) => e.setAttribute('aria-label', LX(e.dataset.enAria)));
 }
@@ -184,7 +184,7 @@ function askBox(text, { value, ok } = {}) {
   const t = String(text).trim(), m = /^([^\n]*?[?:])\s*([\s\S]*)$/.exec(t), head = m ? m[1].replace(/:$/, '') : t, rest = m ? m[2] : '';
   // Il verbo del pulsante si ricava dall'italiano o dall'inglese: nelle altre lingue può stare in fondo.
   const src = LX.source(String(text)).trim(), first = src.split(/\s/)[0];
-  const VERB = { Eliminare: 'Elimina', Rimuovere: 'Rimuovi', Togliere: 'Togli', Dimenticare: 'Dimentica', Scollegare: 'Scollega', Collegare: 'Collega', Riavviare: 'Riavvia', Aggiornare: 'Aggiorna', Ripristinare: 'Ripristina', Prendere: 'Prendi', Stampare: 'Stampa', Annullare: 'Conferma' }, VERBS = L({}, { Delete: 'Delete', Remove: 'Remove', Forget: 'Forget', Disconnect: 'Disconnect', Connect: 'Connect', Restart: 'Restart', Update: 'Update', Restore: 'Restore', Take: 'Take', Print: 'Print' };
+  const VERB = { Eliminare: 'Elimina', Rimuovere: 'Rimuovi', Togliere: 'Togli', Dimenticare: 'Dimentica', Scollegare: 'Scollega', Collegare: 'Collega', Riavviare: 'Riavvia', Aggiornare: 'Aggiorna', Ripristinare: 'Ripristina', Prendere: 'Prendi', Stampare: 'Stampa', Annullare: 'Conferma' }, VERBS = L({}, { Delete: 'Delete', Remove: 'Remove', Forget: 'Forget', Disconnect: 'Disconnect', Connect: 'Connect', Restart: 'Restart', Update: 'Update', Restore: 'Restore', Take: 'Take', Print: 'Print' });
   const bad = /^(Eliminare|Rimuovere|Togliere|Dimenticare|Delete|Remove|Forget)$/.test(first), field = value !== undefined;
   const d = document.createElement('dialog'); d.className = 'askb'; d.setAttribute('aria-labelledby', 'askb-t');
   d.innerHTML = `<form method="dialog"><h3 id="askb-t">${esc(head)}</h3>${rest ? `<p>${esc(rest).replace(/\n+/g, '<br>')}</p>` : ''}${field ? `<input type="${/password/i.test(src.split('\n')[0]) ? 'password' : 'text'}" name="v" autocomplete="off" aria-labelledby="askb-t">` : ''}<div class="actions"><button class="btn" value="">${L('Annulla', 'Cancel')}</button><button class="btn ${bad ? 'askb-bad' : 'p'}" value="ok">${esc(ok || (!field && (VERB[first] || VERBS[first])) || (field ? 'OK' : L('Conferma', 'Confirm')))}</button></div></form>`;

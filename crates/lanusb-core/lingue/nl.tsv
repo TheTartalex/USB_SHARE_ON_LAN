@@ -448,6 +448,7 @@ Clock	Klok
 in step with the server ({} s)	gelijk met de server ({} s)
 {} s off compared to the server	wijkt {} s af van de server
 it can delay automatic hand-overs by a few seconds	kan automatische overdrachten een paar seconden vertragen
+Server “{}”	Server ‘{}’
 reachable at	bereikbaar op
 slow network: cable is better than Wi-Fi	traag netwerk: kabel is beter dan wifi
 is it on, with LanUSB running, on the same network?	staat hij aan, met LanUSB actief, op hetzelfde netwerk?
@@ -495,7 +496,9 @@ Your turn on {}	Jouw beurt op {}
 Scan ready on {}	Scan klaar op {}
 “{}” is ready to download.	‘{}’ is klaar om te downloaden.
 File sent over Bluetooth	Bestand via Bluetooth verzonden
+“{}”	‘{}’
 Bluetooth send failed	Verzenden via Bluetooth mislukt
+“{}”: {}	‘{}’: {}
 Print completed on {}	Afdruk klaar op {}
 Movement in front of {}	Beweging voor {}
 Recording has started by itself on the server.	De opname is vanzelf gestart op de server.
@@ -3169,6 +3172,7 @@ open\=apri	openen
 Time\=Ora	Tijd
 of\=su	van
 Watching\=In ascolto	Kijkt mee
+Shared\=Condivisi	Gedeeld
 # telefono
 Black & white	Zwart-wit
 As they are	Zoals ze zijn

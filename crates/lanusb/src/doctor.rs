@@ -506,7 +506,7 @@ pub async fn run_all() -> Vec<Check> {
         }
         .await;
         out.push(match info {
-            Some(i) => check(srv, tr!("Servizio", "Service"), Status::Ok, format!("«{}» · LanUSB {} · {} · {} {}", i.name, i.version, i.backend, tr!("porta", "port"), crate::server_admin::local_control_port()), None),
+            Some(i) => check(srv, tr!("Servizio", "Service"), Status::Ok, format!("{} · LanUSB {} · {} · {} {}", i.name, i.version, i.backend, tr!("porta", "port"), crate::server_admin::local_control_port()), None),
             None => check(
                 srv,
                 tr!("Servizio", "Service"),
@@ -704,15 +704,15 @@ pub async fn run_all() -> Vec<Check> {
                 });
             }
             out.push(match r {
-                Ok(Ok((addr, _, ms))) => check(cli, &format!("{} «{}»", tr!("Server", "Server"), k.name), if ms > 200 { Status::Warn } else { Status::Ok }, format!("{} {addr} · {ms} ms", tr!("raggiungibile a", "reachable at")), (ms > 200).then(|| tr!("rete lenta: meglio il cavo che il Wi-Fi", "slow network: cable is better than Wi-Fi").into())),
+                Ok(Ok((addr, _, ms))) => check(cli, &tr!(format!("Server «{}»", k.name), format!("Server “{}”", k.name)), if ms > 200 { Status::Warn } else { Status::Ok }, format!("{} {addr} · {ms} ms", tr!("raggiungibile a", "reachable at")), (ms > 200).then(|| tr!("rete lenta: meglio il cavo che il Wi-Fi", "slow network: cable is better than Wi-Fi").into())),
                 Ok(Err(e)) => check(
                     cli,
-                    &format!("{} «{}»", tr!("Server", "Server"), k.name),
+                    &tr!(format!("Server «{}»", k.name), format!("Server “{}”", k.name)),
                     Status::Fail,
                     format!("{e:#}"),
                     Some(tr!("è acceso, con LanUSB avviato, nella stessa rete?", "is it on, with LanUSB running, on the same network?").into()),
                 ),
-                Err(_) => check(cli, &format!("{} «{}»", tr!("Server", "Server"), k.name), Status::Fail, tr!("nessuna risposta in 6 secondi", "no answer within 6 seconds"), None),
+                Err(_) => check(cli, &tr!(format!("Server «{}»", k.name), format!("Server “{}”", k.name)), Status::Fail, tr!("nessuna risposta in 6 secondi", "no answer within 6 seconds"), None),
             });
         }
     }

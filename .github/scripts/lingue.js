@@ -143,6 +143,9 @@ function check() {
       for (const [en, where] of have[name]) if (!now.has(en.split('\u0001')[0])) bad.push(`${where}: testo che non c'è più: ${en}`);
     }
   }
+  for (const d of ['gui', 'portal']) for (const f of fs.readdirSync(path.join(ROOT, 'crates/lanusb', d)).filter((f) => f.endsWith('.js'))) {
+    try { new (require('vm').Script)(fs.readFileSync(path.join(ROOT, 'crates/lanusb', d, f), 'utf8')); } catch (e) { bad.push(`${d}/${f}: ${String(e.stack).split('\n').slice(0, 1).concat(e.message).join(' ')}`); }
+  }
   // Una parola uguale all'inglese in qualche lingua non si scrive nel catalogo.
   for (const list of Object.values(pages)) for (const x of list) if (x.miss && x.miss.length === 6) bad.push(`${x.at}: da tradurre: ${JSON.stringify(x.en)}`);
   for (const x of [...c.js, ...c.tel]) if (x.odd) bad.push(`${x.at}: testo spezzato con + e ?: usare un testo per caso: ${x.en}`);

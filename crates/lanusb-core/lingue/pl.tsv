@@ -458,6 +458,7 @@ Clock	Zegar
 in step with the server ({} s)	zgodny z serwerem ({} s)
 {} s off compared to the server	różnica {} s względem serwera
 it can delay automatic hand-overs by a few seconds	może opóźniać automatyczne przekazywanie o kilka sekund
+Server “{}”	Serwer „{}”
 reachable at	osiągalny pod
 slow network: cable is better than Wi-Fi	wolna sieć: kabel jest lepszy niż Wi‑Fi
 is it on, with LanUSB running, on the same network?	czy jest włączony, z działającym LanUSB, w tej samej sieci?
@@ -505,7 +506,9 @@ Your turn on {}	Twoja kolej: {}
 Scan ready on {}	Skan gotowy: {}
 “{}” is ready to download.	„{}” można pobrać.
 File sent over Bluetooth	Plik wysłany przez Bluetooth
+“{}”	„{}”
 Bluetooth send failed	Wysyłanie przez Bluetooth nie powiodło się
+“{}”: {}	„{}”: {}
 Print completed on {}	Wydruk zakończony: {}
 Movement in front of {}	Ruch przed {}
 Recording has started by itself on the server.	Nagrywanie rozpoczęło się samo na serwerze.
@@ -3215,6 +3218,7 @@ open\=apri	otwórz
 Time\=Ora	Godzina
 of\=su	z
 Watching\=In ascolto	Nasłuchuje
+Shared\=Condivisi	Udostępnione
 # telefono
 Document	Dokument
 Black & white	Czarno-białe

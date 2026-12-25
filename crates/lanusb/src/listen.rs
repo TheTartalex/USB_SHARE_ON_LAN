@@ -147,9 +147,9 @@ impl Sink {
             Sink::File { path, .. } => path.display().to_string(),
             Sink::Pipe { what, .. } => what.clone(),
             #[cfg(unix)]
-            Sink::Fifo { .. } => format!("«{VIRTUAL_MIC}»"),
+            Sink::Fifo { .. } => lanusb_core::tr!(format!("«{VIRTUAL_MIC}»"), format!("“{VIRTUAL_MIC}”")),
             #[cfg(windows)]
-            Sink::Device(p) => format!("«{}»", p.name),
+            Sink::Device(p) => lanusb_core::tr!(format!("«{}»", p.name), format!("“{}”", p.name)),
         }
     }
 
