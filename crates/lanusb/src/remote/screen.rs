@@ -216,11 +216,13 @@ fn watch() {
                 continue;
             }
         }
-        if wait_until.is_some_and(|t| Instant::now() < t) {
+        // Schermi cambiati (Win+P): si guarda subito, anche se si aspettava per
+        // un tentativo non riuscito.
+        let now = layout();
+        if seen.as_ref() == Some(&now) && wait_until.is_some_and(|t| Instant::now() < t) {
             continue;
         }
         wait_until = None;
-        let now = layout();
         let every = Duration::from_secs(if vm.is_some() { 5 } else { 60 });
         if seen.as_ref() == Some(&now) && looked.is_some_and(|t| t.elapsed() < every) {
             continue;
@@ -259,7 +261,9 @@ fn watch() {
             // Non riesce: sempre più di rado, per non far lampeggiare gli schermi.
             failures = if ok { 0 } else { failures + 1 };
             if !ok {
-                wait_until = Some(Instant::now() + Duration::from_secs(5 << failures.min(6)));
+                // Senza immagine si riprova comunque spesso.
+                let most = if fix == ScreenFix::BringBack { 2 } else { 6 };
+                wait_until = Some(Instant::now() + Duration::from_secs(5 << failures.min(most)));
             }
         }
     }
