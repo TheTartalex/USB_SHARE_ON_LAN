@@ -2412,7 +2412,7 @@ async function pageDisk(main, key, alive) {
       <div class="row wrap selbar" id="dk-selbar" hidden><b id="dk-seln"></b><span style="flex:1"></span>
         <a class="btn p" id="dk-selzip" download>${L('Scarica come ZIP', 'Download as ZIP')}</a>
         <button class="btn" type="button" id="dk-selprint" hidden>${L('Stampa…', 'Print…')}</button>
-        <button class="btn" type="button" id="dk-selgive" hidden title="${L('Un QR: il cliente le guarda sul suo telefono e sceglie', 'A QR code: the customer sees them on their phone and chooses')}">${L('A un cliente…', 'To a customer…')}</button>
+        <button class="btn" type="button" id="dk-selgive" hidden title="${L('Il cliente le guarda sul tablet del negozio e sceglie', 'The customer sees them on the shop’s tablet and chooses')}">${L('A un cliente…', 'To a customer…')}</button>
         <button class="btn danger rw" type="button" id="dk-seldel">${L('Elimina', 'Delete')}</button>
         <button class="btn" type="button" id="dk-selall">${L('Seleziona tutto', 'Select all')}</button>
         <button class="btn" type="button" id="dk-selnone">${L('Deseleziona', 'Clear selection')}</button></div>

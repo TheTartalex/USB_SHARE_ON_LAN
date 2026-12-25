@@ -583,7 +583,7 @@ fn collect(s: &Server, id: &str, who: &str) -> Option<Data> {
 
 /// Le copie chieste: quella del negozio nella lingua di chi la chiede, quella
 /// del cliente nella sua.
-fn make(s: &Server, id: &str, who: &str, side: Side, here: Lang) -> Option<(Doc, String)> {
+fn make(s: &Server, id: &str, who: &str, side: Side, pics: bool, here: Lang) -> Option<(Doc, String)> {
     // I ritocchi sono già scritti in una lingua: si raccoglie una volta per copia.
     let mut doc = Doc::default();
     let mut title = String::new();
@@ -594,7 +594,10 @@ fn make(s: &Server, id: &str, who: &str, side: Side, here: Lang) -> Option<(Doc,
         let theirs = s.guests().visitor(id, who).and_then(|v| Lang::known(&v.lang));
         let l = if x == Side::Customer { theirs.unwrap_or(here) } else { here };
         crate::language::speaking(l, || {
-            let d = collect(s, id, who)?;
+            let mut d = collect(s, id, who)?;
+            if !pics {
+                d.rows.iter_mut().for_each(|r| r.thumb = None);
+            }
             if title.is_empty() {
                 title = format!("{} {} {}", tr!("Ordine", "Order"), if d.v.number > 0 { d.v.number.to_string() } else { String::new() }, d.v.name).split_whitespace().collect::<Vec<_>>().join(" ");
             }
@@ -605,11 +608,11 @@ fn make(s: &Server, id: &str, who: &str, side: Side, here: Lang) -> Option<(Doc,
     Some((doc, title))
 }
 
-/// Il registro come PDF.
-pub async fn pdf(s: Arc<Server>, id: String, who: String, side: Side) -> Result<Response, ApiErr> {
+/// Il registro come PDF; senza `pics` ha i numeri delle foto ma non le miniature.
+pub async fn pdf(s: Arc<Server>, id: String, who: String, side: Side, pics: bool) -> Result<Response, ApiErr> {
     use axum::response::IntoResponse;
     let here = lanusb_core::i18n::lang();
-    let made = tokio::task::spawn_blocking(move || make(&s, &id, &who, side, here).map(|(d, t)| (d.pdf(&t), t))).await;
+    let made = tokio::task::spawn_blocking(move || make(&s, &id, &who, side, pics, here).map(|(d, t)| (d.pdf(&t), t))).await;
     let (b, title) = made.map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?.ok_or_else(gone)?;
     // Il nome con gli accenti va scritto anche come UTF‑8 (RFC 5987).
     let enc: String = title.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect();
@@ -640,7 +643,7 @@ pub async fn print(s: Arc<Server>, id: String, who: String, side: Side) -> Resul
     }
     let here = lanusb_core::i18n::lang();
     let r = tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let (doc, title) = make(&s, &id, &who, side, here).ok_or_else(|| "?".to_string())?;
+        let (doc, title) = make(&s, &id, &who, side, true, here).ok_or_else(|| "?".to_string())?;
         // Windows stampa solo immagini; CUPS preferisce il PDF.
         send(&doc, &title, &queue, s.print_sink(), cfg!(windows))?;
         tracing::info!("registro stampato su «{queue}»");

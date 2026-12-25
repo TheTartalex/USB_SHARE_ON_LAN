@@ -148,8 +148,15 @@ polacco).
   telefono e sul PC. Due ordini non hanno mai lo stesso numero: torna libero dopo
   48 ore. Quando premi **Pronto**, la pagina del cliente dice che può ritirare.
 - **Consegna foto**: scegli le foto dal PC, o dalla galleria di una scheda con «A
-  un cliente…». Il cliente le guarda, segna con il cuore quelle che vuole e, se
-  lo permetti, scarica gli originali; altrimenti vede solo anteprime piccole.
+  un cliente…». Il cliente le guarda **sul tablet del negozio** e segna quelle che
+  vuole comprare.
+- **Le tue foto non escono dal negozio** (dalla 0.4.14). Dal telefono di un cliente il
+  lavoro non si apre, e gli originali non si scaricano in nessun caso: il server li
+  rifiuta. I file comprati glieli dai tu, con **Scarica** accanto alla sua scelta. Se per
+  un lavoro vuoi comunque farle vedere sul telefono, spunta «Può guardarle anche dal suo
+  telefono»: lì uno screenshot non si può impedire. I lavori fatti prima della 0.4.14 si
+  chiudono ai telefoni allo stesso modo. Restano scaricabili solo gli scatti della
+  **Cabina foto**, con il loro QR.
 - **Foto comprese**: per un servizio con un numero di foto («40 comprese, 5 € ognuna in
   più») il cliente vede quante ne ha scelte e il costo di quelle in più.
 - **Cartello**: un PDF A4 da mettere sul banco, con il QR della pagina e, se vuoi,
@@ -224,6 +231,10 @@ Dalla 0.4.13, sotto ogni foto:
 - **Torna libero da solo** un minuto dopo la conferma, senza le foto del cliente di
   prima. Lo liberi tu con **Libera**, o tenendo premuto due secondi il logo in alto.
 - La scritta sopra le foto, se il lavoro ne ha una, si può togliere solo per il tablet.
+  Meglio lasciarla: resta anche se qualcuno fotografa lo schermo.
+- Al tablet arrivano copie ridotte, mai l'originale. Per bloccare anche gli screenshot su
+  iPad usa l'**Accesso guidato** e, nelle sue opzioni, spegni il tasto laterale e quelli del
+  volume. Sui tablet Android dipende dal modello.
 - Il tablet deve stare sul Wi‑Fi del negozio: da fuori, e dal Wi‑Fi dei clienti, questa
   pagina non si apre. Un tablet perso si toglie con **Togli** e non vede più niente.
 

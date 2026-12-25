@@ -1844,7 +1844,7 @@ Upload files…	Prześlij pliki…
 New folder	Nowy folder
 Download as ZIP	Pobierz jako ZIP
 Print…	Drukuj…
-A QR code: the customer sees them on their phone and chooses	Kod QR: klient ogląda je na swoim telefonie i wybiera
+The customer sees them on the shop’s tablet and chooses	Klient ogląda je na tablecie sklepu i wybiera
 To a customer…	Do klienta…
 Select all	Zaznacz wszystko
 Clear selection	Wyczyść zaznaczenie
@@ -2644,7 +2644,7 @@ Change	Zmień
 Hand photos to a customer	Przekaż zdjęcia klientowi
 Receive photos from customers	Odbierz zdjęcia od klientów
 The QR code and the sign stay the same. Anyone with the page open sees the changes within seconds; orders already sent keep their price.	Kod QR i tabliczka pozostają te same. Kto ma otwartą stronę, zobaczy zmiany w kilka sekund; wysłane już zamówienia zachowują cenę.
-The customer scans a QR code, looks at the photos on their phone and marks the ones they want.	Klient skanuje kod QR, ogląda zdjęcia na telefonie i zaznacza wybrane.
+The customer looks at them on the shop’s tablet and marks the ones they want. They cannot download anything.	Klient ogląda je na tablecie sklepu i zaznacza wybrane. Nie może niczego pobrać.
 The customer scans a QR code and sends photos from their phone, with nothing to install. You find them here, one group per customer.	Klient skanuje kod QR i wysyła zdjęcia z telefonu, bez instalowania czegokolwiek. Znajdziesz je tutaj, pogrupowane według klientów.
 Title (the customer sees it)	Tytuł (widzi go klient)
 Name of the shop or event	Nazwa sklepu lub wydarzenia
@@ -2660,9 +2660,10 @@ one month	miesiąc
 Keep photos for	Przechowuj zdjęcia przez
 3 days	3 dni
 Can mark the photos they want	Może zaznaczać wybrane zdjęcia
-Can download the originals (otherwise only small previews)	Może pobrać oryginały (inaczej tylko małe podglądy)
+Can also view them on their own phone, with a QR code	Może je też oglądać na swoim telefonie, przez kod QR
+On a customer’s phone a screenshot cannot be prevented. Without the text the previews stay small, but they can still be saved.	Na telefonie klienta nie da się zablokować zrzutu ekranu. Bez napisu podglądy są małe, ale i tak można je zapisać.
 Text over the previews, such as the shop’s name (optional)	Tekst na podglądach, np. nazwa sklepu (opcjonalnie)
-With the text the customer can view them full screen; without it they stay small. A screenshot cannot be prevented: that is why the previews also show the title, the customer’s name and the order number.	Z tekstem klient może oglądać je na pełnym ekranie; bez niego pozostają małe. Zrzutu ekranu nie da się uniemożliwić: dlatego na podglądach widać też tytuł, imię klienta i numer zamówienia.
+It stays on the photos even if someone takes a picture of the screen.	Zostaje na zdjęciach, nawet gdy ktoś sfotografuje ekran.
 Fill in from a price list	Wypełnij z cennika
 choose…	wybierz…
 The customer sees the prices	Klient widzi ceny
@@ -2673,6 +2674,7 @@ Photos included (empty = no limit)	Zdjęcia w cenie (puste = dowolnie)
 Price of each extra photo	Cena każdego dodatkowego zdjęcia
 Formats to choose from, one per line, with the price if you like (optional)	Formaty do wyboru, po jednym w wierszu, z ceną, jeśli chcesz (opcjonalnie)
 Only people who scan the QR code can open it. Everyone sees only their own things.	Otworzy ją tylko ten, kto zeskanuje kod QR. Każdy widzi tylko swoje rzeczy.
+Choose the photos…	Wybierz zdjęcia…
 Create the QR code	Utwórz kod QR
 Sign to print	Tabliczka do druku
 It works with the phone’s own connection, even without your Wi‑Fi. The QR code stays valid as long as you keep this address:	Działa przez własne połączenie telefonu, nawet bez Twojego Wi‑Fi. Kod QR jest ważny, dopóki zachowasz ten adres:
@@ -2795,7 +2797,7 @@ Print both copies automatically when the customer confirms	Drukuj automatycznie 
 Ready to collect	Gotowe do odbioru
 Being prepared	W przygotowaniu
 Scan the code and send your photos to print	Zeskanuj kod i wyślij zdjęcia do druku
-One QR code and the customer sends you photos to print, or looks at theirs and chooses. No app, no memory sticks, no e‑mail.	Jeden kod QR i klient wysyła zdjęcia do druku albo ogląda swoje i wybiera. Bez aplikacji, bez pendrive’ów, bez e‑maili.
+Customers send you photos to print by scanning a QR code, and choose yours on the shop’s tablet. No app, no USB sticks.	Klienci wysyłają Ci zdjęcia do druku przez kod QR, a Twoje wybierają na tablecie sklepu. Bez aplikacji, bez pendrive’ów.
 For a monitor at the counter: the numbers being prepared and those to collect, without names	Na monitor przy ladzie: numery w przygotowaniu i do odbioru, bez imion
 Number board	Tablica numerów
 Price lists…	Cenniki…
@@ -2842,11 +2844,13 @@ The printed sign no longer works: it leads to {}, but the server’s address has
 The phone page is off on this server.	Strona dla telefonów jest wyłączona na tym serwerze.
 Open the server settings	Otwórz ustawienia serwera
 It is turned on at the server PC, in Server settings.	Włącza się ją na komputerze serwera, w Ustawieniach serwera.
+Only on the shop’s tablet	Tylko na tablecie sklepu
+On the customer’s phone nothing opens and nothing can be downloaded.	Na telefonie klienta nic się nie otwiera i niczego nie da się pobrać.
 Sign	Tabliczka
 Copy link	Kopiuj link
 receives photos	odbiera zdjęcia
-for download	do pobrania
-to look at	do obejrzenia
+also on phones	także na telefonie
+in the shop only	tylko w sklepie
 Send to the tablet…	Wyślij na tablet…
 Add photos…	Dodaj zdjęcia…
 {} photos ready	gotowe zdjęcia: {}
@@ -2855,10 +2859,11 @@ Sort and group…	Sortuj i grupuj…
 Each subfolder becomes a group	Każdy podfolder staje się grupą
 Add a folder…	Dodaj folder…
 Nobody yet. Print the sign and put it on the counter, or have this QR code scanned.	Jeszcze nikt. Wydrukuj tabliczkę i postaw na ladzie albo daj ten kod QR do zeskanowania.
+No choices yet: send the job to the shop’s tablet.	Brak wyborów: wyślij zlecenie na tablet sklepu.
 No choices yet: have the QR code scanned, or send the job to the shop’s tablet.	Jeszcze nic nie wybrano: daj do zeskanowania kod QR lub wyślij zlecenie na tablet sklepu.
 Server address in the QR code	Adres serwera w kodzie QR
 Create a QR code	Utwórz kod QR
-“Receive photos” for a fixed sign on the counter, “Hand over photos” for finished work.	„Odbierz zdjęcia” dla stałej tabliczki na ladzie, „Przekaż zdjęcia” dla gotowej pracy.
+“Receive photos” for a fixed sign on the counter, “Hand over photos” to let customers choose yours on the shop’s tablet.	„Odbierz zdjęcia” na stały plakat na ladzie, „Przekaż zdjęcia”, aby klienci wybierali Twoje na tablecie sklepu.
 The customer scans it	Klient go skanuje
 With the camera, nothing to install. The page speaks their language.	Aparatem, bez instalowania. Strona wyświetla się w jego języku.
 You print	Ty drukujesz
@@ -3290,7 +3295,6 @@ Always show the latest	Zawsze pokazuj najnowsze
 Mark blown and black areas	Zaznacz obszary prześwietlone i czarne
 Rule-of-thirds grid	Siatka trójpodziału
 Pick	Wybór
-A QR: the customer looks at them, picks or downloads them on their phone	Kod QR: klient ogląda je, wybiera lub pobiera na telefon
 Save to this PC	Zapisz na tym komputerze
 Save all to a folder…	Zapisz wszystkie w folderze…
 Which photos	Które zdjęcia

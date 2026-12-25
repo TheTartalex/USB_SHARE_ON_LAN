@@ -1812,7 +1812,7 @@ Upload files…	Bestanden uploaden…
 New folder	Nieuwe map
 Download as ZIP	Downloaden als ZIP
 Print…	Afdrukken…
-A QR code: the customer sees them on their phone and chooses	Een QR-code: de klant bekijkt ze op de telefoon en kiest
+The customer sees them on the shop’s tablet and chooses	De klant ziet ze op de tablet van de winkel en kiest
 To a customer…	Naar een klant…
 Select all	Alles selecteren
 Clear selection	Selectie wissen
@@ -2603,7 +2603,7 @@ Change	Wijzigen
 Hand photos to a customer	Foto’s aan een klant geven
 Receive photos from customers	Foto’s van klanten ontvangen
 The QR code and the sign stay the same. Anyone with the page open sees the changes within seconds; orders already sent keep their price.	De QR-code en het bordje blijven hetzelfde. Wie de pagina open heeft, ziet de wijzigingen binnen seconden; al verzonden bestellingen houden hun prijs.
-The customer scans a QR code, looks at the photos on their phone and marks the ones they want.	De klant scant een QR-code, bekijkt de foto’s op de telefoon en markeert de gewenste.
+The customer looks at them on the shop’s tablet and marks the ones they want. They cannot download anything.	De klant bekijkt ze op de tablet van de winkel en markeert de gewenste. Downloaden kan niet.
 The customer scans a QR code and sends photos from their phone, with nothing to install. You find them here, one group per customer.	De klant scant een QR-code en stuurt foto’s vanaf de telefoon, zonder iets te installeren. Je vindt ze hier, per klant gegroepeerd.
 Title (the customer sees it)	Titel (zichtbaar voor de klant)
 Name of the shop or event	Naam van de winkel of het evenement
@@ -2619,9 +2619,10 @@ one month	één maand
 Keep photos for	Foto’s bewaren gedurende
 3 days	3 dagen
 Can mark the photos they want	Kan de gewenste foto’s markeren
-Can download the originals (otherwise only small previews)	Kan de originelen downloaden (anders alleen kleine voorbeelden)
+Can also view them on their own phone, with a QR code	Kan ze ook op de eigen telefoon bekijken, met een QR-code
+On a customer’s phone a screenshot cannot be prevented. Without the text the previews stay small, but they can still be saved.	Op de telefoon van een klant is een schermafbeelding niet te voorkomen. Zonder de tekst blijven de voorbeelden klein, maar ze kunnen toch worden bewaard.
 Text over the previews, such as the shop’s name (optional)	Tekst over de voorbeelden, bijvoorbeeld de naam van de winkel (optioneel)
-With the text the customer can view them full screen; without it they stay small. A screenshot cannot be prevented: that is why the previews also show the title, the customer’s name and the order number.	Met de tekst kan de klant ze schermvullend bekijken; zonder blijven ze klein. Een schermafdruk is niet te voorkomen: daarom tonen de voorbeelden ook de titel, de naam van de klant en het bestelnummer.
+It stays on the photos even if someone takes a picture of the screen.	Die blijft op de foto’s staan, ook als iemand het scherm fotografeert.
 Fill in from a price list	Invullen vanuit een prijslijst
 choose…	kiezen…
 The customer sees the prices	De klant ziet de prijzen
@@ -2632,6 +2633,7 @@ Photos included (empty = no limit)	Inbegrepen foto’s (leeg = vrij)
 Price of each extra photo	Prijs per extra foto
 Formats to choose from, one per line, with the price if you like (optional)	Formaten om uit te kiezen, één per regel, desgewenst met prijs (optioneel)
 Only people who scan the QR code can open it. Everyone sees only their own things.	Alleen wie de QR-code scant kan het openen. Iedereen ziet alleen zijn eigen dingen.
+Choose the photos…	Foto’s kiezen…
 Create the QR code	QR-code maken
 Sign to print	Bordje om af te drukken
 It works with the phone’s own connection, even without your Wi‑Fi. The QR code stays valid as long as you keep this address:	Het werkt met de eigen verbinding van de telefoon, ook zonder jouw wifi. De QR-code blijft geldig zolang je dit adres houdt:
@@ -2755,7 +2757,7 @@ Print both copies automatically when the customer confirms	Beide exemplaren auto
 Ready to collect	Klaar om op te halen
 Being prepared	In voorbereiding
 Scan the code and send your photos to print	Scan de code en stuur je foto’s om af te drukken
-One QR code and the customer sends you photos to print, or looks at theirs and chooses. No app, no memory sticks, no e‑mail.	Eén QR-code en de klant stuurt je foto’s om af te drukken, of bekijkt de zijne en kiest. Geen app, geen usb-sticks, geen e-mail.
+Customers send you photos to print by scanning a QR code, and choose yours on the shop’s tablet. No app, no USB sticks.	Klanten sturen je foto’s om af te drukken via een QR-code en kiezen die van jou op de tablet van de winkel. Geen app, geen usb-sticks.
 For a monitor at the counter: the numbers being prepared and those to collect, without names	Voor een monitor op de balie: de nummers in voorbereiding en die om op te halen, zonder namen
 Number board	Nummerbord
 Price lists…	Prijslijsten…
@@ -2800,11 +2802,13 @@ The printed sign no longer works: it leads to {}, but the server’s address has
 The phone page is off on this server.	De telefoonpagina staat uit op deze server.
 Open the server settings	Serverinstellingen openen
 It is turned on at the server PC, in Server settings.	Je zet hem aan op de server-pc, bij Serverinstellingen.
+Only on the shop’s tablet	Alleen op de tablet van de winkel
+On the customer’s phone nothing opens and nothing can be downloaded.	Op de telefoon van de klant opent niets en valt er niets te downloaden.
 Sign	Bordje
 Copy link	Link kopiëren
 receives photos	ontvangt foto’s
-for download	om te downloaden
-to look at	om te bekijken
+also on phones	ook op telefoons
+in the shop only	alleen in de winkel
 Send to the tablet…	Naar de tablet sturen…
 Add photos…	Foto’s toevoegen…
 {} photos ready	{} foto’s klaar
@@ -2813,10 +2817,11 @@ Sort and group…	Sorteren en groeperen…
 Each subfolder becomes a group	Elke submap wordt een groep
 Add a folder…	Map toevoegen…
 Nobody yet. Print the sign and put it on the counter, or have this QR code scanned.	Nog niemand. Druk het bordje af en zet het op de balie, of laat deze QR-code scannen.
+No choices yet: send the job to the shop’s tablet.	Nog geen keuze: stuur de opdracht naar de tablet van de winkel.
 No choices yet: have the QR code scanned, or send the job to the shop’s tablet.	Nog geen keuzes: laat de QR-code scannen, of stuur de opdracht naar de tablet van de winkel.
 Server address in the QR code	Serveradres in de QR-code
 Create a QR code	Een QR-code maken
-“Receive photos” for a fixed sign on the counter, “Hand over photos” for finished work.	‘Foto’s ontvangen’ voor een vast bordje op de balie, ‘Foto’s overhandigen’ voor afgerond werk.
+“Receive photos” for a fixed sign on the counter, “Hand over photos” to let customers choose yours on the shop’s tablet.	‘Foto’s ontvangen’ voor een vast bordje op de balie, ‘Foto’s overhandigen’ om klanten die van jou te laten kiezen op de tablet van de winkel.
 The customer scans it	De klant scant hem
 With the camera, nothing to install. The page speaks their language.	Met de camera, niets te installeren. De pagina spreekt zijn taal.
 You print	Jij drukt af
@@ -3245,7 +3250,6 @@ Always show the latest	Altijd de nieuwste tonen
 Mark blown and black areas	Uitgebeten en zwarte delen markeren
 Rule-of-thirds grid	Raster van derden
 Pick	Keuze
-A QR: the customer looks at them, picks or downloads them on their phone	Een QR: de klant bekijkt, kiest of downloadt ze op de telefoon
 Save to this PC	Op deze pc opslaan
 Save all to a folder…	Alles in een map opslaan…
 Which photos	Welke foto’s

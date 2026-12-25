@@ -109,7 +109,7 @@ server non si raggiunge mostrano il motivo e riprovano da sole.
 - **Gruppi, note e orari** dei dispositivi: ordinati per stanza, con un avviso per
   tutti e condivisi solo quando vuoi; e **Avvisami** quando uno occupato si libera.
 - **Clienti con il telefono**: un QR sul banco e mandano le foto da stampare, o
-  guardano e scelgono le loro, con il nome del negozio sulle anteprime. Niente app.
+  scelgono le tue sul tablet del negozio, con il tuo nome sopra. Niente app.
 - **iPad del negozio**: mandi le foto della cerimonia al tablet, il cliente dice sì,
   forse o no, confronta e conferma; tu vedi la scelta e il conto (dalla 0.4.12). Prova
   il bianco e nero, ritaglia, scrive note; la famiglia sceglie insieme su più tablet.

@@ -1,5 +1,5 @@
 // LanUSB: pagina di un cliente. Manda le sue foto, oppure guarda quelle
-// preparate per lui, sceglie e scarica. Niente da installare, niente accesso.
+// preparate per lui e sceglie. Scarica solo quelle della cabina foto. Niente da installare, niente accesso.
 'use strict';
 
 const LANGS = ['it', 'en', 'de', 'fr', 'es', 'pt', 'nl', 'pl'];
@@ -26,9 +26,14 @@ async function api(path, o = {}) {
   return r.status === 204 ? null : r.json();
 }
 
+/** Le foto si guardano solo sul tablet del negozio: qui non resta niente. */
+function shopOnly() {
+  document.querySelectorAll('.view, .shade').forEach((x) => x.remove());
+  main.innerHTML = `<div class="fine"><h2>${T('Queste foto si guardano in negozio', 'These photos are viewed in the shop', 'Diese Fotos sehen Sie im Geschäft an', 'Ces photos se regardent en magasin', 'Estas fotos se ven en la tienda', 'Estas fotos são vistas na loja', 'Deze foto’s bekijk je in de winkel', 'Te zdjęcia ogląda się w sklepie')}</h2><p>${T('Chiedi al banco: te le fanno vedere sul loro tablet.', 'Ask at the counter: they will show them to you on their tablet.', 'Fragen Sie an der Theke: Man zeigt sie Ihnen dort auf einem Tablet.', 'Demandez au comptoir : on vous les montrera sur une tablette.', 'Pregunta en el mostrador: te las enseñan en su tableta.', 'Pergunte ao balcão: mostram-lhas no tablet da loja.', 'Vraag ernaar bij de balie: ze laten ze je zien op hun tablet.', 'Zapytaj przy ladzie: pokażą je na swoim tablecie.')}</p></div>`;
+}
 /** Il negozio può cambiare formati, prezzi e foto mentre la pagina è aperta. */
 async function sync() {
-  const n = await api('?who=' + who).catch(() => null); if (!n || JSON.stringify(n) === JSON.stringify(I)) return false;
+  const n = await api('?who=' + who).catch((e) => { if (e.message === 'shop-only') { live = null; shopOnly(); } return null; }); if (!n || JSON.stringify(n) === JSON.stringify(I)) return false;
   I = n; document.title = I.title; $('#gt').textContent = I.title; if (live) live(); return true;
 }
 setInterval(() => { if (I && live && !document.hidden && !$('.view') && !$('.shade') && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) sync(); }, 15000);
@@ -36,6 +41,7 @@ const changed = () => toast(T('Il negozio ha appena cambiato qualcosa: controlla
 
 (async () => {
   try { I = await api('?who=' + who); } catch (e) {
+    if (e.message === 'shop-only') { $('#gt').textContent = 'LanUSB'; return shopOnly(); }
     $('#gt').textContent = 'LanUSB'; main.innerHTML = `<div class="fine"><div class="ok">⌛</div><h2>${T('Collegamento non disponibile', 'Link not available', 'Link nicht verfügbar', 'Lien indisponible', 'Enlace no disponible', 'Ligação não disponível', 'Link niet beschikbaar', 'Link niedostępny')}</h2><p class="muted">${esc(e.status ? e.message : location.protocol === 'https:' ? T('Controlla la connessione e riprova.', 'Check your connection and try again.', 'Bitte Verbindung prüfen und erneut versuchen.', 'Vérifiez la connexion et réessayez.', 'Comprueba la conexión y vuelve a intentarlo.', 'Verifique a ligação à internet e tente de novo.', 'Controleer je verbinding en probeer het opnieuw.', 'Sprawdź połączenie i spróbuj ponownie.') : T('Il telefono è collegato al Wi‑Fi giusto?', 'Is the phone on the right Wi‑Fi?', 'Ist das Telefon im richtigen WLAN?', 'Le téléphone est-il sur le bon Wi‑Fi ?', '¿El teléfono está en el Wi‑Fi correcto?', 'O telemóvel está no Wi‑Fi certo?', 'Zit de telefoon op de juiste wifi?', 'Czy telefon jest w odpowiedniej sieci Wi‑Fi?'))}</p></div>`; return;
   }
   document.title = I.title; $('#gt').textContent = I.title; $('#gs').textContent = I.server;

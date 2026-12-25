@@ -105,6 +105,23 @@ pub struct Link {
     /// Quando il cliente vede i prezzi; vuoto = [`Link::showing`].
     #[serde(default)]
     pub show: Option<Show>,
+    /// Le foto da consegnare si guardano sul tablet del negozio; dal telefono
+    /// del cliente solo se il negozio lo permette ([`Link::reaches`]).
+    #[serde(default)]
+    pub phones: bool,
+}
+
+impl Link {
+    /// Si apre dal telefono di chi ha il codice? Su un telefono uno screenshot
+    /// non si può impedire: per le foto del negozio, di base no.
+    fn reaches(&self) -> bool {
+        self.kind == Kind::Take || self.booth || self.phones
+    }
+
+    /// Gli originali si scaricano solo dalla cabina foto: è lì per quello.
+    fn saves(&self) -> bool {
+        self.booth && self.download
+    }
 }
 
 /// Un prezzo sotto ogni foto fa pensare al conto e non alla foto: di solito
@@ -858,8 +875,15 @@ fn enter(s: &Server, id: &str, addr: SocketAddr, kind: Option<Kind>) -> Result<L
     if !local_ip(addr.ip()) {
         return Err(fail(StatusCode::FORBIDDEN, tr!("solo dalla rete locale", "local network only")));
     }
-    s.guests().open(id).filter(|l| kind.is_none_or(|k| k == l.kind)).ok_or_else(gone)
+    let l = s.guests().open(id).filter(|l| kind.is_none_or(|k| k == l.kind)).ok_or_else(gone)?;
+    if !l.reaches() {
+        return Err(fail(StatusCode::FORBIDDEN, SHOP_ONLY));
+    }
+    Ok(l)
 }
+
+/// La pagina del cliente lo riconosce e lo dice nella sua lingua.
+const SHOP_ONLY: &str = "shop-only";
 
 /// Contro le pagine di altri siti: un'intestazione che non possono mettere.
 pub(super) fn own_page(h: &HeaderMap) -> Result<(), ApiErr> {
@@ -871,7 +895,7 @@ async fn c_info(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInf
     let l = l.terms(s.guests().visitor(&id, &q.who).as_ref()).seen();
     let (files, groups) = if l.kind == Kind::Give { s.guests().photos(&id).ok_or_else(gone)? } else { Default::default() };
     Ok(Json(serde_json::json!({
-        "kind": l.kind, "title": l.title, "server": s.name(), "expires": l.expires, "quota": l.quota, "extra": l.extra, "download": l.download, "choose": l.choose, "mark": l.mark,
+        "kind": l.kind, "title": l.title, "server": s.name(), "expires": l.expires, "quota": l.quota, "extra": l.extra, "download": l.saves(), "choose": l.choose, "mark": l.mark,
         "rev": l.rev, "keep_days": l.keep_days, "formats": l.formats, "pairs": l.pairs(), "show": l.showing(), "currency": l.currency, "files": files, "groups": groups, "max_chunk": MAX_CHUNK, "max_file": MAX_FILE, "types": TYPES, "privacy": s.guests().shop.get().privacy,
     })))
 }
@@ -879,10 +903,10 @@ async fn c_info(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInf
 async fn c_file(State(s): State<Arc<Server>>, Path((id, name)): Path<(String, String)>, ConnectInfo(a): ConnectInfo<SocketAddr>, Query(q): Query<FileQuery>, h: HeaderMap) -> Result<Response, ApiErr> {
     let l = enter(&s, &id, a, Some(Kind::Give))?;
     // Senza permesso di scaricare si vedono solo le miniature.
-    if q.thumb.is_none() && !l.download {
+    if q.thumb.is_none() && !l.saves() {
         return Err(fail(StatusCode::FORBIDDEN, tr!("si possono solo guardare", "viewing only")));
     }
-    if let (true, Some(level), Some(n), Some(d)) = (l.mark && !l.download, q.thumb, safe_name(&name), s.guests().dir(&id)) {
+    if let (true, Some(level), Some(n), Some(d)) = (l.mark, q.thumb, safe_name(&name), s.guests().dir(&id)) {
         // Con la filigrana si può dare anche grande, da guardare per bene.
         return Ok(crate::thumb::serve_with(d.join("files").join(n), if level == 3 { 3 } else { 1 }, Some(d.join("mark.png"))).await);
     }
@@ -927,7 +951,7 @@ struct ZipQuery {
 
 async fn c_zip(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo(a): ConnectInfo<SocketAddr>, Query(q): Query<ZipQuery>) -> Result<Response, ApiErr> {
     let l = enter(&s, &id, a, Some(Kind::Give))?;
-    if !l.download {
+    if !l.saves() {
         return Err(fail(StatusCode::FORBIDDEN, tr!("si possono solo guardare", "viewing only")));
     }
     pack(s.guests().folder(&id, "").ok_or_else(gone)?, s.guests().layout(&id), q.only.lines().map(str::to_string).collect(), l.title, vec![]).await
@@ -1049,18 +1073,22 @@ struct RegisterQuery {
 
 /// Il registro del cliente, dal telefono: lo apre chi ha tutti e due i codici.
 async fn c_register(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>, ConnectInfo(a): ConnectInfo<SocketAddr>) -> Result<Response, ApiErr> {
-    enter(&s, &id, a, None)?;
+    // Anche se le foto non si aprono dal telefono: qui dentro non ci sono.
+    let l = match enter(&s, &id, a, None) {
+        Err((StatusCode::FORBIDDEN, Json(e))) if e.error == SHOP_ONLY => s.guests().open(&id).ok_or_else(gone)?,
+        r => r?,
+    };
     if !s.guests().visitor(&id, &who).is_some_and(|v| v.done) {
         return Err(gone());
     }
     // Dal telefono, anche da fuori: uno alla volta.
     static TURN: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
     let _turn = TURN.acquire().await;
-    super::registro::pdf(s, id, who, super::registro::Side::Customer).await
+    super::registro::pdf(s, id, who, super::registro::Side::Customer, l.kind == Kind::Take).await
 }
 
 async fn register(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>, Query(q): Query<RegisterQuery>) -> Result<Response, ApiErr> {
-    super::registro::pdf(s, id, who, q.copy).await
+    super::registro::pdf(s, id, who, q.copy, true).await
 }
 
 async fn print_register(State(s): State<Arc<Server>>, Path((id, who)): Path<(String, String)>, Query(q): Query<RegisterQuery>) -> Result<StatusCode, ApiErr> {
@@ -1176,6 +1204,8 @@ struct NewLink {
     quota: u32,
     #[serde(default)]
     extra: Option<u32>,
+    #[serde(default)]
+    phones: bool,
 }
 
 async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
@@ -1215,7 +1245,7 @@ async fn create(State(s): State<Arc<Server>>, who: Option<axum::Extension<AuthCl
 /// Formati, prezzi, permessi, scritta e scadenza di un collegamento già fatto.
 async fn edit(State(s): State<Arc<Server>>, Path(id): Path<String>, Json(b): Json<NewLink>) -> Result<Json<Link>, ApiErr> {
     let old = s.guests().get(&id).ok_or_else(gone)?;
-    let (keep_time, wanted) = (b.keep_time, !b.mark_text.trim().is_empty() && !b.download);
+    let (keep_time, wanted) = (b.keep_time, !b.mark_text.trim().is_empty());
     let (n, mark) = link_of(NewLink { kind: old.kind, ..b }, None)?;
     // La stessa scritta non serve rimandarla.
     let mark = if mark.is_some() || !wanted { Some(mark) } else { None };
@@ -1229,8 +1259,7 @@ async fn edit(State(s): State<Arc<Server>>, Path(id): Path<String>, Json(b): Jso
 
 fn link_of(b: NewLink, by: Option<String>) -> Result<(Link, Option<Vec<u8>>), ApiErr> {
     let title = short(&b.title.replace('\n', " "), 80);
-    // Con gli originali da scaricare la filigrana non serve a niente.
-    let mark = match b.mark.filter(|_| b.kind == Kind::Give && !b.download) {
+    let mark = match b.mark.filter(|_| b.kind == Kind::Give) {
         None => None,
         Some(m) => Some(base64::engine::general_purpose::STANDARD.decode(m).ok().filter(|m| crate::thumb::Mark::open(m).is_some()).ok_or_else(|| fail(StatusCode::BAD_REQUEST, tr!("filigrana non valida", "invalid watermark")))?),
     };
@@ -1249,16 +1278,17 @@ fn link_of(b: NewLink, by: Option<String>) -> Result<(Link, Option<Vec<u8>>), Ap
         by: by.unwrap_or(b.client),
         created: 0,
         expires: hours.map(|h| now() + h * 3600),
-        download: b.download,
+        download: b.booth && b.download,
         choose: b.choose,
         keep_days: b.keep_days.unwrap_or(7).clamp(1, 90),
         booth: b.booth,
         mark: false,
-        mark_text: if b.download { String::new() } else { short(&b.mark_text.replace('\n', " "), 40) },
+        mark_text: short(&b.mark_text.replace('\n', " "), 40),
         rev: 0,
         printed: String::new(),
         quota: if b.kind == Kind::Give { b.quota.min(10_000) } else { 0 },
         extra: b.extra.filter(|e| b.kind == Kind::Give && b.quota > 0 && *e > 0),
+        phones: b.kind == Kind::Give && b.phones,
     };
     Ok((l, mark))
 }
@@ -1356,7 +1386,7 @@ mod tests {
     use super::*;
 
     fn link(kind: Kind, expires: Option<u64>) -> Link {
-        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], combos: vec![], show: None, currency: String::new(), booth: false, mark: false, mark_text: String::new(), rev: 0, printed: String::new(), quota: 0, extra: None }
+        Link { id: String::new(), kind, title: "Prova".into(), by: "BANCO-1".into(), created: 0, expires, download: false, choose: true, keep_days: 7, formats: vec![], combos: vec![], show: None, phones: false, currency: String::new(), booth: false, mark: false, mark_text: String::new(), rev: 0, printed: String::new(), quota: 0, extra: None }
     }
 
     #[test]
@@ -1373,6 +1403,23 @@ mod tests {
             assert!(g.folder(&l.id, bad).is_none(), "{bad}");
             assert!(g.note(&l.id, bad, |_| ()).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn shop_photos_stay_in_the_shop() {
+        let new = |x: &str| link_of(serde_json::from_str(&format!(r#"{{"title":"Cresima",{x}}}"#)).unwrap(), None).unwrap().0;
+        // Di base né telefoni né originali, anche se una versione vecchia li chiede.
+        let l = new(r#""kind":"give","choose":true,"download":true"#);
+        assert!(!l.reaches() && !l.saves() && !l.download);
+        let l = new(r#""kind":"give","phones":true,"download":true"#);
+        assert!(l.reaches() && !l.saves());
+        // Un lavoro fatto prima, con il permesso di scaricare.
+        let old: Link = serde_json::from_value(serde_json::json!({ "id": "", "kind": "give", "title": "x", "by": "", "created": 0, "expires": 1, "download": true, "keep_days": 7 })).unwrap();
+        assert!(!old.reaches() && !old.saves());
+        // Le foto che manda il cliente, e la cabina, restano come sono.
+        assert!(new(r#""kind":"take""#).reaches());
+        let b = new(r#""kind":"give","download":true,"booth":true"#);
+        assert!(b.reaches() && b.saves());
     }
 
     #[test]
