@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path as FsPath, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::broadcast;
@@ -117,6 +118,8 @@ pub struct Portal {
     phones: Mutex<Vec<Record>>,
     live: Mutex<BTreeMap<String, Live>>,
     tls: std::sync::OnceLock<Arc<tls::Tls>>,
+    /// HTTPS solo quando serve: si può, qualcuno l'ha chiesto, la sveglia.
+    https: (AtomicBool, AtomicBool, tokio::sync::Notify),
 }
 
 fn now() -> u64 {
@@ -199,11 +202,39 @@ impl Portal {
     pub fn new(data_dir: &FsPath) -> Arc<Self> {
         let path = data_dir.join("portal-devices.json");
         let phones = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Arc::new(Self { path, files: data_dir.join(SHARED_DIR), phones: Mutex::new(phones), live: Mutex::default(), tls: Default::default() })
+        Arc::new(Self { path, files: data_dir.join(SHARED_DIR), phones: Mutex::new(phones), live: Mutex::default(), tls: Default::default(), https: Default::default() })
     }
 
     pub fn files_dir(&self) -> &FsPath {
         &self.files
+    }
+
+    pub fn https_can(&self) {
+        self.https.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn https_failed(&self) {
+        self.https.0.store(false, Ordering::Relaxed);
+    }
+
+    /// Aspetta che ci sia un motivo per aprire l'HTTPS: un telefono già
+    /// collegato, o la pagina dei telefoni aperta da qualcuno.
+    pub async fn https_wanted(&self) {
+        while lock(&self.phones).is_empty() && !self.https.1.load(Ordering::Relaxed) {
+            self.https.2.notified().await;
+        }
+    }
+
+    /// L'HTTPS serve adesso: lo apre, se non c'è, e aspetta un momento.
+    pub async fn https_ready(&self) {
+        self.https.1.store(true, Ordering::Relaxed);
+        self.https.2.notify_one();
+        for _ in 0..150 {
+            if self.tls.get().is_some() || !self.https.0.load(Ordering::Relaxed) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
     }
 
     pub fn set_tls(&self, t: Arc<tls::Tls>) {
@@ -572,6 +603,9 @@ pub fn static_routes(enabled: bool) -> axum::Router<Arc<Server>> {
 }
 
 async fn ca_cert(State(s): State<Arc<Server>>) -> Response {
+    if s.portal_enabled() {
+        s.portal().https_ready().await;
+    }
     match s.portal().tls() {
         Some(t) => (
             [
@@ -692,6 +726,7 @@ async fn me(State(s): State<Arc<Server>>, headers: HeaderMap) -> Response {
     if !s.portal_enabled() {
         return disabled().into_response();
     }
+    s.portal().https_ready().await;
     let https = s.portal().tls().map(|_| s.portal_https_port());
     let fp = s.portal().tls().map(|t| t.ca_fingerprint());
     match s.portal().me(&headers) {
@@ -1119,6 +1154,9 @@ async fn admin_info(State(s): State<Arc<Server>>, who: Option<axum::Extension<Au
     admin(&who, addr)?;
     let enabled = s.portal_enabled();
     let port = s.portal_http_port();
+    if enabled {
+        s.portal().https_ready().await;
+    }
     let https = s.portal().tls().map(|_| s.portal_https_port());
     let ips = lan_ips();
     let urls: Vec<String> = ips.iter().map(|ip| format!("http://{ip}:{port}/m/")).collect();

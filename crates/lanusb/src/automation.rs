@@ -1,7 +1,8 @@
 //! API locale di automazione della postazione: Home Assistant, script,
 //! Stream Deck, il server MCP (`lanusb mcp`).
 //!
-//! La tiene aperta l'agente di LanUSB (parte all'accesso). Ascolta su
+//! La apre l'agente di LanUSB solo se serve ([`Config::wanted`]): il primo
+//! `lanusb automation` o `lanusb mcp` la accende. Ascolta su
 //! 127.0.0.1, porta 7344 (o la prima libera dopo, se sullo stesso PC ci
 //! sono più utenti); con `lanusb automation --lan on` anche dalla rete, per
 //! un Home Assistant su un altro PC. Ogni richiesta deve portare il token:
@@ -40,6 +41,28 @@ pub struct Config {
     /// Porta in uso, scritta dall'agente (per `lanusb mcp` e i comandi).
     #[serde(default)]
     pub port: Option<u16>,
+    /// Accesa o spenta da chi la usa; `None` = mai chiesta (dalla 0.4.13).
+    #[serde(default)]
+    pub on: Option<bool>,
+    /// Prima della 0.4.13 partiva sempre: da quando si aspetta una richiesta.
+    #[serde(default)]
+    pub since: Option<u64>,
+}
+
+/// Chi non dà segni di vita per tanto tempo non la usa.
+const TRIAL: u64 = 30 * 86_400;
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+impl Config {
+    /// Un server fermo che nessuno chiama non vale la pena: si apre se
+    /// qualcuno l'ha accesa. Chi arriva da una versione vecchia, dove partiva
+    /// sempre, la tiene per un mese; una richiesta valida la conferma.
+    fn wanted(&self, now: u64) -> bool {
+        self.token.len() >= 32 && self.on.unwrap_or(self.lan || (self.port.is_some() && self.since.is_none_or(|s| now < s + TRIAL)))
+    }
 }
 
 pub fn config_file() -> PathBuf {
@@ -95,12 +118,47 @@ struct Api {
     token: String,
     exe: PathBuf,
     client_name: String,
-    uses: Mutex<BTreeMap<(String, String), Use>>,
+    uses: Uses,
+    /// Da confermare alla prima richiesta valida.
+    trial: std::sync::atomic::AtomicBool,
 }
 
-/// Avvia l'API nell'agente. Restituisce la porta su cui ascolta.
-pub async fn serve(exe: PathBuf, client_name: String) -> anyhow::Result<u16> {
-    let mut cfg = ensure()?;
+type Uses = Arc<Mutex<BTreeMap<(String, String), Use>>>;
+
+/// Nell'agente: apre e chiude l'API secondo le impostazioni, entro pochi
+/// secondi da quando cambiano.
+pub async fn run(exe: PathBuf, client_name: String) {
+    let uses = Uses::default();
+    let mut live: Option<(String, bool, tokio::task::JoinHandle<()>)> = None;
+    let mut told = false;
+    loop {
+        let c = load();
+        let want = c.wanted(now());
+        if live.as_ref().is_some_and(|(t, lan, _)| !want || *t != c.token || *lan != c.lan) {
+            if let Some((_, _, t)) = live.take() {
+                t.abort();
+                let _ = t.await;
+                tracing::info!("API di automazione chiusa");
+            }
+        }
+        if want && live.is_none() {
+            match serve(c, exe.clone(), client_name.clone(), uses.clone()).await {
+                Ok((c, t)) => {
+                    tracing::info!("API di automazione sulla porta {}", c.port.unwrap_or_default());
+                    (live, told) = (Some((c.token, c.lan, t)), false);
+                }
+                Err(e) if !told => {
+                    told = true;
+                    tracing::warn!("API di automazione non avviata: {e:#}");
+                }
+                Err(_) => {}
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
+}
+
+async fn serve(mut cfg: Config, exe: PathBuf, client_name: String, uses: Uses) -> anyhow::Result<(Config, tokio::task::JoinHandle<()>)> {
     let ip = if cfg.lan { IpAddr::V4(Ipv4Addr::UNSPECIFIED) } else { IpAddr::V4(Ipv4Addr::LOCALHOST) };
     let mut listener = None;
     for port in lanusb_core::AUTOMATION_PORT..lanusb_core::AUTOMATION_PORT + 20 {
@@ -110,14 +168,16 @@ pub async fn serve(exe: PathBuf, client_name: String) -> anyhow::Result<u16> {
         }
     }
     let listener = listener.ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!("nessuna porta libera per l'API di automazione", "no free port for the automation API")))?;
-    let port = listener.local_addr()?.port();
-    cfg.port = Some(port);
+    cfg.port = Some(listener.local_addr()?.port());
+    if cfg.on.is_none() {
+        cfg.since = cfg.since.or(Some(now()));
+    }
     save(&cfg)?;
-    let api = Arc::new(Api { token: cfg.token.clone(), exe, client_name, uses: Mutex::default() });
-    tokio::spawn(async move {
+    let api = Arc::new(Api { token: cfg.token.clone(), exe, client_name, uses, trial: cfg.on.is_none().into() });
+    let task = tokio::spawn(async move {
         let _ = axum::serve(crate::net::quick(listener), router(api)).await;
     });
-    Ok(port)
+    Ok((cfg, task))
 }
 
 fn router(api: Arc<Api>) -> Router {
@@ -138,7 +198,16 @@ fn authorized(api: &Api, h: &HeaderMap) -> bool {
     let Some(v) = h.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()) else { return false };
     let Some(t) = v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")) else { return false };
     // Confronto a tempo costante.
-    t.len() == api.token.len() && t.bytes().zip(api.token.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
+    let good = t.len() == api.token.len() && t.bytes().zip(api.token.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0;
+    if good && api.trial.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        // Qualcuno la usa davvero: resta accesa.
+        let mut c = load();
+        if c.on.is_none() && c.token == api.token {
+            c.on = Some(true);
+            let _ = save(&c);
+        }
+    }
+    good
 }
 
 fn err(code: StatusCode, msg: impl std::fmt::Display) -> Response {
@@ -440,7 +509,20 @@ async fn camera(State(api): State<Arc<Api>>, h: HeaderMap, Json(r): Json<CameraR
 
 /// Chiamata all'API dell'agente di questo PC (per `lanusb mcp`).
 pub async fn call(method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> anyhow::Result<serde_json::Value> {
-    let c = load();
+    let mut c = load();
+    if c.on != Some(true) {
+        // Prima volta: si accende, e l'agente la apre entro pochi secondi.
+        c = ensure()?;
+        (c.on, c.port) = (Some(true), None);
+        save(&c)?;
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            c = load();
+            if c.port.is_some() {
+                break;
+            }
+        }
+    }
     let port = c.port.ok_or_else(|| anyhow::anyhow!(lanusb_core::tr!("LanUSB non è in esecuzione su questo PC (l'agente parte all'accesso)", "LanUSB is not running on this PC (the agent starts at sign-in)")))?;
     let mut req = reqwest::Client::new().request(method, format!("http://127.0.0.1:{port}{path}")).bearer_auth(&c.token).timeout(std::time::Duration::from_secs(60));
     if let Some(b) = body {
@@ -464,15 +546,27 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let p = t.path().join("a.json");
         assert_eq!(load_from(&p), Config::default());
-        let c = Config { token: new_token(), lan: true, port: Some(7344) };
+        let c = Config { token: new_token(), lan: true, port: Some(7344), ..Default::default() };
         assert_eq!(c.token.len(), 64);
         save_to(&p, &c).unwrap();
         assert_eq!(load_from(&p), c);
     }
 
+    #[test]
+    fn it_opens_only_if_somebody_uses_it() {
+        let c = |on, port, since| Config { token: new_token(), on, port, since, ..Default::default() };
+        assert!(!Config::default().wanted(0), "installazione nuova");
+        assert!(!c(None, None, None).wanted(0));
+        assert!(c(Some(true), None, None).wanted(0) && !c(Some(false), Some(7344), None).wanted(0));
+        // Da una versione vecchia: un mese per farsi viva.
+        assert!(c(None, Some(7344), None).wanted(9) && c(None, Some(7344), Some(9)).wanted(9 + TRIAL - 1));
+        assert!(!c(None, Some(7344), Some(9)).wanted(9 + TRIAL));
+        assert!(Config { lan: true, ..c(None, None, None) }.wanted(0));
+    }
+
     #[tokio::test]
     async fn token_is_required() {
-        let api = Arc::new(Api { token: "x".repeat(64), exe: PathBuf::from("lanusb"), client_name: "pc".into(), uses: Mutex::default() });
+        let api = Arc::new(Api { token: "x".repeat(64), exe: PathBuf::from("lanusb"), client_name: "pc".into(), uses: Uses::default(), trial: false.into() });
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(l, router(api)).await.unwrap() });

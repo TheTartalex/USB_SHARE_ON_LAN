@@ -5046,7 +5046,13 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
     // Pagina per telefoni e tablet in HTTPS (fotocamera e microfono del
     // browser). Con i dispositivi finti solo se chiesta (prove).
     let portal_task = if server.settings.services.portal && (server.cfg.gather_facts || std::env::var_os("LANUSB_PORTAL_HTTPS").is_some()) {
-        server.clone().serve_portal_https(listener.local_addr()?.ip()).await
+        // Parte se c'è un telefono collegato, o quando qualcuno apre la pagina.
+        server.portal.https_can();
+        let (s, ip) = (server.clone(), listener.local_addr()?.ip());
+        Some(tokio::spawn(async move {
+            s.portal.https_wanted().await;
+            s.serve_portal_https(ip).await;
+        }))
     } else {
         None
     };
@@ -5078,39 +5084,37 @@ pub async fn serve(server: Arc<Server>, listener: tokio::net::TcpListener, shutd
 
 impl Server {
     /// HTTPS della pagina per telefoni sulla porta delle impostazioni.
-    async fn serve_portal_https(self: Arc<Self>, ip: IpAddr) -> Option<tokio::task::JoinHandle<()>> {
+    async fn serve_portal_https(self: Arc<Self>, ip: IpAddr) {
         use axum::serve::ListenerExt;
         let (dir, name) = (self.cfg.data_dir.clone(), self.cfg.name.clone());
         let tls = match tokio::task::spawn_blocking(move || crate::portal::tls::Tls::load_or_create(&dir, &name)).await {
             Ok(Ok(t)) => t,
             Ok(Err(e)) => {
                 tracing::warn!("pagina telefoni: HTTPS non attivo: {e}");
-                return None;
+                return self.portal.https_failed();
             }
-            Err(_) => return None,
+            Err(_) => return self.portal.https_failed(),
         };
-        self.portal.set_tls(tls.clone());
         let addr = SocketAddr::new(ip, self.settings.ports.portal);
         let first = tokio::net::TcpListener::bind(addr).await;
+        self.portal.set_tls(tls.clone());
         let app = self.router().into_make_service_with_connect_info::<SocketAddr>();
-        Some(tokio::spawn(async move {
-            let tcp = match first {
-                // Un server che si sta ancora chiudendo: tra poco la lascia.
-                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                    tracing::warn!("pagina telefoni: porta {addr} occupata, si riprova");
-                    crate::net::bind_when_free(addr).await
-                }
-                r => r,
-            };
-            let l = match tcp.map_err(anyhow::Error::from).and_then(|t| crate::portal::tls::TlsListener::new(t, tls)) {
-                Ok(l) => l,
-                Err(e) => return tracing::warn!("pagina telefoni: HTTPS non attivo (porta {addr}): {e}"),
-            };
-            tracing::info!("pagina telefoni e tablet: https://{addr}/m/");
-            if let Err(e) = axum::serve(l.tap_io(|_| {}), app).await {
-                tracing::warn!("pagina telefoni: HTTPS fermo: {e}");
+        let tcp = match first {
+            // Un server che si sta ancora chiudendo: tra poco la lascia.
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                tracing::warn!("pagina telefoni: porta {addr} occupata, si riprova");
+                crate::net::bind_when_free(addr).await
             }
-        }))
+            r => r,
+        };
+        let l = match tcp.map_err(anyhow::Error::from).and_then(|t| crate::portal::tls::TlsListener::new(t, tls)) {
+            Ok(l) => l,
+            Err(e) => return tracing::warn!("pagina telefoni: HTTPS non attivo (porta {addr}): {e}"),
+        };
+        tracing::info!("pagina telefoni e tablet: https://{addr}/m/");
+        if let Err(e) = axum::serve(l.tap_io(|_| {}), app).await {
+            tracing::warn!("pagina telefoni: HTTPS fermo: {e}");
+        }
     }
 }
 

@@ -623,6 +623,8 @@ LanUSB log package\n\nServer: {} · LanUSB {} · {}\nCreated: {} by {}\n\nLogs c
   {} · last seen {}\n	  {} · laatst gezien {}\n
 \nIt contains PC names, local network addresses and print job names:\ndo not publish it. User names in paths, e-mails and tokens have been removed.\n	\nHet bevat pc-namen, adressen op het lokale netwerk en namen van afdruktaken:\npubliceer het niet. Gebruikersnamen in paden, e-mailadressen en tokens zijn verwijderd.\n
 scan	scannen
+Saved. It applies within a few seconds, if LanUSB is running.	Opgeslagen. Het geldt binnen enkele seconden, als LanUSB actief is.
+Automation API turned off. To turn it on again: lanusb automation	Automatiserings-API uitgeschakeld. Weer inschakelen: lanusb automation
 Accept	Accepteren
 Refuse	Weigeren
 unsupported system	systeem niet ondersteund
