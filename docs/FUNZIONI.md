@@ -177,6 +177,26 @@ tablet Android) del negozio e lui sceglie con calma, senza inquadrare niente.
    stampe extra.
 3. **Manda al tablet…**: il lavoro si apre da solo, con il nome del cliente.
 
+**L'ordine e i gruppi li decidi tu** (dalla 0.4.14). Sotto le foto del lavoro premi
+**Ordina e dividi…**:
+
+- **Trascina** una foto dove vuoi. Un clic la seleziona, con Maiusc ne prendi una fila, e
+  le sposti tutte insieme; si può fare anche con ← e → o con «Sposta in…».
+- **Per nome**, **per ora di scatto** (anche con due macchine, se hanno l'orologio
+  giusto) o **al contrario**. «Annulla l'ultima» torna indietro.
+- **Nuovo gruppo**: seleziona le foto, premilo e scrivi il nome («Chiesa»,
+  «Ristorante»). I gruppi si spostano su e giù; **Sciogli** toglie il gruppo, non le foto.
+- **Dividi dove c'è una pausa di…** 5, 15, 30 o 60 minuti: fa i gruppi da solo, con
+  l'orario come nome, da cambiare se vuoi.
+
+**Aggiungi una cartella…** copia una cartella intera: ogni sottocartella diventa un gruppo.
+Se due foto diverse hanno lo stesso numero, la seconda prende anche il nome del gruppo.
+
+Il cliente trova le foto in quell'ordine, con il titolo dei gruppi, sul tablet e sul
+telefono; lo segue anche il riepilogo, e lo ZIP ha una cartella per gruppo. Puoi cambiare
+idea mentre sta scegliendo: il tablet si aggiorna e le sue scelte restano. Le foto aggiunte
+dopo, una per una, finiscono in fondo.
+
 Il cliente guarda ogni foto a tutto schermo e risponde **Sì**, **Forse** o **No**:
 si passa da soli alla prossima. Ingrandisce con due dita o due tocchi, **confronta**
 due foto affiancate con lo stesso ingrandimento, aggiunge **copie** in più formati e

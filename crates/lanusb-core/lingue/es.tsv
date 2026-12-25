@@ -1842,7 +1842,7 @@ Print…	Imprimir…
 A QR code: the customer sees them on their phone and chooses	Un código QR: el cliente las ve en su móvil y elige
 To a customer…	A un cliente…
 Select all	Seleccionar todo
-Clear selection	Quitar selección
+Clear selection	Quitar la selección
 Read-only	Solo lectura
 Volume	Volumen
 of	de
@@ -1854,7 +1854,7 @@ Empty folder. Drag files here to upload them.	Carpeta vacía. Arrastra aquí los
 New name:	Nombre nuevo:
 Delete the folder {} with everything in it? The disk is shared: it disappears for all clients.	¿Eliminar la carpeta {} con todo su contenido? El disco es compartido: desaparece para todos los equipos.
 Delete {}? The disk is shared: it disappears for all clients.	¿Eliminar {}? El disco es compartido: desaparece para todos los equipos.
-{} selected	{} seleccionados
+{} selected	{} seleccionadas
  plus folders	 más las carpetas
 Delete {} items (folders with all their content)? The disk is shared: they disappear for all clients.	¿Eliminar {} elementos (las carpetas con todo su contenido)? El disco es compartido: desaparecen para todos los equipos.
 paused	en pausa
@@ -2216,6 +2216,32 @@ LanUSB closed or is being updated	LanUSB se cerró o se está actualizando
 As soon as it starts again this window reconnects by itself.	En cuanto vuelva a arrancar, esta ventana se reconecta sola.
 Open it again from its icon: this window reconnects by itself.	Vuelve a abrirlo desde su icono: esta ventana se reconecta sola.
 Open LanUSB again	Volver a abrir LanUSB
+There are no photos in this folder.	En esta carpeta no hay fotos.
+Sort and group the photos	Ordenar y agrupar las fotos
+Drag the photos where you want them. Click to select more than one, with Shift for a whole run. Tablet, phone and summary follow this order.	Arrastra las fotos adonde quieras. Haz clic para seleccionar varias, con Mayús para una serie entera. La tableta, el teléfono y el resumen siguen este orden.
+By name	Por nombre
+These photos have no shooting time	Estas fotos no tienen hora de la toma
+By shooting time	Por hora de la toma
+Reverse	Invertir
+Split at pauses	Dividir en las pausas
+Split where there is a pause of…	Dividir donde haya una pausa de…
+{} minutes	{} minutos
+New group	Grupo nuevo
+Undo last	Deshacer lo último
+Move to group	Mover al grupo
+Move earlier	Mover antes
+Move later	Mover después
+1 selected	1 seleccionada
+Move to…	Mover a…
+a new group	un grupo nuevo
+Group name	Nombre del grupo
+1 photo	1 foto
+Group up	Subir el grupo
+Group down	Bajar el grupo
+The photos move to the next group, nothing is deleted	Las fotos pasan al grupo de al lado, no se borra nada
+Ungroup	Deshacer grupo
+Drag photos here	Arrastra aquí las fotos
+Group {}	Grupo {}
 2 × 6 in strips, 3 photos	Tiras 5 × 15, 3 fotos
 2 × 6 in strips, 4 photos	Tiras 5 × 15, 4 fotos
 4 photos on one sheet	4 fotos en una hoja
@@ -2821,6 +2847,9 @@ Send to the tablet…	Enviar a la tableta…
 Add photos…	Añadir fotos…
 {} photos ready	{} fotos listas
 Still empty: add the photos.	Todavía vacío: añade las fotos.
+Sort and group…	Ordenar y agrupar…
+Each subfolder becomes a group	Cada subcarpeta se convierte en un grupo
+Add a folder…	Añadir una carpeta…
 Nobody yet. Print the sign and put it on the counter, or have this QR code scanned.	Todavía nadie. Imprime el cartel y ponlo en el mostrador, o deja que escaneen este código QR.
 No choices yet: have the QR code scanned, or send the job to the shop’s tablet.	Aún no hay selecciones: haz que escaneen el código QR o envía el trabajo a la tableta de la tienda.
 Server address in the QR code	Dirección del servidor en el código QR
@@ -3636,6 +3665,7 @@ Continue where you left off	Seguir donde lo dejaste
 To see	Por ver
 Yes	Sí
 Maybe	Quizás
+Other photos	Otras fotos
 Photo size	Tamaño de las fotos
 Review and confirm	Revisar y confirmar
 {} of you	Sois {}

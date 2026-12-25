@@ -1438,7 +1438,7 @@ It has finished: you can release it now.	Fertig: Jetzt können Sie es freigeben.
 A notification on this PC when it can be used, without joining the queue. Once, within a day.	Eine Mitteilung auf diesem PC, sobald es verfügbar ist, ohne Warteschlange. Einmalig, innerhalb eines Tages.
 ✓ I will tell you	✓ Ich sage Bescheid
 Tell me when free	Benachrichtigen
-No group	Keine Gruppe
+No group	Ohne Gruppe
 1 device	1 Gerät
 {} devices	{} Geräte
 , {} in use	, {} in Gebrauch
@@ -2200,6 +2200,32 @@ LanUSB closed or is being updated	LanUSB wurde geschlossen oder wird aktualisier
 As soon as it starts again this window reconnects by itself.	Sobald es wieder läuft, verbindet sich dieses Fenster von selbst.
 Open it again from its icon: this window reconnects by itself.	Über das Symbol wieder öffnen: Dieses Fenster verbindet sich von selbst.
 Open LanUSB again	LanUSB wieder öffnen
+There are no photos in this folder.	In diesem Ordner sind keine Fotos.
+Sort and group the photos	Fotos sortieren und gruppieren
+Drag the photos where you want them. Click to select more than one, with Shift for a whole run. Tablet, phone and summary follow this order.	Ziehen Sie die Fotos an die gewünschte Stelle. Klicken Sie, um mehrere auszuwählen, mit Umschalt eine ganze Reihe. Tablet, Telefon und Übersicht folgen dieser Reihenfolge.
+By name	Nach Name
+These photos have no shooting time	Diese Fotos haben keine Aufnahmezeit
+By shooting time	Nach Aufnahmezeit
+Reverse	Umkehren
+Split at pauses	Bei Pausen teilen
+Split where there is a pause of…	Teilen bei einer Pause von…
+{} minutes	{} Minuten
+New group	Neue Gruppe
+Undo last	Letzten Schritt rückgängig
+Move to group	In Gruppe verschieben
+Move earlier	Nach vorn
+Move later	Nach hinten
+1 selected	1 ausgewählt
+Move to…	Verschieben nach…
+a new group	eine neue Gruppe
+Group name	Gruppenname
+1 photo	1 Foto
+Group up	Gruppe nach oben
+Group down	Gruppe nach unten
+The photos move to the next group, nothing is deleted	Die Fotos wandern in die Nachbargruppe, nichts wird gelöscht
+Ungroup	Auflösen
+Drag photos here	Fotos hierher ziehen
+Group {}	Gruppe {}
 2 × 6 in strips, 3 photos	Streifen 5 × 15, 3 Fotos
 2 × 6 in strips, 4 photos	Streifen 5 × 15, 4 Fotos
 4 photos on one sheet	4 Fotos auf einem Blatt
@@ -2805,6 +2831,9 @@ Send to the tablet…	An das Tablet senden…
 Add photos…	Fotos hinzufügen…
 {} photos ready	{} Fotos bereit
 Still empty: add the photos.	Noch leer: Fotos hinzufügen.
+Sort and group…	Sortieren und gruppieren…
+Each subfolder becomes a group	Jeder Unterordner wird zu einer Gruppe
+Add a folder…	Ordner hinzufügen…
 Nobody yet. Print the sign and put it on the counter, or have this QR code scanned.	Noch niemand. Drucken Sie das Schild und stellen Sie es auf die Theke oder lassen Sie diesen QR-Code scannen.
 No choices yet: have the QR code scanned, or send the job to the shop’s tablet.	Noch keine Auswahl: QR-Code scannen lassen oder den Auftrag an das Tablet des Geschäfts senden.
 Server address in the QR code	Serveradresse im QR-Code
@@ -3548,7 +3577,7 @@ In use	In Gebrauch
 Closed	Geschlossen
 Free	Frei
 Devices now	Geräte jetzt
-No group	Keine Gruppe
+No group	Ohne Gruppe
 The first photo shows up here.	Das erste Foto erscheint hier.
 New photo	Neues Foto
 I like it	Gefällt mir
@@ -3614,6 +3643,7 @@ To see	Offen
 Yes	Ja
 Maybe	Vielleicht
 No	Nein
+Other photos	Weitere Fotos
 Photo size	Größe der Fotos
 Review and confirm	Prüfen und bestätigen
 {} of you	Sie sind zu {}

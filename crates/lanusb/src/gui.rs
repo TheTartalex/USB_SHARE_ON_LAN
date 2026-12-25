@@ -48,6 +48,7 @@ const TETHER_JS: &str = include_str!("../gui/tether.js");
 const REPRINT_JS: &str = include_str!("../gui/reprint.js");
 const SERIAL_JS: &str = include_str!("../gui/serial.js");
 const GUESTS_JS: &str = include_str!("../gui/guests.js");
+const ARRANGE_JS: &str = include_str!("../gui/arrange.js");
 const DESK_JS: &str = include_str!("../gui/desk.js");
 const CAST_JS: &str = include_str!("../gui/cast.js");
 const GALLERY_JS: &str = include_str!("../gui/gallery.js");
@@ -437,6 +438,7 @@ pub fn router(gui: Arc<Gui>) -> Router {
         .route("/reprint.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], REPRINT_JS) }))
         .route("/serial.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], SERIAL_JS) }))
         .route("/guests.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], GUESTS_JS) }))
+        .route("/arrange.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], ARRANGE_JS) }))
         .route("/labels.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], LABELS_JS) }))
         .route("/booth.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], BOOTH_JS) }))
         .route("/gif.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], GIF_JS) }))

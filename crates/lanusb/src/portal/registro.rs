@@ -560,7 +560,8 @@ fn collect(s: &Server, id: &str, who: &str) -> Option<Data> {
         // La scritta del tablet è di solito il nome del negozio.
         shop.heading = g.tablets.sign();
     }
-    let rows = items(&dir)
+    let files = if link.kind == Kind::Give { g.photos(id)?.0 } else { items(&dir) };
+    let rows = files
         .into_iter()
         .enumerate()
         .filter(|(_, f)| link.kind == Kind::Take || v.picks.contains(&f.name))

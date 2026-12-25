@@ -1858,7 +1858,7 @@ Empty folder. Drag files here to upload them.	Pusty folder. Przeciągnij tu plik
 New name:	Nowa nazwa:
 Delete the folder {} with everything in it? The disk is shared: it disappears for all clients.	Usunąć folder {} z całą zawartością? Dysk jest udostępniony: folder zniknie na wszystkich stanowiskach.
 Delete {}? The disk is shared: it disappears for all clients.	Usunąć {}? Dysk jest udostępniony: plik zniknie na wszystkich stanowiskach.
-{} selected	zaznaczono: {}
+{} selected	Zaznaczone: {}
  plus folders	 oraz foldery
 Delete {} items (folders with all their content)? The disk is shared: they disappear for all clients.	Usunąć elementy: {} (foldery z całą zawartością)? Dysk jest udostępniony: znikną na wszystkich stanowiskach.
 paused	wstrzymane
@@ -2218,6 +2218,32 @@ LanUSB closed or is being updated	LanUSB zamknął się lub jest aktualizowany
 As soon as it starts again this window reconnects by itself.	Gdy znów się uruchomi, to okno połączy się samo.
 Open it again from its icon: this window reconnects by itself.	Otwórz go ponownie z ikony: to okno połączy się samo.
 Open LanUSB again	Otwórz LanUSB ponownie
+There are no photos in this folder.	W tym folderze nie ma zdjęć.
+Sort and group the photos	Sortuj i grupuj zdjęcia
+Drag the photos where you want them. Click to select more than one, with Shift for a whole run. Tablet, phone and summary follow this order.	Przeciągnij zdjęcia w wybrane miejsce. Kliknij, aby zaznaczyć więcej, z klawiszem Shift całą serię. Tablet, telefon i podsumowanie zachowują tę kolejność.
+By name	Według nazwy
+These photos have no shooting time	Te zdjęcia nie mają godziny wykonania
+By shooting time	Według godziny wykonania
+Reverse	Odwróć
+Split at pauses	Podziel w przerwach
+Split where there is a pause of…	Podziel, gdy przerwa trwa…
+{} minutes	{} min
+New group	Nowa grupa
+Undo last	Cofnij ostatnie
+Move to group	Przenieś do grupy
+Move earlier	Przesuń wcześniej
+Move later	Przesuń dalej
+1 selected	Zaznaczone: 1
+Move to…	Przenieś do…
+a new group	nowej grupy
+Group name	Nazwa grupy
+1 photo	1 zdjęcie
+Group up	Grupa wyżej
+Group down	Grupa niżej
+The photos move to the next group, nothing is deleted	Zdjęcia przejdą do sąsiedniej grupy, nic nie zostanie usunięte
+Ungroup	Rozwiąż
+Drag photos here	Przeciągnij tu zdjęcia
+Group {}	Grupa {}
 2 × 6 in strips, 3 photos	Paski 5 × 15, 3 zdjęcia
 2 × 6 in strips, 4 photos	Paski 5 × 15, 4 zdjęcia
 4 photos on one sheet	4 zdjęcia na jednym arkuszu
@@ -2825,6 +2851,9 @@ Send to the tablet…	Wyślij na tablet…
 Add photos…	Dodaj zdjęcia…
 {} photos ready	gotowe zdjęcia: {}
 Still empty: add the photos.	Jeszcze puste: dodaj zdjęcia.
+Sort and group…	Sortuj i grupuj…
+Each subfolder becomes a group	Każdy podfolder staje się grupą
+Add a folder…	Dodaj folder…
 Nobody yet. Print the sign and put it on the counter, or have this QR code scanned.	Jeszcze nikt. Wydrukuj tabliczkę i postaw na ladzie albo daj ten kod QR do zeskanowania.
 No choices yet: have the QR code scanned, or send the job to the shop’s tablet.	Jeszcze nic nie wybrano: daj do zeskanowania kod QR lub wyślij zlecenie na tablet sklepu.
 Server address in the QR code	Adres serwera w kodzie QR
@@ -3639,6 +3668,7 @@ To see	Do obejrzenia
 Yes	Tak
 Maybe	Może
 No	Nie
+Other photos	Inne zdjęcia
 Photo size	Wielkość zdjęć
 Review and confirm	Sprawdź i potwierdź
 {} of you	Osób: {}

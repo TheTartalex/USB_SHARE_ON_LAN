@@ -113,6 +113,7 @@ server non si raggiunge mostrano il motivo e riprovano da sole.
 - **iPad del negozio**: mandi le foto della cerimonia al tablet, il cliente dice sì,
   forse o no, confronta e conferma; tu vedi la scelta e il conto (dalla 0.4.12). Prova
   il bianco e nero, ritaglia, scrive note; la famiglia sceglie insieme su più tablet.
+  L'ordine e i gruppi («Chiesa», «Ristorante») li decidi tu.
 - **Listini e riepilogo**: prezzi da Excel, anche diversi per ogni cliente, e un PDF con i
   numeri delle foto, formati, copie, contatti e totale, per te e per il cliente.
 - **Console seriale** per Arduino, bilance e stampanti 3D, da più PC insieme,

@@ -2180,6 +2180,32 @@ LanUSB closed or is being updated	LanUSB is gesloten of wordt bijgewerkt
 As soon as it starts again this window reconnects by itself.	Zodra het weer start, maakt dit venster vanzelf opnieuw verbinding.
 Open it again from its icon: this window reconnects by itself.	Open het opnieuw via het pictogram: dit venster maakt vanzelf weer verbinding.
 Open LanUSB again	LanUSB opnieuw openen
+There are no photos in this folder.	Er staan geen foto’s in deze map.
+Sort and group the photos	Foto’s sorteren en groeperen
+Drag the photos where you want them. Click to select more than one, with Shift for a whole run. Tablet, phone and summary follow this order.	Sleep de foto’s naar de gewenste plek. Klik om er meer te selecteren, met Shift voor een hele reeks. Tablet, telefoon en overzicht volgen deze volgorde.
+By name	Op naam
+These photos have no shooting time	Deze foto’s hebben geen opnametijd
+By shooting time	Op opnametijd
+Reverse	Omkeren
+Split at pauses	Splitsen bij pauzes
+Split where there is a pause of…	Splitsen bij een pauze van…
+{} minutes	{} minuten
+New group	Nieuwe groep
+Undo last	Laatste ongedaan maken
+Move to group	Naar groep verplaatsen
+Move earlier	Naar voren
+Move later	Naar achteren
+1 selected	1 geselecteerd
+Move to…	Verplaatsen naar…
+a new group	een nieuwe groep
+Group name	Groepsnaam
+1 photo	1 foto
+Group up	Groep omhoog
+Group down	Groep omlaag
+The photos move to the next group, nothing is deleted	De foto’s gaan naar de groep ernaast, er wordt niets verwijderd
+Ungroup	Opheffen
+Drag photos here	Sleep foto’s hierheen
+Group {}	Groep {}
 2 × 6 in strips, 3 photos	Stroken 5 × 15, 3 foto’s
 2 × 6 in strips, 4 photos	Stroken 5 × 15, 4 foto’s
 4 photos on one sheet	4 foto’s op één vel
@@ -2783,6 +2809,9 @@ Send to the tablet…	Naar de tablet sturen…
 Add photos…	Foto’s toevoegen…
 {} photos ready	{} foto’s klaar
 Still empty: add the photos.	Nog leeg: voeg de foto’s toe.
+Sort and group…	Sorteren en groeperen…
+Each subfolder becomes a group	Elke submap wordt een groep
+Add a folder…	Map toevoegen…
 Nobody yet. Print the sign and put it on the counter, or have this QR code scanned.	Nog niemand. Druk het bordje af en zet het op de balie, of laat deze QR-code scannen.
 No choices yet: have the QR code scanned, or send the job to the shop’s tablet.	Nog geen keuzes: laat de QR-code scannen, of stuur de opdracht naar de tablet van de winkel.
 Server address in the QR code	Serveradres in de QR-code
@@ -3586,6 +3615,7 @@ To see	Te bekijken
 Yes	Ja
 Maybe	Misschien
 No	Nee
+Other photos	Andere foto’s
 Photo size	Grootte van de foto’s
 Review and confirm	Nakijken en bevestigen
 {} of you	Jullie zijn met {}

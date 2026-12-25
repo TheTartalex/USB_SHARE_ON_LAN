@@ -869,10 +869,10 @@ pub(super) fn own_page(h: &HeaderMap) -> Result<(), ApiErr> {
 async fn c_info(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo(a): ConnectInfo<SocketAddr>, Query(q): Query<ZipQuery>) -> Result<Json<serde_json::Value>, ApiErr> {
     let l = enter(&s, &id, a, None)?;
     let l = l.terms(s.guests().visitor(&id, &q.who).as_ref()).seen();
-    let files = if l.kind == Kind::Give { items(&s.guests().folder(&id, "").ok_or_else(gone)?) } else { vec![] };
+    let (files, groups) = if l.kind == Kind::Give { s.guests().photos(&id).ok_or_else(gone)? } else { Default::default() };
     Ok(Json(serde_json::json!({
         "kind": l.kind, "title": l.title, "server": s.name(), "expires": l.expires, "quota": l.quota, "extra": l.extra, "download": l.download, "choose": l.choose, "mark": l.mark,
-        "rev": l.rev, "keep_days": l.keep_days, "formats": l.formats, "pairs": l.pairs(), "show": l.showing(), "currency": l.currency, "files": files, "max_chunk": MAX_CHUNK, "max_file": MAX_FILE, "types": TYPES, "privacy": s.guests().shop.get().privacy,
+        "rev": l.rev, "keep_days": l.keep_days, "formats": l.formats, "pairs": l.pairs(), "show": l.showing(), "currency": l.currency, "files": files, "groups": groups, "max_chunk": MAX_CHUNK, "max_file": MAX_FILE, "types": TYPES, "privacy": s.guests().shop.get().privacy,
     })))
 }
 
@@ -898,8 +898,14 @@ async fn send(s: &Server, id: &str, who: &str, name: &str, q: &FileQuery, h: &He
     Ok(crate::transfer::serve_file(&p, &name, None, h, q.inline == Some(1)).await)
 }
 
-async fn pack(dir: PathBuf, only: Vec<String>, title: String, more: Vec<crate::transfer::ZipEntry>) -> Result<Response, ApiErr> {
-    let mut list = tokio::task::spawn_blocking(move || items(&dir).into_iter().filter(|f| only.is_empty() || only.contains(&f.name)).map(|f| crate::transfer::ZipEntry { path: dir.join(&f.name), name: f.name }).collect::<Vec<_>>())
+async fn pack(dir: PathBuf, layout: super::ordine::Layout, only: Vec<String>, title: String, more: Vec<crate::transfer::ZipEntry>) -> Result<Response, ApiErr> {
+    let find = move || {
+        let (files, groups) = layout.arrange(items(&dir));
+        // Un gruppo, una cartella.
+        let mut at = groups.iter().flat_map(|g| std::iter::repeat_n(super::ordine::zip_folder(&g.name), g.n));
+        files.into_iter().map(|f| (at.next().unwrap_or_default(), f)).filter(|(_, f)| only.is_empty() || only.contains(&f.name)).map(|(g, f)| crate::transfer::ZipEntry { path: dir.join(&f.name), name: format!("{g}{}", f.name) }).collect::<Vec<_>>()
+    };
+    let mut list = tokio::task::spawn_blocking(find)
         .await
         .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     list.extend(more);
@@ -924,7 +930,7 @@ async fn c_zip(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo
     if !l.download {
         return Err(fail(StatusCode::FORBIDDEN, tr!("si possono solo guardare", "viewing only")));
     }
-    pack(s.guests().folder(&id, "").ok_or_else(gone)?, q.only.lines().map(str::to_string).collect(), l.title, vec![]).await
+    pack(s.guests().folder(&id, "").ok_or_else(gone)?, s.guests().layout(&id), q.only.lines().map(str::to_string).collect(), l.title, vec![]).await
 }
 
 fn guest_file(s: &Server, id: &str, who: &str, name: &str) -> Result<(PathBuf, String), ApiErr> {
@@ -1180,7 +1186,7 @@ async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
         g.list()
             .into_iter()
             .map(|l| {
-                let files = items(&g.folder(&l.id, "").unwrap_or_default());
+                let (files, groups) = g.photos(&l.id).unwrap_or_default();
                 let who: Vec<_> = g
                     .visitors(&l.id)
                     .into_iter()
@@ -1189,7 +1195,7 @@ async fn list(State(s): State<Arc<Server>>) -> Json<serde_json::Value> {
                         serde_json::json!({ "id": v.id, "name": v.name, "note": v.note, "at": v.at, "done": v.done, "number": v.number, "ready": v.ready, "picks": v.picks, "low": v.low, "order": v.order, "deals": v.deals, "dropped": v.dropped.iter().map(|(f, d)| serde_json::json!({ "file": f, "at": d.at, "by": d.by, "was": d.was, "maybe": v.maybe.contains(f) })).collect::<Vec<_>>(), "maybe": v.maybe.len(), "notes": v.notes, "extra": v.extra, "extra_price": v.extra_price, "edits": v.edits, "phone": v.phone, "email": v.email, "address": v.address, "prices": v.prices, "files": f })
                     })
                     .collect();
-                serde_json::json!({ "link": l, "files": files, "visitors": who })
+                serde_json::json!({ "link": l, "files": files, "groups": groups, "visitors": who })
             })
             .collect::<Vec<_>>()
     })
@@ -1341,7 +1347,7 @@ async fn zip(State(s): State<Arc<Server>>, Path(id): Path<String>, Query(q): Que
             more.extend(heavy(move || super::ritocco::edited(&d, &who, &n, &e)).await.map(|path| crate::transfer::ZipEntry { path, name }));
         }
     }
-    pack(s.guests().folder(&id, &q.who).ok_or_else(gone)?, only, title, more).await
+    pack(s.guests().folder(&id, &q.who).ok_or_else(gone)?, if q.who.is_empty() { s.guests().layout(&id) } else { Default::default() }, only, title, more).await
 }
 
 #[cfg(test)]

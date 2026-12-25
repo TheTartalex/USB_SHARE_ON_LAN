@@ -1840,7 +1840,7 @@ Print…	Imprimir…
 A QR code: the customer sees them on their phone and chooses	Um código QR: o cliente vê-as no telemóvel e escolhe
 To a customer…	A um cliente…
 Select all	Selecionar tudo
-Clear selection	Limpar seleção
+Clear selection	Limpar a seleção
 Read-only	Só leitura
 of	de
 Folder	Pasta
@@ -1851,7 +1851,7 @@ Empty folder. Drag files here to upload them.	Pasta vazia. Arraste para aqui os 
 New name:	Novo nome:
 Delete the folder {} with everything in it? The disk is shared: it disappears for all clients.	Eliminar a pasta {} com todo o conteúdo? O disco é partilhado: desaparece para todos os clientes.
 Delete {}? The disk is shared: it disappears for all clients.	Eliminar {}? O disco é partilhado: desaparece para todos os clientes.
-{} selected	{} selecionados
+{} selected	{} selecionadas
  plus folders	 mais as pastas
 Delete {} items (folders with all their content)? The disk is shared: they disappear for all clients.	Eliminar {} itens (as pastas com todo o conteúdo)? O disco é partilhado: desaparecem para todos os clientes.
 paused	em pausa
@@ -2212,6 +2212,32 @@ LanUSB closed or is being updated	O LanUSB fechou-se ou está a ser atualizado
 As soon as it starts again this window reconnects by itself.	Assim que voltar a arrancar, esta janela liga-se sozinha.
 Open it again from its icon: this window reconnects by itself.	Abra-o de novo pelo ícone: esta janela liga-se sozinha.
 Open LanUSB again	Abrir de novo o LanUSB
+There are no photos in this folder.	Não há fotos nesta pasta.
+Sort and group the photos	Ordenar e agrupar as fotos
+Drag the photos where you want them. Click to select more than one, with Shift for a whole run. Tablet, phone and summary follow this order.	Arraste as fotos para onde quiser. Clique para selecionar várias, com Shift para uma série inteira. O tablet, o telemóvel e o resumo seguem esta ordem.
+By name	Por nome
+These photos have no shooting time	Estas fotos não têm hora da fotografia
+By shooting time	Por hora da fotografia
+Reverse	Inverter
+Split at pauses	Dividir nas pausas
+Split where there is a pause of…	Dividir onde houver uma pausa de…
+{} minutes	{} minutos
+New group	Novo grupo
+Undo last	Anular a última
+Move to group	Mover para o grupo
+Move earlier	Mover para antes
+Move later	Mover para depois
+1 selected	1 selecionada
+Move to…	Mover para…
+a new group	um novo grupo
+Group name	Nome do grupo
+1 photo	1 foto
+Group up	Subir o grupo
+Group down	Descer o grupo
+The photos move to the next group, nothing is deleted	As fotos passam para o grupo ao lado, nada é eliminado
+Ungroup	Desfazer grupo
+Drag photos here	Arraste as fotos para aqui
+Group {}	Grupo {}
 2 × 6 in strips, 3 photos	Tiras 5 × 15, 3 fotos
 2 × 6 in strips, 4 photos	Tiras 5 × 15, 4 fotos
 4 photos on one sheet	4 fotos numa folha
@@ -2812,6 +2838,9 @@ Send to the tablet…	Enviar para o tablet…
 Add photos…	Adicionar fotos…
 {} photos ready	{} fotos prontas
 Still empty: add the photos.	Ainda vazio: adicione as fotos.
+Sort and group…	Ordenar e agrupar…
+Each subfolder becomes a group	Cada subpasta torna-se um grupo
+Add a folder…	Adicionar uma pasta…
 Nobody yet. Print the sign and put it on the counter, or have this QR code scanned.	Ainda ninguém. Imprima o cartaz e ponha-o no balcão, ou peça para lerem este código QR.
 No choices yet: have the QR code scanned, or send the job to the shop’s tablet.	Ainda sem escolhas: peça para ler o código QR, ou envie o trabalho para o tablet da loja.
 Server address in the QR code	Endereço do servidor no código QR
@@ -3629,6 +3658,7 @@ To see	Por ver
 Yes	Sim
 Maybe	Talvez
 No	Não
+Other photos	Outras fotos
 Photo size	Tamanho das fotos
 Review and confirm	Rever e confirmar
 {} of you	São {} pessoas

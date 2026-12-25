@@ -211,14 +211,16 @@ async fn t_state(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectIn
     let v = s.guests().visitor(&l.id, &j.who).unwrap_or_default();
     let l = l.terms(Some(&v)).seen();
     let with = s.guests().tablets.others(&t.id, &j);
-    let key = format!("{}.{}.{n}.{}.{}", j.turn, l.rev, v.step, with.len());
+    let layout = s.guests().layout(&l.id);
+    let key = format!("{}.{}.{n}.{}.{}.{}", j.turn, l.rev, v.step, with.len(), layout.rev);
     if key == q.key {
         return Ok(Json(serde_json::json!({ "key": key, "same": true })));
     }
+    let (files, groups) = layout.arrange(items(&dir));
     Ok(Json(serde_json::json!({
         "key": key, "name": t.name, "sign": t.sign,
         "job": {
-            "turn": j.turn, "title": l.title, "rev": l.rev, "quota": l.quota, "extra": l.extra, "formats": l.formats, "pairs": l.pairs(), "show": l.showing(), "currency": l.currency, "files": items(&dir), "step": v.step, "with": with,
+            "turn": j.turn, "title": l.title, "rev": l.rev, "quota": l.quota, "extra": l.extra, "formats": l.formats, "pairs": l.pairs(), "show": l.showing(), "currency": l.currency, "files": files, "groups": groups, "step": v.step, "with": with,
             // Il registro sul telefono del cliente, se la pagina è aperta anche da fuori.
             "take": s.guests().outside_ready().is_some(), "printed": s.guests().shop.get().auto, "privacy": s.guests().shop.get().privacy, "until": l.expires,
             "mine": { "name": v.name, "note": v.note, "phone": v.phone, "email": v.email, "address": v.address, "picks": v.picks, "maybe": v.maybe, "no": v.no, "order": v.order, "notes": v.notes, "edits": v.edits, "by": v.by, "done": v.done, "number": v.number },
