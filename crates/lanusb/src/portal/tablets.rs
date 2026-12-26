@@ -60,6 +60,8 @@ pub struct Tablets {
     file: PathBuf,
     list: Mutex<Vec<Tablet>>,
     seen: Mutex<HashMap<String, Instant>>,
+    /// Quante foto (su cento) ogni tablet ha già in memoria, e per quale giro.
+    ready: Mutex<HashMap<String, (String, u8)>>,
     /// Lavori di cui si stanno preparando le anteprime.
     warming: Mutex<HashSet<String>>,
 }
@@ -68,7 +70,7 @@ impl Tablets {
     pub fn new(data_dir: &FsPath) -> Self {
         let file = data_dir.join(FILE);
         let list = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Self { file, list: Mutex::new(list), seen: Mutex::default(), warming: Mutex::default() }
+        Self { file, list: Mutex::new(list), seen: Mutex::default(), ready: Mutex::default(), warming: Mutex::default() }
     }
 
     fn change<T>(&self, f: impl FnOnce(&mut Vec<Tablet>) -> T) -> T {
@@ -145,8 +147,10 @@ impl Tablets {
 
     pub fn view(&self) -> serde_json::Value {
         let seen = lock(&self.seen);
+        let ready = lock(&self.ready);
         let l = lock(&self.list);
-        l.iter().map(|t| serde_json::json!({ "id": t.id, "name": t.name, "sign": t.sign, "job": t.job, "online": seen.get(&t.id).is_some_and(|i| i.elapsed() < ALIVE) })).collect()
+        let got = |t: &Tablet| ready.get(&t.id).filter(|r| t.job.as_ref().is_some_and(|j| j.turn == r.0)).map(|r| r.1);
+        l.iter().map(|t| serde_json::json!({ "id": t.id, "name": t.name, "sign": t.sign, "job": t.job, "ready": got(t), "online": seen.get(&t.id).is_some_and(|i| i.elapsed() < ALIVE) })).collect()
     }
 }
 
@@ -198,14 +202,19 @@ struct StateQuery {
     /// Quello che il tablet mostra già.
     #[serde(default)]
     key: String,
+    /// Quante foto su cento ha già caricato.
+    got: Option<u8>,
 }
 
 async fn t_state(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo(a): ConnectInfo<SocketAddr>, Query(q): Query<StateQuery>) -> Result<Json<serde_json::Value>, ApiErr> {
     let t = enter(&s, &id, a)?;
-    lock(&s.guests().tablets.seen).insert(id, Instant::now());
+    lock(&s.guests().tablets.seen).insert(id.clone(), Instant::now());
     let Some((j, l)) = at_work(&s, &t) else {
         return Ok(Json(serde_json::json!({ "key": "", "name": t.name, "sign": t.sign, "job": null })));
     };
+    if let Some(n) = q.got.filter(|_| q.key.starts_with(&j.turn)) {
+        lock(&s.guests().tablets.ready).insert(id, (j.turn.clone(), n.min(100)));
+    }
     let v = s.guests().visitor(&l.id, &j.who).unwrap_or_default();
     let l = l.terms(Some(&v)).seen();
     let with = s.guests().tablets.others(&t.id, &j);
@@ -217,7 +226,7 @@ async fn t_state(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectIn
     Ok(Json(serde_json::json!({
         "key": key, "name": t.name, "sign": t.sign,
         "job": {
-            "turn": j.turn, "title": l.title, "rev": l.rev, "quota": l.quota, "extra": l.extra, "formats": l.formats, "pairs": l.pairs(), "show": l.showing(), "currency": l.currency, "files": see.files, "groups": see.groups, "loading": !see.known, "step": v.step, "with": with,
+            "turn": j.turn, "pics": pics(&s, &l, j.mark && l.mark), "title": l.title, "rev": l.rev, "quota": l.quota, "extra": l.extra, "formats": l.formats, "pairs": l.pairs(), "show": l.showing(), "currency": l.currency, "files": see.files, "groups": see.groups, "loading": !see.known, "step": v.step, "with": with,
             // Il registro sul telefono del cliente, se la pagina è aperta anche da fuori.
             "take": s.guests().outside_ready().is_some(), "printed": s.guests().shop.get().auto, "privacy": s.guests().shop.get().privacy, "until": l.expires,
             "mine": { "name": v.name, "note": v.note, "phone": v.phone, "email": v.email, "address": v.address, "picks": v.picks, "maybe": v.maybe, "no": v.no, "order": v.order, "notes": v.notes, "edits": v.edits, "by": v.by, "done": v.done, "number": v.number },
@@ -233,17 +242,25 @@ async fn t_qr(State(s): State<Arc<Server>>, Path(id): Path<String>, ConnectInfo(
     Ok(([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "no-store")], svg.ok_or_else(gone)?).into_response())
 }
 
-async fn t_file(State(s): State<Arc<Server>>, Path((id, name)): Path<(String, String)>, ConnectInfo(a): ConnectInfo<SocketAddr>, Query(q): Query<FileQuery>) -> Result<Response, ApiErr> {
+/// Cambia quando le anteprime di prima non valgono più. Non cambia da un
+/// cliente all'altro: quelle uguali per tutti restano già sul tablet.
+fn pics(s: &Server, l: &Link, mark: bool) -> String {
+    let drawn = mark.then(|| s.guests().dir(&l.id)?.join("mark.png").metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()).flatten();
+    super::hash(&format!("{}{mark}{}", l.id, drawn.map_or(0, |d| d.as_millis())))[..12].into()
+}
+
+async fn t_file(State(s): State<Arc<Server>>, Path((id, name)): Path<(String, String)>, ConnectInfo(a): ConnectInfo<SocketAddr>, Query(q): Query<FileQuery>, h: axum::http::HeaderMap) -> Result<Response, ApiErr> {
     let t = enter(&s, &id, a)?;
     let (j, l) = at_work(&s, &t).ok_or_else(gone)?;
     let v = s.guests().visitor(&l.id, &j.who).unwrap_or_default();
     s.guests().path_of(&l, Some(&v.folders), &name).ok_or_else(gone)?;
     let level = if q.thumb == Some(3) { 3 } else { 1 };
     let mark = j.mark && l.mark;
+    let _turn = if h.contains_key("x-lanusb-ahead") { super::choice::ahead().acquire().await.ok() } else { None };
     let mut r = super::choice::preview(&s, l, name, level, mark).await;
-    // Il tablet passa di mano: le foto non ci restano per giorni.
+    // Bastano per la giornata, anche se il Wi‑Fi cade; poi il tablet le toglie.
     if r.status().is_success() {
-        r.headers_mut().insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("private, max-age=1800"));
+        r.headers_mut().insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("private, max-age=43200"));
     }
     Ok(r)
 }
@@ -470,6 +487,7 @@ fn warm(s: Arc<Server>, l: Link, who: String, mark: bool) {
     if !lock(&s.guests().tablets.warming).insert(key.clone()) {
         return;
     }
+    let rt = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
         let g = s.guests();
         let folders = g.visitor(&l.id, &who).unwrap_or_default().folders;
@@ -485,6 +503,7 @@ fn warm(s: Arc<Server>, l: Link, who: String, mark: bool) {
                 if g.open(&l.id).is_none() || g.visitor(&l.id, &who).is_none() {
                     break;
                 }
+                let _turn = rt.block_on(super::choice::ahead().acquire());
                 g.preview(&l, &f.name, level, mark);
             }
         }
@@ -541,6 +560,12 @@ mod tests {
         assert_eq!(t.others(&a, &job("anna")), ["B"]);
         assert!(t.get(&a).unwrap().job.is_some());
         assert_eq!(t.get(&b).unwrap().job.unwrap().who, "anna");
+        // Le foto già caricate valgono solo per il giro di adesso.
+        let turn = t.get(&b).unwrap().job.unwrap().turn;
+        for (say, want) in [(turn, serde_json::json!(80)), ("vecchio".into(), serde_json::Value::Null)] {
+            lock(&t.ready).insert(b.clone(), (say, 80));
+            assert_eq!(t.view()[1]["ready"], want);
+        }
         // Un tablet rimasto indietro non chiude il giro di un altro cliente.
         t.free(&b, Some("vecchio"));
         assert!(t.get(&b).unwrap().job.is_some());

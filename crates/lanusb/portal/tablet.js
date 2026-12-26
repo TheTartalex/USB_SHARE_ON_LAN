@@ -32,7 +32,38 @@ async function api(path, o = {}) {
 }
 /** Le foto lette da una cartella hanno davanti il percorso: qui basta il nome. */
 const leaf = (n) => n.split('/').pop();
-const src = (f, big) => `${API}/file/${encodeURIComponent(f.name)}?thumb=${big ? 3 : 1}&v=${J.turn}.${f.size}`;
+const src = (f, big) => `${API}/file/${encodeURIComponent(f.name)}?thumb=${big ? 3 : 1}&v=${J.pics}.${f.size}`;
+
+// Le foto si caricano tutte in anticipo, un paio per volta: prima le piccole,
+// poi quelle a tutto schermo, cominciando da dove il cliente sta guardando.
+// Restano nella memoria del browser: si sfogliano senza attese, anche se il
+// Wi‑Fi cade. Quella che il cliente sta aspettando passa sempre davanti.
+const ahead = { got: new Set(), since: Date.now(), bad: new Map(), run: 0, list: '', from: 0, urgent: 0 };
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Già qui, o rovinata: dopo qualche prova si lascia stare. */
+const settled = (u) => ahead.got.has(u) || (ahead.bad.get(u) || {}).n > 4;
+function nextAhead(busy) {
+  const F = J.files, n = F.length, resting = (u) => Date.now() - (ahead.bad.get(u) || { at: 0 }).at < 30000;
+  for (const big of [false, true]) for (let k = 0; k < n; k++) { const u = src(F[(ahead.from + k) % n], big); if (!settled(u) && !busy.has(u) && !resting(u)) return u; }
+  return '';
+}
+function loadAhead() {
+  const list = J.turn + J.pics + J.files.map((f) => f.name + f.size).join('|'); if (list === ahead.list) return; ahead.list = list; ahead.bad.clear();
+  const my = ++ahead.run, busy = new Set(), on = () => J && ahead.run === my;
+  const one = async () => {
+    while (on()) {
+      if (document.hidden || ahead.urgent > 0) { await nap(250); continue; }
+      const u = nextAhead(busy); if (!u) { if (percent() === 100) return; await nap(2000); continue; } busy.add(u);
+      try { const r = await fetch(u, { headers: { 'x-lanusb': '1', 'x-lanusb-ahead': '1' }, priority: 'low' }); await r.arrayBuffer(); if (r.ok) ahead.got.add(u); else ahead.bad.set(u, { at: Date.now(), n: ((ahead.bad.get(u) || {}).n || 0) + 1 }); } catch (_) { await nap(3000); }
+      busy.delete(u);
+    }
+  };
+  one(); one();
+}
+/** Quante foto su cento sono già qui: lo legge il negozio dal PC. */
+const percent = () => { const all = J.files.length * 2; return all ? Math.floor((J.files.reduce((a, f) => a + settled(src(f)) + settled(src(f, true)), 0) * 100) / all) : 0; };
+/** La foto grande, chiesta perché serve adesso. */
+function bigNow(f, done) { const u = src(f, true), b = new Image(), wait = !ahead.got.has(u); let open = wait; const end = () => { if (open) { open = false; ahead.urgent--; } }; if (wait) ahead.urgent++; b.onload = () => { end(); ahead.got.add(u); done(b); }; b.onerror = end; b.src = u; }
 
 // ------------------------------------------------------------ conti e scelta
 
@@ -105,7 +136,7 @@ function dress(root) { root.querySelectorAll('img[data-n]').forEach((i) => { con
 let misses = 0;
 async function poll() {
   try {
-    const r = await api('?key=' + encodeURIComponent(key)); misses = 0; net('');
+    const r = await api('?key=' + encodeURIComponent(key) + (J ? '&got=' + percent() : '')); misses = 0; net('');
     if (!r.same) { if (r.job && J && J.turn === r.job.turn && r.job.step < save.step) return; news(r); }
   } catch (e) {
     if (e.status === 404) { J = null; key = 'x'; where = ''; closeAll(); app.innerHTML = `<div class="stage idle"><div><img class="logo" src="/m/icon.svg" alt=""><h1>${T('Tablet scollegato', 'Tablet disconnected')}</h1><p>${esc(e.message)}</p></div></div>`; } else if (++misses > 2) net(e.status ? e.message : T('Senza rete: le scelte si salvano appena torna', 'No network: your choices are saved as soon as it is back'));
@@ -115,8 +146,9 @@ function net(t) { const b = $('#net'); b.hidden = !t; b.textContent = t; }
 
 function news(r) {
   key = r.key; name = r.name; sign = r.sign;
-  if (!r.job) { J = null; clean(); clearTimeout(endTimer); closeAll(); return idle(); }
+  if (!r.job) { J = null; ahead.list = ''; clean(); clearTimeout(endTimer); closeAll(); return idle(); }
   const same = J && J.turn === r.job.turn, had = J; J = r.job; save.step = J.step;
+  if (!same) { ahead.from = 0; if (Date.now() - ahead.since > 6 * 3600e3) { ahead.got.clear(); ahead.since = Date.now(); } } loadAhead();
   if (same) return meet(had);
   clearTimeout(endTimer); closeAll(); clean(); save.reopen = false; asked = false; filter = 'all'; [...cuts.keys()].forEach(drop); learn();
   if (J.mine.done) end(J.mine.number); else hello();
@@ -307,7 +339,7 @@ function open(list, i) {
     <div class="vote">${[['n', T('No', 'No')], ['m', T('Forse', 'Maybe')], ['y', T('Sì', 'Yes')]].map(([k, t]) => `<button type="button" class="${k}" data-v="${k}">${ICON[k]}${t}</button>`).join('')}</div><div class="strip">${list.map((f, k) => `<button type="button" data-s="${k}" aria-label="${esc(f.name)}">${pic(f, 'loading="lazy" decoding="async"')}</button>`).join('')}</div>`;
   document.body.append(v); dress(v); const box = $('.pics', v), W = () => box.clientWidth; let cmp = null, G = null, busy = false, shown = null;
   /** Prima la piccola, che c'è già; poi la grande, quando arriva. */
-  const load = (im, f) => { const k = im.dataset.k = lookKey(f); if (saw.has(f.name)) { show(im, f, true); return; } show(im, f); const b = new Image(); b.onload = () => { saw.set(f.name, 1); if (im.dataset.k === k) show(im, f, true); }; b.src = src(f, true); };
+  const load = (im, f) => { const k = im.dataset.k = lookKey(f); if (saw.has(f.name)) { show(im, f, true); return; } show(im, f); bigNow(f, () => { saw.set(f.name, 1); if (im.dataset.k === k) show(im, f, true); }); };
   const single = () => {
     box.innerHTML = '<div class="track"></div>'; const tr = $('.track', box);
     const put = () => { tr.className = 'track'; tr.style.transform = ''; tr.innerHTML = ''; for (const d of [-1, 0, 1]) { const f = list[i + d]; if (!f) continue; const s = document.createElement('div'); s.className = 'slide'; s.style.transform = `translateX(${d * 100}%)`; const im = new Image(); im.alt = ''; im.onerror = () => { s.innerHTML = `<span class="bad">${esc(f.name)}</span>`; }; s.append(im); tr.append(s); if (d) show(im, f, saw.has(f.name)); else load(im, f); if (!d) s.id = 'cur'; } G.reset(); [2, -1, 1].forEach((d) => { const f = list[i + d]; if (f && !saw.has(f.name)) { const b = new Image(); b.onload = () => saw.set(f.name, 1); b.src = src(f, true); } }); };
@@ -326,7 +358,7 @@ function open(list, i) {
     box.querySelectorAll('[data-b]').forEach((b) => (b.onclick = () => { cmp.on = +b.dataset.b; i = cmp.at[cmp.on]; choose(list[i].name, 'y'); state(); })); v.pair = pair; pair();
   };
   const state = () => {
-    if (cmp) i = cmp.at[cmp.on]; const f = list[i], n = f.name;
+    if (cmp) i = cmp.at[cmp.on]; const f = list[i], n = f.name; ahead.from = Math.max(0, J.files.findIndex((x) => x.name === n));
     $('.t b', v).textContent = `${i + 1} / ${list.length}`; $('.t small', v).textContent = ((J.groups || []).length ? groupName(groupOf(n)) + ' · ' : '') + leaf(n) + (by.get(n) && by.get(n) !== name && vote.has(n) ? ` · ${by.get(n)}` : ''); if ($('#vo', v)) { const t = tag(n).replace(' ✎', ''); $('#vo span', v).textContent = t || T('Copie', 'Copies'); $('#vo', v).setAttribute('aria-pressed', !!t); } $('#vb', v).setAttribute('aria-pressed', bwOf(n)); $('#vr', v).setAttribute('aria-pressed', !!cropOf(n)); $('#vn', v).setAttribute('aria-pressed', notes.has(n)); $('#vc', v).setAttribute('aria-pressed', !!cmp);
     v.querySelectorAll('[data-v]').forEach((b) => { const on = vote.get(n) === b.dataset.v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
     v.querySelectorAll('.strip button').forEach((b, k) => { b.className = `${vote.get(list[k].name) || ''}${k === i || (cmp && cmp.at.includes(k)) ? ' cur' : ''}`; });

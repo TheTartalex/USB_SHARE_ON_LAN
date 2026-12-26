@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -564,12 +565,30 @@ async fn browse(State(s): State<Arc<Server>>, Query(q): Query<Browse>) -> Result
 /// [`Guests::preview`] come risposta, poche alla volta.
 pub async fn preview(s: &Arc<Server>, l: Link, name: String, level: u8, mark: bool) -> Response {
     static TURN: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    /// Byte dati dall'ultima pulizia.
+    static GIVEN: AtomicU64 = AtomicU64::new(0);
     let _turn = TURN.acquire().await;
     let s = s.clone();
-    match tokio::task::spawn_blocking(move || s.guests().preview(&l, &name, level, mark)).await {
+    let work = move || {
+        let j = s.guests().preview(&l, &name, level, mark)?;
+        // I tablet le prendono tutte in fila: lo spazio non aspetta mezz'ora.
+        if GIVEN.fetch_add(j.len() as u64, Ordering::Relaxed) > 64 << 20 {
+            GIVEN.store(0, Ordering::Relaxed);
+            s.guests().trim();
+        }
+        Some(j)
+    };
+    match tokio::task::spawn_blocking(work).await {
         Ok(Some(j)) => ([(header::CONTENT_TYPE, "image/jpeg")], j).into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// Il turno di chi prepara le foto in anticipo: chi ne sta guardando una non
+/// deve aspettare, neanche su un server piccolo.
+pub fn ahead() -> &'static tokio::sync::Semaphore {
+    static AHEAD: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    AHEAD.get_or_init(|| tokio::sync::Semaphore::new((std::thread::available_parallelism().map_or(1, usize::from) / 2).clamp(1, 3)))
 }
 
 /// Una pulizia ogni tanto, non a ogni giro.

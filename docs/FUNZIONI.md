@@ -318,6 +318,11 @@ Dalla 0.4.13, sotto ogni foto:
   tablet per ognuno. Papà, mamma e figlia scelgono insieme: ogni tablet manda solo le
   foto che tocca e vede in un paio di secondi quelle degli altri. Sulla stessa foto vale
   l'ultimo tocco. La conferma di uno chiude l'ordine per tutti, e prima lo chiede.
+- **Foto già sul tablet** (dalla 0.4.16): appena mandi il lavoro, il tablet carica da solo
+  tutte le anteprime e poi tutte le foto a tutto schermo, mentre il cliente sta già
+  scegliendo. Dopo si sfogliano senza attese, anche se il Wi‑Fi cade. Dal PC vedi «carica
+  le foto, 45%» e poi «foto già sul tablet». Quelle uguali per tutti restano pronte anche
+  per il cliente dopo, per la giornata.
 - **Non si perde niente**: la scelta si salva sul server a ogni tocco. Se il tablet si
   spegne riparte da lì; con **Riprendi sul tablet** il cliente finisce un altro giorno.
 - **Torna libero da solo** un minuto dopo la conferma, senza le foto del cliente di

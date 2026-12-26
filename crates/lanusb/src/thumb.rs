@@ -163,16 +163,42 @@ pub fn kept(path: &Path, level: u8, mark: bool, dir: &Path) -> Option<Vec<u8>> {
     std::fs::read(kept_at(path, level, mark, dir)?).ok()
 }
 
+/// Le anteprime che si stanno facendo adesso: chi chiede la stessa aspetta
+/// quella, invece di rifarla.
+static MAKING: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+static MADE: std::sync::Condvar = std::sync::Condvar::new();
+
+struct Making(std::path::PathBuf);
+
+impl Making {
+    fn begin(at: &Path) -> Self {
+        let g = MAKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut g = MADE.wait_while(g, |v| v.iter().any(|p| p == at)).unwrap_or_else(std::sync::PoisonError::into_inner);
+        g.push(at.to_path_buf());
+        Self(at.to_path_buf())
+    }
+}
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        MAKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|p| *p != self.0);
+        MADE.notify_all();
+    }
+}
+
 /// Come [`make`], tenendo il risultato in `dir`. Si rifà se la foto o la
 /// scritta `mark` sono più nuove.
 pub fn cached(path: &Path, level: u8, mark: Option<&Path>, dir: &Path) -> Option<Vec<u8>> {
     let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let at = kept_at(path, level, mark.is_some(), dir)?;
     let source = time(path)?.max(mark.and_then(time).unwrap_or(std::time::UNIX_EPOCH));
-    if time(&at).is_some_and(|t| t >= source) {
-        if let Ok(b) = std::fs::read(&at) {
-            return Some(b);
-        }
+    let ready = || time(&at).filter(|t| *t >= source).and_then(|_| std::fs::read(&at).ok());
+    if let Some(b) = ready() {
+        return Some(b);
+    }
+    let _mine = Making::begin(&at);
+    if let Some(b) = ready() {
+        return Some(b);
     }
     let j = make(path, if level == 3 { Want::Screen } else { Want::Sharp })?;
     let j = match mark {
@@ -546,7 +572,25 @@ mod tests {
         assert!(b.iter().all(|v| (126..=130).contains(v)));
     }
 
-        fn photo(w: u16, h: u16, dark: bool) -> Vec<u8> {
+    #[test]
+    fn the_same_preview_is_made_once() {
+        let at = Path::new("una-sola.jpg");
+        let (first, count) = (Making::begin(at), std::sync::atomic::AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let _m = Making::begin(at);
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            });
+            // Un'altra foto non aspetta.
+            drop(Making::begin(Path::new("un-altra.jpg")));
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
+            drop(first);
+        });
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    fn photo(w: u16, h: u16, dark: bool) -> Vec<u8> {
         let px: Vec<u8> = (0..usize::from(w) * usize::from(h)).flat_map(|i| [if dark { 10 } else { (i % 251) as u8 }, (i / 7 % 256) as u8, 90]).collect();
         let mut v = Vec::new();
         jpeg_encoder::Encoder::new(&mut v, 80).encode(&px, w, h, jpeg_encoder::ColorType::Rgb).unwrap();
